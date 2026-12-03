@@ -10,12 +10,12 @@ import path from "node:path";
 
 import { SfApi, soqlLike } from "../shared/sfconn.js";
 import { searchUsers } from "../shared/users-read.js";
-import { matchUsers } from "../shared/users-logic.js";
+import { matchUsers, sfId18 } from "../shared/users-logic.js";
 import { readUserAccess } from "../tools/user-access/user-access-read.js";
 import {
   compareUsers, validateAccess, toRows, toRowsSingle, toCsv, howText, summarize, SECTION_KEYS, plural, countText, detailText, hasDetails, singleRows, statusText, userCardLines, orgParts,
   resolveHierarchy, settingItems, customSettingsLine, valueText, customSettingsSkippedNote, customSettingsFailedNote,
-  isSecretLike, customSettingsHiddenNote, HIDDEN_TEXT, HIDDEN_NOTE,
+  isSecretLike, looksLikeKey, customSettingsHiddenNote, HIDDEN_TEXT, HIDDEN_NOTE,
 } from "../tools/user-access/user-access-logic.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -550,6 +550,226 @@ export async function run(test) {
     assert.ok(singleRows(a, "customSettings")[0].detail.includes(HIDDEN_TEXT));
     assert.ok(toCsv(toRowsSingle(a)).includes(HIDDEN_TEXT));
     assert.ok(toCsv(toRows(compareUsers(a, b))).includes(HIDDEN_TEXT));
+  });
+
+  // ---- hiding by content (issue #28): made-up strings only, nothing in a real provider's key format ----
+  const KEY1 = "a8F3kL9qZ2mX7vB4nR6tY1wE5sD0hJ";
+  const KEY2 = "q7W2eR5tY8uI1oP4aS6dF9gH3jK0lZ";
+  const MUST_HIDE = [
+    KEY1,
+    "3fa85f6457174562b3fc2c963f66afa6d41d8cd9",
+    "123e4567-e89b-12d3-a456-426614174000",
+    "Xk3Jd9Qw2Lm5Zr8Tn4Vb.Hy7Cp1Fs6Ga0Eu3Wo9Ri2.Mz5Nx8Kq1Ld4Bv7Tj0Ye3Ca6Uf9",
+    "https://api.example.com/v1/sync?token=k4R9m2X7c1V8b5N3z6L0",
+    "https://example.com/hook?x=1&api_key=Qm7Tz2Lp9Wc4",
+    "https://example.com/app#access_token=Hk3Vd8Rn5Yb2Xs",
+    "?token=k4R9m2X7c1V8",
+    "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ0ZXN0MTIzIn0.c2lnbmF0dXJlMTIzNDU2",
+    "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ0ZXN0MTIzIn0",
+    "Zm9vYmFyMTIzNDU2Nzg5MGFiY2RlZmdoaWprbG1ub3BxcnN0dXZ3eHl6QUJDREVGR0g+/aB3dE5gH7=",
+    "https://example.com/cb?token=a8F3kL9qZ2mX7vB4nR6tY1wE5sD0hJ",
+    "Zm9vYmFyMTIzNDU2Nzg5MGFiY2RlZmdoaWprbG1ub3BxcnN0dQ==",
+    // keys cut into Id-sized pieces must still be hidden
+    "ZV57N5e0vE5istK=tswKda912gbcSz1", "cKEmGDUnVT/GiTkL7NOWj8hhHz/0exVY1aCLJ", "/lM8ISWZTlR0y2vJzsy/yrFyYEEs3uj5Ujc59C",
+  ];
+  // Real-shaped Salesforce Ids: 15 characters plus the correct case checksum.
+  const ID1 = sfId18("a0B5g000004XyZ1"), ID2 = sfId18("a0B5g000004XyZ2"), ID3 = sfId18("a0B5g000004XyZ3");
+  // Accepted misses (decision for issue #28): a random key inside a URL path is judged by nothing but its shape, and
+  // that guess hid ordinary addresses, so only the whole value and secret-named parameters are checked.
+  const ACCEPTED_MISSES = ["https://hooks.example.com/services/x9Y8z7W6v5U4t3S2r1Q0p9O8"];
+  const MUST_SHOW = [
+    "Customer_Support_Queue_2024", "CustomerSupportQueue2024", "john.smith2024@example.com",
+    "001000000000001AAA", "001000000000001AAA,001000000000002AAA", "001000000000001AAA; 001000000000002AAA", `${ID1}`,
+    "https://example.com/help/getting-started", `https://example.my.example.com/lightning/r/${ID1}/view`,
+    "Opp_Stage_Mapping_v2_2024_Final", "12345678901234567890", "ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz",
+    "v2.3.14-release", "en_US", "EUR", "+1 555 0100", "Bypass validation rules",
+    "12345678901234567890123456789012", "2026-11-27T10:15:30.000+0000", "", "x",
+    `https://x.my.salesforce.com/apex/Page?id=${ID1}`, `retURL=%2F${ID1}`, `retURL=%2f${ID1}`,
+    `https://x.my.salesforce.com/apex/Page?ids=${ID1},${ID2},${ID3}`,
+    `/apex/Page?id=${ID1}&retURL=%2F${ID2}`, `id%3D${ID1}`,
+    // lists of words, paths and URLs (round 3): / = + are separators, not switches
+    "Account/Contact/Opportunity/Lead/Case/Task", "Read/Write/Create/Edit/Delete/ViewAll/ModifyAll",
+    "True/False/True/False/True/False", "USD/EUR/GBP/JPY/CAD/AUD/CHF", "Mon/Tue/Wed/Thu/Fri/Sat/Sun", "Jan/Feb/Mar/Apr/May/Jun",
+    "Sales/EMEA/UK/London/Team1/Group2", "Parent/Child/Grandchild/Great/Great2", "Id=Name=Type=Industry=Owner",
+    "C:/Users/Public/Documents/Exports/2024", "/home/sfdc/export/Q4/Final/Report.csv", "/Users/jane/Documents/Reports/Quarterly/Q4/Summary.xlsx",
+    "https://example.com/Home/Index/Page/View/Edit/List", "https://example.com/docs/V2/Api/Ref/Guide/Intro/Start",
+    "ws=/lightning/r/Account/x/view", `https://x.lightning.force.com/lightning/page/home?ws=%2Flightning%2Fr%2FAccount%2F${ID1}%2Fview`,
+    // 15-character Ids (6th character 0) in URLs
+    "recordId=001Dm0000012AbC", "retURL=%2F001Dm0000012AbC", "accountId=a0B5g0000XyZ1Qw", "filterName=00B5g00000AbCdE",
+    "https://x.lightning.force.com/lightning/r/Account/001Dm0000012AbC/view",
+    // ordinary values that earlier rules wrongly hid (issue #28, rounds 1 to 4); Level1Level2Level3Level4 and Release2024Q4Wave3Final17 now show
+    "Level1Level2Level3Level4", "Release2024Q4Wave3Final17",
+    "https://example.com/api/v1/customers/search", "/services/apexrest/v1/accounts", "https://example.com/services/data/v61.0/sobjects/Account",
+    "Step1/Step2/Step3/Step4/Step5", "Q1FY24/Q2FY24/Q3FY24/Q4FY24", "Site1/Site2/Site3/Site4/Site5", "v1/v2/v3/v4/v5/v6/v7/v8",
+    "M1/M2/M3/M4/M5/M6/M7/M8/M9/M10/M11/M12", "CamelCaseNameWithManyWordsInIt",
+    // REST endpoints
+    "https://api.example.com/v2/orders/lookup/byCustomer", "/services/apexrest/v2/opportunities/bulkUpdate", "https://example.com/services/data/v61.0/query",
+    "https://example.com/services/data/v58.0/sobjects/Contact/describe", "/api/v3/inventory/warehouses/regionalStock",
+    // numbered lists with different separators
+    "Step1,Step2,Step3,Step4,Step5,Step6", "Region1;Region2;Region3;Region4;Region5", "Queue_1_Queue_2_Queue_3_Queue_4_Queue_5", "Team-1-Team-2-Team-3-Team-4-Team-5",
+    "Item1_Item2_Item3_Item4_Item5_Item6", "Tier1/Tier2/Tier3/Tier4/Tier5/Tier6/Tier7",
+    // camel-case and Pascal-case names with digits
+    "OpportunityStageMapping2024Q4", "EmeaSalesTeam1Group2Region3", "customerSupportQueueRegion2", "AccountTerritoryAssignmentRule2025",
+    // Salesforce URLs with 15- and 18-character Ids
+    `https://example.my.salesforce.com/lightning/r/Account/${ID1}/view`, "https://example.my.salesforce.com/lightning/r/Contact/003Dm00000AbCdE/view",
+    "https://example.my.salesforce.com/apex/ReportPage?id=00OWx000001AbCd&mode=print",
+    // file paths and sentences
+    "C:\Users\Public\Documents\Exports", "/var/log/salesforce/sync/2026/11/27/export.log", "/opt/integrations/customer-sync/config/prod.json",
+    "Contact the integration team before changing this value, then run the nightly sync again.", "The fallback region is EMEA-West unless a user overrides it.",
+  ];
+  // Accepted false hides (rare: several short words with digits); this pins what they do today.
+  const KNOWN_FALSE_HIDES = ["User1User2User3User4User5User6", "FY2024Q4Budget2025Q1Plan"];
+
+  await test("looksLikeKey: key-like text is hidden, ordinary values are not, non-text is never checked", () => {
+    for (const v of MUST_HIDE) assert.equal(looksLikeKey(v), true, `should hide: ${v}`);
+    for (const v of MUST_SHOW) assert.equal(looksLikeKey(v), false, `should show: ${v}`);
+    for (const v of ACCEPTED_MISSES) assert.equal(looksLikeKey(v), false, `accepted miss changed: ${v}`);
+    for (const v of [12345, true, false, null, undefined, 3.14159265358979, { a: KEY1 }]) assert.equal(looksLikeKey(v), false);
+  });
+
+  await test("looksLikeKey: seeded statistics (random keys are hidden, ordinary values are not)", () => {
+    let seed = 20261127;
+    const rnd = () => { seed = (seed + 0x6D2B79F5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+    const AN = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
+    const gen = (alphabet, n) => { let o = ""; for (let i = 0; i < n; i++) o += alphabet[Math.floor(rnd() * alphabet.length)]; return o; };
+    const len = (lo, hi) => lo + Math.floor(rnd() * (hi - lo + 1));
+    const kinds = {
+      "base64 with / and +, 40 characters": [() => gen(AN + "+/", 40), 0.01],
+      "base64 with padding, 24 to 64 characters": [() => { const n = len(24, 64); return gen(AN + "+/", n) + "=".repeat((4 - (n % 4)) % 4); }, 0.01],
+      "mixed alphanumerics, 32 to 64": [() => gen(AN, len(32, 64)), 0.01],
+      "mixed alphanumerics, 20 to 31": [() => gen(AN, len(20, 31)), 0.05],
+      "URL query token, 24 to 40": [() => "https://example.com/cb?token=" + gen(AN, len(24, 40)), 0.01],
+    };
+    for (const [name, [make, limit]] of Object.entries(kinds)) {
+      let missed = 0;
+      for (let i = 0; i < 2000; i++) if (!looksLikeKey(make())) missed++;
+      if (process.env.SHOW_RATES) console.log("    miss", name, missed);
+      assert.ok(missed / 2000 < limit, `${name}: ${missed} of 2000 not hidden`);
+    }
+    // Real-shaped 15-character Ids (3-character prefix, 2 characters, 0, 9 characters) in URLs are never hidden.
+    const id15 = () => gen(AN, 3) + gen(AN, 2) + "0" + gen(AN, 9);
+    const idForms = [
+      (i) => `recordId=${i}`, (i) => `retURL=%2F${i}`, (i) => `accountId=${i}`, (i) => `filterName=${i}`,
+      (i) => `https://x.lightning.force.com/lightning/r/Account/${i}/view`,
+    ];
+    let idHidden = 0;
+    for (let n = 0; n < 2000; n++) if (looksLikeKey(idForms[n % idForms.length](id15()))) idHidden++;
+    assert.equal(idHidden, 0, `${idHidden} of 2000 realistic 15-character Id URLs hidden`);
+    for (const v of KNOWN_FALSE_HIDES) assert.equal(looksLikeKey(v), true, `accepted false hide changed: ${v}`);
+    // Ordinary values from a seeded generator (2000 of each shape): none may be hidden.
+    const WORDS = ["Account", "Customer", "Order", "Invoice", "Region", "Sales", "Support", "Queue", "Team", "Group", "Mapping", "Stage", "Opportunity", "Territory", "Emea", "Product", "Case", "Lead", "Quote", "Billing", "Level", "Budget", "Release", "Wave", "Plan", "Site", "Step", "Report", "Contact", "Partner"];
+    const word = () => WORDS[Math.floor(rnd() * WORDS.length)];
+    const lowerFirst = (w) => w[0].toLowerCase() + w.slice(1);
+    const digits2 = () => String(10 + Math.floor(rnd() * 90));
+    const ordinaryKinds = {
+      "REST paths with v1 to v9": () => {
+        const base = ["https://api.example.com", "https://example.com/services", "", "/services/apexrest", "/api"][Math.floor(rnd() * 5)];
+        const segs = []; for (let i = len(1, 4); i > 0; i--) segs.push(lowerFirst(word()) + (rnd() < 0.3 ? word() : ""));
+        return `${base}/v${1 + Math.floor(rnd() * 9)}${rnd() < 0.3 ? "." + Math.floor(rnd() * 10) : ""}/${segs.join("/")}`;
+      },
+      "numbered lists": () => {
+        const sep = ["/", ",", ";", "_", "-"][Math.floor(rnd() * 5)], w = rnd() < 0.5 ? word() : "Q", n = len(4, 12), out = [];
+        for (let i = 1; i <= n; i++) out.push(w + i);
+        return out.join(sep);
+      },
+      "camel and Pascal case names with digits": () => {
+        // 3 to 6 words, at most one single digit inside and a year or Q suffix at the end
+        const n = len(3, 6), at = Math.floor(rnd() * n);
+        let o = ""; for (let i = 0; i < n; i++) o += word() + (i === at && rnd() < 0.5 ? String(1 + Math.floor(rnd() * 9)) : "");
+        o += ["", "2024", "2025Q1", "2026", "Q4"][Math.floor(rnd() * 5)];
+        return rnd() < 0.5 ? lowerFirst(o) : o;
+      },
+      "Salesforce URLs": () => `https://example.my.salesforce.com/lightning/r/${word()}/${gen(AN, 3)}${gen(AN, 2)}0${gen(AN, 9)}/view`,
+    };
+    // Stress case: 3 to 6 short words each followed by a two-digit number (about 20 characters) are noise-like. Measured
+    // about 1 of 2000 hidden at a 30% share; kept under 1% here instead of pretending it is zero. (Short names that
+    // put a digit after each word, such as queue8Plan3CaseSite1, are 20 characters with 30% switches and can be hidden.)
+    let stress = 0;
+    for (let i = 0; i < 2000; i++) { let o = ""; for (let k = len(3, 6); k > 0; k--) o += word() + digits2(); if (looksLikeKey(o)) stress++; }
+    assert.ok(stress / 2000 < 0.01, `names with two-digit numbers: ${stress} of 2000 hidden`);
+    for (const [name, make] of Object.entries(ordinaryKinds)) {
+      let hid = 0, example = "";
+      for (let i = 0; i < 2000; i++) { const v = make(); if (looksLikeKey(v)) { hid++; example = v; } }
+      // Zero for every shape except short camel-case names full of digits (about 20 characters, 30% switches): measured
+      // 1 of 2000 (0.05%), allowed up to 0.5%.
+      const allowed = name.startsWith("camel") ? 10 : 0;
+      if (process.env.SHOW_RATES) console.log("    ordinary", name, hid);
+      assert.ok(hid <= allowed, `${name}: ${hid} of 2000 hidden, for example ${example}`);
+    }
+    const ordinary = [
+      ...MUST_SHOW,
+      `https://x.my.salesforce.com/lightning/r/Account/${ID1}/view`, `https://x.my.salesforce.com/${ID2}`,
+      `${ID1},${ID2},${ID3}`, `${ID1}; ${ID2}`, `${ID1} ${ID2} ${ID3}`, "001000000000001", "001000000000001,001000000000002",
+      "Customer Support Queue for the EMEA region", "Please call the help desk before changing this setting.",
+      "https://www.example.com/products/widgets/blue-widget-large", "noreply.notifications@example.com",
+    ];
+    assert.ok(ordinary.length >= 30);
+    for (const v of ordinary) assert.equal(looksLikeKey(v), false, `should show: ${v}`);
+  });
+
+  await test("a plainly named field with a key-like value is hidden everywhere and the raw value never appears", () => {
+    const f = { name: "Value__c", label: "Value", type: "string" };
+    const mk1 = (user, org) => settingItems({ api: "Cfg__c", label: "Cfg" }, [f], [row(IDS.orgId, { Value__c: org }), row(IDS.userId, { Value__c: user })], IDS);
+    const items = mk1(KEY1, "Off");
+    assert.equal(items.length, 1);
+    assert.equal(items[0].hidden, true);
+    assert.equal(items[0].valueText, HIDDEN_TEXT);
+    assert.equal(items[0].orgDefaultText, HIDDEN_TEXT);
+    assert.equal(items[0].value, null);
+    assert.ok(items[0].valueId);
+    const a = withCs("Ann", items, { found: 1, examined: 1, hierarchy: 1, failed: 0, capped: false });
+    const b = withCs("Bob", mk1("Bypass validation rules", "Off"), { found: 1, examined: 1, hierarchy: 1, failed: 0, capped: false });
+    const all = JSON.stringify([items, singleRows(a, "customSettings"), toRowsSingle(a), toRowsSingle(a, "customSettings"), toCsv(toRowsSingle(a))]);
+    assert.ok(!all.includes(KEY1) && !all.includes("a8F3kL9q"));
+    assert.ok(toCsv(toRowsSingle(a)).includes(HIDDEN_TEXT));
+    assert.equal(customSettingsHiddenNote(a), HIDDEN_NOTE);
+    // ordinary values keep showing
+    const plain = mk1("Bypass validation rules", "Off");
+    assert.equal(plain[0].hidden, undefined);
+    assert.equal(plain[0].valueText, "Bypass validation rules");
+    assert.equal(customSettingsHiddenNote(withCs("Dee", plain, { found: 1, examined: 1, hierarchy: 1, failed: 0, capped: false })), "");
+    // numbers and checkboxes are never hidden by content
+    const num = settingItems({ api: "N__c", label: "N" }, [{ name: "Size__c", label: "Size", type: "double" }], [row(IDS.orgId, { Size__c: 1 }), row(IDS.userId, { Size__c: 12345678901234567890 })], IDS);
+    assert.equal(num[0].hidden, undefined);
+    // a key-like ORG DEFAULT hides the item too
+    const od = mk1("Plain value", KEY2);
+    assert.equal(od[0].hidden, true);
+    assert.equal(od[0].valueText, HIDDEN_TEXT);
+    assert.equal(od[0].orgDefaultText, HIDDEN_TEXT);
+    assert.ok(!JSON.stringify(od).includes(KEY2) && !JSON.stringify(od).includes("Plain value"));
+  });
+
+  await test("compare: a field hidden on one side is hidden on the other side too (same org)", () => {
+    const f = { name: "Value__c", label: "Value", type: "string" };
+    const info = { found: 1, examined: 1, hierarchy: 1, failed: 0, capped: false };
+    const mk1 = (user) => settingItems({ api: "Cfg__c", label: "Cfg" }, [f], [row(IDS.orgId, { Value__c: "Off" }), row(IDS.userId, { Value__c: user })], IDS);
+    const OTHER = "Second plain value";
+    const a = withCs("Ann", mk1(KEY1), info);
+    const b = withCs("Bob", mk1(OTHER), info);
+    const c = withCs("Cy", mk1(KEY1), info);
+    const r = compareUsers(a, b);
+    const row0 = r.sections.customSettings[0];
+    assert.equal(row0.status, "differ");
+    assert.equal(row0.b.hidden, true);
+    assert.equal(row0.b.valueText, HIDDEN_TEXT);
+    assert.equal(row0.b.value, null);
+    const all = JSON.stringify(r) + toCsv(toRows(r)) + toCsv(toRows(r, "customSettings")) + `${row0.detailA}|${row0.detailB}`;
+    for (const raw of [KEY1, OTHER]) assert.ok(!all.includes(raw), `${raw} must not appear`);
+    assert.ok(all.includes(HIDDEN_TEXT));
+    assert.equal(compareUsers(a, c).sections.customSettings[0].status, "same", "equal values give equal fingerprints");
+    // the other order (plain value on A) hides too, and equal plain values stay visible
+    assert.equal(compareUsers(b, a).sections.customSettings[0].a.hidden, true);
+    const b2 = withCs("Bea", mk1(OTHER), info);
+    const rp = compareUsers(b, b2);
+    assert.equal(rp.sections.customSettings[0].status, "same");
+    assert.equal(rp.sections.customSettings[0].a.valueText, OTHER);
+    // the hidden-note shows
+    assert.equal(customSettingsHiddenNote(a, b), HIDDEN_NOTE);
+  });
+
+  await test("the hidden-values note text covers both reasons", () => {
+    assert.match(HIDDEN_NOTE, /look like a key/);
+    assert.match(HIDDEN_NOTE, /named like one/);
   });
 
   await test("the hidden-values note appears only when something is hidden", () => {

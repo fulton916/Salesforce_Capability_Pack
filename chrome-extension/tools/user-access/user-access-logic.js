@@ -7,6 +7,7 @@
 // (schema "sf-user-access/1"). Items are matched across users by API name (key), never by Id.
 
 import { toCsv } from "../../shared/csv.js";
+import { sfId18 } from "../../shared/users-logic.js";
 import { EAC_KEY, EAC_TITLE, EAC_ONE, EAC_NOUN, EAC_HELP, eacDetailText } from "./user-access-eac.js";
 import { sameOrg, orgSideNames, SAME_ORG_TEXT, CROSS_ORG_NOTE } from "./user-access-orgs.js";
 
@@ -68,8 +69,107 @@ const normValue = (type, v) => {
 export const sameValue = (type, x, y) => normValue(type, x) === normValue(type, y);
 
 export const HIDDEN_TEXT = "Hidden (looks like a key)";
-export const HIDDEN_NOTE = "Values of fields named like a key, token, secret or password are hidden.";
+export const HIDDEN_NOTE = "Values that look like a key, token, secret or password, or are in a field named like one, are hidden.";
 const SECRET_WORDS = /key|token|secret|password|passwd|pwd|credential|private/i;
+
+// Field types whose values are never hidden by their content.
+const NON_TEXT_TYPES = new Set(["boolean", "double", "int", "integer", "long", "currency", "percent", "date", "datetime", "time"]);
+// Switches must reach this share of the token's letters and digits. Measured with the seeded tests (2,000 each):
+// random text is not hidden in 0.2% (base64, 40 characters), 0.8% (padded base64, 24 to 64), 0.15% (mixed, 32 to 64)
+// and 1.15% (mixed, 20 to 31) of cases. Ordinary names stay under it: CustomerSupportQueue2024 12%,
+// OpportunityStageMapping2024Q4 17%, EmeaSalesTeam1Group2Region3 26%, Level1Level2Level3Level4 29%. Raising it to 32%
+// misses 1.4% of padded base64; lowering it to 28% hides ordinary names such as Level1Level2Level3Level4.
+const SWITCH_SHARE = 0.30;
+
+/**
+ * True when a piece is plainly a Salesforce Id: 18 characters with the right case checksum, or 15 characters whose
+ * 6th character is 0 (the reserved character of a real Id) or that hold 000.
+ */
+function isRealId(piece) {
+  if (piece.length === 18) return sfId18(piece.slice(0, 15)) === piece;
+  return piece.length === 15 && /^[A-Za-z0-9]{15}$/.test(piece) && (piece[5] === "0" || piece.includes("000"));
+}
+
+const charClass = (c) => (c >= "a" && c <= "z" ? 0 : c >= "A" && c <= "Z" ? 1 : 2);
+const shapeOf = (piece) => { let o = "", last = -1; for (const ch of piece) { const k = charClass(ch); if (k !== last) o += k; last = k; } return o; };
+
+/**
+ * True when these pieces (the parts of one token between / + = _ - and dots) look like one random key: at least 20
+ * letters and digits in all (a piece that is a real Id is left out), not a list, and the letters and digits keep
+ * switching between lowercase, uppercase and digit. Switches are counted inside a piece only, and an uppercase to
+ * lowercase step right after a single word-start capital is not counted (CustomerSupportQueue: one switch per word).
+ */
+function randomPieces(pieces) {
+  const kept = pieces.filter((p) => p && !isRealId(p));
+  const total = kept.reduce((n, p) => n + p.length, 0);
+  if (total < 20) return false;
+  // A list (Step1/Step2, Q1FY24/Q2FY24, M1/M2): two or more pieces of 2+ characters with the same shape (the same
+  // sequence of lower/upper/digit classes) that make up at least half of the token. (Two short pieces of a random
+  // key can share a shape by chance, so a few of them are not a list.)
+  const byShape = new Map();
+  for (const p of kept) {
+    if (p.length < 2) continue;
+    const sh = shapeOf(p), e = byShape.get(sh) || { n: 0, len: 0 };
+    e.n++; e.len += p.length;
+    byShape.set(sh, e);
+  }
+  for (const e of byShape.values()) if (e.n >= 2 && e.len * 2 >= total) return false;
+  let switches = 0;
+  for (const p of kept) {
+    for (let i = 1; i < p.length; i++) {
+      const k = charClass(p[i]), prev = charClass(p[i - 1]);
+      if (k === prev) continue;
+      if (k === 0 && prev === 1 && (i === 1 || charClass(p[i - 2]) !== 1)) continue;
+      switches++;
+    }
+  }
+  return switches >= SWITCH_SHARE * total;
+}
+
+const TOKEN_CHARS = /^[A-Za-z0-9+/=_-]+$/;
+const SPLIT_TOKEN = /[/+=_-]/;
+const BASE64URL_PART = /^[A-Za-z0-9_-]{10,}$/;
+
+/**
+ * STRICT content check on the WHOLE value (trimmed): does it look like a key? True for one of
+ * 1. one random-looking token: no spaces, no ://, only A-Z a-z 0-9 + / = _ -, at least 20 letters and digits, whose
+ *    letters and digits keep switching between lowercase, uppercase and digit (see randomPieces; lists and
+ *    camel-case names do not count);
+ * 2. a hex string or UUID: 32 or more hex digits (dashes allowed) with a digit and a letter;
+ * 3. a JWT-like value: 2 or 3 dot-separated parts of 10+ characters, the first starting with eyJ or the parts together
+ *    random-looking as in 1;
+ * 4. a web address or query string (it has ? & or #) with a parameter named like a secret (key, token, secret,
+ *    password, ...) whose value is 8 or more characters.
+ * Everything else shows: words, sentences, emails, paths, plain URLs (also with /v1/ and Ids), lists and numbers. A
+ * random key inside a URL path is NOT hidden (accepted: judging by shape there hid ordinary addresses too).
+ * Only text is checked: a number, boolean or date is never hidden by its content.
+ */
+export function looksLikeKey(value) {
+  if (typeof value !== "string") return false;
+  const v = value.trim();
+  if (!v) return false;
+  if (TOKEN_CHARS.test(v) && randomPieces(v.split(SPLIT_TOKEN))) return true;
+  if (/^[0-9a-fA-F-]{32,}$/.test(v)) {
+    const hex = v.replace(/-/g, "");
+    if (hex.length >= 32 && /[0-9]/.test(hex) && /[a-fA-F]/.test(hex)) return true;
+  }
+  if (!/\s/.test(v) && v.includes(".")) {
+    const parts = v.split(".");
+    if (parts.length >= 2 && parts.length <= 3 && parts.every((p) => BASE64URL_PART.test(p))) {
+      if (parts[0].startsWith("eyJ") || randomPieces(parts.flatMap((p) => p.split(SPLIT_TOKEN)))) return true;
+    }
+  }
+  if (/[?&#]/.test(v)) {
+    for (const part of v.split(/[?&#]/)) {
+      const m = /^([^=\s]+)=(.*)$/.exec(part);
+      if (m && SECRET_WORDS.test(m[1]) && m[2].length >= 8) return true;
+    }
+  }
+  return false;
+}
+
+/** True when a field's value (or org default) is text that looks like a key. */
+const keyLikeValue = (type, v) => !NON_TEXT_TYPES.has(type) && looksLikeKey(v);
 
 /** True when a field's API name or label looks secret-like. Checkboxes are never hidden. Over-hiding (e.g. "Keyword") is fine. */
 export function isSecretLike(field) {
@@ -138,10 +238,19 @@ function hiddenItem(setting, r) {
   };
 }
 
+/**
+ * In a compare, a field hidden on one side is hidden on the other side too (the other value must not show or export).
+ * Gives the item in hidden form with its own fingerprint, so compare still tells Same from Different.
+ */
+function hideLike(item) {
+  if (!item || item.hidden || item.type === "boolean") return item;
+  return { ...item, hidden: true, value: null, valueId: fingerprint(item.value), valueText: HIDDEN_TEXT, orgDefault: null, orgDefaultText: HIDDEN_TEXT };
+}
+
 /** The fields of one setting whose effective value differs from the org default, as list items. */
 export function settingItems(setting, fields, rows, ids) {
   return resolveHierarchy(fields, rows, ids)
-    .map((r) => ({ ...r, hidden: isSecretLike(r) }))
+    .map((r) => ({ ...r, hidden: isSecretLike(r) || keyLikeValue(r.type, r.value) || keyLikeValue(r.type, r.orgDefault) }))
     .filter((r) => !sameValue(r.type, r.value, r.orgDefault))
     .map((r) => r.hidden ? hiddenItem(setting, r) : ({
       key: `${setting.api}.${r.name}`,
@@ -295,9 +404,25 @@ export function compareUsers(a, b, opts = {}) {
   const sections = {};
   const counts = {};
   const unavailable = {};
+  let outA = a, outB = b;
   for (const k of SECTION_KEYS) {
     const ma = new Map(itemsOf(a, k).map((i) => [i.key, i]));
     const mb = new Map(itemsOf(b, k).map((i) => [i.key, i]));
+    if (k === "customSettings") {
+      let converted = false;
+      for (const [key, ia] of ma) {
+        const ib = mb.get(key);
+        if (!ib || !!ia.hidden === !!ib.hidden) continue;
+        ma.set(key, hideLike(ia));
+        mb.set(key, hideLike(ib));
+        converted = true;
+      }
+      // The result's own copies of the two users carry the hidden form too, so no raw value travels with the result.
+      if (converted) {
+        outA = { ...outA, sections: { ...outA.sections, customSettings: [...ma.values()] } };
+        outB = { ...outB, sections: { ...outB.sections, customSettings: [...mb.values()] } };
+      }
+    }
     const rows = [];
     for (const key of new Set([...ma.keys(), ...mb.keys()])) {
       const ia = ma.get(key) || null;
@@ -351,7 +476,7 @@ export function compareUsers(a, b, opts = {}) {
     const ub = b.unavailable?.[k] || null;
     if (ua || ub) unavailable[k] = { a: ua, b: ub };
   }
-  const result = { a, b, names, sections, counts, unavailable, verdict: verdict(counts, names, cross ? personName(a, b) : null), notes: notesOf(a, b, names) };
+  const result = { a: outA, b: outB, names, sections, counts, unavailable, verdict: verdict(counts, names, cross ? personName(a, b) : null), notes: notesOf(a, b, names) };
   if (cross) result.notes.push(CROSS_ORG_NOTE);
   if (cross) result.crossOrg = cross;
   return result;
