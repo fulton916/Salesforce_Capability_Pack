@@ -246,6 +246,36 @@ export async function run(test) {
     }
   });
 
+  await test("across orgs: a key-like value in a plainly named field hides the other org's value too", () => {
+    const KEY = "m4Q8w2E6r1T9y3U7i5O0pA2sD4fG6h";
+    const PLAIN = "Plain value in the other org";
+    const f = { name: "Value__c", label: "Value", type: "string" };
+    const mkOrg = (user, ids, val) => validateAccess({
+      schema: "sf-user-access/1", user: { id: user, name: "Alex Example", username: `${user}@example.com`, isActive: true },
+      sections: { ...Object.fromEntries(SECTION_KEYS.map((k) => [k, []])),
+        customSettings: settingItems({ api: "Cfg__c", label: "Cfg" }, [f], [{ SetupOwnerId: ids.orgId, Value__c: "Off" }, { SetupOwnerId: ids.userId, Value__c: val }], ids) },
+      customSettingsInfo: { found: 1, examined: 1, hierarchy: 1, failed: 0, failedSettings: [], skippedFields: 0, capped: false },
+    });
+    const idsA = { userId: "005AAA000000001", profileId: "00eAAA000000001", orgId: "00DAAA000000001" };
+    const idsB = { userId: "005BBB000000001", profileId: "00eBBB000000001", orgId: "00DBBB000000001" };
+    const a = mkOrg("u1", idsA, KEY);
+    assert.equal(a.sections.customSettings[0].hidden, true);
+    const same = mkOrg("u2", idsB, KEY);
+    const other = mkOrg("u3", idsB, PLAIN);
+    assert.equal(other.sections.customSettings[0].hidden, undefined, "on its own the plain value shows");
+    const rSame = compareAcrossOrgs(a, same, ORG_A, ORG_B);
+    const rOther = compareAcrossOrgs(a, other, ORG_A, ORG_B);
+    assert.equal(rSame.sections.customSettings[0].status, "same");
+    assert.equal(rOther.sections.customSettings[0].status, "differ");
+    for (const r of [rSame, rOther]) {
+      const row0 = r.sections.customSettings[0];
+      const everything = JSON.stringify(r) + toCsv(toRows(r)) + toCsv(toRows(r, "customSettings")) + `${row0.detailA}|${row0.detailB}`;
+      for (const raw of [KEY, PLAIN]) assert.ok(!everything.includes(raw), `${raw} must not appear`);
+      assert.equal(row0.b.hidden, true);
+      assert.ok(everything.includes(HIDDEN_TEXT));
+    }
+  });
+
   // ---- a different label for the same API name (cross-org only) ----
 
   const labelAccess = (id, label, extra = {}) => validateAccess({
