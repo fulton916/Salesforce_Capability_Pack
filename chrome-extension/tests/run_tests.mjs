@@ -43,6 +43,7 @@ await (await import("./who_grants_tests.mjs")).run(test);
 await (await import("./audit_trail_tests.mjs")).run(test);
 await (await import("./settings_tests.mjs")).run(test);
 await (await import("./dev_server_tests.mjs")).run(test);
+await (await import("./version_tests.mjs")).run(test);
 
 // ---------- fakes ----------
 
