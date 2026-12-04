@@ -54,8 +54,9 @@ Search the Setup Audit Trail:
 
 ## Known limits
 
-- Not yet checked from the Salesforce Capability Pack button in Chrome's toolbar. The checks so far used a local test
-  server (see "What has been tested").
+- The Salesforce Capability Pack toolbar button was checked once, on 2026-11-24, in Chromium 141 with a made-up org
+  (opened by script, not a real click). It has not been checked against a real org's session or in your own Chrome.
+  Other checks used a local test server (see "What has been tested").
 - A group is only read correctly when its Status is **Updated**. If it is Outdated or Failed, the
   page says so; recalculate the group in Setup and compare again.
 - User access summary and comparison does not cover field or object access, what a permission set contains,
