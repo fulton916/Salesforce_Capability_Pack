@@ -29,7 +29,7 @@ Territory & role hierarchy:
 - Can I get a branch into Excel?
 
 Why can a user see this record?:
-- How can this user see the record I have open: owner, role hierarchy, a sharing rule, a team, a
+- How can this user see the record I have open: owner, role hierarchy, which sharing rule (and which roles it shares from and to), a team, a
   territory, a manual share, the org-wide default, View All?
 - Why can one user see it and another can't, and what would change that?
 
@@ -601,6 +601,30 @@ users, a rule that hides the record for one and not the other shows in "Why the 
 "They have the same access" but that Salesforce gives them the same access and the rule should hide it from one only. A text compared
 with a number in a rule is "could not be checked" (may hide).
 
+**Which sharing rule?** Salesforce's share row says only "Sharing Rule", not which one. The page now finds it. For a
+route through a sharing rule it reads the object's sharing rules, matches the ones that share with that role, group or
+territory at that access level, and checks the record against the rule's "shared from" side: for an owner rule whether
+the record's owner (for a Case, Opportunity or Contact reached through its account, the account's owner) is in the role,
+the role and the roles below it, or the public group; for a criteria rule whether the record's own field values meet the
+criteria (equals, not equal, less than, greater than, at most, at least, contains, does not contain, starts with, includes,
+excludes, with "1 AND (2 OR 3)" style filters). One rule that fits is named: "Shared by sharing rule 'UK Service to EMEA
+Sales': records owned by role 'UK Service' and the roles below it are shared with role 'EMEA Sales' and the roles below it
+(Read/Write)", then a line saying the owner matches (or does not, or could not be checked), then the usual steps of how the
+user reaches that role or group. Several that fit are all listed ("one of these 2 rules"). None that fits keeps the old
+wording, says "no matching rule found" and, on its own line, why and where to look in Setup > Sharing Settings. A rule to the
+same group at another access level is listed too, never hidden. Rules store picklist values by label and record types by name,
+and territories as "model.territory"; the page maps these through the object's field list and says "does not match" only when
+it is certain, otherwise "may match". Anything that cannot be
+worked out (a date compared by size, a territory owner, a group inside a group, a guest rule) is "may match" or "not
+checked", never stated as fact. This works for the record's own sharing rows and for the account's rows.
+The rules come from Salesforce's Metadata API, read only (type SharingRules; it changes nothing). This is the one request
+the extension makes that is not a plain GET: it is a fixed SOAP `readMetadata` request, only for allow-listed types, and only
+when the record or its account has a sharing-rule row. It needs a permission an admin usually has ("Modify Metadata Through
+Metadata API Functions" or "Modify All Data", plus API access; not checked for every permission set). Without it the page
+works as before, shows "a sharing rule" and a note "Sharing rules for Account could not be read (...)". Rules are kept in page
+memory only. Not seen in a real org yet: owner rules ("shared from" a role or group), territory rules, guest rules and the
+`includes` operator; the shapes follow Salesforce's documentation.
+
 Not covered, and the page does not say it cannot exist: Experience Cloud sharing sets.
 
 Routes it looks for: no Read on the object at all (then nothing else matters, but never when
@@ -626,8 +650,8 @@ A read that fails for a passing reason (the connection drops, or Salesforce answ
 permission and query errors are not tried again. Only reads are repeated, so nothing changes in the org.
 
 Not checked (also listed in the page's Notes): Experience Cloud
-sharing sets, field-level access, and which specific sharing rule gave access (Salesforce's share row
-does not name it, so the page says "a sharing rule"). Manager groups are not checked. The headline follows what the
+sharing sets and field-level access (when the sharing rules could not be read, also which sharing rule gave access:
+Salesforce's share row does not name it, so the page says "a sharing rule"). Manager groups are not checked. The headline follows what the
 user can actually do (view, edit, full); when sharing gives more than that (for example all access but
 only View in the object permissions) the page says so in one line. An inactive user gets no answer from
 Salesforce; the page says so and shows the routes as "would give". For a custom object the "Grant Access Using Hierarchies" setting cannot be read; it is
@@ -821,7 +845,7 @@ Open <http://127.0.0.1:8765/tools/compare-groups/compare-groups.html?dev=1> or `
 - **A second org** (the user access page, "The same person in another org"): add `--second-org <alias>`. Its calls go
   under `/sf2/` and are forwarded the same read-only way; the page then offers that org by its real org name. Without
   it the page says there is no second org. In `?demo=1` a made-up second org (`samples/user_access_other_org.json`) is offered.
-- **Read-only.** Only GET requests to `/services/data/` are forwarded; anything else gets 405.
+- **Read-only.** Only GET requests to `/services/data/` are forwarded; anything else gets 405. One narrow extra route, `GET /sfmeta/read?type=SharingRules&names=Account,Case` (`/sf2meta/` for the second org), makes the fixed sharing-rule read for the page: the server checks the type against its own list and the names against a plain-name pattern (at most 10), builds the request itself and returns the answer.
 - **The token stays in the server.** The page never sees it. The server listens on 127.0.0.1 only
   and refuses requests addressed to any other host name.
 - **Live reload.** Pages reload by themselves within about two seconds of a file change in the
@@ -855,6 +879,8 @@ Each tool has its own folder under `tools/`: `<tool>.html/.js/.css` is the page,
 | `tools/hierarchy/hierarchy-read.js` | Reads territory models and territories from the org (`SELECT` only; roles come from `shared/roles-read.js`) |
 | `tools/record-access/record-access.*` | The Why can a user see this record? page (html, js, and extra css on top of `shared/pack.css` and `shared/user-picker.css`) |
 | `tools/record-access/record-access-logic.js` | The route reasoning, the two-user difference, the verdict and the plain-text export. Pure, no browser APIs |
+| `shared/metadata-read.js` | The one Metadata API read (`readMetadata`, SOAP, only the allow-listed type SharingRules, names checked, fixed request), plus a small XML reader. The only code that sets a request method other than GET (a test checks) |
+| `tools/record-access/record-access-sharing.js` | Pure: parses sharing rules and matches them to a share row (group and level, then owner or criteria) |
 | `tools/record-access/record-access-read.js` | Reads the facts for it from the org (`SELECT`, `COUNT()` and describe only; each area fails softly into notes) |
 | `tools/flow-usage/flow-usage.*` | The Where is it used in flows? page (html, js, and extra css on top of `shared/pack.css`) |
 | `tools/flow-usage/flow-usage-scan.js` | Looks inside one flow version for a field, text or an Id; also lists each record element's object and operation (get, create, update, delete), the trigger and how the flow starts (`startInfo`). Pure, no browser APIs |

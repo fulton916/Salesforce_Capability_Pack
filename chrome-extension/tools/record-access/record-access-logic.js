@@ -11,6 +11,7 @@
 
 import { looksLikeId } from "../../shared/recordid.js";
 import { ruleSentences } from "./record-access-rules.js";
+import { matchRuleRow, ruleWords, terrBare } from "./record-access-sharing.js";
 
 export { looksLikeId };
 
@@ -241,6 +242,50 @@ export function groupLabel(g, ctx) {
     case "Organization": return "all internal users";
     default: return `group '${n}' (type ${g.type})`;
   }
+}
+
+
+// ---------- which sharing rule made a "Rule" share row ----------
+
+/** The group's kind and the API name of its role, group or territory (what a rule's "shared with" names). null when unknown. */
+function ruleTarget(g, ctx) {
+  if (/^Role/.test(g.type)) { const a = ctx.roles.get(k(g.relatedId))?.apiName; return a ? { type: g.type, name: a } : null; }
+  if (/^Territory/.test(g.type)) { const t = ctx.terrs.get(k(g.relatedId)); return t?.apiName ? { type: g.type, name: t.apiName, model: t.modelApi || "" } : null; }
+  if (g.type === "Organization") return { type: g.type, name: "" };
+  if (g.type === "Regular" || g.type === "Queue") return g.developerName ? { type: g.type, name: g.developerName } : null;
+  return null;
+}
+
+/** For a "Rule" share row to a group: {lead, extra} words naming the rule (or the rules that fit), or null to keep the plain wording
+ *  (rules not read, or the group's API name not known). `sc` = the account scope for an account row. */
+function ruleMatch(row, target, sc, ctx, toLabel) {
+  const sh = ctx.facts.sharing;
+  const objApi = sc ? "Account" : ctx.api;
+  const entry = sh?.rules?.[objApi];
+  if (!entry || !entry.read) return null;
+  const tgt = ruleTarget(target, ctx);
+  if (!tgt) return null;
+  const roleApi = (id) => ctx.roles.get(k(id))?.apiName;
+  const ow = sc ? ctx.facts.account?.owner : { kind: ctx.rec.ownerKind, id: ctx.rec.ownerId, roleId: ctx.rec.ownerRoleId, name: ctx.rec.ownerName };
+  const owner = ow ? { kind: ow.kind || "user", id: ow.id, roleId: ow.roleId || null, name: ow.name || "", groupDev: ow.kind === "queue" ? ctx.groups.get(k(ow.id))?.developerName : null } : null;
+  const env = {
+    owner, values: sh.values?.[objApi], describe: sh.describes?.[objApi], fromGroups: sh.fromGroups || {}, recordWord: sc ? "account" : "record",
+    roleApi, roleChain: (id) => [k(id), ...above(ctx.roles, id)],
+    nameOf: (type, api) => {
+      const low = (/^Territory/.test(type) ? terrBare(api) : api).toLowerCase();
+      if (/^Role/.test(type)) return [...ctx.roles.values()].find((r) => (r.apiName || "").toLowerCase() === low)?.name || api;
+      if (/^Territory/.test(type)) { const t = [...ctx.terrs.values()].find((x) => (x.apiName || "").toLowerCase() === low); return t ? ctx.terrName(t.id) : api; }
+      if (type === "Regular") return sh.fromGroups?.[api]?.name || [...ctx.groups.values()].find((g) => (g.developerName || "").toLowerCase() === low)?.name || api;
+      return api;
+    },
+  };
+  const child = sc ? { Case: "case", Opportunity: "opportunity", Contact: "contact" }[ctx.api] : null;
+  if (sc && !child) return null;
+  const res = matchRuleRow(entry.items || [], { target: tgt, level: row.level, child, env, ownerNoun: sc ? "account owner" : "record's owner" });
+  return ruleWords(res, {
+    prefix: sc ? "The account is shared" : "Shared", toLabel, noun: sc ? "accounts" : ctx.plural.toLowerCase(), env,
+    objectLabel: sc ? "Account" : ctx.label, onAccount: !!sc, level: row.level,
+  });
 }
 
 /** For one user: every group they are in (directly or through other groups, their role, their territories),
@@ -537,10 +582,14 @@ function routesFor(u, name, ctx, sf) {
         continue;
       }
       const gk = k(target.id);
+      // A "Rule" row: say which sharing rule (or rules) it comes from, when the object's rules were read.
+      const rm = info.kind === "rule" ? ruleMatch(row, target, sc, ctx, groupLabel(target, ctx)) : null;
+      const wt = rm ? `${rm.lead}${levelNote(level)}` : withWho(groupLabel(target, ctx));
+      const ex = rm ? rm.extra : [];
       if (via.has(gk)) {
         add({
-          key: `${P}share:${gk}:${row.cause}`, topic: P + shareTopic(target, gk, row.cause), kind: info.kind, access: level, summary: withWho(groupLabel(target, ctx)),
-          steps: lead([withWho(groupLabel(target, ctx)), ...chainSteps(gk, u, name, via, ctx)]),
+          key: `${P}share:${gk}:${row.cause}`, topic: P + shareTopic(target, gk, row.cause), kind: info.kind, access: level, summary: wt,
+          steps: lead([wt, ...ex, ...chainSteps(gk, u, name, via, ctx)]),
           detail: { type: "shareGroup", group: target, cause: info.kind, ...extra },
         });
       } else if (/^Territory/.test(target.type) && target.relatedId && territoryAbove(u, target.relatedId, ctx)) {
@@ -548,8 +597,8 @@ function routesFor(u, name, ctx, sf) {
         const mineT = territoryAbove(u, target.relatedId, ctx);
         add({
           key: `${P}shareTerrAbove:${gk}:${row.cause}`, topic: P + shareTopic(target, gk, row.cause), kind: info.kind, access: level,
-          summary: `${withWho(groupLabel(target, ctx))}, and ${name} is assigned to a territory above it`,
-          steps: lead([withWho(groupLabel(target, ctx)), `${name} is assigned to territory '${ctx.terrName(mineT)}', which is above '${ctx.terrName(target.relatedId)}'`]),
+          summary: `${wt}, and ${name} is assigned to a territory above it`,
+          steps: lead([wt, ...ex, `${name} is assigned to territory '${ctx.terrName(mineT)}', which is above '${ctx.terrName(target.relatedId)}'`]),
           detail: { type: "shareGroup", group: target, cause: info.kind, above: true, ...extra },
         });
       } else if (/^Territory/.test(target.type) && target.relatedId && target.includeBosses) {
@@ -567,9 +616,9 @@ function routesFor(u, name, ctx, sf) {
             : `territory '${sharedName}'${!tid && target.type === "TerritoryAndSubordinates" ? " or one below it" : ""}`;
           add({
             key: `${P}shareBossTerr:${gk}:${row.cause}`, topic: P + shareTopic(target, gk, row.cause), kind: "hierarchy", access: level,
-            summary: `${withWho(groupLabel(target, ctx))}, and ${name}'s role is above one of its members`,
+            summary: `${wt}, and ${name}'s role is above one of its members`,
             steps: lead([
-              withWho(groupLabel(target, ctx)),
+              wt, ...ex,
               `Member '${hit.example.example || "a user"}' (role '${r}') is assigned to ${where}` + (hit.total > 1 ? `; ${plural(hit.total - 1, "other member has", "other members have")} a role below this user's too` : ""),
               `${name}'s role '${u.roleName || ctx.roleName(u.roleId)}' is above '${r}' in the role hierarchy`,
             ]),
@@ -581,8 +630,8 @@ function routesFor(u, name, ctx, sf) {
       } else if (/^Role/.test(target.type) && ctx.hierarchy && u.roleId && above(ctx.roles, target.relatedId).includes(k(u.roleId))) {
         const r = ctx.roleName(target.relatedId);
         add({
-          key: `${P}shareBoss:${gk}:${row.cause}`, topic: P + shareTopic(target, gk, row.cause), kind: "hierarchy", access: level, summary: `${withWho(groupLabel(target, ctx))}, and ${name}'s role is above it`,
-          steps: lead([withWho(groupLabel(target, ctx)), `${name}'s role '${u.roleName || ctx.roleName(u.roleId)}' is above '${r}' in the role hierarchy`]),
+          key: `${P}shareBoss:${gk}:${row.cause}`, topic: P + shareTopic(target, gk, row.cause), kind: "hierarchy", access: level, summary: `${wt}, and ${name}'s role is above it`,
+          steps: lead([wt, ...ex, `${name}'s role '${u.roleName || ctx.roleName(u.roleId)}' is above '${r}' in the role hierarchy`]),
           detail: { type: "shareBoss", who: groupLabel(target, ctx), whoRole: r, group: target, ...extra },
         });
       } else if (target.type === "Regular" && target.includeBosses) {
@@ -593,9 +642,9 @@ function routesFor(u, name, ctx, sf) {
           const r = ctx.roleName(hit.example.roleId);
           add({
             key: `${P}shareBossGroup:${gk}:${row.cause}`, topic: P + shareTopic(target, gk, row.cause), kind: "hierarchy", access: level,
-            summary: `${withWho(groupLabel(target, ctx))}${bossWord}`,
+            summary: `${wt}${bossWord}`,
             steps: lead([
-              `${withWho(groupLabel(target, ctx))}${bossWord}`,
+              `${wt}${bossWord}`, ...ex,
               memberStep(hit, "that group", ctx),
               `${name}'s role '${u.roleName || ctx.roleName(u.roleId)}' is above '${r}' in the role hierarchy`,
             ]),
@@ -1114,7 +1163,7 @@ export function explain(facts, userIds) {
     ...(!ctx.permsApply ? [`Salesforce keeps no object permissions for ${ctx.plural.toLowerCase()} (access follows the owner and the related record), so Read and Edit on the object were not used.`] : []),
     ...(users.some((u) => u.mismatch) ? ["Salesforce's answer is the one shown at the top. Routes are our explanation, and they did not match it for everyone (see the lists above)."] : []),
     ...ruleNotes(facts, ctx),
-    "Not checked: Experience Cloud sharing sets, field-level access, and which specific sharing rule gave access (Salesforce only says 'a sharing rule').",
+    ...sharingNotes(facts),
     ...(acctScope(ctx) ? [
       `Access through the account is checked for ${ctx.plural.toLowerCase()}: the account's own sharing (sharing rules, manual shares, the account team, territories) and the account owner, including people above them in the role hierarchy. Salesforce's "View Sharing Hierarchy" page is the place to confirm a route we could not explain.`,
       ...(ctx.facts.account?.truncated ? ["The account has a very long list of sharing rows. Only the first part was read, so a route through the account may be missing."] : []),
@@ -1135,6 +1184,20 @@ export function explain(facts, userIds) {
     },
     users, verdict, difference: diff, notes: uniqNotes, warnings: facts.warnings || [],
   };
+}
+
+
+/** Notes about sharing rules: what was read, and what was not. Without `facts.sharing` (rules not read) the old sentence stays. */
+function sharingNotes(facts) {
+  const sh = facts.sharing;
+  if (!sh || !sh.rules) return ["Not checked: Experience Cloud sharing sets, field-level access, and which specific sharing rule gave access (Salesforce only says 'a sharing rule')."];
+  const out = ["Not checked: Experience Cloud sharing sets and field-level access."];
+  const failed = Object.entries(sh.rules).filter(([, v]) => !v.read);
+  for (const [obj, v] of failed) out.push(`Sharing rules for ${obj} could not be read (${v.error || "no reason given"}). A route through a sharing rule says only that a rule gave access, not which one.`);
+  if (Object.values(sh.rules).some((v) => v.read)) {
+    out.push("Which sharing rule gave access is worked out, not read from the share row (Salesforce does not name the rule there): a rule fits when it shares with the same role, group or territory at the same access level, and the record's owner or field values match its 'from' side or criteria. The rules come from Salesforce's read-only Metadata API. A rule changed or deleted after the share was made may not be found.");
+  }
+  return out;
 }
 
 // ---------- plain text for a ticket ----------

@@ -71,10 +71,11 @@ function failure(res, text, body, url) {
 
 /** Minimal REST client. `fetchImpl` is injectable for tests. */
 export class SfApi {
-  constructor({ apiHost, sessionId, apiVersion = API_VERSION, fetchImpl, base }) {
+  constructor({ apiHost, sessionId, apiVersion = API_VERSION, fetchImpl, base, metaBase }) {
     // `base` lets the local dev server stand in for the org (it adds the real login itself).
     this.base = base || `https://${apiHost}`;
     this.sessionId = sessionId;
+    this.metaBase = metaBase || null; // dev server only: its narrow GET route for shared/metadata-read.js
     this.apiVersion = apiVersion;
     this.fetch = fetchImpl || ((...a) => fetch(...a));
     this.calls = 0;

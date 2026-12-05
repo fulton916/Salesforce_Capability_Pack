@@ -26,6 +26,12 @@ Usage:
 The second org is forwarded the same read-only way (GET only, /services/data/ only) under /sf2/. Without
 --second-org, /sf2/ answers 503.
 
+One narrow extra route, for the record access page's sharing rules: GET /sfmeta/read?type=SharingRules&names=Account,Case
+(and /sf2meta/read for the second org). Sharing rules can only be read through the Metadata API (a SOAP POST that changes
+nothing). The page never sends that POST: this server checks the type against its own allow-list (META_TYPES) and each name
+against a plain API-name pattern (at most 10), builds the request itself with its own token, and returns the answer. Nothing
+else can be sent through it.
+
 Listens on 127.0.0.1 only.
 """
 from __future__ import annotations
@@ -44,11 +50,45 @@ import urllib.error
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import unquote, urlsplit
+from urllib.parse import parse_qs, unquote, urlsplit
 
 EXT = Path(__file__).resolve().parent.parent
 SKIP_DIRS = {".git", "node_modules", "__pycache__", "tests", "dev"}  # not part of the loaded extension
 SF = shutil.which("sf") or shutil.which("sf.cmd") or "sf"
+
+# The one Metadata API read the dev server can make for a page (see Handler.meta). Keep in step with shared/metadata-read.js.
+META_TYPES = ("SharingRules",)
+META_NAME = re.compile(r"^[A-Za-z][A-Za-z0-9_]*$")
+META_MAX_NAMES = 10
+META_VERSION = "67.0"
+
+
+def meta_args(query: str):
+    """(type, names) from the query string of a /sfmeta/read request, or None when anything is not allowed. Fail-closed."""
+    q = parse_qs(query, keep_blank_values=True)
+    if set(q) - {"type", "names"} or len(q.get("type", [])) != 1 or len(q.get("names", [])) != 1:
+        return None
+    type_ = q["type"][0]
+    names = q["names"][0].split(",")
+    if type_ not in META_TYPES or not 1 <= len(names) <= META_MAX_NAMES:
+        return None
+    if not all(len(n) <= 80 and META_NAME.fullmatch(n) for n in names):
+        return None
+    return type_, names
+
+
+def meta_envelope(token: str, type_: str, names: list) -> bytes:
+    """The fixed read-only readMetadata request. Everything that varies is XML-escaped."""
+    def esc(t):
+        return t.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace('"', "&quot;").replace("'", "&apos;")
+    full = "".join(f"<fullNames>{esc(n)}</fullNames>" for n in names)
+    return (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<env:Envelope xmlns:env="http://schemas.xmlsoap.org/soap/envelope/" xmlns="http://soap.sforce.com/2006/04/metadata">'
+        f"<env:Header><SessionHeader><sessionId>{esc(token)}</sessionId></SessionHeader></env:Header>"
+        f"<env:Body><readMetadata><type>{esc(type_)}</type>{full}</readMetadata></env:Body>"
+        "</env:Envelope>"
+    ).encode("utf-8")
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
 
 
@@ -157,6 +197,10 @@ def make_handler(login: OrgLogin | None, port: int, login2: OrgLogin | None = No
             if path == "/__version":
                 return self.send(200, json.dumps({"v": tree_version()}).encode(), "application/json",
                                  {"Access-Control-Allow-Origin": "*"})
+            if path == "/sfmeta/read":
+                return self.meta(urlsplit(self.path).query, login, "Dev server started with --no-org")
+            if path == "/sf2meta/read":
+                return self.meta(urlsplit(self.path).query, login2, "Dev server started without --second-org")
             if path.startswith("/sf/"):
                 return self.proxy(self.path[3:], login, "Dev server started with --no-org")
             if path.startswith("/sf2/"):
@@ -177,6 +221,28 @@ def make_handler(login: OrgLogin | None, port: int, login2: OrgLogin | None = No
             if target.suffix == ".js":
                 ctype = "text/javascript"
             self.send(200, target.read_bytes(), ctype)
+
+        def meta(self, query: str, login, missing: str):
+            args = meta_args(query)
+            if args is None:  # first, so a bad request is refused even with no org
+                return self.refuse(403, "Only a read of an allowed metadata type with plain API names is made")
+            if login is None:
+                return self.refuse(503, missing)
+            for attempt in (1, 2):
+                req = urllib.request.Request(
+                    f"{login.instance}/services/Soap/m/{META_VERSION}", data=meta_envelope(login.token, *args),
+                    headers={"Content-Type": "text/xml", "SOAPAction": '""'})  # a body makes it a POST: the only one this server makes
+                try:
+                    with urllib.request.urlopen(req, timeout=120) as res:
+                        return self.send(res.status, res.read(), "text/xml")
+                except urllib.error.HTTPError as e:
+                    body = e.read()
+                    if attempt == 1 and b"INVALID_SESSION_ID" in body:
+                        login.refresh()
+                        continue
+                    return self.send(e.code, body, "text/xml")
+                except urllib.error.URLError as e:
+                    return self.refuse(502, f"Could not reach the org: {e.reason}")
 
         def proxy(self, api_path: str, login: OrgLogin | None, missing: str):
             if not forward_path_ok(api_path):  # first, so a bad path is refused even with no org
@@ -219,7 +285,7 @@ def main():
     print(f"Flows:     http://127.0.0.1:{a.port}/tools/flow-usage/flow-usage.html?demo=1   (live org: ...?dev=1)")
     print(f"Others:    http://127.0.0.1:{a.port}/tools/<user-access|record-access|page-details>/<same name>.html?demo=1")
     print(f"Settings:  http://127.0.0.1:{a.port}/settings.html   (changes are not kept outside the extension)")
-    print("Read-only: only GET requests are forwarded. Ctrl+C to stop.")
+    print("Read-only: only GET requests are accepted from the page (plus the fixed sharing-rule read). Ctrl+C to stop.")
     try:
         srv.serve_forever()
     except KeyboardInterrupt:
