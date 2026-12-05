@@ -1113,19 +1113,21 @@ export async function run(test) {
   // ---------- guards ----------
 
   await test("flow files: no innerHTML, no storage, no write verbs, no outside hosts; the pure files stay pure", () => {
-    const files = [["tools/flow-usage/flow-usage.js"], ["tools/flow-usage/flow-usage.html"], ["tools/flow-usage/flow-usage.css"], ["tools/flow-usage/flow-usage-scan.js"], ["tools/flow-usage/flow-usage-read.js"], ["shared/urlcontext.js"], ["tools/flow-usage/flow-usage-object.js"]];
+    const files = [["tools/flow-usage/flow-usage.js"], ["tools/flow-usage/flow-usage.html"], ["tools/flow-usage/flow-usage.css"], ["tools/flow-usage/flow-usage-scan.js"], ["tools/flow-usage/flow-usage-read.js"], ["shared/flow-scan.js"], ["shared/flows-read.js"], ["shared/urlcontext.js"], ["tools/flow-usage/flow-usage-object.js"]];
     for (const f of files) {
       const t = text(...f);
       for (const bad of ["innerHTML", "insertAdjacentHTML", "outerHTML", "localStorage", "sessionStorage", "chrome.storage", "document.write", "eval("]) {
         assert.ok(!t.includes(bad), `${f.join("/")} uses ${bad}`);
       }
     }
-    for (const f of ["tools/flow-usage/flow-usage-scan.js", "shared/urlcontext.js", "tools/flow-usage/flow-usage-object.js"]) {
+    for (const f of ["tools/flow-usage/flow-usage-scan.js", "shared/flow-scan.js", "shared/urlcontext.js", "tools/flow-usage/flow-usage-object.js"]) {
       const t = text(...f.split("/"));
       for (const bad of ["document.", "window.", "fetch(", "chrome.", "location.", "XMLHttpRequest"]) assert.ok(!t.includes(bad), `${f} contains ${bad}`);
     }
-    const read = text("tools/flow-usage/flow-usage-read.js");
-    assert.ok(!/\b(INSERT|UPDATE|DELETE|UPSERT|POST|PATCH|PUT)\b/.test(read.replace(/\/\*\*[\s\S]*?\*\//g, "").replace(/\/\/.*$/gm, "")), "flow-usage-read.js has a write verb");
+    for (const f of ["tools/flow-usage/flow-usage-read.js", "shared/flows-read.js"]) {
+      const read = text(f);
+      assert.ok(!/\b(INSERT|UPDATE|DELETE|UPSERT|POST|PATCH|PUT)\b/.test(read.replace(/\/\*\*[\s\S]*?\*\//g, "").replace(/\/\/.*$/gm, "")), `${f} has a write verb`);
+    }
     const page = text("tools/flow-usage/flow-usage.js");
     assert.ok(!/method:\s*["'](POST|PUT|PATCH|DELETE)/i.test(page));
     assert.ok(!/https?:\/\/(?!\$\{HOST\})/.test(page.replace(/\/\/.*$/gm, "")), "the page names a host other than the org's");

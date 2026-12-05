@@ -26,8 +26,9 @@ Usage:
 The second org is forwarded the same read-only way (GET only, /services/data/ only) under /sf2/. Without
 --second-org, /sf2/ answers 503.
 
-One narrow extra route, for the record access page's sharing rules: GET /sfmeta/read?type=SharingRules&names=Account,Case
-(and /sf2meta/read for the second org). Sharing rules can only be read through the Metadata API (a SOAP POST that changes
+One narrow extra route, for the record access page's sharing rules and the case routing page's assignment rules:
+GET /sfmeta/read?type=SharingRules&names=Account,Case or GET /sfmeta/read?type=AssignmentRules&names=Case
+(and /sf2meta/read for the second org). These can only be read through the Metadata API (a SOAP POST that changes
 nothing). The page never sends that POST: this server checks the type against its own allow-list (META_TYPES) and each name
 against a plain API-name pattern (at most 10), builds the request itself with its own token, and returns the answer. Nothing
 else can be sent through it.
@@ -57,7 +58,7 @@ SKIP_DIRS = {".git", "node_modules", "__pycache__", "tests", "dev"}  # not part 
 SF = shutil.which("sf") or shutil.which("sf.cmd") or "sf"
 
 # The one Metadata API read the dev server can make for a page (see Handler.meta). Keep in step with shared/metadata-read.js.
-META_TYPES = ("SharingRules",)
+META_TYPES = ("SharingRules", "AssignmentRules")
 META_NAME = re.compile(r"^[A-Za-z][A-Za-z0-9_]*$")
 META_MAX_NAMES = 10
 META_VERSION = "67.0"
@@ -283,9 +284,10 @@ def main():
     print(f"Demo:      http://127.0.0.1:{a.port}/tools/compare-groups/compare-groups.html?demo=1")
     print(f"Hierarchy: http://127.0.0.1:{a.port}/tools/hierarchy/hierarchy.html?demo=1")
     print(f"Flows:     http://127.0.0.1:{a.port}/tools/flow-usage/flow-usage.html?demo=1   (live org: ...?dev=1)")
+    print(f"Case routing: http://127.0.0.1:{a.port}/tools/case-routing/case-routing.html?demo=1   (live org: ...?dev=1)")
     print(f"Others:    http://127.0.0.1:{a.port}/tools/<user-access|record-access|page-details>/<same name>.html?demo=1")
     print(f"Settings:  http://127.0.0.1:{a.port}/settings.html   (changes are not kept outside the extension)")
-    print("Read-only: only GET requests are accepted from the page (plus the fixed sharing-rule read). Ctrl+C to stop.")
+    print("Read-only: only GET requests are accepted from the page (plus the fixed sharing-rule and assignment-rule read). Ctrl+C to stop.")
     try:
         srv.serve_forever()
     except KeyboardInterrupt:

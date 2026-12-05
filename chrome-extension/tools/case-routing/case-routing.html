@@ -1,0 +1,61 @@
+<!doctype html>
+<!-- Copyright (c) 2026 Sean R Fulton. All rights reserved. No permission is granted to use, copy, modify,
+     or distribute this software without written permission. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Why does this case have this owner?</title>
+<link rel="stylesheet" href="../../shared/pack.css">
+<link rel="stylesheet" href="case-routing.css">
+</head>
+<body>
+<header class="top">
+  <h1>Why does this case have this owner?</h1>
+  <div class="org" id="org">Not connected</div>
+  <div class="feedback-links" id="feedback" aria-label="Feedback"></div>
+</header>
+
+<main>
+  <section class="panel">
+    <h2 class="step">The case</h2>
+    <div id="caseCard" class="casecard" role="status">No case chosen yet. Open a case in Salesforce and start from the Salesforce Capability Pack button, or paste a case link, Id or case number below.</div>
+    <div class="caserow org-only">
+      <label class="pick-label" for="caseInput">Case link, Id or case number (to look at a different case)</label>
+      <div class="inputrow">
+        <input type="text" id="caseInput" class="psg-input" autocomplete="off" placeholder="For example 00012345, or the address of a case">
+        <button id="caseUse" class="primary">Find out why</button>
+      </div>
+    </div>
+    <div class="actions"><span id="progress" role="status"></span></div>
+    <div id="error" class="error" hidden></div>
+  </section>
+
+  <section id="results" hidden>
+    <div class="panel hero">
+      <p class="verdict" id="headline"></p>
+      <p class="hint" id="timeNote"></p>
+      <div class="resultactions">
+        <button id="copy">Copy for a ticket</button>
+        <span id="copied" role="status"></span>
+      </div>
+    </div>
+    <div class="panel" id="history"></div>
+    <div class="panel" id="rule"></div>
+    <div class="panel" id="flows"></div>
+    <div class="panel" id="omni"></div>
+    <details class="panel notes" id="notesPanel" hidden>
+      <summary id="notesTitle">Notes</summary>
+      <ul id="notes"></ul>
+      <details class="tech" id="techPanel" hidden>
+        <summary>Technical details</summary>
+        <div id="tech"></div>
+      </details>
+    </details>
+  </section>
+
+  <p class="footer">Read-only: this page only reads from your org and never changes anything. Nothing about the case is saved.</p>
+</main>
+<script type="module" src="case-routing.js"></script>
+</body>
+</html>
