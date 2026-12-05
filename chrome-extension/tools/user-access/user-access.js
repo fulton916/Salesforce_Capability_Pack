@@ -224,6 +224,8 @@ function setupCombo(side) {
     // Comparing across orgs: start the search for the other org with the first person's name.
     if (side === "b" && state.cross.on && !state.sides.b.user && !input.value && state.sides.a.user) input.value = state.sides.a.user.name;
     input.select();
+    // Focus moved here by the page: an empty hint list would shift the layout under a click about to land.
+    if (c.skipOpen) { c.skipOpen = false; return; }
     c.open();
   });
   input.addEventListener("click", () => { if (list.hidden) c.open(); });
@@ -280,7 +282,11 @@ async function pick(side, u, { quiet = false } = {}) {
   }
   renderChosen(side);
   refresh();
-  if (!quiet && side === "a" && s.access && !state.sides.b.user) combos.b.input.focus();
+  if (!quiet && side === "a" && s.access && !state.sides.b.user) {
+    combos.b.skipOpen = !state.cross.on; // across orgs the box opens with the first name filled in, which is useful
+    combos.b.input.focus();
+    combos.b.skipOpen = false;
+  }
 }
 
 function removeSide(side) {

@@ -897,7 +897,9 @@ Open <http://127.0.0.1:8765/tools/compare-groups/compare-groups.html?dev=1> or `
 - **Live reload.** Pages reload by themselves within about two seconds of a file change in the
   extension. This also works for the unpacked extension loaded in Chrome: unpacked extensions
   read their pages from disk, so page, JS and CSS edits need no "Reload" click while the dev
-  server runs. Changes to `manifest.json` still need one.
+  server runs. Changes to `manifest.json` still need one. The release zip does not live reload
+  (its `shared/livereload.js` is replaced by a no-op at build time, so it makes no request). A development
+  copy may log one failed request to `127.0.0.1:8765` per page load while the dev server is off.
 
 ## Files
 
@@ -905,7 +907,7 @@ Each tool has its own folder under `tools/`: `<tool>.html/.js/.css` is the page,
 
 | Path | What |
 |---|---|
-| `manifest.json` | Chrome MV3 manifest (permissions: cookies, activeTab, tabs, storage; Salesforce hosts only; registers the Settings page as the options page) |
+| `manifest.json` | Chrome MV3 manifest (permissions: cookies, tabs, storage; Salesforce hosts only; registers the Settings page as the options page) |
 | `menu.html`, `menu.js` | The toolbar menu: a menu of the tools that are turned on. Detects the org in the current tab and opens the chosen page |
 | `settings.html`, `settings.js` | The Settings page: turn each tool on or off in the menu |
 | `settings-logic.js` | What the Settings page does on a click: keeps the boxes in step with what is saved, then shows one status |
@@ -961,7 +963,7 @@ Each tool has its own folder under `tools/`: `<tool>.html/.js/.css` is the page,
 | `shared/pageurl.js` | `cleanUrl`: keeps only the path and list view name of a page address. Pure |
 | `shared/user-picker.css` | The user list, inactive tag and error details styles used by the user-access, record-access and who-grants pages |
 | `shared/pick.js` | Matching for the group search box |
-| `shared/livereload.js` | Reloads the page on file changes while the dev server runs (unpacked copies only) |
+| `shared/livereload.js` | Reloads the page on file changes while the dev server runs (unpacked copies only; the release zip gets a no-op version) |
 | `dev/dev_server.py` | Local dev server: pages, read-only org proxy through the `sf` CLI login, live reload |
 | `samples/` | Two synthetic snapshots, two synthetic users, a synthetic record with two users for the record demo, and a synthetic territory model set and role list, each with made-up users (example.com addresses), plus a synthetic set of flows (`flow_usage.json`), five made-up debug logs (`error_tracer_demo.json`) and a made-up org for the permission lookup (`who_grants_demo.json`), for the demos and the tests (the hierarchy and flow samples are written by hand, not by `make_samples.py`) |
 | `tests/` | Offline tests and the sample generator |
