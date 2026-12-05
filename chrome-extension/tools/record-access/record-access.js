@@ -87,7 +87,7 @@ async function connect() {
   try {
     let session;
     if (DEV) {
-      session = { apiHost: location.host, sessionId: "dev", base: `${location.origin}/sf` };
+      session = { apiHost: location.host, sessionId: "dev", base: `${location.origin}/sf`, metaBase: `${location.origin}/sfmeta` };
     } else if (HOST && typeof chrome !== "undefined" && chrome.cookies) {
       $("#org").textContent = `Connecting to ${HOST}…`;
       session = await findSession(HOST, chrome.cookies);

@@ -11,6 +11,8 @@ import { chunk, soqlString } from "../../shared/sfconn.js";
 import { readRoles } from "../../shared/roles-read.js";
 import { ACCESS_SCHEMA, to18, looksLikeId, exactFirst } from "./record-access-logic.js";
 import { neededFields } from "./record-access-rules.js";
+import { readMetadata } from "../../shared/metadata-read.js";
+import { parseSharingRules, criteriaFields, fromGroupNames } from "./record-access-sharing.js";
 
 const ID_CHUNK = 200;
 const MAX_DEPTH = 10; // levels of groups inside groups
@@ -42,14 +44,15 @@ async function soft(out, what, fn, fallback, { quietIfOff = false } = {}) {
 }
 
 // Field types whose value can be compared with a text, number, true/false or null written in a rule.
+const SHARING_FIELD_TYPES = new Set(["multipicklist", "string", "picklist", "id", "reference", "boolean", "int", "double", "currency", "percent", "email", "phone", "url", "textarea", "date"]);
 const RULE_FIELD_TYPES = new Set(["string", "picklist", "id", "reference", "boolean", "int", "double", "currency", "percent", "email", "phone", "url", "textarea"]);
 
 /** Of the wanted field names, the ones this object has (by describe, any case) with a type that can be compared. API names only. */
-async function usableFields(api, objectApi, wanted) {
+async function usableFields(api, objectApi, wanted, types = RULE_FIELD_TYPES) {
   if (!wanted.length) return [];
   const d = await api.describe(objectApi);
   const byLower = new Map((d.fields || []).map((f) => [f.name.toLowerCase(), f]));
-  return wanted.map((w) => byLower.get(w.toLowerCase())).filter((f) => f && IDENT.test(f.name) && RULE_FIELD_TYPES.has(f.type)).map((f) => f.name);
+  return wanted.map((w) => byLower.get(w.toLowerCase())).filter((f) => f && IDENT.test(f.name) && types.has(f.type)).map((f) => f.name);
 }
 
 /** One SELECT of the given fields from one record; {fieldName: value} (Salesforce returns ids as 18 characters). */
@@ -58,6 +61,18 @@ async function readFieldValues(api, objectApi, id, fields) {
   const { records } = await api.query(`SELECT ${fields.join(", ")} FROM ${objectApi} WHERE Id = ${soqlString(id)}`);
   const r = records[0] || {};
   return Object.fromEntries(fields.map((f) => [f, r[f] ?? null]));
+}
+
+/** What the sharing rule criteria need from an object's describe: each wanted field's label, type and picklist (value and label), and the record types. */
+function describeFacts(d, wanted) {
+  const byLower = new Map((d.fields || []).map((f) => [String(f.name).toLowerCase(), f]));
+  const fields = {};
+  for (const w of wanted) {
+    const f = byLower.get(w.toLowerCase());
+    if (f) fields[w.toLowerCase()] = { name: f.name, label: f.label || f.name, type: f.type, picklist: (f.picklistValues || []).map((p) => ({ value: p.value, label: p.label ?? p.value })) };
+  }
+  const recordTypes = (d.recordTypeInfos || []).filter((r) => r.recordTypeId).map((r) => ({ id: r.recordTypeId, name: r.name || "", developerName: r.developerName || "" }));
+  return { fields, recordTypes };
 }
 
 const blank = () => ({ notes: [], warnings: [] });
@@ -109,15 +124,17 @@ export function withLimit(api, max = MAX_IN_FLIGHT) {
   const waiting = [];
   let active = 0;
   const release = () => { active--; const next = waiting.shift(); if (next) { active++; next(); } };
-  wrapped.get = async (...args) => {
+  const slot = (call) => async (...args) => {
     if (active >= max) await new Promise((r) => waiting.push(r));
     else active++;
     try {
-      return await api.get(...args);
+      return await call(...args);
     } finally {
       release();
     }
   };
+  wrapped.get = slot((...a) => api.get(...a));
+  wrapped.fetch = slot((...a) => api.fetch(...a)); // the sharing-rule read (shared/metadata-read.js) calls fetch itself and takes a place too
   return wrapped;
 }
 
@@ -334,7 +351,7 @@ async function readObjectSets(api, userId, objectApi) {
 }
 
 const GROUP_FIELDS = "Id, Name, DeveloperName, Type, RelatedId, DoesIncludeBosses";
-const toGroup = (g) => ({ id: g.Id, name: g.Name || g.DeveloperName || "", type: g.Type, relatedId: g.RelatedId || null, includeBosses: g.DoesIncludeBosses === true });
+const toGroup = (g) => ({ id: g.Id, name: g.Name || g.DeveloperName || "", type: g.Type, relatedId: g.RelatedId || null, includeBosses: g.DoesIncludeBosses === true, developerName: g.DeveloperName || "" });
 
 /** The groups that contain the user, working upward level by level: groups of the user, of their role
  *  (and the roles above it that include subordinates), of their territories; then groups of those groups.
@@ -643,7 +660,7 @@ export async function readRecordAccess(rawApi, ctx, users, { progress = () => {}
   const rolesU = tick((async () => {
     const o = blank();
     const res = await soft(o, "Roles", () => orgWide("roles", () => readRoles(api)), { roles: [] });
-    const roles = res.roles.map((r) => ({ id: r.id, parentId: r.parentId, name: r.name }));
+    const roles = res.roles.map((r) => ({ id: r.id, parentId: r.parentId, name: r.name, apiName: r.apiName || "" }));
     return { o, roles, roleParent: new Map(roles.map((r) => [r.id, r.parentId])) };
   })());
   const terrU = tick((async () => {
@@ -651,8 +668,8 @@ export async function readRecordAccess(rawApi, ctx, users, { progress = () => {}
     let territories = { on: false, items: [], record: [] };
     await soft(o, "Territories", async () => {
       const items = await orgWide("territories", async () => {
-        const { records } = await api.query("SELECT Id, Name, ParentTerritory2Id FROM Territory2 WHERE Territory2Model.State = 'Active'");
-        return records.map((t) => ({ id: t.Id, parentId: t.ParentTerritory2Id || null, name: t.Name }));
+        const { records } = await api.query("SELECT Id, Name, DeveloperName, ParentTerritory2Id, Territory2Model.DeveloperName FROM Territory2 WHERE Territory2Model.State = 'Active'");
+        return records.map((t) => ({ id: t.Id, parentId: t.ParentTerritory2Id || null, name: t.Name, apiName: t.DeveloperName || "", modelApi: t.Territory2Model?.DeveloperName || "" }));
       });
       territories = { on: true, items, record: [] };
       if (isAccount) {
@@ -732,6 +749,63 @@ export async function readRecordAccess(rawApi, ctx, users, { progress = () => {}
     if (account?.truncated) o.notes.push(`The account has more than ${MAX_SHARE_ROWS} sharing rows. Only the first ${MAX_SHARE_ROWS} were read.`);
     return { o, account };
   })());
+
+
+  // Which sharing rule made a "Rule" share row: the object's rules (Metadata API, read-only; see shared/metadata-read.js) are read only when
+  // the record or its account has such a row. For criteria rules the record's own values are read (SELECT); for owner rules that share from a
+  // public group, the group's direct members. A failure leaves the plain wording and says why in the notes.
+  const sharingU = (async () => {
+    const [{ shares }, { account }] = await Promise.all([sharesU, accountU]);
+    const o = blank();
+    const objects = uniq([shares.rows.some((r) => r.cause === "Rule") ? objectApi : null, (account?.rows || []).some((r) => r.cause === "Rule") ? "Account" : null]);
+    if (!objects.length) return { o, sharing: null };
+    const sharing = { rules: {}, values: {}, describes: {}, fromGroups: {} };
+    await Promise.all(objects.map(async (obj) => {
+      try {
+        const items = await orgWide(`sharingRules:${obj}`, async () => parseSharingRules(await readMetadata(api, "SharingRules", [obj])));
+        sharing.rules[obj] = { read: true, error: "", items };
+      } catch (e) {
+        sharing.rules[obj] = { read: false, error: e?.reason || e?.message || String(e), items: [] };
+        o.warnings.push(`Sharing rules for ${obj}: ${e?.message || e}`);
+      }
+    }));
+    for (const obj of objects) {
+      const items = sharing.rules[obj].items;
+      const recordId = obj === objectApi ? rec.id : rec.accountId;
+      const wanted = criteriaFields(items.filter((r) => r.kind === "criteria"));
+      if (wanted.length) {
+        // the describe turns a rule's picklist LABEL or record type NAME into what the record holds; without it those comparisons stay "may match"
+        await soft(o, `The field labels and picklist values of ${obj}`, async () => { sharing.describes[obj] = describeFacts(await api.describe(obj), wanted); }, null, { quietIfOff: true });
+      }
+      if (wanted.length && recordId) {
+        await soft(o, `The ${obj === objectApi ? "record's" : "account's"} values for sharing rule criteria`, async () => {
+          const fields = await usableFields(api, obj, wanted.slice(0, 60), SHARING_FIELD_TYPES);
+          sharing.values[obj] = await ofRecord(`sharingValues:${obj}:${fields.join(",")}`, () => readFieldValues(api, obj, recordId, fields));
+        }, null, { quietIfOff: true });
+      }
+    }
+    const names = fromGroupNames(objects.flatMap((obj) => sharing.rules[obj].items)).slice(0, 50);
+    if (names.length) {
+      await soft(o, "The members of the public groups that sharing rules share from", async () => {
+        const found = await ofRecord(`sharingFrom:${names.join(",")}`, async () => {
+          const byName = Object.fromEntries(names.map((n) => [n, { name: "", members: [], capped: false }]));
+          const { records } = await api.query(
+            `SELECT Group.DeveloperName, Group.Name, UserOrGroupId FROM GroupMember WHERE Group.Type = 'Regular' AND Group.DeveloperName IN (${list(names)}) LIMIT ${MAX_SHARE_ROWS}`
+          );
+          for (const m of records) {
+            const g = byName[m.Group?.DeveloperName];
+            if (!g) continue;
+            g.name = m.Group.Name || g.name;
+            g.members.push({ id: m.UserOrGroupId, isGroup: String(m.UserOrGroupId).startsWith("00G") });
+          }
+          if (records.length >= MAX_SHARE_ROWS) for (const g of Object.values(byName)) g.capped = true;
+          return byName;
+        });
+        sharing.fromGroups = found;
+      }, null, { quietIfOff: true });
+    }
+    return { o, sharing };
+  })();
 
   // Do object permissions exist for this kind of record at all? (Task and Event have none.)
   const permU = tick((async () => {
@@ -870,15 +944,15 @@ export async function readRecordAccess(rawApi, ctx, users, { progress = () => {}
   // Everything is under way. Gather it, always in the same order, so the notes read the same way every time.
   let gathered;
   try {
-    gathered = await Promise.all([rolesU, terrU, sharesU, accountU, namesU, membersU, permU, rulesU, ...userUs]);
+    gathered = await Promise.all([rolesU, terrU, sharesU, accountU, namesU, membersU, permU, rulesU, sharingU, ...userUs]);
   } finally {
     open = false;
   }
-  const [R, T, S, A, N, M, P, RU, ...U] = gathered;
+  const [R, T, S, A, N, M, P, RU, SH, ...U] = gathered;
   const out = blank();
   out.notes.push(...ctx.notes);
   out.warnings.push(...ctx.warnings);
-  for (const x of [R, T, S, A, N, M, P, RU]) { out.notes.push(...x.o.notes); out.warnings.push(...x.o.warnings); }
+  for (const x of [R, T, S, A, N, M, P, RU, SH]) { out.notes.push(...x.o.notes); out.warnings.push(...x.o.warnings); }
   const groups = N.groups;
   for (const x of U) {
     for (const [id, g] of x.upGroups) if (!groups.has(id)) groups.set(id, g);
@@ -891,6 +965,7 @@ export async function readRecordAccess(rawApi, ctx, users, { progress = () => {}
     record: rec, owd: ctx.owd, object,
     roles: R.roles, territories: T.territories, shares: S.shares, account: A.account, groups: [...groups.values()], shareUsers: N.shareUsers, memberRoles: M.memberRoles,
     rules: { read: RU.rules.read, error: RU.rules.error, items: RU.rules.items, recordValues: RU.rules.recordValues },
+    ...(SH.sharing ? { sharing: SH.sharing } : {}),
     users: U.map((x) => x.user), notes: out.notes, warnings: out.warnings,
     ...(keptUsed && cache.recAt !== null ? { kept: { at: cache.recAt } } : {}), // record facts served from an earlier Explain, and when they were first read
   };

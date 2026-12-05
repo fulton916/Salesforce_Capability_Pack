@@ -71,7 +71,7 @@ It never deletes old releases; that cleanup stays manual.
 - No real org data, credentials, tokens, user lists or snapshots in the repo. Fixtures are synthetic.
 - No imports across package folders.
 - `chrome-extension` (all nine tools): read-only, never inserts org data as HTML, no remote code, never stores the
-  session id, matches across orgs by API name, not Id.
+  session id, matches across orgs by API name, not Id. One exception: a fixed read-only Metadata API `readMetadata` request for allow-listed types (`shared/metadata-read.js`; today only `SharingRules`, for the record access page).
 - `sf-user-password-reset/` is a local one-off tool, not part of the pack. It is git-ignored and never committed.
 
 ## Tests

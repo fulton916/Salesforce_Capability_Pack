@@ -11,11 +11,23 @@ import path from "node:path";
 import { SfApi, SalesforceError } from "../shared/sfconn.js";
 import { recordIdFromUrl } from "../shared/recordid.js";
 import { looksLikeId, to18, explain, toPlainText, sfLabelFor, causeInfo, owdText, sfLevel, shareLevel, exactFirst, givesText } from "../tools/record-access/record-access-logic.js";
+import { terrBare } from "../tools/record-access/record-access-sharing.js";
 import { parseCriteria, checkRule, neededFields } from "../tools/record-access/record-access-rules.js";
 import { readRecordContext, readRecordAccess, readMemberRoles, readUserById, withRetry, withLimit, createReadCache, clearRecordFacts, MAX_IN_FLIGHT } from "../tools/record-access/record-access-read.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const ext = (...p) => path.join(here, "..", ...p);
+
+
+// The sharing-rule read (a SOAP POST to /services/Soap/m/) is kept apart from the REST log in these fakes: the fake org answers
+// with `meta.xml` (default: a permission fault, so routes keep the plain wording) and records each call in `meta.calls`.
+const SOAP_FAULT = '<?xml version="1.0"?><soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/"><soapenv:Body><soapenv:Fault><faultcode>sf:INSUFFICIENT_ACCESS</faultcode><faultstring>INSUFFICIENT_ACCESS: no access</faultstring></soapenv:Fault></soapenv:Body></soapenv:Envelope>';
+const soapAnswer = (meta, url, opts) => {
+  meta.calls.push({ url, method: opts?.method, body: opts?.body, headers: opts?.headers });
+  const xml = typeof meta.xml === "function" ? meta.xml(opts?.body || "") : meta.xml;
+  return { ok: !/<Fault>|:Fault>/.test(xml), status: /Fault>/.test(xml) ? 500 : 200, text: async () => xml };
+};
+const newMeta = (xml = SOAP_FAULT) => ({ calls: [], xml });
 
 // ---------- synthetic facts ----------
 
@@ -1120,6 +1132,7 @@ export async function run(test) {
     let fail = false;
     const okJson = (body) => ({ ok: true, status: 200, text: async () => JSON.stringify(body) });
     api.fetch = async (url, o) => {
+      if (/\/services\/Soap\/m\//.test(url)) return orig(url, o);
       const u = new URL(url);
       const q = u.searchParams.get("q") || "";
       log.push({ method: o?.method || "GET", path: u.pathname, q });
@@ -1192,7 +1205,7 @@ export async function run(test) {
   // ---------- reading from the org ----------
 
   /** A fake org: describe, describeGlobal and a few tables that SELECTs are answered from. */
-  function fakeOrg({ failOn = [] } = {}) {
+  function fakeOrg({ failOn = [], meta = newMeta() } = {}) {
     const log = [];
     const inList = (q) => [...(q.match(/IN \(([^)]*)\)/)?.[1] || "").matchAll(/'([^']*)'/g)].map((m) => m[1]);
     const groupsTable = [
@@ -1236,6 +1249,7 @@ export async function run(test) {
     };
     const fetchImpl = async (url, opts = {}) => {
       const u = new URL(url);
+      if (/\/services\/Soap\/m\//.test(u.pathname)) return soapAnswer(meta, url, opts);
       log.push({ method: opts.method || "GET", path: u.pathname, q: u.searchParams.get("q") });
       const ok = (body) => ({ ok: true, status: 200, text: async () => JSON.stringify(body) });
       if (/\/sobjects\/$/.test(u.pathname)) return ok({ sobjects: [{ name: "Account", keyPrefix: "001", label: "Account", labelPlural: "Accounts" }, { name: "Contact", keyPrefix: "003" }] });
@@ -1246,7 +1260,7 @@ export async function run(test) {
       if (r.total !== undefined) return ok({ done: true, totalSize: r.total, records: [] });
       return ok({ done: true, totalSize: r.length, records: r });
     };
-    return { api: new SfApi({ apiHost: "test.example.com", sessionId: "sid", fetchImpl }), log };
+    return { api: new SfApi({ apiHost: "test.example.com", sessionId: "sid", fetchImpl }), log, meta };
   }
 
   await test("record access: reading the record and a user from a fake org, then explaining it", async () => {
@@ -1539,8 +1553,10 @@ export async function run(test) {
       Account: { label: "Account", labelPlural: "Accounts", custom: false, fields: [{ name: "Id", type: "id" }, { name: "Name", type: "string", nameField: true }] },
       CaseShare: { fields: [{ name: "CaseId" }, { name: "CaseAccessLevel" }, { name: "RowCause" }, { name: "UserOrGroupId" }] },
     };
+    const meta = newMeta();
     const fetchImpl = async (url, opts = {}) => {
       const u = new URL(url);
+      if (/\/services\/Soap\/m\//.test(u.pathname)) return soapAnswer(meta, url, opts);
       log.push({ method: opts.method || "GET", q: u.searchParams.get("q") });
       const ok = (body) => ({ ok: true, status: 200, text: async () => JSON.stringify(body) });
       if (/\/sobjects\/$/.test(u.pathname)) return ok({ sobjects: [{ name: "Case", keyPrefix: "500", label: "Case", labelPlural: "Cases" }, { name: "Account", keyPrefix: "001", label: "Account", labelPlural: "Accounts" }] });
@@ -1688,8 +1704,10 @@ export async function run(test) {
       Account: { label: "Account", labelPlural: "Accounts", custom: false, fields: [{ name: "Id", type: "id" }, { name: "Name", type: "string", nameField: true }] },
       ContactShare: { fields: [{ name: "ContactId" }, { name: "ContactAccessLevel" }, { name: "RowCause" }, { name: "UserOrGroupId" }] },
     };
+    const meta = newMeta();
     const fetchImpl = async (url, opts = {}) => {
       const u = new URL(url);
+      if (/\/services\/Soap\/m\//.test(u.pathname)) return soapAnswer(meta, url, opts);
       log.push({ method: opts.method || "GET", q: u.searchParams.get("q") });
       const ok = (body) => ({ ok: true, status: 200, text: async () => JSON.stringify(body) });
       if (/\/sobjects\/$/.test(u.pathname)) return ok({ sobjects: [{ name: "Contact", keyPrefix: "003", label: "Contact", labelPlural: "Contacts" }, { name: "Account", keyPrefix: "001", label: "Account", labelPlural: "Accounts" }] });
@@ -1725,7 +1743,7 @@ export async function run(test) {
       assert.ok(!/https?:\/\/(?!127\.0\.0\.1)/.test(text.replace(/https:\/\/\$\{/g, "")), `${f.join("/")} mentions a remote URL`);
     }
     // the one import allowed is the shared (also pure) record Id helper
-    const pure = readFileSync(ext("tools/record-access/record-access-logic.js"), "utf-8").replace('import { looksLikeId } from "../../shared/recordid.js";', "").replace('import { ruleSentences } from "./record-access-rules.js";', "");
+    const pure = readFileSync(ext("tools/record-access/record-access-logic.js"), "utf-8").replace('import { looksLikeId } from "../../shared/recordid.js";', "").replace('import { ruleSentences } from "./record-access-rules.js";', "").replace('import { matchRuleRow, ruleWords, terrBare } from "./record-access-sharing.js";', "");
     for (const bad of ["document.", "window.", "fetch(", "chrome.", "location.", "import "]) assert.ok(!pure.includes(bad), `record-access-logic.js contains ${bad}`);
     const read = readFileSync(ext("tools/record-access/record-access-read.js"), "utf-8");
     assert.ok(!/\b(INSERT|UPDATE|DELETE|UPSERT|POST|PATCH|PUT)\b/.test(read.replace(/Delete|Update/g, "")), "record-access-read.js has a write verb");
@@ -2563,6 +2581,439 @@ export async function run(test) {
     } finally {
       for (const [k, d] of Object.entries(saved)) { if (d) Object.defineProperty(globalThis, k, d); else delete globalThis[k]; }
     }
+  });
+
+  // ---------- which sharing rule? (issue 26) ----------
+
+  const API = { [ID.top]: "Sales_Director", [ID.mid]: "UK_Manager", [ID.low]: "UK_Rep", [ID.other]: "France_Rep" };
+  const side = (tag, name) => ({ tag, name, type: { group: "Regular", role: "Role", roleAndSubordinates: "RoleAndSubordinates", roleAndSubordinatesInternal: "RoleAndSubordinatesInternal", territory: "Territory", territoryAndSubordinates: "TerritoryAndSubordinates", guestUser: "other" }[tag] });
+  const ownerRule = (devName, label, from, to, level = "Read", account = null) => ({ kind: "owner", devName, label, description: "", level, account, from: [from], to: [to], criteria: [], booleanFilter: "" });
+  const critRule = (devName, label, to, criteria, level = "Read", booleanFilter = "", account = null) => ({ kind: "criteria", devName, label, description: "", level, account, from: [], to: [to], criteria, booleanFilter });
+  const rulesFor = (obj, items, over = {}) => ({ rules: { [obj]: { read: true, error: "", items, ...over } }, values: {}, fromGroups: {} });
+  const grpDev = (id, type, name, dev, relatedId = null) => ({ ...grp(id, type, name, relatedId), developerName: dev });
+  /** A record shared with the EMEA Sales public group (Read, cause Rule), Alice a direct member. */
+  function ruleFacts(sharing, over = {}) {
+    return facts({
+      roles: [
+        { id: ID.top, parentId: null, name: "Sales Director", apiName: API[ID.top] }, { id: ID.mid, parentId: ID.top, name: "UK Manager", apiName: API[ID.mid] },
+        { id: ID.low, parentId: ID.mid, name: "UK Rep", apiName: API[ID.low] }, { id: ID.other, parentId: ID.top, name: "France Rep", apiName: API[ID.other] },
+      ],
+      shares: { available: true, rows: [{ who: ID.gEmea, level: "Read", cause: "Rule" }] },
+      groups: [grpDev(ID.gEmea, "Regular", "EMEA Sales", "EMEA_Sales")],
+      users: [user(ID.alice, "Alice Smith", { sf: SF_VIEW, memberOf: [{ groupId: ID.gEmea, memberId: ID.alice }] })],
+      sharing, ...over,
+    });
+  }
+  const stepsOf = (f, i = 0) => explain(f).users[0].routes[i].steps;
+  const HINT = "The rule or the record may have changed since this share was made, or Salesforce may still be updating its shares.";
+  const hints = (steps) => steps.filter((x) => x === HINT).length;
+  const TO_EMEA = side("group", "EMEA_Sales");
+
+  await test("sharing rules: one rule fits, so it is named with its label, what it shares from and to, the access level and whether the owner matches", () => {
+    const f = ruleFacts(rulesFor("Account", [ownerRule("UK_to_EMEA", "UK to EMEA Sales", side("roleAndSubordinates", "UK_Manager"), TO_EMEA)]));
+    const st = stepsOf(f);
+    assert.equal(st[0], "Shared by sharing rule 'UK to EMEA Sales': accounts owned by role 'UK Manager' and the roles below it are shared with public group 'EMEA Sales' (Read only)");
+    assert.equal(st[1], "The record's owner, Maria Keller, is in role 'UK Manager' and the roles below it: this matches the rule");
+    assert.equal(st[2], "Alice Smith is a direct member of public group 'EMEA Sales'", "the steps of how the user reaches the group still follow");
+    assert.equal(explain(f).users[0].routes[0].access, "view");
+    assert.match(toPlainText(explain(f)), /Shared by sharing rule 'UK to EMEA Sales': accounts owned by role 'UK Manager'/);
+  });
+
+  await test("sharing rules: role names show on both sides (a rule from one role and below to another role and below)", () => {
+    const f = ruleFacts(rulesFor("Account", [ownerRule("A", "UK Service to EMEA Sales", side("roleAndSubordinates", "UK_Rep"), side("roleAndSubordinates", "UK_Manager"), "Edit")]), {
+      shares: { available: true, rows: [{ who: ID.gRole, level: "Edit", cause: "Rule" }] },
+      groups: [grp(ID.gRole, "RoleAndSubordinates", "", ID.mid)],
+      users: [user(ID.alice, "Alice Smith", { sf: SF_EDIT, roleId: ID.low, roleName: "UK Rep" })],
+    });
+    assert.equal(stepsOf(f)[0], "Shared by sharing rule 'UK Service to EMEA Sales': accounts owned by role 'UK Rep' and the roles below it are shared with role 'UK Manager' and the roles below it (Read/Write)");
+  });
+
+  await test("sharing rules: the owner side says matches, does not match or could not tell; a rule that does not match is not named", () => {
+    const rule = (from) => ownerRule("R", "Rule R", from, TO_EMEA);
+    const lead = (from) => stepsOf(ruleFacts(rulesFor("Account", [rule(from)])));
+    // Maria's role is UK Rep (under UK Manager under Sales Director)
+    assert.match(lead(side("role", "UK_Rep"))[1], /Maria Keller, is in role 'UK Rep': this matches the rule$/);
+    assert.match(lead(side("roleAndSubordinates", "Sales_Director"))[0], /^Shared by sharing rule 'Rule R': accounts owned by role 'Sales Director' and the roles below it/);
+    assert.match(lead(side("roleAndSubordinatesInternal", "UK_Manager"))[0], /^Shared by sharing rule 'Rule R'/);
+    const no = lead(side("role", "UK_Manager")); // exact role only: Maria is below it, not in it
+    assert.equal(no[0], "Shared by a sharing rule with public group 'EMEA Sales' (no matching rule found)");
+    assert.equal(no[1], "One rule shares with this group at this level, but the record does not match it. Look in Setup > Sharing Settings, under the Account sharing rules");
+    assert.match(no[3], /'Rule R': The record's owner, Maria Keller, is not in role 'UK Manager': this does not match the rule$/);
+    const noOther = lead(side("roleAndSubordinates", "France_Rep"));
+    assert.match(noOther[0], /no matching rule found/);
+    const tell = lead(side("territory", "North")); // territories of the owner are not checked
+    assert.match(tell[0], /^Shared by sharing rule 'Rule R'/);
+    assert.match(tell[1], /could not be checked, so it may match$/);
+  });
+
+  await test("sharing rules: a public group the rule shares from is checked against its direct members; a group inside it is could not tell", () => {
+    const mk = (g) => ruleFacts({ ...rulesFor("Account", [ownerRule("G", "From group", side("group", "Reps"), TO_EMEA)]), fromGroups: g ? { Reps: g } : {} });
+    assert.match(stepsOf(mk({ name: "Field Reps", members: [{ id: ID.maria, isGroup: false }], capped: false }))[1], /Maria Keller, is in public group 'Field Reps': this matches the rule$/);
+    assert.match(stepsOf(mk({ name: "Field Reps", members: [{ id: ID.bob, isGroup: false }], capped: false }))[0], /no matching rule found/);
+    const nested = stepsOf(mk({ name: "Field Reps", members: [{ id: ID.bob, isGroup: false }, { id: ID.gUk, isGroup: true }], capped: false }));
+    assert.match(nested[0], /^Shared by sharing rule 'From group'/);
+    assert.match(nested[1], /could not be checked, so it may match$/);
+    assert.match(stepsOf(mk(null))[1], /could not be checked/);
+  });
+
+  await test("sharing rules: a criteria rule is evaluated against the record's values (true, false, may match)", () => {
+    const rule = (criteria, bf = "") => critRule("C", "Criteria C", TO_EMEA, criteria, "Read", bf);
+    const desc = { fields: { region__c: { name: "Region__c", label: "Region", type: "string", picklist: [] }, f: { name: "F", label: "F", type: "string", picklist: [] }, a: { name: "A", label: "A", type: "string", picklist: [] }, b: { name: "B", label: "B", type: "string", picklist: [] }, c: { name: "C", label: "C", type: "string", picklist: [] } }, recordTypes: [] };
+    const run = (criteria, values, bf, d = desc) => stepsOf(ruleFacts({ ...rulesFor("Account", [rule(criteria, bf)]), values: { Account: values }, describes: { Account: d } }));
+    const typed = (type) => ({ fields: { f: { name: "F", label: "F", type, picklist: [] } }, recordTypes: [] });
+    const eq = [{ field: "Region__c", op: "equals", value: "East" }];
+    const yes = run(eq, { Region__c: "east" });
+    assert.equal(yes[0], "Shared by sharing rule 'Criteria C': accounts where Region equals East are shared with public group 'EMEA Sales' (Read only)");
+    assert.equal(yes[1], "The record matches the rule's criteria (Region equals East)");
+    const no = run(eq, { Region__c: "West" });
+    assert.match(no[0], /no matching rule found/);
+    assert.match(no[3], /does not match the rule's criteria \(Region equals East; Region is "West"\)$/);
+    const maybe = run(eq, undefined);
+    assert.match(maybe[0], /^Shared by sharing rule 'Criteria C'/);
+    assert.match(maybe[1], /could not all be checked against the record, so it may match$/);
+    const unknownType = stepsOf(ruleFacts({ ...rulesFor("Account", [rule(eq)]), values: { Account: { Region__c: "West" } } }));
+    assert.match(unknownType[0], /^Shared by sharing rule 'Criteria C'/, "no describe: a different text is not a certain mismatch");
+    assert.match(unknownType[1], /may match$/);
+    // operators
+    const ok = (op, value, rec, want, type = "string") => assert.equal(/^Shared by sharing rule/.test(run([{ field: "F", op, value }], { F: rec }, "", typed(type))[0]), want, `${op} ${value} vs ${rec}`);
+    ok("equals", "A,B", "b", true); ok("equals", "A,B", "C", false); ok("equals", "5", 5, true, "double"); ok("equals", "5", 6, false, "double");
+    ok("notEqual", "A", "B", true); ok("notEqual", "A", "a", false);
+    ok("contains", "ell", "Hello", true); ok("contains", "xyz", "Hello", false); ok("notContain", "xyz", "Hello", true); ok("notContain", "ell", "Hello", false);
+    ok("startsWith", "He", "Hello", true); ok("startsWith", "lo", "Hello", false);
+    ok("lessThan", "10", 5, true, "double"); ok("lessThan", "10", 10, false, "double"); ok("lessOrEqual", "10", 10, true, "double");
+    ok("greaterThan", "10", 11, true, "double"); ok("greaterThan", "10", 10, false, "double"); ok("greaterOrEqual", "10", 10, true, "double");
+    ok("includes", "B", "A;B;C", true); ok("includes", "D", "A;B;C", false); ok("excludes", "D", "A;B;C", true); ok("excludes", "B", "A;B;C", false);
+    ok("equals", "", null, true);
+    // a date or text compared by size, and an unknown operator, are "may match" (never a fact either way)
+    for (const [op, value, rec] of [["lessThan", "2024-01-01", "2023-05-05"], ["greaterThan", "10", "abc"], ["within", "5", "x"], ["weird", "1", "1"]]) {
+      assert.match(run([{ field: "F", op, value }], { F: rec })[1], /may match$/, op);
+    }
+    // the filter: 1 AND (2 OR 3), 1 OR 2, NOT, a filter that cannot be read
+    const t = [{ field: "A", op: "equals", value: "1" }, { field: "B", op: "equals", value: "2" }, { field: "C", op: "equals", value: "3" }];
+    const hit = (bf, values) => /^Shared by sharing rule/.test(run(t, values, bf)[0]);
+    assert.equal(hit("1 AND (2 OR 3)", { A: "1", B: "x", C: "3" }), true);
+    assert.equal(hit("1 AND (2 OR 3)", { A: "9", B: "2", C: "3" }), false);
+    assert.equal(hit("1 OR 2", { A: "9", B: "2", C: "x" }), true);
+    assert.equal(hit("NOT 1 AND 2", { A: "9", B: "2", C: "x" }), true);
+    assert.equal(hit("", { A: "1", B: "2", C: "3" }), true);
+    assert.equal(hit("", { A: "1", B: "2", C: "x" }), false);
+    assert.match(run(t, { A: "1", B: "2", C: "3" }, "1 AND (2")[1], /may match$/, "an unreadable filter is not a fact");
+    assert.match(run(t, { A: "1", B: "2", C: "3" }, "1 AND 7")[1], /may match$/);
+    assert.equal(hit("1 OR 3", { A: "1" }), true, "one true term decides an OR even when another field was not read");
+    assert.match(run(t, { A: "9" }, "1 OR 2")[1], /may match$/);
+    assert.match(run(t, { A: "1", B: "2", C: "3" }, "1 AND 2 AND 3")[0], /where A equals 1; B equals 2; C equals 3 \(logic: 1 AND 2 AND 3\) are shared/);
+  });
+
+  await test("sharing rules: only a rule with the same group and the same access level fits; two rules that fit are both listed", () => {
+    const f = ruleFacts(rulesFor("Account", [
+      ownerRule("A", "Rule A", side("role", "UK_Rep"), TO_EMEA),
+      ownerRule("B", "Rule B", side("roleAndSubordinates", "Sales_Director"), TO_EMEA),
+      ownerRule("E", "Edit rule", side("role", "UK_Rep"), TO_EMEA, "Edit"), // other level: does not fit a Read row
+      ownerRule("O", "Other group", side("role", "UK_Rep"), side("group", "UK_Sales")), // other group
+      ownerRule("T", "Wrong kind", side("role", "UK_Rep"), side("role", "EMEA_Sales")), // a role of that name is not the group
+      ownerRule("N", "No match", side("role", "France_Rep"), TO_EMEA), // owner not in it
+    ]));
+    const st = stepsOf(f);
+    assert.equal(st[0], "Shared by a sharing rule with public group 'EMEA Sales' (Read only). It is one of these 2 rules, and Salesforce's share row does not say which");
+    assert.equal(st[1], HINT, "several rules fit: the hint comes once, right after the headline");
+    assert.equal(st.filter((x) => x === HINT).length, 1);
+    assert.equal(st[2], "Rule 'Rule A': accounts owned by role 'UK Rep' are shared with public group 'EMEA Sales'. The record's owner, Maria Keller, is in role 'UK Rep': this matches the rule");
+    assert.match(st[3], /^Rule 'Rule B': accounts owned by role 'Sales Director' and the roles below it are shared with public group 'EMEA Sales'\. /);
+    assert.equal(st[4], "Ruled out: 'No match' (the record does not match their conditions)");
+    assert.ok(!st.join("|").includes("Other group") && !st.join("|").includes("Wrong kind"));
+    // the rule at another level is not hidden: it is listed with why
+    assert.ok(st.some((x) => /^Rule 'Edit rule' shares with this group at Read\/Write, not Read only; Salesforce keeps the highest level on the share row\./.test(x)), st.join(" | "));
+    // same label twice: told apart by API name
+    const g = ruleFacts(rulesFor("Account", [ownerRule("A1", "Same", side("role", "UK_Rep"), TO_EMEA), ownerRule("A2", "Same", side("role", "UK_Rep"), TO_EMEA)]));
+    assert.match(stepsOf(g)[2], /^Rule 'Same' \(API name A1\)/);
+    assert.match(stepsOf(g)[3], /^Rule 'Same' \(API name A2\)/);
+  });
+
+  await test("sharing rules: no rule fits keeps today's wording and says no rule was found; rules that cannot be matched are named as not checked", () => {
+    const none = stepsOf(ruleFacts(rulesFor("Account", [ownerRule("O", "Other", side("role", "UK_Rep"), side("group", "UK_Sales"))])));
+    assert.equal(none[0], "Shared by a sharing rule with public group 'EMEA Sales' (no matching rule found)");
+    assert.equal(none[1], "1 sharing rule read for Account, none shares with this group at this level. Look in Setup > Sharing Settings, under the Account sharing rules");
+    assert.match(stepsOf(ruleFacts(rulesFor("Account", [])))[1], /^No sharing rules were found for Account/);
+    const guest = { kind: "guest", devName: "GR", label: "Guest rule", description: "", level: "Read", account: null, from: [], to: [side("guestUser", "Site_Guest")], criteria: [], booleanFilter: "" };
+    const g = stepsOf(ruleFacts(rulesFor("Account", [guest])));
+    assert.match(g[0], /no matching rule found/);
+    assert.match(g[3], /^Not checked: rule 'Guest rule' shares with guest users/);
+    // an Apex or manual row is never a rule
+    const f = ruleFacts(rulesFor("Account", []), { shares: { available: true, rows: [{ who: ID.gEmea, level: "Read", cause: "Manual" }] } });
+    assert.equal(stepsOf(f)[0], "Shared manually with public group 'EMEA Sales'");
+  });
+
+  await test("sharing rules: the 'may have changed' sentence shows once on the uncertain outcomes only, not on a clean match or a may-match", () => {
+    // none fit (no rules, other group, other level, guest) and the one fitting rule says the owner does not match
+    assert.equal(hints(stepsOf(ruleFacts(rulesFor("Account", [])))), 1);
+    assert.equal(hints(stepsOf(ruleFacts(rulesFor("Account", [ownerRule("O", "Other", side("role", "UK_Rep"), side("group", "UK_Sales"))])))), 1);
+    assert.equal(hints(stepsOf(ruleFacts(rulesFor("Account", [ownerRule("E", "Edit rule", side("role", "UK_Rep"), TO_EMEA, "Edit")])))), 1);
+    const ownerNo = stepsOf(ruleFacts(rulesFor("Account", [ownerRule("R", "Rule R", side("role", "UK_Manager"), TO_EMEA), ownerRule("R2", "Rule R2", side("role", "France_Rep"), TO_EMEA)])));
+    assert.equal(hints(ownerNo), 1, "two ruled-out rules: still once");
+    assert.equal(ownerNo[2], HINT, "right after the reason line");
+    // the one fitting rule says the record does not match (criteria side)
+    const eq = [{ field: "Region__c", op: "equals", value: "East" }];
+    const desc = { fields: { region__c: { name: "Region__c", label: "Region", type: "string", picklist: [] } }, recordTypes: [] };
+    const crit = (values) => stepsOf(ruleFacts({ ...rulesFor("Account", [critRule("C", "Criteria C", TO_EMEA, eq)]), values: { Account: values }, describes: { Account: desc } }));
+    assert.equal(hints(crit({ Region__c: "West" })), 1);
+    // several fit
+    const two = stepsOf(ruleFacts(rulesFor("Account", [ownerRule("A", "Rule A", side("role", "UK_Rep"), TO_EMEA), ownerRule("B", "Rule B", side("roleAndSubordinates", "Sales_Director"), TO_EMEA)])));
+    assert.equal(hints(two), 1);
+    // clean single match and a single may-match: no sentence
+    assert.equal(hints(crit({ Region__c: "East" })), 0);
+    assert.equal(hints(stepsOf(ruleFacts(rulesFor("Account", [ownerRule("T", "Terr", side("territory", "North"), TO_EMEA)])))), 0, "may match");
+    assert.equal(hints(crit(undefined)), 0, "criteria not readable: may match");
+    // never in the headline
+    assert.ok(!two[0].includes("may have changed") && !ownerNo[0].includes("may have changed"));
+    // the copied text carries it too
+    assert.match(toPlainText(explain(ruleFacts(rulesFor("Account", [])))), /may have changed since this share was made/);
+  });
+
+  await test("sharing rules: the same sentence on account routes (once per route), not on a clean match", () => {
+    const mk = (items) => {
+      const f = acctFacts("Case", {
+        rows: [{ who: ID.gEmea, level: "Read", cause: "Rule" }],
+        owner: { id: ID.maria, name: "Maria Keller", roleId: ID.low, level: "None" },
+        groups: [grpDev(ID.gEmea, "Regular", "EMEA Sales", "EMEA_Sales")],
+        users: [user(ID.alice, "Alice Smith", { sf: SF_VIEW, memberOf: [{ groupId: ID.gEmea, memberId: ID.alice }] })],
+      });
+      f.roles = [{ id: ID.top, parentId: null, name: "Sales Director", apiName: "Sales_Director" }, { id: ID.mid, parentId: ID.top, name: "UK Manager", apiName: "UK_Manager" }, { id: ID.low, parentId: ID.mid, name: "UK Rep", apiName: "UK_Rep" }];
+      f.sharing = rulesFor("Account", items);
+      return explain(f).users[0].routes[0].steps;
+    };
+    const acc = { case: "Read", contact: "Read", opportunity: "Read" };
+    assert.equal(hints(mk([])), 1, "none fit");
+    assert.equal(hints(mk([ownerRule("AR", "A", side("role", "France_Rep"), TO_EMEA, "Edit", acc)])), 1, "one fits, owner does not match");
+    assert.equal(hints(mk([ownerRule("A1", "A1", side("roleAndSubordinates", "UK_Manager"), TO_EMEA, "Edit", acc), ownerRule("A2", "A2", side("roleAndSubordinates", "Sales_Director"), TO_EMEA, "Edit", acc)])), 1, "several fit");
+    assert.equal(hints(mk([ownerRule("AR", "A", side("roleAndSubordinates", "UK_Manager"), TO_EMEA, "Edit", acc)])), 0, "clean match");
+  });
+
+  await test("sharing rules: rules that were not read leave today's wording and say so in the notes; no rules facts keep the old note", () => {
+    const f = ruleFacts({ rules: { Account: { read: false, error: "your user does not have the permission to read this through the Metadata API", items: [] }, }, values: {}, fromGroups: {} });
+    const res = explain(f);
+    assert.equal(res.users[0].routes[0].steps[0], "Shared by a sharing rule with public group 'EMEA Sales'");
+    assert.ok(res.notes.some((n) => /^Sharing rules for Account could not be read \(your user does not have the permission to read this through the Metadata API\)\. A route through a sharing rule says only that a rule gave access, not which one\.$/.test(n)));
+    assert.ok(!res.notes.some((n) => /is worked out, not read from the share row/.test(n)));
+    const old = explain(ruleFacts(undefined));
+    assert.ok(old.notes.some((n) => /which specific sharing rule gave access/.test(n)));
+    assert.equal(old.users[0].routes[0].steps[0], "Shared by a sharing rule with public group 'EMEA Sales'");
+    const ok = explain(ruleFacts(rulesFor("Account", [])));
+    assert.ok(ok.notes.some((n) => /Which sharing rule gave access is worked out, not read from the share row/.test(n) && /Metadata API/.test(n)));
+    assert.ok(!ok.notes.some((n) => /which specific sharing rule/.test(n)));
+  });
+
+  await test("sharing rules: account routes name the account's rule, use the account's owner and the Case access level of an Account rule", () => {
+    const f = acctFacts("Case", {
+      rows: [{ who: ID.gEmea, level: "Read", cause: "Rule" }],
+      owner: { id: ID.maria, name: "Maria Keller", roleId: ID.low, level: "None" },
+      groups: [grpDev(ID.gEmea, "Regular", "EMEA Sales", "EMEA_Sales")],
+      users: [user(ID.alice, "Alice Smith", { sf: SF_VIEW, memberOf: [{ groupId: ID.gEmea, memberId: ID.alice }] })],
+    });
+    f.roles = [{ id: ID.top, parentId: null, name: "Sales Director", apiName: "Sales_Director" }, { id: ID.mid, parentId: ID.top, name: "UK Manager", apiName: "UK_Manager" }, { id: ID.low, parentId: ID.mid, name: "UK Rep", apiName: "UK_Rep" }, { id: ID.other, parentId: ID.top, name: "France Rep", apiName: "France_Rep" }];
+    const acc = (case_) => ({ case: case_, contact: "Read", opportunity: "Read" });
+    f.sharing = rulesFor("Account", [
+      ownerRule("AR", "Accounts UK", side("roleAndSubordinates", "UK_Manager"), TO_EMEA, "Edit", acc("Read")),
+      ownerRule("AX", "Cases edit", side("roleAndSubordinates", "UK_Manager"), TO_EMEA, "Edit", acc("Edit")), // gives Edit to cases: not this Read row
+      ownerRule("AY", "No cases", side("roleAndSubordinates", "UK_Manager"), TO_EMEA, "Edit", acc("None")),
+    ]);
+    const st = explain(f).users[0].routes[0].steps;
+    assert.equal(st[0], "The case belongs to account 'Contoso (sample)'");
+    assert.equal(st[1], "The account is shared by sharing rule 'Accounts UK': accounts owned by role 'UK Manager' and the roles below it are shared with public group 'EMEA Sales' (Read/Write on the account), which gives view access to the account's cases");
+    assert.equal(st[2], "The account owner, Maria Keller, is in role 'UK Manager' and the roles below it: this matches the rule");
+    // the record's own rules (Case) are not used for the account's rows
+    f.sharing = rulesFor("Case", [ownerRule("CR", "Case rule", side("role", "UK_Rep"), TO_EMEA)]);
+    f.sharing.rules.Account = { read: true, error: "", items: [] };
+    assert.deepEqual(explain(f).users[0].routes[0].steps.slice(1, 3), ["The account is shared by a sharing rule with public group 'EMEA Sales' (no matching rule found), which gives view access to the account's cases", "No sharing rules were found for Account. Look in Setup > Sharing Settings, under the Account sharing rules"]);
+  });
+
+  await test("sharing rules: a territory name and a territory rule's from side are shown by name; a role-above route keeps the rule words", () => {
+    const f = ruleFacts(rulesFor("Account", [{ ...ownerRule("TR", "Terr rule", side("territory", "North"), side("territoryAndSubordinates", "EMEA_All")), kind: "territory" }]), {
+      territories: { on: true, items: [{ id: ID.t1, parentId: null, name: "EMEA", apiName: "EMEA_All" }, { id: ID.t2, parentId: ID.t1, name: "UK", apiName: "North" }], record: [] },
+      groups: [grp(ID.gTerrSub, "TerritoryAndSubordinates", "EMEA", ID.t1, true)],
+      shares: { available: true, rows: [{ who: ID.gTerrSub, level: "Read", cause: "Rule" }] },
+      users: [user(ID.alice, "Alice Smith", { sf: SF_VIEW, territoryIds: [ID.t1] })],
+    });
+    const st = stepsOf(f)[0];
+    assert.match(st, /^Shared by sharing rule 'Terr rule': accounts in territory 'UK' are shared with territory 'EMEA' and the territories below it \(Read only\)$/);
+    const boss = ruleFacts(rulesFor("Account", [ownerRule("A", "Rule A", side("role", "UK_Rep"), TO_EMEA)]), {
+      users: [user(ID.alice, "Alice Smith", { sf: SF_VIEW, roleId: ID.top, roleName: "Sales Director" })],
+      groups: [{ ...grpDev(ID.gEmea, "Regular", "EMEA Sales", "EMEA_Sales"), includeBosses: true }],
+      memberRoles: { [ID.gEmea]: { roles: [{ roleId: ID.low, example: "Maria Keller", count: 1 }], users: 1, capped: false } },
+    });
+    assert.match(explain(boss).users[0].routes.find((r) => /^Shared/.test(r.steps[0])).steps[0], /^Shared by sharing rule 'Rule A': accounts owned by role 'UK Rep' are shared with public group 'EMEA Sales' \(Read only\), which also gives access to managers$/);
+  });
+
+
+  // ---------- issue 26 follow-up: territories, labels and names (a tester found two confident wrong answers) ----------
+
+  const picklistDesc = {
+    fields: {
+      unit__c: { name: "Unit__c", label: "Business Unit", type: "picklist", picklist: [{ value: "Alpha", label: "Alpha Works" }, { value: "BETA", label: "Beta Services (BS)" }, { value: "Same", label: "Same" }] },
+      flags__c: { name: "Flags__c", label: "Flags", type: "multipicklist", picklist: [{ value: "F_ONE", label: "Flag One" }, { value: "F_TWO", label: "Flag Two" }, { value: "F_THREE", label: "Flag Three" }] },
+      recordtypeid: { name: "RecordTypeId", label: "Record Type ID", type: "reference", picklist: [] },
+      active__c: { name: "Active__c", label: "Active", type: "boolean", picklist: [] },
+      size__c: { name: "Size__c", label: "Size", type: "double", picklist: [] },
+      day__c: { name: "Day__c", label: "Day", type: "date", picklist: [] },
+    },
+    recordTypes: [{ id: "012000000000001AAA", name: "Main Kind", developerName: "Main_Kind" }, { id: "012000000000002AAA", name: "Other Kind", developerName: "Other_Kind" }],
+  };
+  const critLead = (criteria, values, describes = { Account: picklistDesc }, bf = "") =>
+    stepsOf(ruleFacts({ ...rulesFor("Account", [critRule("C", "Crit", TO_EMEA, criteria, "Read", bf)]), values: { Account: values }, describes }));
+  const verdictOf = (steps) => (/^Shared by sharing rule/.test(steps[0]) ? (/may match$/.test(steps[1]) ? "maybe" : "yes") : /does not match/.test(steps.join("|")) ? "no" : "maybe");
+  const one = (field, op, value, rec, describes) => verdictOf(critLead([{ field, op, value }], { [field]: rec }, describes));
+
+  await test("sharing rules: a territory rule written Model.Territory is found for the bare territory of the share row, and the model is checked when known", () => {
+    assert.equal(terrBare("Model_One.North"), "North");
+    assert.equal(terrBare("North"), "North");
+    const mk = (target, modelApi) => ruleFacts(rulesFor("Account", [ownerRule("TR", "Terr share", side("role", "UK_Rep"), target)]), {
+      territories: { on: true, items: [{ id: ID.t1, parentId: null, name: "EMEA", apiName: "EMEA_All", modelApi }], record: [] },
+      groups: [grp(ID.gTerrSub, "TerritoryAndSubordinates", "EMEA", ID.t1, true)],
+      shares: { available: true, rows: [{ who: ID.gTerrSub, level: "Read", cause: "Rule" }] },
+      users: [user(ID.alice, "Alice Smith", { sf: SF_VIEW, territoryIds: [ID.t1] })],
+    });
+    const hit = stepsOf(mk(side("territoryAndSubordinates", "Model_One.EMEA_All"), "Model_One"));
+    assert.match(hit[0], /^Shared by sharing rule 'Terr share': accounts owned by role 'UK Rep' are shared with territory 'EMEA' and the territories below it \(Read only\)$/);
+    assert.match(stepsOf(mk(side("territoryAndSubordinates", "Model_One.EMEA_All"), ""))[0], /^Shared by sharing rule 'Terr share'/, "model not known: the bare match is accepted");
+    assert.match(stepsOf(mk(side("territoryAndSubordinates", "EMEA_All"), "Model_One"))[0], /^Shared by sharing rule 'Terr share'/, "a rule side with no model prefix still matches");
+    assert.match(stepsOf(mk(side("territoryAndSubordinates", "Model_Two.EMEA_All"), "Model_One"))[0], /no matching rule found/, "another model's territory is not this one");
+    assert.match(stepsOf(mk(side("territory", "Model_One.EMEA_All"), "Model_One"))[0], /no matching rule found/, "the kind (and below or not) still has to agree");
+    // the from side of a territory rule shows the bare territory's name
+    const from = ruleFacts(rulesFor("Account", [{ ...ownerRule("TR", "Terr rule", side("territory", "Model_One.North"), side("territoryAndSubordinates", "Model_One.EMEA_All")), kind: "territory" }]), {
+      territories: { on: true, items: [{ id: ID.t1, parentId: null, name: "EMEA", apiName: "EMEA_All", modelApi: "Model_One" }, { id: ID.t2, parentId: ID.t1, name: "UK", apiName: "North", modelApi: "Model_One" }], record: [] },
+      groups: [grp(ID.gTerrSub, "TerritoryAndSubordinates", "EMEA", ID.t1, true)],
+      shares: { available: true, rows: [{ who: ID.gTerrSub, level: "Read", cause: "Rule" }] },
+      users: [user(ID.alice, "Alice Smith", { sf: SF_VIEW, territoryIds: [ID.t1] })],
+    });
+    assert.match(stepsOf(from)[0], /accounts in territory 'UK' are shared with territory 'EMEA'/);
+  });
+
+  await test("sharing rules: a picklist rule stored by label matches the record's API value, by value too, and a certain mismatch says no", () => {
+    assert.equal(one("Unit__c", "equals", "Alpha Works", "Alpha"), "yes", "label of the value");
+    assert.equal(one("Unit__c", "equals", "Alpha", "Alpha"), "yes", "the value itself (label = value or written as the value)");
+    assert.equal(one("Unit__c", "equals", "Beta Services (BS)", "BETA"), "yes", "label with brackets");
+    assert.equal(one("Unit__c", "equals", "Same", "Same"), "yes", "label equals value");
+    assert.equal(one("Unit__c", "equals", "Beta Services (BS)", "Alpha"), "no", "another entry's label: certain");
+    assert.equal(one("Unit__c", "equals", "Gone Label", "Alpha"), "maybe", "a text no entry has: could be an old label, so not a fact");
+    assert.equal(one("Unit__c", "equals", "Alpha Works", "Unlisted"), "maybe", "a value the describe does not list");
+    assert.equal(one("Unit__c", "notEqual", "Beta Services (BS)", "Alpha"), "yes");
+    assert.equal(one("Unit__c", "equals", "Alpha Works,Beta Services (BS)", "BETA"), "yes", "several written values");
+    assert.equal(one("Unit__c", "equals", "Alpha Works", null), "no", "an empty field is certain");
+    // no describe: only an identical text is a fact
+    assert.equal(one("Unit__c", "equals", "Alpha Works", "Alpha", {}), "maybe");
+    assert.equal(one("Unit__c", "equals", "Alpha", "Alpha", {}), "yes");
+    // the match line says the field label, and the no line shows the label of the value
+    const no = critLead([{ field: "Unit__c", op: "equals", value: "Beta Services (BS)" }], { Unit__c: "Alpha" });
+    assert.match(no.join("|"), /does not match the rule's criteria \(Business Unit equals Beta Services \(BS\); Business Unit is "Alpha Works"\)/);
+    assert.equal(no[0], "Shared by a sharing rule with public group 'EMEA Sales' (no matching rule found)");
+  });
+
+  await test("sharing rules: a multi-select rule is compared per value, by label or value", () => {
+    assert.equal(one("Flags__c", "includes", "Flag One", "F_ONE;F_TWO"), "yes");
+    assert.equal(one("Flags__c", "includes", "Flag Three", "F_ONE;F_TWO"), "no");
+    assert.equal(one("Flags__c", "excludes", "Flag Three", "F_ONE;F_TWO"), "yes");
+    assert.equal(one("Flags__c", "includes", "Nothing like it", "F_ONE"), "maybe");
+    assert.equal(one("Flags__c", "equals", "Flag One;Flag Two", "F_TWO;F_ONE"), "maybe", "rule values are split at commas only; a semicolon text is not guessed");
+    assert.equal(one("Flags__c", "equals", "Flag One,Flag Two", "F_TWO;F_ONE"), "yes");
+    assert.equal(one("Flags__c", "equals", "Flag One,Flag Two", "F_ONE"), "no");
+  });
+
+  await test("sharing rules: a record type rule written by name matches the record's Id (15 or 18 characters) through describe; unknown is may match", () => {
+    assert.equal(one("RecordTypeId", "equals", "Main Kind", "012000000000001AAA"), "yes");
+    assert.equal(one("RecordTypeId", "equals", "Main_Kind", "012000000000001"), "yes", "developer name, 15 characters");
+    assert.equal(one("RecordTypeId", "equals", "Other Kind", "012000000000001AAA"), "no", "another record type of this object");
+    assert.equal(one("RecordTypeId", "notEqual", "Other Kind", "012000000000001AAA"), "yes");
+    assert.equal(one("RecordTypeId", "equals", "Renamed Kind", "012000000000001AAA"), "maybe");
+    assert.equal(one("RecordTypeId", "equals", "Main Kind", "012000000000001AAA", {}), "maybe", "no describe: a name cannot be mapped");
+    assert.equal(one("RecordTypeId", "equals", "012000000000001AAA", "012000000000001AAA", {}), "yes", "an Id written in the rule");
+    const yes = critLead([{ field: "RecordTypeId", op: "equals", value: "Main Kind" }], { RecordTypeId: "012000000000001AAA" });
+    assert.equal(yes[1], "The record matches the rule's criteria (Record Type ID equals Main Kind)");
+  });
+
+  await test("sharing rules: booleans, numbers and dates compare by type; what cannot be mapped is may match", () => {
+    assert.equal(one("Active__c", "equals", "True", true), "yes");
+    assert.equal(one("Active__c", "equals", "False", true), "no");
+    assert.equal(one("Active__c", "equals", "yes please", true), "maybe");
+    assert.equal(one("Size__c", "equals", "5", 5.0), "yes");
+    assert.equal(one("Size__c", "equals", "5", 6), "no");
+    assert.equal(one("Size__c", "equals", "USD 5", 5), "maybe");
+    assert.equal(one("Size__c", "greaterThan", "4", 5), "yes");
+    assert.equal(one("Day__c", "equals", "2024-03-05", "2024-03-05"), "yes");
+    assert.equal(one("Day__c", "equals", "2024-03-06", "2024-03-05"), "no");
+    assert.equal(one("Day__c", "equals", "3/5/2024", "2024-03-05"), "maybe", "an ambiguous date format is not guessed");
+    assert.equal(one("Day__c", "lessThan", "2024-04-01", "2024-03-05"), "yes");
+  });
+
+  await test("sharing rules: a rule to the same group at another level is listed, never 'none shares with this group'", () => {
+    const f = ruleFacts(rulesFor("Account", [ownerRule("E", "Edit rule", side("role", "UK_Rep"), TO_EMEA, "Edit")]));
+    const st = stepsOf(f);
+    assert.equal(st[0], "Shared by a sharing rule with public group 'EMEA Sales' (no matching rule found)");
+    assert.equal(st[1], "One rule shares with this group, but not at the level of this row. Look in Setup > Sharing Settings, under the Account sharing rules");
+    assert.match(st[3], /^Rule 'Edit rule' shares with this group at Read\/Write, not Read only; Salesforce keeps the highest level on the share row\. The record's owner, Maria Keller, is in role 'UK Rep': this matches the rule$/);
+    assert.ok(!st.join("|").includes("none shares"));
+  });
+
+  await test("sharing rules: the reader reads rules only when a Rule share row exists, with the one fixed request, and keeps them for the page session", async () => {
+    const xml = (inner) => `<?xml version="1.0"?><soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns="http://soap.sforce.com/2006/04/metadata"><soapenv:Body><readMetadataResponse><result><records><fullName>Account</fullName>${inner}</records></result></readMetadataResponse></soapenv:Body></soapenv:Envelope>`;
+    const rule = "<sharingCriteriaRules><fullName>Named</fullName><accessLevel>Read</accessLevel><label>Named rule</label><sharedTo><group>EMEA_Sales</group></sharedTo><criteriaItems><field>Name</field><operation>equals</operation><value>Contoso (sample)</value></criteriaItems></sharingCriteriaRules>";
+    const { api, log, meta } = fakeOrg({ meta: newMeta(xml(rule)) });
+    const cache = createReadCache();
+    const ctx = await readRecordContext(api, ID.rec);
+    const f = await readRecordAccess(api, ctx, [{ id: ID.alice, name: "Alice Smith" }], { cache });
+    assert.equal(meta.calls.length, 1);
+    assert.equal(meta.calls[0].method, "POST");
+    assert.match(meta.calls[0].url, /\/services\/Soap\/m\/67\.0$/);
+    assert.match(meta.calls[0].body, /<type>SharingRules<\/type><fullNames>Account<\/fullNames>/);
+    assert.ok(!meta.calls[0].body.includes("Contoso"), "no org text goes into the request");
+    assert.equal(f.sharing.rules.Account.read, true);
+    assert.equal(f.sharing.rules.Account.items[0].label, "Named rule");
+    assert.deepEqual(f.sharing.values.Account, { Name: "Contoso (sample)" });
+    assert.ok(f.sharing.describes.Account.fields.name, "the describe facts (label, type, picklist) for the criteria fields are kept");
+    assert.ok(Array.isArray(f.sharing.describes.Account.recordTypes));
+    assert.ok(log.every((l) => l.method === "GET"), "the REST reads are still GET only");
+    assert.ok(log.some((l) => /^SELECT Name FROM Account WHERE Id = '001000000000001AAA'$/.test(l.q || "")), "the record's values for the criteria: one SELECT");
+    // the group on the share row has an API name (DeveloperName), so the rule is named
+    const rt = explain(f).users[0].routes.find((r) => /^Shared/.test(r.steps[0]));
+    assert.match(rt.steps[0], /^Shared by sharing rule 'Named rule': accounts where Name equals Contoso \(sample\) are shared with public group 'EMEA Sales' \(Read only\)$/);
+    assert.equal(rt.steps[1], "The record matches the rule's criteria (Name equals Contoso (sample))");
+    // a second Explain with the same cache does not ask again
+    await readRecordAccess(api, ctx, [{ id: ID.alice, name: "Alice Smith" }], { cache });
+    assert.equal(meta.calls.length, 1, "kept for the page session");
+    // a different object with no Rule row: no request at all
+    const none = fakeOrg({ meta: newMeta(xml(rule)) });
+    const orig = none.api.fetch;
+    none.api.fetch = async (u, o) => (/FROM AccountShare/.test(decodeURIComponent(u)) ? { ok: true, status: 200, text: async () => JSON.stringify({ done: true, totalSize: 1, records: [{ UserOrGroupId: ID.maria, AccountAccessLevel: "All", RowCause: "Owner" }] }) } : orig(u, o));
+    const c2 = await readRecordContext(none.api, ID.rec);
+    const f2 = await readRecordAccess(none.api, c2, [{ id: ID.alice, name: "Alice Smith" }]);
+    assert.equal(none.meta.calls.length, 0);
+    assert.equal(f2.sharing, undefined);
+  });
+
+  await test("sharing rules: a failed rules read (no permission) leaves the page working, with today's wording and a plain note; a failure is not kept", async () => {
+    const { api, meta } = fakeOrg(); // the default answer is a permission fault
+    const cache = createReadCache();
+    const ctx = await readRecordContext(api, ID.rec);
+    const f = await readRecordAccess(api, ctx, [{ id: ID.alice, name: "Alice Smith" }], { cache });
+    assert.equal(f.sharing.rules.Account.read, false);
+    assert.match(f.sharing.rules.Account.error, /^your user does not have the permission to read this through the Metadata API/);
+    assert.ok(f.warnings.some((w) => /^Sharing rules for Account: /.test(w)));
+    const res = explain(f);
+    assert.equal(res.verdict, "Alice Smith can edit this record.");
+    assert.ok(res.users[0].routes.some((r) => r.steps[0] === "Shared by a sharing rule with public group 'EMEA Sales'"));
+    assert.ok(res.notes.some((n) => /^Sharing rules for Account could not be read \(your user does not have the permission/.test(n)));
+    await readRecordAccess(api, ctx, [{ id: ID.alice, name: "Alice Smith" }], { cache });
+    assert.equal(meta.calls.length, 2, "asked again next time");
+  });
+
+  await test("sharing rules: the page and the demo (a named rule shows; made-up names only)", () => {
+    const demo = JSON.parse(readFileSync(ext("samples", "record_access_demo.json"), "utf-8"));
+    const res = explain(demo);
+    const route = res.users[0].routes.find((r) => /sharing rule 'UK Sales to EMEA Sales'/.test(r.steps[0]));
+    assert.ok(route, "the demo names the rule");
+    assert.match(route.steps[0], /^Shared by sharing rule 'UK Sales to EMEA Sales': accounts owned by role 'UK Sales Rep' and the roles below it are shared with public group 'EMEA Sales' \(Read only\)$/);
+    assert.match(route.steps[1], /this matches the rule$/);
+    assert.ok(!/@(?!example\.invalid)/.test(JSON.stringify(demo.sharing)));
+    const page = readFileSync(ext("tools/record-access/record-access.js"), "utf-8");
+    assert.match(page, /metaBase: `\$\{location\.origin\}\/sfmeta`/);
   });
 }
 

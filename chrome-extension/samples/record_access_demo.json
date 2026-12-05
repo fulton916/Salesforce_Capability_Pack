@@ -28,32 +28,38 @@
   {
    "id": "00E000000000001AAA",
    "parentId": null,
-   "name": "Global Sales VP"
+   "name": "Global Sales VP",
+   "apiName": "Global_Sales_VP"
   },
   {
    "id": "00E000000000002AAA",
    "parentId": "00E000000000001AAA",
-   "name": "EMEA Sales Director"
+   "name": "EMEA Sales Director",
+   "apiName": "EMEA_Sales_Director"
   },
   {
    "id": "00E000000000003AAA",
    "parentId": "00E000000000002AAA",
-   "name": "UK Sales Manager"
+   "name": "UK Sales Manager",
+   "apiName": "UK_Sales_Manager"
   },
   {
    "id": "00E000000000004AAA",
    "parentId": "00E000000000003AAA",
-   "name": "UK Sales Rep"
+   "name": "UK Sales Rep",
+   "apiName": "UK_Sales_Rep"
   },
   {
    "id": "00E000000000005AAA",
    "parentId": "00E000000000002AAA",
-   "name": "France Sales Manager"
+   "name": "France Sales Manager",
+   "apiName": "France_Sales_Manager"
   },
   {
    "id": "00E000000000006AAA",
    "parentId": "00E000000000005AAA",
-   "name": "France Sales Rep"
+   "name": "France Sales Rep",
+   "apiName": "France_Sales_Rep"
   }
  ],
  "territories": {
@@ -83,14 +89,16 @@
    "name": "EMEA Sales",
    "type": "Regular",
    "relatedId": null,
-   "includeBosses": false
+   "includeBosses": false,
+   "developerName": "EMEA_Sales"
   },
   {
    "id": "00G000000000002AAA",
    "name": "UK Sales",
    "type": "Regular",
    "relatedId": null,
-   "includeBosses": false
+   "includeBosses": false,
+   "developerName": "UK_Sales"
   },
   {
    "id": "00G000000000003AAA",
@@ -104,7 +112,8 @@
    "name": "France Sales",
    "type": "Regular",
    "relatedId": null,
-   "includeBosses": false
+   "includeBosses": false,
+   "developerName": "France_Sales"
   },
   {
    "id": "00G000000000005AAA",
@@ -264,5 +273,101 @@
   }
  ],
  "notes": [],
- "warnings": []
+ "warnings": [],
+ "sharing": {
+  "rules": {
+   "Account": {
+    "read": true,
+    "error": "",
+    "items": [
+     {
+      "kind": "owner",
+      "devName": "UK_Sales_to_EMEA_Sales",
+      "label": "UK Sales to EMEA Sales",
+      "description": "",
+      "level": "Read",
+      "account": {
+       "case": "None",
+       "contact": "Read",
+       "opportunity": "Read"
+      },
+      "from": [
+       {
+        "tag": "roleAndSubordinates",
+        "type": "RoleAndSubordinates",
+        "name": "UK_Sales_Rep"
+       }
+      ],
+      "to": [
+       {
+        "tag": "group",
+        "type": "Regular",
+        "name": "EMEA_Sales"
+       }
+      ],
+      "criteria": [],
+      "booleanFilter": ""
+     },
+     {
+      "kind": "owner",
+      "devName": "France_Sales_to_EMEA_Sales",
+      "label": "France Sales to EMEA Sales",
+      "description": "",
+      "level": "Read",
+      "account": {
+       "case": "None",
+       "contact": "Read",
+       "opportunity": "Read"
+      },
+      "from": [
+       {
+        "tag": "roleAndSubordinates",
+        "type": "RoleAndSubordinates",
+        "name": "France_Sales_Manager"
+       }
+      ],
+      "to": [
+       {
+        "tag": "group",
+        "type": "Regular",
+        "name": "EMEA_Sales"
+       }
+      ],
+      "criteria": [],
+      "booleanFilter": ""
+     },
+     {
+      "kind": "owner",
+      "devName": "UK_Sales_Edit_to_UK_Sales",
+      "label": "UK Sales Edit to UK Sales",
+      "description": "",
+      "level": "Edit",
+      "account": {
+       "case": "None",
+       "contact": "Edit",
+       "opportunity": "Edit"
+      },
+      "from": [
+       {
+        "tag": "role",
+        "type": "Role",
+        "name": "UK_Sales_Rep"
+       }
+      ],
+      "to": [
+       {
+        "tag": "group",
+        "type": "Regular",
+        "name": "UK_Sales"
+       }
+      ],
+      "criteria": [],
+      "booleanFilter": ""
+     }
+    ]
+   }
+  },
+  "values": {},
+  "fromGroups": {}
+ }
 }
