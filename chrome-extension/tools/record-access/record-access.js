@@ -253,7 +253,13 @@ function setupCombo(side) {
     input.removeAttribute("aria-activedescendant");
   };
 
-  input.addEventListener("focus", () => { input.select(); c.open(); });
+  input.addEventListener("focus", () => {
+    input.select();
+    // Focus moved here by the page (after picking the first user): do not open the "type at least 2 letters" list.
+    // It would push Explain down, and closing it on blur would move Explain up between mousedown and mouseup.
+    if (c.skipOpen) { c.skipOpen = false; return; }
+    c.open();
+  });
   input.addEventListener("click", () => { if (list.hidden) c.open(); });
   input.addEventListener("input", c.open);
   input.addEventListener("blur", () => { c.close(); input.value = state.sides[side].user?.name || ""; });
@@ -285,7 +291,7 @@ function pick(side, u, opts = {}) {
   showError("");
   renderChosen(side);
   updateExplain();
-  if (!opts.quiet && side === "a" && !state.sides.b.user) combos.b.input.focus();
+  if (!opts.quiet && side === "a" && !state.sides.b.user) { combos.b.skipOpen = true; combos.b.input.focus(); combos.b.skipOpen = false; }
 }
 
 function removeSide(side) {

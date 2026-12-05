@@ -43,8 +43,18 @@ jobs:
         run: |
           # manifest.json goes at the zip's root. tests/ and dev/ are not loaded by the extension
           # (the pages use shared/ and samples/, which stay in). Chrome refuses names starting with "_".
+          # The zip is built from a staging copy so shared/livereload.js can be replaced by a no-op:
+          # the release never asks for the dev server, so the browser logs no failed request.
           cp LICENSE chrome-extension/LICENSE
-          (cd chrome-extension && zip -r -X ../salesforce-capability-pack-extension.zip . \
+          rm -rf stage && cp -r chrome-extension stage
+          cat > stage/shared/livereload.js <<'STUB'
+          // Copyright (c) 2026 Sean R Fulton. All rights reserved. No permission is granted to use, copy, modify,
+          // or distribute this software without written permission.
+
+          // Release copy: live reload is a development feature, so this does nothing and makes no request.
+          export async function startLiveReload() {}
+          STUB
+          (cd stage && zip -r -X ../salesforce-capability-pack-extension.zip . \
             -x "tests/*" "dev/*" "*/__pycache__/*" "__pycache__/*" "node_modules/*" ".DS_Store")
           unzip -l salesforce-capability-pack-extension.zip
       - name: Create or update the release
