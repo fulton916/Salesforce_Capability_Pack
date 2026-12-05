@@ -142,13 +142,22 @@ export async function run(test) {
         "/sfmeta/read?type=SharingRules&type=Flow&names=Account",
         "/sfmeta/read?type=SharingRules&names=Account&extra=1",
         "/sf2meta/read?type=Flow&names=Account",
+        "/sfmeta/read?type=assignmentrules&names=Case", // the allowed type is spelled exactly
+        "/sfmeta/read?type=EscalationRules&names=Case",
+        "/sfmeta/read?type=AssignmentRule&names=Case",
+        "/sfmeta/read?type=AssignmentRules&names=Case%3C%2FfullNames%3E",
+        "/sfmeta/read?type=AssignmentRules&names=",
+        "/sfmeta/read?type=AssignmentRules&type=SharingRules&names=Case",
+        "/sfmeta/read?type=AssignmentRules&names=Case&extra=1",
+        "/sf2meta/read?type=Workflow&names=Case",
       ];
       for (const p of bad) assert.equal(await get(port, p), 403, p);
-      for (const p of ["/sfmeta/read?type=SharingRules&names=Account", "/sfmeta/read?type=SharingRules&names=Account,Case,My_Object__c", "/sf2meta/read?type=SharingRules&names=Account"]) {
+      for (const p of ["/sfmeta/read?type=SharingRules&names=Account", "/sfmeta/read?type=SharingRules&names=Account,Case,My_Object__c", "/sf2meta/read?type=SharingRules&names=Account", "/sfmeta/read?type=AssignmentRules&names=Case", "/sf2meta/read?type=AssignmentRules&names=Case"]) {
         assert.equal(await get(port, p), 503, p); // allowed, but no org
       }
       for (const m of ["POST", "PUT", "PATCH", "DELETE"]) {
         assert.equal(await send(port, "/sfmeta/read?type=SharingRules&names=Account", m), 405, m);
+        assert.equal(await send(port, "/sfmeta/read?type=AssignmentRules&names=Case", m), 405, m);
         assert.equal(await send(port, "/sf/services/data/v67.0/query", m), 405, m);
       }
       assert.equal(await get(port, "/sf/services/data/../x"), 403, "the /sf/ forwarding check is unchanged");
@@ -159,6 +168,9 @@ export async function run(test) {
     const r = spawnSync(py, ["-c", "import sys; sys.path.insert(0, sys.argv[1]); import dev_server as d; print(d.meta_envelope('tok<&>', 'SharingRules', ['A', 'B_c']).decode())", path.join(ext, "dev")], { encoding: "utf-8", env: { ...process.env, PYTHONDONTWRITEBYTECODE: "1" } });
     assert.equal(r.status, 0, r.stderr);
     assert.equal(r.stdout.trim(), '<?xml version="1.0" encoding="UTF-8"?><env:Envelope xmlns:env="http://schemas.xmlsoap.org/soap/envelope/" xmlns="http://soap.sforce.com/2006/04/metadata"><env:Header><SessionHeader><sessionId>tok&lt;&amp;&gt;</sessionId></SessionHeader></env:Header><env:Body><readMetadata><type>SharingRules</type><fullNames>A</fullNames><fullNames>B_c</fullNames></readMetadata></env:Body></env:Envelope>');
+    const r2 = spawnSync(py, ["-c", "import sys; sys.path.insert(0, sys.argv[1]); import dev_server as d; print(d.META_TYPES); print(d.meta_args('type=AssignmentRules&names=Case')); print(d.meta_args('type=Workflow&names=Case'))", path.join(ext, "dev")], { encoding: "utf-8", env: { ...process.env, PYTHONDONTWRITEBYTECODE: "1" } });
+    assert.equal(r2.status, 0, r2.stderr);
+    assert.equal(r2.stdout.trim().replace(/\r/g, ""), "('SharingRules', 'AssignmentRules')\n('AssignmentRules', ['Case'])\nNone");
     assert.ok(!existsSync(path.join(ext, "dev", "__pycache__")), "dev/__pycache__ was created");
   });
 }

@@ -1,0 +1,282 @@
+// Copyright (c) 2026 Sean R Fulton. All rights reserved. No permission is granted to use, copy, modify,
+// or distribute this software without written permission.
+
+// Reads for the case routing page. Read-only: SELECT and describe through SfApi (every call is a GET), plus the one fixed,
+// allow-listed Metadata API read in shared/metadata-read.js (the case assignment rule's entries). Nothing is written, nothing is stored.
+// Each part fails softly: one thing that cannot be read leaves the others, and the page says what is missing.
+
+import { chunk, soqlString } from "../../shared/sfconn.js";
+import { readMetadata } from "../../shared/metadata-read.js";
+import { describeFacts } from "../../shared/criteria.js";
+import { SHARING_FIELD_TYPES, usableFields, readFieldValues } from "../../shared/criteria-read.js";
+import { readFlowList, versionsToRead, readFlowVersion, readVersions } from "../../shared/flows-read.js";
+import { scanFlow, startInfo, stepLineText } from "../../shared/flow-scan.js";
+import { SCHEMA, parseCaseInput, caseNumberForms, parseAssignmentRules, entryFields } from "./case-routing-logic.js";
+
+const ID_OK = /^[A-Za-z0-9]{15}(?:[A-Za-z0-9]{3})?$/;
+const IDENT = /^[A-Za-z][A-Za-z0-9_]*$/;
+export const MAX_FLOWS = 80; // flows looked inside at most
+const NOW_TARGET = Object.freeze({ kind: "field", object: "Case", field: "OwnerId" });
+const reasonOf = (e) => String(e?.reason || e?.message || e || "").replace(/\s+/g, " ").slice(0, 160);
+const list = (xs) => xs.map(soqlString).join(", ");
+const uniq = (xs) => [...new Set(xs.filter(Boolean))];
+
+/** True when this error means the object or field is not there (a feature that is off), not a real failure. */
+const isOff = (e) => /INVALID_TYPE|sObject type|not supported|No such column|INVALID_FIELD/i.test(`${e?.errorCode || ""} ${e?.message || ""}`);
+
+// ---------- the case ----------
+
+/** Find the case from a typed Id, a link, or a case number. Throws a plain Error (readable words) when it cannot. */
+export async function readCase(api, input) {
+  const p = parseCaseInput(input);
+  if (!p) throw new Error("That does not look like a case. Paste the address of a case, its Id (it starts with 500) or its case number.");
+  if (p.kind === "otherId") throw new Error("That Id is not a case (a case Id starts with 500). Open a case, or type its case number.");
+  const where = p.kind === "id" ? `Id = ${soqlString(p.id)}` : `CaseNumber IN (${list(caseNumberForms(p.number))})`;
+  const { records } = await api.query(`SELECT Id, CaseNumber, Subject, Status, CreatedDate, OwnerId, Owner.Name, Owner.Type FROM Case WHERE ${where} LIMIT 2`);
+  const r = records[0];
+  if (!r) throw new Error(p.kind === "id" ? "No case was found with that Id. Check it, or that you can see the case." : `No case was found with the number ${p.number}.`);
+  const ownerKind = r.Owner?.Type === "Queue" || String(r.OwnerId || "").startsWith("00G") ? "queue" : "user";
+  return {
+    id: r.Id, number: r.CaseNumber || "", subject: r.Subject || "", status: r.Status || "", created: r.CreatedDate || "",
+    ownerId: r.OwnerId || "", ownerName: r.Owner?.Name || "", ownerKind,
+  };
+}
+
+// ---------- 1. owner history ----------
+
+async function namesOf(api, ids, warnings) {
+  const out = {};
+  const users = uniq(ids).filter((i) => i.startsWith("005") && ID_OK.test(i));
+  const groups = uniq(ids).filter((i) => i.startsWith("00G") && ID_OK.test(i));
+  for (const [obj, set] of [["User", users], ["Group", groups]]) {
+    for (const part of chunk(set, 100)) {
+      try {
+        const { records } = await api.query(`SELECT Id, Name FROM ${obj} WHERE Id IN (${list(part)})`);
+        for (const r of records) { out[r.Id] = r.Name; out[String(r.Id).slice(0, 15)] = r.Name; }
+      } catch (e) { warnings.push(`Names of ${obj === "User" ? "users" : "queues"} in the owner history: ${reasonOf(e)}`); }
+    }
+  }
+  return out;
+}
+
+export async function readOwnerHistory(api, caseId, warnings = []) {
+  const out = { read: false, error: "", rows: [], names: {}, anyOwnerHistory: null, truncated: false };
+  try {
+    const { records } = await api.query(
+      `SELECT Field, OldValue, NewValue, CreatedDate, CreatedById, CreatedBy.Name, DataType FROM CaseHistory WHERE CaseId = ${soqlString(caseId)} AND Field IN ('created', 'Owner', 'ownerAssignment') ORDER BY CreatedDate ASC LIMIT 1000`);
+    out.read = true;
+    out.truncated = records.length >= 1000;
+    out.rows = records.map((r) => ({
+      field: r.Field, oldValue: r.OldValue == null ? null : String(r.OldValue), newValue: r.NewValue == null ? null : String(r.NewValue),
+      at: r.CreatedDate, by: r.CreatedBy?.Name || "", byId: r.CreatedById || "", dataType: r.DataType || "",
+    }));
+  } catch (e) {
+    out.error = isOff(e) ? "case history is not available in this org" : reasonOf(e);
+    warnings.push(`Case history: ${e?.message || e}`);
+    return out;
+  }
+  const changed = out.rows.filter((r) => /^owner/i.test(r.field));
+  if (changed.length) {
+    out.names = await namesOf(api, changed.flatMap((r) => [r.oldValue, r.newValue]).filter((v) => /^(005|00G)/.test(v || "")), warnings);
+  } else {
+    // No owner change on this case: is the Owner field tracked at all? If no case in the org has any owner history, it is probably not.
+    try {
+      const { records } = await api.query("SELECT Id FROM CaseHistory WHERE Field IN ('Owner', 'ownerAssignment') LIMIT 1");
+      out.anyOwnerHistory = records.length > 0;
+    } catch (e) { warnings.push(`Is the Owner field tracked: ${reasonOf(e)}`); }
+  }
+  return out;
+}
+
+// ---------- 2. the case assignment rule ----------
+
+export async function readAssignmentRule(api, ctx, warnings = []) {
+  const out = { listRead: false, listError: "", rules: [], entriesRead: false, entriesError: "", parsed: [], values: {}, describe: null, assignees: { users: {}, queues: {} } };
+  try {
+    const { records } = await api.query("SELECT Id, Name, Active FROM AssignmentRule WHERE SobjectType = 'Case'");
+    out.rules = records.map((r) => ({ name: r.Name || "", active: !!r.Active }));
+    out.listRead = true;
+  } catch (e) {
+    out.listError = reasonOf(e);
+    warnings.push(`Assignment rule list: ${e?.message || e}`);
+  }
+  try {
+    const nodes = await readMetadata(api, "AssignmentRules", ["Case"]);
+    const activeNames = new Set(out.rules.filter((r) => r.active).map((r) => r.name.toLowerCase()));
+    out.parsed = parseAssignmentRules(nodes)
+      .map((r) => ({ ...r, active: r.active || activeNames.has(r.name.toLowerCase()) }))
+      .filter((r) => r.active);
+    out.entriesRead = true;
+  } catch (e) {
+    out.entriesError = e?.reason || reasonOf(e);
+    warnings.push(`Assignment rule entries: ${e?.message || e}`);
+  }
+  const rule = out.parsed[0];
+  if (!rule || !rule.entries.length) return out;
+  // The case's own values for the fields the criteria use, and what the describe says about them (picklist labels, record type names).
+  const wanted = entryFields(rule.entries).slice(0, 60);
+  if (wanted.length) {
+    try { out.describe = describeFacts(await api.describe("Case"), wanted); } catch (e) { warnings.push(`Case field labels: ${reasonOf(e)}`); }
+    try {
+      const fields = await usableFields(api, "Case", wanted, SHARING_FIELD_TYPES);
+      out.values = await readFieldValues(api, "Case", ctx.id, fields);
+    } catch (e) { warnings.push(`The case's values for rule criteria: ${reasonOf(e)}`); }
+  }
+  // Who each entry assigns to: a user by username, a queue by its API name.
+  const users = uniq(rule.entries.filter((e) => /^user$/i.test(e.assignedToType) || !e.assignedToType).map((e) => e.assignedTo)).filter((u) => u.length <= 120).slice(0, 200);
+  const queues = uniq(rule.entries.filter((e) => /^queue$/i.test(e.assignedToType)).map((e) => e.assignedTo)).filter((q) => IDENT.test(q)).slice(0, 200);
+  for (const part of chunk(users, 50)) {
+    try {
+      const { records } = await api.query(`SELECT Id, Username, Name, IsActive FROM User WHERE Username IN (${list(part)})`);
+      for (const r of records) out.assignees.users[String(r.Username).toLowerCase()] = { id: r.Id, name: r.Name, active: !!r.IsActive };
+    } catch (e) { warnings.push(`Users named in the rule: ${reasonOf(e)}`); }
+  }
+  for (const part of chunk(queues, 50)) {
+    try {
+      const { records } = await api.query(`SELECT Id, DeveloperName, Name FROM Group WHERE Type = 'Queue' AND DeveloperName IN (${list(part)})`);
+      for (const r of records) out.assignees.queues[String(r.DeveloperName).toLowerCase()] = { id: r.Id, name: r.Name };
+    } catch (e) { warnings.push(`Queues named in the rule: ${reasonOf(e)}`); }
+  }
+  return out;
+}
+
+// ---------- 3. flows that set the owner ----------
+
+/** Active flows that run when a case is saved (and Process Builder processes on Case) that have a step setting OwnerId.
+ *  `cache` (a Map) keeps flow contents for the page session. `progress(text)` is optional. */
+export async function readFlowsSettingOwner(api, { cache = new Map(), progress } = {}, warnings = []) {
+  const out = { read: false, error: "", scanned: 0, items: [], unreadable: [], otherActive: 0, capped: false };
+  let defs;
+  try { defs = await readFlowList(api); } catch (e) {
+    out.error = reasonOf(e);
+    warnings.push(`Flow list: ${e?.message || e}`);
+    return out;
+  }
+  out.read = true;
+  const active = defs.filter((d) => d.isActive && d.activeVersionId);
+  const isCase = (d) => String(d.triggerObjectName || "").toLowerCase() === "case";
+  const isProcess = (d) => String(d.processType || "").toLowerCase() === "workflow";
+  let toRead = active.filter((d) => isCase(d) || isProcess(d));
+  out.otherActive = active.length - toRead.length;
+  if (toRead.length > MAX_FLOWS) { toRead = toRead.slice(0, MAX_FLOWS); out.capped = true; }
+  const jobs = versionsToRead(toRead);
+  await readVersions((id) => readFlowVersion(api, id), jobs, cache, { onProgress: (done, total) => progress?.(total ? `Looking inside flows (${done} of ${total})…` : "") });
+  const describe = async (o) => { try { return await api.describe(o); } catch { return null; } };
+  for (const job of jobs) {
+    const entry = job.versionId ? cache.get(job.versionId) : null;
+    const label = job.def.label || job.def.apiName;
+    if (!entry || entry.error || !entry.metadata) { out.unreadable.push({ label, apiName: job.def.apiName }); continue; }
+    const meta = entry.metadata;
+    const start = startInfo(meta);
+    if (!isCase(job.def) && String(start.object || "").toLowerCase() !== "case") continue; // a process on another object
+    out.scanned++;
+    let scan;
+    try { scan = await scanFlow(meta, NOW_TARGET, { describe }); } catch (e) { warnings.push(`Flow ${job.def.apiName}: ${reasonOf(e)}`); out.unreadable.push({ label, apiName: job.def.apiName }); continue; }
+    const sets = scan.hits.filter((h) => h.action === "sets");
+    const possible = scan.possible.filter((h) => h.action === "sets");
+    if (!sets.length && !possible.length) continue;
+    out.items.push({
+      label, apiName: job.def.apiName, processType: job.def.processType, triggerType: start.triggerType || job.def.triggerType || "",
+      recordTriggerType: start.recordTriggerType || job.def.recordTriggerType || "", isProcess: !!start.isProcess || isProcess(job.def), processTrigger: start.processTrigger || "",
+      sets: dedupe(sets.map((h) => ({ text: stepLineText(h, NOW_TARGET) }))), possible: dedupe(possible.map((h) => ({ text: stepLineText(h, NOW_TARGET) }))),
+    });
+  }
+  out.items.sort((a, b) => a.label.localeCompare(b.label));
+  return out;
+}
+
+const dedupe = (xs) => { const seen = new Set(); return xs.filter((x) => (seen.has(x.text) ? false : seen.add(x.text))); };
+
+// ---------- 4. Omni-Channel ----------
+
+export async function readOmni(api, ctx, warnings = []) {
+  const out = { available: true, read: false, error: "", pending: [], work: [], notes: [] };
+  try {
+    const global = await api.describeGlobal();
+    const names = new Set((global.sobjects || []).map((s) => s.name));
+    if (!names.has("PendingServiceRouting") && !names.has("AgentWork")) return { ...out, available: false, read: true };
+    out.hasConfig = names.has("QueueRoutingConfig");
+    out.hasSkills = names.has("SkillRequirement");
+  } catch (e) {
+    out.available = null;
+    out.error = reasonOf(e);
+    warnings.push(`Omni-Channel check: ${e?.message || e}`);
+    return out;
+  }
+  let pending = [];
+  let work = [];
+  const id = soqlString(ctx.id);
+  let okCount = 0;
+  try {
+    ({ records: pending } = await api.query(`SELECT Id, QueueId, ServiceChannelId, RoutingType, RoutingModel, IsReadyForRouting, IsPushed, RoutingPriority FROM PendingServiceRouting WHERE WorkItemId = ${id}`));
+    okCount++;
+  } catch (e) { out.notes.push(`Pending routing requests could not be read (${reasonOf(e)}).`); warnings.push(`PendingServiceRouting: ${e?.message || e}`); }
+  try {
+    ({ records: work } = await api.query(`SELECT Id, UserId, User.Name, Status, OriginalQueueId, ServiceChannelId, RoutingType, RoutingModel, RequestDateTime, AssignedDateTime, AcceptDateTime, DeclineDateTime, CloseDateTime, CancelDateTime, DeclineReason, PendingServiceRoutingId FROM AgentWork WHERE WorkItemId = ${id} ORDER BY CreatedDate ASC LIMIT 200`));
+    okCount++;
+  } catch (e) { out.notes.push(`Agent work could not be read (${reasonOf(e)}).`); warnings.push(`AgentWork: ${e?.message || e}`); }
+  if (!okCount) { out.error = "neither the pending routing requests nor the agent work could be read"; return out; }
+  out.read = true;
+  const soft = async (what, fn, fallback) => { try { return await fn(); } catch (e) { out.notes.push(`${what} could not be read (${reasonOf(e)}).`); warnings.push(`${what}: ${e?.message || e}`); return fallback; } };
+  const queueIds = uniq([...pending.map((p) => p.QueueId), ...work.map((w) => w.OriginalQueueId)]).filter((q) => /^00G/.test(q) && ID_OK.test(q));
+  const queues = {};
+  if (queueIds.length) {
+    await soft("Queue names", async () => {
+      const { records } = await api.query(`SELECT Id, Name, QueueRoutingConfigId FROM Group WHERE Id IN (${list(queueIds)})`);
+      for (const r of records) queues[String(r.Id).slice(0, 15)] = { id: r.Id, name: r.Name, configId: r.QueueRoutingConfigId || "", configRead: false };
+    });
+    const cfgIds = uniq(Object.values(queues).map((q) => q.configId)).filter((c) => ID_OK.test(c));
+    if (cfgIds.length && out.hasConfig) {
+      const cfgs = await soft("Routing configurations", async () => {
+        const { records } = await api.query(`SELECT Id, MasterLabel, RoutingModel FROM QueueRoutingConfig WHERE Id IN (${list(cfgIds)})`);
+        return Object.fromEntries(records.map((r) => [String(r.Id).slice(0, 15), { name: r.MasterLabel, model: r.RoutingModel || "" }]));
+      }, null);
+      for (const q of Object.values(queues)) if (cfgs && q.configId) { q.config = cfgs[q.configId.slice(0, 15)] || null; q.configRead = !!q.config; }
+    }
+    for (const q of Object.values(queues)) if (!q.configId) q.configRead = true; // the queue has none
+  }
+  const chanIds = uniq([...pending.map((p) => p.ServiceChannelId), ...work.map((w) => w.ServiceChannelId)]).filter((c) => ID_OK.test(c));
+  const channels = {};
+  if (chanIds.length) {
+    await soft("Service channel names", async () => {
+      const { records } = await api.query(`SELECT Id, MasterLabel FROM ServiceChannel WHERE Id IN (${list(chanIds)})`);
+      for (const r of records) channels[String(r.Id).slice(0, 15)] = r.MasterLabel;
+    });
+  }
+  const skillsFor = {};
+  const skillOwners = uniq([...pending.map((p) => p.Id), ...work.map((w) => w.PendingServiceRoutingId)]).filter((s) => ID_OK.test(s));
+  if (out.hasSkills && skillOwners.length && [...pending, ...work].some((r) => r.RoutingType === "SkillsBased")) {
+    await soft("Required skills", async () => {
+      const { records } = await api.query(`SELECT RelatedRecordId, Skill.MasterLabel, IsAdditionalSkill FROM SkillRequirement WHERE RelatedRecordId IN (${list(skillOwners)})`);
+      for (const r of records) (skillsFor[String(r.RelatedRecordId).slice(0, 15)] ||= []).push({ name: r.Skill?.MasterLabel || "a skill", additional: !!r.IsAdditionalSkill });
+    });
+  }
+  const q = (id) => (id ? queues[String(id).slice(0, 15)] || { id, name: "" } : null);
+  out.pending = pending.map((p) => ({
+    queue: q(p.QueueId), channel: channels[String(p.ServiceChannelId || "").slice(0, 15)] || "", routingType: p.RoutingType || "", model: p.RoutingModel || "",
+    isReady: p.IsReadyForRouting, isPushed: !!p.IsPushed, priority: p.RoutingPriority ?? null, skills: skillsFor[String(p.Id).slice(0, 15)] || [],
+  }));
+  out.work = work.map((w) => ({
+    status: w.Status || "", userName: w.User?.Name || "", queue: q(w.OriginalQueueId), channel: channels[String(w.ServiceChannelId || "").slice(0, 15)] || "",
+    requested: w.RequestDateTime || "", assigned: w.AssignedDateTime || "", accepted: w.AcceptDateTime || "", declined: w.DeclineDateTime || "", closed: w.CloseDateTime || "", canceled: w.CancelDateTime || "",
+    declineReason: w.DeclineReason || "", skills: skillsFor[String(w.PendingServiceRoutingId || "").slice(0, 15)] || [],
+  }));
+  delete out.hasConfig;
+  delete out.hasSkills;
+  return out;
+}
+
+// ---------- all together ----------
+
+/** Read everything for one case. `ctx` = readCase's answer. The four parts run together; each fails softly. */
+export async function readCaseRouting(api, ctx, { cache, progress } = {}) {
+  const warnings = [];
+  const notes = [];
+  const [history, rule, flows, omni] = await Promise.all([
+    readOwnerHistory(api, ctx.id, warnings),
+    readAssignmentRule(api, ctx, warnings),
+    readFlowsSettingOwner(api, { cache, progress }, warnings),
+    readOmni(api, ctx, warnings),
+  ]);
+  return { schema: SCHEMA, case: ctx, history, rule, flows, omni, notes, warnings };
+}

@@ -64,4 +64,13 @@ export const TOOLS = [
     title: "Search the Setup Audit Trail",
     description: "Find who changed what in Setup, without downloading a file",
   },
+  {
+    id: "case-routing",
+    page: "tools/case-routing/case-routing.html",
+    title: "Why does this case have this owner?",
+    description: "Find out why a case went to its owner or queue: owner history, assignment rule, flows and Omni-Channel",
+    // Starts from the case open in this tab: its Id goes in the address of the page (a case number can also be typed there).
+    needsRecord: true,
+    noRecordDescription: "Open a case first, or type a case number on the page, to see why it has its owner",
+  },
 ];

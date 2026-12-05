@@ -21,6 +21,7 @@ export const FEEDBACK_TOOLS = {
   errors: "Error Tracer: read a debug log (extension)",
   grants: "Where does a user get this permission? (extension)",
   audit: "Search the Setup Audit Trail (extension)",
+  cases: "Why does this case have this owner? (extension)",
   menu: "Extension menu / other",
 };
 

@@ -1,0 +1,357 @@
+{
+  "schema": "sf-case-routing/1",
+  "case": {
+    "id": "500000000000001AAA",
+    "number": "00001234",
+    "subject": "Website order did not arrive",
+    "status": "Working",
+    "created": "2026-01-15T09:00:00.000+0000",
+    "ownerId": "005000000000002AAA",
+    "ownerName": "Sam Sample",
+    "ownerKind": "user"
+  },
+  "history": {
+    "read": true,
+    "error": "",
+    "truncated": false,
+    "anyOwnerHistory": null,
+    "names": {
+      "005000000000001AAA": "Alex Example",
+      "005000000000002AAA": "Sam Sample",
+      "00G000000000001AAA": "Support Queue A"
+    },
+    "rows": [
+      {
+        "field": "created",
+        "oldValue": null,
+        "newValue": null,
+        "at": "2026-01-15T09:00:00.000+0000",
+        "by": "Alex Example",
+        "byId": "005000000000001AAA",
+        "dataType": "Text"
+      },
+      {
+        "field": "Owner",
+        "oldValue": "005000000000001AAA",
+        "newValue": "00G000000000001AAA",
+        "at": "2026-01-15T09:00:01.000+0000",
+        "by": "Automated Process",
+        "byId": "005000000000009AAA",
+        "dataType": "EntityId"
+      },
+      {
+        "field": "Owner",
+        "oldValue": "Alex Example",
+        "newValue": "Support Queue A",
+        "at": "2026-01-15T09:00:01.000+0000",
+        "by": "Automated Process",
+        "byId": "005000000000009AAA",
+        "dataType": "Text"
+      },
+      {
+        "field": "Owner",
+        "oldValue": "00G000000000001AAA",
+        "newValue": "005000000000002AAA",
+        "at": "2026-01-15T13:30:00.000+0000",
+        "by": "Casey Agent",
+        "byId": "005000000000003AAA",
+        "dataType": "EntityId"
+      },
+      {
+        "field": "Owner",
+        "oldValue": "Support Queue A",
+        "newValue": "Sam Sample",
+        "at": "2026-01-15T13:30:00.000+0000",
+        "by": "Casey Agent",
+        "byId": "005000000000003AAA",
+        "dataType": "Text"
+      }
+    ]
+  },
+  "rule": {
+    "listRead": true,
+    "listError": "",
+    "rules": [
+      {
+        "name": "Support Routing",
+        "active": true
+      },
+      {
+        "name": "Old Routing",
+        "active": false
+      }
+    ],
+    "entriesRead": true,
+    "entriesError": "",
+    "parsed": [
+      {
+        "name": "Support Routing",
+        "active": true,
+        "entries": [
+          {
+            "n": 1,
+            "criteria": [
+              {
+                "field": "Case.Priority",
+                "op": "equals",
+                "value": "Critical"
+              }
+            ],
+            "booleanFilter": "",
+            "formula": "",
+            "assignedTo": "support_queue_b",
+            "assignedToType": "Queue"
+          },
+          {
+            "n": 2,
+            "criteria": [],
+            "booleanFilter": "",
+            "formula": "AND(ISPICKVAL(Origin, \"Web\"), Account.VIP__c = TRUE)",
+            "assignedTo": "casey.agent@example.com",
+            "assignedToType": "User"
+          },
+          {
+            "n": 3,
+            "criteria": [
+              {
+                "field": "Case.Origin",
+                "op": "equals",
+                "value": "Web"
+              },
+              {
+                "field": "Case.Type",
+                "op": "equals",
+                "value": "Problem"
+              },
+              {
+                "field": "Case.Type",
+                "op": "equals",
+                "value": "Question"
+              }
+            ],
+            "booleanFilter": "1 AND (2 OR 3)",
+            "formula": "",
+            "assignedTo": "support_queue_a",
+            "assignedToType": "Queue"
+          },
+          {
+            "n": 4,
+            "criteria": [
+              {
+                "field": "Case.Origin",
+                "op": "equals",
+                "value": "Web"
+              }
+            ],
+            "booleanFilter": "",
+            "formula": "",
+            "assignedTo": "sam.sample@example.com",
+            "assignedToType": "User"
+          }
+        ]
+      }
+    ],
+    "values": {
+      "Priority": "High",
+      "Origin": "Web",
+      "Type": "Problem"
+    },
+    "describe": {
+      "fields": {
+        "priority": {
+          "name": "Priority",
+          "label": "Priority",
+          "type": "picklist",
+          "picklist": [
+            {
+              "value": "High",
+              "label": "High"
+            },
+            {
+              "value": "Critical",
+              "label": "Critical"
+            },
+            {
+              "value": "Low",
+              "label": "Low"
+            }
+          ]
+        },
+        "origin": {
+          "name": "Origin",
+          "label": "Case Origin",
+          "type": "picklist",
+          "picklist": [
+            {
+              "value": "Web",
+              "label": "Web"
+            },
+            {
+              "value": "Phone",
+              "label": "Phone"
+            }
+          ]
+        },
+        "type": {
+          "name": "Type",
+          "label": "Case Type",
+          "type": "picklist",
+          "picklist": [
+            {
+              "value": "Problem",
+              "label": "Problem"
+            },
+            {
+              "value": "Question",
+              "label": "Question"
+            }
+          ]
+        }
+      },
+      "recordTypes": []
+    },
+    "assignees": {
+      "users": {
+        "casey.agent@example.com": {
+          "id": "005000000000003AAA",
+          "name": "Casey Agent",
+          "active": true
+        },
+        "sam.sample@example.com": {
+          "id": "005000000000002AAA",
+          "name": "Sam Sample",
+          "active": true
+        }
+      },
+      "queues": {
+        "support_queue_b": {
+          "id": "00G000000000002AAA",
+          "name": "Support Queue B"
+        },
+        "support_queue_a": {
+          "id": "00G000000000001AAA",
+          "name": "Support Queue A"
+        }
+      }
+    }
+  },
+  "flows": {
+    "read": true,
+    "error": "",
+    "scanned": 3,
+    "otherActive": 14,
+    "capped": false,
+    "unreadable": [],
+    "items": [
+      {
+        "label": "Case Owner Router",
+        "apiName": "Case_Owner_Router",
+        "processType": "AutoLaunchedFlow",
+        "triggerType": "RecordBeforeSave",
+        "recordTriggerType": "Create",
+        "isProcess": false,
+        "processTrigger": "",
+        "sets": [
+          {
+            "text": "Assignment 'Route web cases to Support Queue A': sets OwnerId (written as $Record.OwnerId)"
+          }
+        ],
+        "possible": []
+      },
+      {
+        "label": "Case Escalation Update",
+        "apiName": "Case_Escalation_Update",
+        "processType": "AutoLaunchedFlow",
+        "triggerType": "RecordAfterSave",
+        "recordTriggerType": "Update",
+        "isProcess": false,
+        "processTrigger": "",
+        "sets": [],
+        "possible": [
+          {
+            "text": "Update Records 'Save the case': saves a whole Case record, so it may set this field"
+          }
+        ]
+      }
+    ]
+  },
+  "omni": {
+    "available": true,
+    "read": true,
+    "error": "",
+    "notes": [],
+    "pending": [
+      {
+        "queue": {
+          "id": "00G000000000001AAA",
+          "name": "Support Queue A",
+          "configId": "0Bx000000000001AAA",
+          "configRead": true,
+          "config": {
+            "name": "Chat routing config",
+            "model": "MostAvailable"
+          }
+        },
+        "channel": "Cases",
+        "routingType": "SkillsBased",
+        "model": "MostAvailable",
+        "isReady": true,
+        "isPushed": false,
+        "priority": 2,
+        "skills": [
+          {
+            "name": "Billing",
+            "additional": false
+          },
+          {
+            "name": "German",
+            "additional": true
+          }
+        ]
+      }
+    ],
+    "work": [
+      {
+        "status": "Declined",
+        "userName": "Casey Agent",
+        "queue": {
+          "id": "00G000000000001AAA",
+          "name": "Support Queue A"
+        },
+        "channel": "Cases",
+        "requested": "2026-01-15T09:00:05.000+0000",
+        "assigned": "2026-01-15T09:00:09.000+0000",
+        "accepted": "",
+        "declined": "2026-01-15T09:01:09.000+0000",
+        "closed": "",
+        "canceled": "",
+        "declineReason": "Busy",
+        "skills": []
+      },
+      {
+        "status": "Opened",
+        "userName": "Sam Sample",
+        "queue": {
+          "id": "00G000000000001AAA",
+          "name": "Support Queue A"
+        },
+        "channel": "Cases",
+        "requested": "2026-01-15T09:01:10.000+0000",
+        "assigned": "2026-01-15T13:30:01.000+0000",
+        "accepted": "2026-01-15T13:30:20.000+0000",
+        "declined": "",
+        "closed": "",
+        "canceled": "",
+        "declineReason": "",
+        "skills": [
+          {
+            "name": "Billing",
+            "additional": false
+          }
+        ]
+      }
+    ]
+  },
+  "notes": [],
+  "warnings": []
+}

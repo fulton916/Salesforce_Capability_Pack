@@ -12,6 +12,8 @@ import { readRoles } from "../../shared/roles-read.js";
 import { ACCESS_SCHEMA, to18, looksLikeId, exactFirst } from "./record-access-logic.js";
 import { neededFields } from "./record-access-rules.js";
 import { readMetadata } from "../../shared/metadata-read.js";
+import { describeFacts } from "../../shared/criteria.js";
+import { SHARING_FIELD_TYPES, usableFields, readFieldValues } from "../../shared/criteria-read.js";
 import { parseSharingRules, criteriaFields, fromGroupNames } from "./record-access-sharing.js";
 
 const ID_CHUNK = 200;
@@ -41,38 +43,6 @@ async function soft(out, what, fn, fallback, { quietIfOff = false } = {}) {
     if (!(quietIfOff && isOff(e))) out.notes.push(`${w} could not be read, so it was not checked. Your user may not have permission to see it.`);
     return fallback;
   }
-}
-
-// Field types whose value can be compared with a text, number, true/false or null written in a rule.
-const SHARING_FIELD_TYPES = new Set(["multipicklist", "string", "picklist", "id", "reference", "boolean", "int", "double", "currency", "percent", "email", "phone", "url", "textarea", "date"]);
-const RULE_FIELD_TYPES = new Set(["string", "picklist", "id", "reference", "boolean", "int", "double", "currency", "percent", "email", "phone", "url", "textarea"]);
-
-/** Of the wanted field names, the ones this object has (by describe, any case) with a type that can be compared. API names only. */
-async function usableFields(api, objectApi, wanted, types = RULE_FIELD_TYPES) {
-  if (!wanted.length) return [];
-  const d = await api.describe(objectApi);
-  const byLower = new Map((d.fields || []).map((f) => [f.name.toLowerCase(), f]));
-  return wanted.map((w) => byLower.get(w.toLowerCase())).filter((f) => f && IDENT.test(f.name) && types.has(f.type)).map((f) => f.name);
-}
-
-/** One SELECT of the given fields from one record; {fieldName: value} (Salesforce returns ids as 18 characters). */
-async function readFieldValues(api, objectApi, id, fields) {
-  if (!fields.length) return {};
-  const { records } = await api.query(`SELECT ${fields.join(", ")} FROM ${objectApi} WHERE Id = ${soqlString(id)}`);
-  const r = records[0] || {};
-  return Object.fromEntries(fields.map((f) => [f, r[f] ?? null]));
-}
-
-/** What the sharing rule criteria need from an object's describe: each wanted field's label, type and picklist (value and label), and the record types. */
-function describeFacts(d, wanted) {
-  const byLower = new Map((d.fields || []).map((f) => [String(f.name).toLowerCase(), f]));
-  const fields = {};
-  for (const w of wanted) {
-    const f = byLower.get(w.toLowerCase());
-    if (f) fields[w.toLowerCase()] = { name: f.name, label: f.label || f.name, type: f.type, picklist: (f.picklistValues || []).map((p) => ({ value: p.value, label: p.label ?? p.value })) };
-  }
-  const recordTypes = (d.recordTypeInfos || []).filter((r) => r.recordTypeId).map((r) => ({ id: r.recordTypeId, name: r.name || "", developerName: r.developerName || "" }));
-  return { fields, recordTypes };
 }
 
 const blank = () => ({ notes: [], warnings: [] });

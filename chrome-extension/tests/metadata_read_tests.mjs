@@ -59,10 +59,11 @@ export async function run(test) {
   console.log("metadata read");
 
   await test("readMetadata refuses a type that is not on the allow-list and bad names, without making a request", async () => {
-    assert.deepEqual([...METADATA_TYPES], ["SharingRules"]);
+    assert.deepEqual([...METADATA_TYPES], ["SharingRules", "AssignmentRules"]);
     const { api, calls } = apiWith({ status: 200, text: RULES_XML });
     for (const [type, names] of [
       ["CustomObject", ["Account"]], ["Flow", ["Account"]], ["sharingrules", ["Account"]], [undefined, ["Account"]],
+      ["assignmentrules", ["Case"]], ["AssignmentRule", ["Case"]], ["EscalationRules", ["Case"]], ["Workflow", ["Case"]], ["AssignmentRules", []], ["AssignmentRules", ["Case</fullNames><type>X"]], ["AssignmentRules", ["Bad name"]],
       ["SharingRules", []], ["SharingRules", "Account"], ["SharingRules", ["Account</fullNames><type>X"]], ["SharingRules", ["Bad name"]],
       ["SharingRules", ["1Account"]], ["SharingRules", [""]], ["SharingRules", ["A&B"]], ["SharingRules", [null]],
       ["SharingRules", ["A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K"]], ["SharingRules", ["x".repeat(81)]],
@@ -72,6 +73,16 @@ export async function run(test) {
     assert.equal(calls.length, 0, "no request was made");
     await readMetadata(api, "SharingRules", ["A", "B", "C", "D", "E", "F", "G", "H", "I", "J"]); // ten is allowed
     assert.equal(calls.length, 1);
+  });
+
+  await test("readMetadata allows AssignmentRules (for Case) and sends the same fixed envelope with that type", async () => {
+    const { api, calls } = apiWith({ status: 200, text: RULES_XML });
+    await readMetadata(api, "AssignmentRules", ["Case"]);
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].opts.method, "POST");
+    assert.equal(calls[0].url, "https://acme.my.salesforce.com/services/Soap/m/67.0");
+    assert.ok(calls[0].opts.body.includes("<readMetadata><type>AssignmentRules</type><fullNames>Case</fullNames></readMetadata>"));
+    assert.deepEqual(calls[0].opts.headers, { "Content-Type": "text/xml", SOAPAction: '""' });
   });
 
   await test("readMetadata makes exactly one request: a POST to /services/Soap/m/<version> with the fixed, escaped envelope", async () => {

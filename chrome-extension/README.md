@@ -2,10 +2,10 @@
 
 (Formerly the `sf-psg-compare` folder. Saved group files still use the schema ids `sf-psg-snapshot/1`, `/2` and `/3`.)
 
-A Chrome extension with nine read-only tools: **Compare permission set groups**, **User access summary and
+A Chrome extension with ten read-only tools: **Compare permission set groups**, **User access summary and
 comparison**, **Territory & role hierarchy**, **Why can a user see this record?**, **Where is it used in flows?**,
 **Page details for a ticket**, **Error Tracer: read a debug log**, **Where does a user get this permission?** and
-**Search the Setup Audit Trail**.
+**Search the Setup Audit Trail** and **Why does this case have this owner?**.
 
 It works in any org you can log in to. It uses the Salesforce login you already have in the
 browser, so there is nothing to set up in the org. It only reads; it never changes anything.
@@ -51,6 +51,9 @@ Where does a user get this permission?:
 
 Search the Setup Audit Trail:
 - Who changed this permission set, field or user in Setup, and when, over the last few days or weeks, without downloading the Setup Audit Trail file?
+
+Why does this case have this owner?:
+- Why did this case go to that queue or person: who changed the owner and when, what the active case assignment rule does with it today, which flows set the owner, and what Omni-Channel did?
 
 ## Known limits
 
@@ -339,6 +342,49 @@ What it reads (`SELECT` only): `SELECT COUNT() FROM SetupAuditTrail WHERE ...`, 
 Try it: `python dev/dev_server.py --no-org`, then open
 <http://127.0.0.1:8765/tools/audit-trail/audit-trail.html?demo=1>. The demo has 480 made-up entries (with Riley Quinn recorded every way, a hidden maker, Login-As, a shared email and an accented name) dated from the moment you open it (a noisy kind, no section, no user, delegate and managed package entries, a very long sentence, two people with one name, same-second entries, and texts such as `=...` and `<img ...>` that show as plain text) and hints at the top. To try "Read older entries" on those 480 entries, add `&cap=200` to the address (demo only): a read then takes 200 entries and the page holds at most 600, so the button, its "remaining" wording and the end of the read can be seen; `&cap=100` shows the limit (300 held).
 
+## Why does this case have this owner?
+
+Use it when you are asked **"why did this case go to that queue or person?"**. It starts from a case (the one open in the
+tab, or a case number, Id or link you type) and shows, in this order, what Salesforce has that can answer it. Salesforce's own
+way is the Case History related list, then Setup > Case Assignment Rules (open the active rule, read the entries in order), then
+Flow Builder for flows that set the owner; this page puts the four together and does the matching for you. It is read-only.
+
+1. **Who changed the owner, and when.** From the case's history (`CaseHistory`, fields Owner and "Owner assignment"): one line per
+   change with who made it, when, and the old and new owner (user or queue). Salesforce stores two rows per change; the page shows one.
+   A change made by Automated Process (Salesforce's background user) is marked as possibly done by a flow or process. If the case has no
+   owner change it says so, and if no case in the org has any owner history it says the Owner field is probably not tracked and where to
+   turn that on.
+2. **Case assignment rule.** The active rule's name, and its entries in order with the number, the criteria in plain words (field
+   labels, picklist labels), who it assigns to (user or queue, by name) and whether this case matches **today**: Matches, Does not
+   match, or May match. The first entry that matches wins, as in Salesforce; entries after it are marked as not reached. An entry
+   that uses a formula, or a field of another object (Account or Contact), is always "May match" and its formula is shown as text,
+   never guessed. When a "May match" entry stands before the first match the page says the answer depends on it. A rule runs when
+   a case is created (or when someone ticks "Assign using active assignment rules"), so today's match can differ from what matched
+   then; the owner history shows what happened.
+3. **Flows that set the owner.** Active record-triggered flows on Case and Process Builder processes on Case that have a step setting
+   Owner ID, with the flow name, when it runs (before or after the save, create or update) and the step. They are always "may have
+   set the owner": the page does not know a flow ran for this case. It says "fits" only when the history shows an owner change by Automated
+   Process at the time the case was created. Other active flows (screen, scheduled, autolaunched, or triggered by other objects) are only counted;
+   "Where is it used in flows?" searches them.
+4. **Omni-Channel.** If the org has Omni-Channel, the case's pending routing request (queue, the queue's routing configuration,
+   skills-based or queue-based, ready or not) and its agent work (status, which agent, requested, assigned, accepted, declined,
+   closed, required skills). If not, one line says Omni-Channel is not on.
+
+**Copy for a ticket** puts all four, in plain text, on the clipboard.
+
+What it reads: `Case`, `CaseHistory`, `AssignmentRule`, the user and queue names, `FlowDefinitionView` and the Tooling `Flow` contents,
+the Omni-Channel objects (`PendingServiceRouting`, `AgentWork`, `QueueRoutingConfig`, `SkillRequirement`, `ServiceChannel`) when they exist,
+and the entries of the Case assignment rule. The entries can only be read through the Metadata API, so the extension makes the one fixed read-only
+`readMetadata` request it already makes for sharing rules (now for type AssignmentRules, name Case); it changes nothing. If that read fails
+(for example no permission) the page says "Assignment rule entries could not be read (reason)" and still names the active rule.
+
+Not covered: escalation rules, a Setup-wide view of all rules, assignment done by Apex or by an outside system, whether a flow
+actually ran for this case, other active flows beyond the Case ones, and the case as it was when a rule last ran (the rule is checked
+against the case as it is now).
+
+Try it: `python dev/dev_server.py --no-org`, then open <http://127.0.0.1:8765/tools/case-routing/case-routing.html?demo=1> (a made-up case).
+Against an org: `--target-org <alias>` and `?dev=1&record=<case Id>`.
+
 ## Install (unpacked, for your own browser)
 
 New to GitHub or to loading an extension? Follow the [step-by-step instructions](../README.md#get-the-chrome-extension) in the main README.
@@ -379,7 +425,7 @@ push it by policy.
 
 1. Open any page of the org in Chrome (Lightning, Setup or Classic) and log in as usual.
 2. Click the Salesforce Capability Pack button in Chrome's toolbar. On a Salesforce tab it shows "Connected to this org:"
-   and nine buttons: **Compare permission set groups** ("Find out how two permission set groups
+   and ten buttons: **Compare permission set groups** ("Find out how two permission set groups
    differ"), **User access summary and comparison** ("See what a user can access, compare two users or the same person in two orgs, or see who is in each Einstein Activity Capture configuration"),
    **Territory & role hierarchy** ("See the whole territory or role tree; export it for Excel"),
    **Why can a user see this record?** ("Explain who can see the record open in this tab, and why"),
@@ -388,7 +434,7 @@ push it by policy.
    ticket"), **Error Tracer: read a debug log** ("See what failed, where and for which user, from a
    debug log") and **Where does a user get this permission?** ("Find every profile, permission set and group that
    gives a user one permission") and **Search the Setup Audit Trail** ("Find who changed what in Setup, without
-   downloading a file"). On any other tab the buttons are greyed out; go to a Salesforce tab and click the icon again.
+   downloading a file") and **Why does this case have this owner?** ("Find out why a case went to its owner or queue: owner history, assignment rule, flows and Omni-Channel"). On any other tab the buttons are greyed out; go to a Salesforce tab and click the icon again.
    The record button reads the record Id from the address of the tab. On a Salesforce tab with no
    record open it stays enabled, says "Open a record first", and the page opens with an empty record
    box.
@@ -794,7 +840,7 @@ one again, or press **Show all tools**, to bring it back. Each change saves at o
 
 ## Report a bug or suggest an improvement
 
-The popup ends with a small footer line, "Report a bug · Suggest an improvement · Settings · v0.12.0", and all nine pages have the same two links at the top right. They open a new tab on GitHub with a short form already started: which
+The popup ends with a small footer line, "Report a bug · Suggest an improvement · Settings · v0.12.0", and all ten pages have the same two links at the top right. They open a new tab on GitHub with a short form already started: which
 tool, the extension version and your browser (for example "Chrome 131"). You read it, add what
 happened, and press Submit yourself.
 
@@ -894,6 +940,11 @@ Each tool has its own folder under `tools/`: `<tool>.html/.js/.css` is the page,
 | `tools/who-grants/who-grants-read.js` | Reads the user's assignments, groups, parts, muting sets and the object or field permissions for one permission (GET and `SELECT` only; the newest API version for this page only) |
 | `tools/audit-trail/audit-trail.*` | The "Search the Setup Audit Trail" page (html, js, extra css on top of `shared/pack.css` and `shared/user-picker.css`) |
 | `tools/audit-trail/audit-trail-logic.js` | Period bounds, entries, the search words, the three pick lists and their counts, sorting, the "only part was read" wording, the copy text, the CSV rows and the demo's fake org. Pure, no browser APIs |
+| `tools/case-routing/case-routing.*` | The "Why does this case have this owner?" page (html, js, css on top of `shared/pack.css`) |
+| `tools/case-routing/case-routing-logic.js` | History pairing, assignment rule entries and first match, flow and Omni-Channel wording, the ticket text. Pure |
+| `tools/case-routing/case-routing-read.js` | Reads the case, its history, the rule list and entries, flows and Omni-Channel (GET and SELECT, plus the one fixed Metadata read) |
+| `shared/criteria.js`, `shared/criteria-read.js` | Rule criteria checked against one record (picklist labels, record type names, boolean filter), shared by record access and case routing |
+| `shared/flows-read.js`, `shared/flow-scan.js` | Reading flows and looking inside them, shared by flow usage and case routing |
 | `tools/audit-trail/audit-trail-read.js` | The query text and the pager (`SELECT COUNT()`, then `SELECT` pages with progress, Stop, a 50,000 cap, the continuation for older entries and plain errors). GET only |
 | `shared/urlcontext.js` | Turns a Salesforce page address into an object and field. Pure |
 | `shared/sfread.js` | `readOrg`: the org name and edition shown in each page's header |
