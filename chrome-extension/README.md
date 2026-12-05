@@ -612,7 +612,7 @@ Sales': records owned by role 'UK Service' and the roles below it are shared wit
 (Read/Write)", then a line saying the owner matches (or does not, or could not be checked), then the usual steps of how the
 user reaches that role or group. Several that fit are all listed ("one of these 2 rules"). None that fits keeps the old
 wording, says "no matching rule found" and, on its own line, why and where to look in Setup > Sharing Settings. A rule to the
-same group at another access level is listed too, never hidden. Rules store picklist values by label and record types by name,
+same group at another access level is listed too, never hidden. When several rules fit, none fits, or the one rule that fits says the record does not match, one more line says "The rule or the record may have changed since this share was made, or Salesforce may still be updating its shares." (once per route, also in the copied text; never on a clean single match or a "may match"). Rules store picklist values by label and record types by name,
 and territories as "model.territory"; the page maps these through the object's field list and says "does not match" only when
 it is certain, otherwise "may match". Anything that cannot be
 worked out (a date compared by size, a territory owner, a group inside a group, a guest rule) is "may match" or "not

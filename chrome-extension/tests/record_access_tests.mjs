@@ -2605,6 +2605,8 @@ export async function run(test) {
     });
   }
   const stepsOf = (f, i = 0) => explain(f).users[0].routes[i].steps;
+  const HINT = "The rule or the record may have changed since this share was made, or Salesforce may still be updating its shares.";
+  const hints = (steps) => steps.filter((x) => x === HINT).length;
   const TO_EMEA = side("group", "EMEA_Sales");
 
   await test("sharing rules: one rule fits, so it is named with its label, what it shares from and to, the access level and whether the owner matches", () => {
@@ -2636,7 +2638,7 @@ export async function run(test) {
     const no = lead(side("role", "UK_Manager")); // exact role only: Maria is below it, not in it
     assert.equal(no[0], "Shared by a sharing rule with public group 'EMEA Sales' (no matching rule found)");
     assert.equal(no[1], "One rule shares with this group at this level, but the record does not match it. Look in Setup > Sharing Settings, under the Account sharing rules");
-    assert.match(no[2], /'Rule R': The record's owner, Maria Keller, is not in role 'UK Manager': this does not match the rule$/);
+    assert.match(no[3], /'Rule R': The record's owner, Maria Keller, is not in role 'UK Manager': this does not match the rule$/);
     const noOther = lead(side("roleAndSubordinates", "France_Rep"));
     assert.match(noOther[0], /no matching rule found/);
     const tell = lead(side("territory", "North")); // territories of the owner are not checked
@@ -2665,7 +2667,7 @@ export async function run(test) {
     assert.equal(yes[1], "The record matches the rule's criteria (Region equals East)");
     const no = run(eq, { Region__c: "West" });
     assert.match(no[0], /no matching rule found/);
-    assert.match(no[2], /does not match the rule's criteria \(Region equals East; Region is "West"\)$/);
+    assert.match(no[3], /does not match the rule's criteria \(Region equals East; Region is "West"\)$/);
     const maybe = run(eq, undefined);
     assert.match(maybe[0], /^Shared by sharing rule 'Criteria C'/);
     assert.match(maybe[1], /could not all be checked against the record, so it may match$/);
@@ -2713,16 +2715,18 @@ export async function run(test) {
     ]));
     const st = stepsOf(f);
     assert.equal(st[0], "Shared by a sharing rule with public group 'EMEA Sales' (Read only). It is one of these 2 rules, and Salesforce's share row does not say which");
-    assert.equal(st[1], "Rule 'Rule A': accounts owned by role 'UK Rep' are shared with public group 'EMEA Sales'. The record's owner, Maria Keller, is in role 'UK Rep': this matches the rule");
-    assert.match(st[2], /^Rule 'Rule B': accounts owned by role 'Sales Director' and the roles below it are shared with public group 'EMEA Sales'\. /);
-    assert.equal(st[3], "Ruled out: 'No match' (the record does not match their conditions)");
+    assert.equal(st[1], HINT, "several rules fit: the hint comes once, right after the headline");
+    assert.equal(st.filter((x) => x === HINT).length, 1);
+    assert.equal(st[2], "Rule 'Rule A': accounts owned by role 'UK Rep' are shared with public group 'EMEA Sales'. The record's owner, Maria Keller, is in role 'UK Rep': this matches the rule");
+    assert.match(st[3], /^Rule 'Rule B': accounts owned by role 'Sales Director' and the roles below it are shared with public group 'EMEA Sales'\. /);
+    assert.equal(st[4], "Ruled out: 'No match' (the record does not match their conditions)");
     assert.ok(!st.join("|").includes("Other group") && !st.join("|").includes("Wrong kind"));
     // the rule at another level is not hidden: it is listed with why
     assert.ok(st.some((x) => /^Rule 'Edit rule' shares with this group at Read\/Write, not Read only; Salesforce keeps the highest level on the share row\./.test(x)), st.join(" | "));
     // same label twice: told apart by API name
     const g = ruleFacts(rulesFor("Account", [ownerRule("A1", "Same", side("role", "UK_Rep"), TO_EMEA), ownerRule("A2", "Same", side("role", "UK_Rep"), TO_EMEA)]));
-    assert.match(stepsOf(g)[1], /^Rule 'Same' \(API name A1\)/);
-    assert.match(stepsOf(g)[2], /^Rule 'Same' \(API name A2\)/);
+    assert.match(stepsOf(g)[2], /^Rule 'Same' \(API name A1\)/);
+    assert.match(stepsOf(g)[3], /^Rule 'Same' \(API name A2\)/);
   });
 
   await test("sharing rules: no rule fits keeps today's wording and says no rule was found; rules that cannot be matched are named as not checked", () => {
@@ -2733,10 +2737,55 @@ export async function run(test) {
     const guest = { kind: "guest", devName: "GR", label: "Guest rule", description: "", level: "Read", account: null, from: [], to: [side("guestUser", "Site_Guest")], criteria: [], booleanFilter: "" };
     const g = stepsOf(ruleFacts(rulesFor("Account", [guest])));
     assert.match(g[0], /no matching rule found/);
-    assert.match(g[2], /^Not checked: rule 'Guest rule' shares with guest users/);
+    assert.match(g[3], /^Not checked: rule 'Guest rule' shares with guest users/);
     // an Apex or manual row is never a rule
     const f = ruleFacts(rulesFor("Account", []), { shares: { available: true, rows: [{ who: ID.gEmea, level: "Read", cause: "Manual" }] } });
     assert.equal(stepsOf(f)[0], "Shared manually with public group 'EMEA Sales'");
+  });
+
+  await test("sharing rules: the 'may have changed' sentence shows once on the uncertain outcomes only, not on a clean match or a may-match", () => {
+    // none fit (no rules, other group, other level, guest) and the one fitting rule says the owner does not match
+    assert.equal(hints(stepsOf(ruleFacts(rulesFor("Account", [])))), 1);
+    assert.equal(hints(stepsOf(ruleFacts(rulesFor("Account", [ownerRule("O", "Other", side("role", "UK_Rep"), side("group", "UK_Sales"))])))), 1);
+    assert.equal(hints(stepsOf(ruleFacts(rulesFor("Account", [ownerRule("E", "Edit rule", side("role", "UK_Rep"), TO_EMEA, "Edit")])))), 1);
+    const ownerNo = stepsOf(ruleFacts(rulesFor("Account", [ownerRule("R", "Rule R", side("role", "UK_Manager"), TO_EMEA), ownerRule("R2", "Rule R2", side("role", "France_Rep"), TO_EMEA)])));
+    assert.equal(hints(ownerNo), 1, "two ruled-out rules: still once");
+    assert.equal(ownerNo[2], HINT, "right after the reason line");
+    // the one fitting rule says the record does not match (criteria side)
+    const eq = [{ field: "Region__c", op: "equals", value: "East" }];
+    const desc = { fields: { region__c: { name: "Region__c", label: "Region", type: "string", picklist: [] } }, recordTypes: [] };
+    const crit = (values) => stepsOf(ruleFacts({ ...rulesFor("Account", [critRule("C", "Criteria C", TO_EMEA, eq)]), values: { Account: values }, describes: { Account: desc } }));
+    assert.equal(hints(crit({ Region__c: "West" })), 1);
+    // several fit
+    const two = stepsOf(ruleFacts(rulesFor("Account", [ownerRule("A", "Rule A", side("role", "UK_Rep"), TO_EMEA), ownerRule("B", "Rule B", side("roleAndSubordinates", "Sales_Director"), TO_EMEA)])));
+    assert.equal(hints(two), 1);
+    // clean single match and a single may-match: no sentence
+    assert.equal(hints(crit({ Region__c: "East" })), 0);
+    assert.equal(hints(stepsOf(ruleFacts(rulesFor("Account", [ownerRule("T", "Terr", side("territory", "North"), TO_EMEA)])))), 0, "may match");
+    assert.equal(hints(crit(undefined)), 0, "criteria not readable: may match");
+    // never in the headline
+    assert.ok(!two[0].includes("may have changed") && !ownerNo[0].includes("may have changed"));
+    // the copied text carries it too
+    assert.match(toPlainText(explain(ruleFacts(rulesFor("Account", [])))), /may have changed since this share was made/);
+  });
+
+  await test("sharing rules: the same sentence on account routes (once per route), not on a clean match", () => {
+    const mk = (items) => {
+      const f = acctFacts("Case", {
+        rows: [{ who: ID.gEmea, level: "Read", cause: "Rule" }],
+        owner: { id: ID.maria, name: "Maria Keller", roleId: ID.low, level: "None" },
+        groups: [grpDev(ID.gEmea, "Regular", "EMEA Sales", "EMEA_Sales")],
+        users: [user(ID.alice, "Alice Smith", { sf: SF_VIEW, memberOf: [{ groupId: ID.gEmea, memberId: ID.alice }] })],
+      });
+      f.roles = [{ id: ID.top, parentId: null, name: "Sales Director", apiName: "Sales_Director" }, { id: ID.mid, parentId: ID.top, name: "UK Manager", apiName: "UK_Manager" }, { id: ID.low, parentId: ID.mid, name: "UK Rep", apiName: "UK_Rep" }];
+      f.sharing = rulesFor("Account", items);
+      return explain(f).users[0].routes[0].steps;
+    };
+    const acc = { case: "Read", contact: "Read", opportunity: "Read" };
+    assert.equal(hints(mk([])), 1, "none fit");
+    assert.equal(hints(mk([ownerRule("AR", "A", side("role", "France_Rep"), TO_EMEA, "Edit", acc)])), 1, "one fits, owner does not match");
+    assert.equal(hints(mk([ownerRule("A1", "A1", side("roleAndSubordinates", "UK_Manager"), TO_EMEA, "Edit", acc), ownerRule("A2", "A2", side("roleAndSubordinates", "Sales_Director"), TO_EMEA, "Edit", acc)])), 1, "several fit");
+    assert.equal(hints(mk([ownerRule("AR", "A", side("roleAndSubordinates", "UK_Manager"), TO_EMEA, "Edit", acc)])), 0, "clean match");
   });
 
   await test("sharing rules: rules that were not read leave today's wording and say so in the notes; no rules facts keep the old note", () => {
@@ -2899,7 +2948,7 @@ export async function run(test) {
     const st = stepsOf(f);
     assert.equal(st[0], "Shared by a sharing rule with public group 'EMEA Sales' (no matching rule found)");
     assert.equal(st[1], "One rule shares with this group, but not at the level of this row. Look in Setup > Sharing Settings, under the Account sharing rules");
-    assert.match(st[2], /^Rule 'Edit rule' shares with this group at Read\/Write, not Read only; Salesforce keeps the highest level on the share row\. The record's owner, Maria Keller, is in role 'UK Rep': this matches the rule$/);
+    assert.match(st[3], /^Rule 'Edit rule' shares with this group at Read\/Write, not Read only; Salesforce keeps the highest level on the share row\. The record's owner, Maria Keller, is in role 'UK Rep': this matches the rule$/);
     assert.ok(!st.join("|").includes("none shares"));
   });
 

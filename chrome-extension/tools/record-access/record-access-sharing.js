@@ -344,6 +344,9 @@ export function fromText(rule, noun, env) {
   return noun;
 }
 
+/** One plain sentence, only on the uncertain outcomes (several rules fit, none fits, the one rule says the record does not match). */
+export const RULE_MAY_HAVE_CHANGED = "The rule or the record may have changed since this share was made, or Salesforce may still be updating its shares.";
+
 const ruleName = (r) => `'${r.label || r.devName}'`;
 
 /** The words for a route: {lead, extra}. `lead` replaces "Shared by a sharing rule with <group>"; `extra` are further steps.
@@ -376,7 +379,7 @@ export function ruleWords(res, { prefix, toLabel, noun, env, objectLabel, onAcco
     if (ruledOut.length) listed.push(`Ruled out: ${ruledOut.map((c) => ruleName(c.rule)).join(", ")} (${where} does not match their conditions)`);
     return {
       lead: `${prefix} by a sharing rule with ${toLabel} (${lvl(likely[0])}). It is one of these ${likely.length} rules, and Salesforce's share row does not say which`,
-      extra: [...listed, ...otherText, ...extra],
+      extra: [RULE_MAY_HAVE_CHANGED, ...listed, ...otherText, ...extra],
     };
   }
   const reason = res.total
@@ -388,6 +391,6 @@ export function ruleWords(res, { prefix, toLabel, noun, env, objectLabel, onAcco
     : `No sharing rules were found for ${objectLabel}`;
   return {
     lead: `${prefix} by a sharing rule with ${toLabel} (no matching rule found)`,
-    extra: [`${reason}. Look in Setup > Sharing Settings, under the ${objectLabel} sharing rules`, ...ruledOut.map((c) => `${ruleName(c.rule)}: ${c.text}`), ...otherText, ...extra],
+    extra: [`${reason}. Look in Setup > Sharing Settings, under the ${objectLabel} sharing rules`, RULE_MAY_HAVE_CHANGED, ...ruledOut.map((c) => `${ruleName(c.rule)}: ${c.text}`), ...otherText, ...extra],
   };
 }
