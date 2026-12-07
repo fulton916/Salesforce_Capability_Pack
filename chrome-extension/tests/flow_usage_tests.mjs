@@ -11,7 +11,7 @@ import path from "node:path";
 import { SfApi } from "../shared/sfconn.js";
 import { parseUrlContext, contextQuery, contextFromParams, pickByDeveloperName } from "../shared/urlcontext.js";
 import {
-  scanFlow, recordElements, elementsOf, idForms, looksLikeId, plainFlowType, buildResults, summaryLine, csvRows, csvText, csvFileName, localStamp, startSearchNotes,
+  scanFlow, recordElements, elementsOf, idForms, looksLikeId, plainFlowType, buildResults, summaryLine, possibleTitle, csvRows, csvText, csvFileName, localStamp, startSearchNotes,
   hitText, versionWords, flowKey, startInfo, nameWithApi, uniqueSteps, stepLineText,
 } from "../tools/flow-usage/flow-usage-scan.js";
 import {
@@ -390,10 +390,17 @@ export async function run(test) {
     const r = buildResults(scans);
     assert.equal(r.flowsSure, 2);
     assert.equal(r.flowsActive, 1);
-    assert.equal(r.flowsPossible, 2);
+    assert.equal(r.flowsPossible, 1); // A is also sure, so only C is "more"
+    assert.equal(r.flowsPossibleListed, 2);
+    assert.equal(possibleTitle(r), "Possible matches (2 flows, 1 already listed above)");
     assert.deepEqual(r.sure.map((s) => s.def.apiName), ["A", "B", "B"]);
     assert.equal(r.unreadable.length, 1);
-    assert.equal(summaryLine(r, T("x")), "Used in 2 flows, 1 of them active. 2 more flows may use it (see Possible matches).");
+    assert.equal(summaryLine(r, T("x")), "Used in 2 flows, 1 of them active. 1 more flow may use it (see Possible matches).");
+    assert.equal(possibleTitle({ flowsPossible: 2, flowsPossibleListed: 2 }), "Possible matches (2 flows)");
+    assert.equal(possibleTitle({ flowsPossible: 0, flowsPossibleListed: 2 }), "Possible matches (2 flows, all already listed above)");
+    assert.equal(possibleTitle({ flowsPossible: 0, flowsPossibleListed: 1 }), "Possible matches (1 flow, already listed above)");
+    assert.equal(possibleTitle({ flowsPossible: 3, flowsPossibleListed: 3 }), "Possible matches (3 flows)");
+    assert.equal(possibleTitle({ flowsPossible: 1 }), "Possible matches (1 flow)");
     assert.equal(summaryLine({ flowsSure: 7, flowsActive: 5, flowsPossible: 0 }, T("x")), "Used in 7 flows, 5 of them active.");
     assert.equal(summaryLine({ flowsSure: 1, flowsActive: 1, flowsPossible: 0 }, T("x")), "Used in 1 flow, and it is active.");
     assert.equal(summaryLine({ flowsSure: 3, flowsActive: 3, flowsPossible: 0 }, T("x")), "Used in 3 flows, all of them active.");
@@ -613,7 +620,9 @@ export async function run(test) {
     assert.equal(hitText(r.possible[0]), "Update Records 'Save it': saves a whole Account record, so it may set this field");
     assert.deepEqual(r.hits.map((h) => h.element), ["Fields"]); // field-by-field is still a sure hit
     const results = buildResults([{ def: def({ apiName: "W" }), versionKind: "active", ...r }]);
-    assert.equal(results.flowsPossible, 1);
+    assert.equal(results.flowsPossible, 0); // W also has a sure hit (Fields), so it is not "more"
+    assert.equal(results.flowsPossibleListed, 1);
+    assert.equal(possibleTitle(results), "Possible matches (1 flow, already listed above)");
     const rows = csvRows(results);
     const row = rows.find((x) => x[7] === "Save");
     assert.equal(row[11], "Possible");
@@ -1357,6 +1366,20 @@ export async function run(test) {
     assert.match(text, /Flows that use it \(1\):\n- Flow A\n\nFlows that may use it \(1\):\n- Flow B\n\nOther places:/);
     assert.equal((text.match(/Flow A/g) || []).length, 1);
     assert.match(ticketText({ title: "t", flowNames: { sure: [], possible: [] }, model: m }), /Flows that use it: none found\./);
+  });
+
+  await test("places: the ticket's 'may use it' number equals the page's 'N more flows may use it'", () => {
+    const def = (n) => ({ apiName: n, label: n, namespace: "" });
+    const hit = { kind: "Update", label: "u", element: "u", action: "sets", field: "Amount", ref: "Amount" };
+    const poss = { kind: "Get", label: "g", element: "g", action: "uses", field: "Amount", ref: "Amount" };
+    const r = buildResults([
+      { def: def("Flow_A"), versionId: "301000000000001AAA", versionKind: "active", hits: [hit], possible: [poss] },
+      { def: def("Flow_B"), versionId: "301000000000002AAA", versionKind: "active", hits: [hit], possible: [] },
+      { def: def("Flow_C"), versionId: "301000000000003AAA", versionKind: "active", hits: [], possible: [poss] },
+    ]);
+    assert.equal(flowLists(r).possible.length, 1);
+    assert.equal(r.flowsPossible, 1);
+    assert.equal(flowLists(r).possible.length, r.flowsPossible);
   });
 
   await test("places: a field on another kind of object names the object, not the field, as the other kind", () => {

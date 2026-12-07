@@ -5,7 +5,7 @@ import { SfApi, findSession, isSalesforceHost } from "../../shared/sfconn.js";
 import { readOrg } from "../../shared/sfread.js";
 import { searchWords, matchesWords } from "../../shared/pick.js";
 import { readFlowList, versionsToRead, readFlowVersion, readVersions, whyUnreadable, resolveContext } from "./flow-usage-read.js";
-import { scanFlow, startInfo, stepName, buildResults, summaryLine, plainFlowType, versionWords, nameWithApi, uniqueSteps, looksLikeId, csvFileName, localStamp, startSearchNotes } from "./flow-usage-scan.js";
+import { scanFlow, startInfo, stepName, buildResults, summaryLine, possibleTitle, plainFlowType, versionWords, nameWithApi, uniqueSteps, looksLikeId, csvFileName, localStamp, startSearchNotes } from "./flow-usage-scan.js";
 import { buildObjectView, RUN_ORDER_RULE, noOrderBlockText, metaWords, objectSummary, objectCsvRows, objectCsvFileName } from "./flow-usage-object.js";
 import { readPlaces, unreadResult } from "./flow-usage-places-read.js";
 import { placesModel, ticketText, flowLists, withPlaces, missedHeading, missedHelp, versionsNote } from "./flow-usage-places.js";
@@ -608,7 +608,7 @@ function render() {
 
   $("#possiblePanel").hidden = !r.possible.length;
   $("#possiblePanel").open = r.possible.length > 0 && r.sure.length === 0;
-  $("#possibleTitle").textContent = `Possible matches (${r.flowsPossible})`;
+  $("#possibleTitle").textContent = possibleTitle(r);
   $("#possibleHelp").textContent = "A field with this name appears in these steps, but the flow does not say which object it belongs to, the link to it could not be followed, or the step saves a whole record at once.";
   $("#possible").replaceChildren(...r.possible.map((s) => flowItem(s, s.possible, t)));
 
