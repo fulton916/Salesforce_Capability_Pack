@@ -30,6 +30,7 @@
 .chip.maybe { background: var(--warn-bg); color: var(--b); }
 .entries .row { margin-top: 4px; font-size: 14px; }
 .entries .formula { font-family: var(--mono); font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; margin-top: 6px; }
+.panel h3 { font-size: 14px; margin: 14px 0 0; }
 .outcome { font-weight: 600; margin: 12px 0 4px; }
 .flowlist > li, .omnilist > li { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; }
 .flowlist .fname { font-weight: 600; }

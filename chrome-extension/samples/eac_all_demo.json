@@ -690,7 +690,43 @@
         "Profile": null
       },
       "PermissionSetGroup": null
+    },
+    {
+      "Id": "0BaDEMO00000010AAA",
+      "AssigneeId": "005DEMO00000011AAA",
+      "PermissionSetId": "0PSDEMO00000092AAA",
+      "PermissionSetGroupId": null,
+      "PermissionSet": {
+        "Name": "Demo_Activity_Platform",
+        "Label": "Demo Activity Platform",
+        "IsOwnedByProfile": false,
+        "Type": "Session",
+        "Profile": null,
+        "HasActivationRequired": true,
+        "LicenseId": "10LDEMO00000001AAA",
+        "IsCustom": true,
+        "NamespacePrefix": "demoInternal"
+      },
+      "PermissionSetGroup": null
+    },
+    {
+      "Id": "0BaDEMO00000011AAA",
+      "AssigneeId": "005DEMO00000012AAA",
+      "PermissionSetId": "0PSDEMO00000093AAA",
+      "PermissionSetGroupId": null,
+      "PermissionSet": {
+        "Name": "Demo_Standard_Activity_Capture",
+        "Label": "Demo Standard Activity Capture",
+        "IsOwnedByProfile": false,
+        "Type": "Standard",
+        "Profile": null,
+        "HasActivationRequired": false,
+        "LicenseId": "0PLDEMO00000001AAA",
+        "IsCustom": false,
+        "NamespacePrefix": "force"
+      },
+      "PermissionSetGroup": null
     }
   ],
-  "permissionAssignmentsNote": "Made-up permission assignments that give Einstein Activity Capture, in the shape the reader returns (PermissionSetAssignment records). Gray Madeup has none; Emery Test gets access from the profile."
+  "permissionAssignmentsNote": "Made-up permission assignments that give Einstein Activity Capture, in the shape the reader returns (PermissionSetAssignment records). Gray Madeup has none; Emery Test gets access from the profile; Kai Demo has a session-based set (needs activation) and Logan Placeholder a Standard set tied to a license, so Remove and Move show the notes."
 }

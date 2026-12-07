@@ -243,20 +243,19 @@ export function assigneeOf(entry, assignees, ownerId) {
   return { text: `${noun} '${hit.name || entry.assignedTo}'${inactive}`, known: true, isOwner: !!ownerId && !!hit.id && id15(hit.id) === id15(ownerId), inactive: hit.active === false };
 }
 
-/** Evaluate every entry, in order, against the case's values. Returns {entries: [{n, state, stateText, words, detail, formula, assignee, ...}], decision}.
- *  decision: {status: "first" | "depends" | "none", firstN, maybeBefore: [n...], maybeAll: [n...]}. First match wins, as Salesforce does. */
-export function evaluateRule(rule, { values, describe, assignees, ownerId } = {}) {
-  const entries = (rule?.entries || []).map((e) => {
-    const asg = assigneeOf(e, assignees, ownerId);
-    const base = { n: e.n, assignedTo: e.assignedTo, assignedToType: e.assignedToType, assignee: asg.text, assigneeKnown: asg.known, isOwner: asg.isOwner, inactive: !!asg.inactive, formula: e.formula || "" };
-    if (e.formula) {
-      return { ...base, kind: "formula", state: "maybe", words: "a formula decides (shown below, not worked out here)", detail: "" };
-    }
-    if (!e.criteria.length) return { ...base, kind: "none", state: "maybe", words: "no criteria are listed in this entry", detail: "" };
-    const norm = { criteria: e.criteria.map((c) => ({ ...c, field: caseField(c.field) })), booleanFilter: e.booleanFilter };
-    const c = checkCriteria(norm, values, describe);
-    return { ...base, kind: "criteria", state: c.state, words: criteriaWords(norm, describe, { numbered: true }), detail: c.detail };
-  });
+/** One entry's criteria against the case's values (shared by assignment and escalation entries): {kind, state, words, detail}.
+ *  A formula, or an entry with no criteria, is "maybe": the formula is shown, not worked out. */
+function matchEntry(e, values, describe) {
+  if (e.formula) return { kind: "formula", state: "maybe", words: "a formula decides (shown below, not worked out here)", detail: "" };
+  if (!e.criteria.length) return { kind: "none", state: "maybe", words: "no criteria are listed in this entry", detail: "" };
+  const norm = { criteria: e.criteria.map((c) => ({ ...c, field: caseField(c.field) })), booleanFilter: e.booleanFilter };
+  const c = checkCriteria(norm, values, describe);
+  return { kind: "criteria", state: c.state, words: criteriaWords(norm, describe, { numbered: true }), detail: c.detail };
+}
+
+/** First match wins, as Salesforce does. Marks each evaluated entry (stateText, winner, skipped) and returns the decision:
+ *  {status: "first" | "depends" | "none", firstN, maybeBefore: [n...], maybeAll: [n...]}. */
+function decideFirst(entries) {
   const firstYes = entries.find((e) => e.state === "yes");
   const maybes = entries.filter((e) => e.state === "maybe");
   const decision = { status: "none", firstN: null, maybeBefore: [], maybeAll: maybes.map((e) => e.n) };
@@ -270,7 +269,17 @@ export function evaluateRule(rule, { values, describe, assignees, ownerId } = {}
     e.winner = decision.firstN === e.n && decision.status === "first";
     e.skipped = decision.firstN !== null && e.n > decision.firstN; // Salesforce stops at the first match
   }
-  return { entries, decision };
+  return decision;
+}
+
+/** Evaluate every entry, in order, against the case's values. Returns {entries: [{n, state, stateText, words, detail, formula, assignee, ...}], decision}.
+ *  decision: see decideFirst. */
+export function evaluateRule(rule, { values, describe, assignees, ownerId } = {}) {
+  const entries = (rule?.entries || []).map((e) => {
+    const asg = assigneeOf(e, assignees, ownerId);
+    return { n: e.n, assignedTo: e.assignedTo, assignedToType: e.assignedToType, assignee: asg.text, assigneeKnown: asg.known, isOwner: asg.isOwner, inactive: !!asg.inactive, formula: e.formula || "", ...matchEntry(e, values, describe) };
+  });
+  return { entries, decision: decideFirst(entries) };
 }
 
 export const RULE_RUNS_NOTE =
@@ -321,6 +330,198 @@ export function ruleView(facts, owned = {}) {
     header: `The active case assignment rule is '${rule.name}'. Its entries are checked in order, and the first one that matches decides.`,
     caveat: RULE_RUNS_NOTE, entries: ev.entries, outcome, notes: [], ruleName: rule.name, decision: d,
   };
+}
+
+// ---------- 2b. the escalation rule ----------
+
+/** The `records` nodes of an EscalationRules answer (from readMetadata) as plain rules:
+ *  [{name, active, entries: [{n, criteria, booleanFilter, formula, businessHoursSource, businessHours, startTime, stopWhenModified, actions: [...]}]}].
+ *  An action is {minutes, assignedTo, assignedToType, assignedToTemplate, notifyTo, notifyToTemplate, notifyEmails, notifyCc}. Entries keep the file order. */
+export function parseEscalationRules(recordNodes) {
+  const out = [];
+  for (const rec of recordNodes || []) {
+    for (const r of kids(rec, "escalationRule")) {
+      const entries = kids(r, "ruleEntry").map((e, i) => ({
+        n: i + 1,
+        criteria: kids(e, "criteriaItems").map((c) => ({ field: txt(kid(c, "field")), op: txt(kid(c, "operation")), value: txt(kid(c, "value")) })),
+        booleanFilter: txt(kid(e, "booleanFilter")),
+        formula: txt(kid(e, "formula")),
+        businessHoursSource: txt(kid(e, "businessHoursSource")),
+        businessHours: txt(kid(e, "businessHours")),
+        startTime: txt(kid(e, "escalationStartTime")),
+        stopWhenModified: txt(kid(e, "disableEscalationWhenModified")) === "true",
+        actions: kids(e, "escalationAction").map((a) => ({
+          minutes: Number.parseInt(txt(kid(a, "minutesToEscalation")), 10),
+          assignedTo: txt(kid(a, "assignedTo")),
+          assignedToType: txt(kid(a, "assignedToType")),
+          assignedToTemplate: txt(kid(a, "assignedToTemplate")),
+          notifyTo: txt(kid(a, "notifyTo")),
+          notifyToTemplate: txt(kid(a, "notifyToTemplate")),
+          notifyEmails: kids(a, "notifyEmail").map(txt).filter(Boolean),
+          notifyCc: txt(kid(a, "notifyCcRecipients")) === "true",
+          notifyOwner: txt(kid(a, "notifyCaseOwner")) === "true",
+        })),
+      }));
+      out.push({ name: txt(kid(r, "fullName")), active: txt(kid(r, "active")) === "true", entries });
+    }
+  }
+  return out;
+}
+
+/** The Case fields the escalation entries' criteria need. */
+export const escalationFields = entryFields;
+
+/** 90 -> "90 minutes", 240 -> "4 hours", 1440 -> "1 day", 90+60 -> "2 hours 30 minutes". */
+export function minutesWords(m) {
+  if (!Number.isFinite(m) || m < 0) return "an unknown time";
+  if (m === 0) return "no time (at once)";
+  const d = Math.floor(m / 1440), h = Math.floor((m % 1440) / 60), r = m % 60;
+  const parts = [];
+  if (d) parts.push(plural(d, "day", "days"));
+  if (h) parts.push(plural(h, "hour", "hours"));
+  if (r) parts.push(plural(r, "minute", "minutes"));
+  return parts.join(" ");
+}
+
+/** The clock of one entry in words: which business hours the minutes are counted in, and from when. */
+export function clockWords(e) {
+  const src = lc(e.businessHoursSource);
+  let hours;
+  if (src === "case") hours = "counted in the business hours set on the case";
+  else if (src === "static" || (!src && e.businessHours)) hours = e.businessHours ? `counted in business hours '${e.businessHours}'` : "counted in business hours (not named)";
+  else hours = "counted in plain clock time (no business hours)";
+  const from = lc(e.startTime) === "caselastmodified" ? "from the last change to the case" : lc(e.startTime) === "casecreation" || !e.startTime ? "from when the case was created" : `from ${e.startTime}`;
+  return `${hours}, ${from}`;
+}
+
+/** One action in words: "after 4 hours reassigns to queue 'X'; notifies user 'Y'". `assignees` as in assigneeOf. */
+export function actionWords(a, assignees, ownerId) {
+  const parts = [];
+  const asg = a.assignedTo ? assigneeOf({ assignedTo: a.assignedTo, assignedToType: a.assignedToType }, assignees, ownerId) : null;
+  if (asg) parts.push(`reassigns the case to ${asg.text}${asg.isOwner ? " (the current owner)" : ""}`);
+  const who = [];
+  if (a.notifyTo) who.push(assigneeOf({ assignedTo: a.notifyTo, assignedToType: "User" }, assignees).text);
+  if (a.notifyOwner) who.push("the case owner");
+  if (a.notifyEmails.length) who.push(`email address${a.notifyEmails.length === 1 ? "" : "es"} ${a.notifyEmails.join(", ")}`);
+  if (who.length) parts.push(`notifies ${who.join(" and ")}${a.notifyCc ? " (and the case contact is copied)" : ""}`);
+  else if (a.notifyCc) parts.push("copies the case contact");
+  if (!parts.length) parts.push("does nothing that is listed here (no new owner and no one to notify)");
+  const tpl = [a.assignedToTemplate && `email template for the new owner: ${a.assignedToTemplate}`, a.notifyToTemplate && `email template for the notice: ${a.notifyToTemplate}`].filter(Boolean);
+  const hit = asg && asg.known ? (lc(a.assignedToType) === "queue" ? assignees?.queues : assignees?.users)?.[lc(a.assignedTo)] : null;
+  const target = hit ? { id: hit.id || "", name: hit.name || "", text: asg.text } : null;
+  const short = `After ${minutesWords(a.minutes)}: ${parts.join("; ")}.`;
+  return { minutes: a.minutes, short, text: `${short}${tpl.length ? ` (${tpl.join("; ")})` : ""}`, target, assignedTo: a.assignedTo, assignedToType: a.assignedToType };
+}
+
+const escalationNote =
+  "An escalation rule acts on a case that is still open, once the time in an action has passed since the start time of the entry. Salesforce runs escalation actions some time after they are due, not to the minute. The entries are checked against the case as it is today, so this can differ from what matched earlier.";
+
+/** Owner changes in the history that an action of this rule could explain: same new owner as the target of a reassign action.
+ *  Never a cause: only "could explain". Returns [{at, when, text, n}] newest first. */
+export function escalationTies(entries, facts, fmt = formatUtc) {
+  const changes = historyOwnerChanges(facts).filter((c) => c.to && (c.to.id || c.to.name));
+  const created = facts.case?.created;
+  const out = [];
+  for (const ch of [...changes].reverse()) {
+    const hits = [];
+    for (const e of entries) for (const a of e.actions) {
+      if (!a.assignedTo || !a.target) continue; // a target that is not resolved cannot be compared
+      const sameId = ch.to.id && a.target.id && id15(ch.to.id) === id15(a.target.id);
+      const sameName = !ch.to.id && ch.to.name && lc(ch.to.name) === lc(a.target.name || "");
+      if (!sameId && !sameName) continue;
+      if (kindWord(ch.to.kind || ownerKindOf(ch.to.id)) !== kindWord(lc(a.assignedToType) === "queue" ? "queue" : "user")) continue;
+      // The clock starts at or after the creation, and business hours only make it slower: a change earlier than that cannot be this action.
+      if (created && Number.isFinite(a.minutes) && (new Date(ch.at) - new Date(created)) / 60000 < a.minutes - 1) continue;
+      hits.push({ e, a });
+    }
+    if (!hits.length) continue;
+    const bits = hits.map(({ e, a }) => {
+      let fit = "";
+      if (e.clock === "plain" && e.startFrom === "created" && created && Number.isFinite(a.minutes)) {
+        const lag = (new Date(ch.at) - new Date(created)) / 60000 - a.minutes;
+        if (lag >= -1 && lag <= 90) fit = ` The timing is close to when the action was due: it was ${minutesWords(Math.round((new Date(ch.at) - new Date(created)) / 60000))} after the case was created.`;
+      }
+      return `entry ${e.n} has an action after ${minutesWords(a.minutes)} that reassigns the case to ${a.target.text}${e.state === "no" ? " (but that entry does not match the case today)" : ""}.${fit}`;
+    });
+    out.push({
+      at: ch.at, when: fmt(ch.at), n: hits[0].e.n,
+      text: `${ch.by || "Someone"} changed the owner to ${personWords(ch.to)}. An escalation could explain this: ${bits.join(" Also ")} The history does not say whether it was an escalation.`,
+    });
+  }
+  return out;
+}
+
+export function escalationView(facts, fmt = formatUtc) {
+  const x = facts.escalation;
+  const title = "Escalation rule";
+  const empty = { entries: [], outcome: "", ties: [], statusLine: "", caveat: "", notes: [] };
+  if (!x) return { state: "unread", title, header: "The escalation rules were not read.", ...empty };
+  if (x.read === false || (x.entriesRead === false)) {
+    return { state: "failed", title, header: `The escalation rules could not be read${x.error ? ` (${x.error})` : ""}. Look in Setup > Escalation Rules.`, ...empty };
+  }
+  const rule = (x.parsed || []).find((r) => r.active);
+  if (!rule) return { state: "noActive", title, header: "No escalation rule is active in this org now, so none will move this case. A rule that was active earlier is not shown here.", ...empty };
+  const cs = x.caseState || {};
+  const statusLine = cs.read === false || cs.isEscalated === undefined
+    ? "Whether the case is marked as escalated could not be read."
+    : cs.isEscalated
+      ? "The case is marked as escalated. An escalation rule, a flow or a person can set that mark, so it does not say which."
+      : "The case is not marked as escalated.";
+  const ownerId = facts.case?.ownerId;
+  const entries = rule.entries.map((e) => {
+    const m = matchEntry(e, x.values, x.describe);
+    const actions = e.actions.map((a) => actionWords(a, x.assignees, ownerId));
+    return {
+      n: e.n, formula: e.formula || "", ...m, actions, clock: lc(e.businessHoursSource) === "case" || lc(e.businessHoursSource) === "static" || (!e.businessHoursSource && e.businessHours) ? "hours" : "plain",
+      startFrom: lc(e.startTime) === "caselastmodified" ? "modified" : "created", clockText: clockWords(e), stopWhenModified: e.stopWhenModified,
+    };
+  });
+  const d = decideFirst(entries);
+  const by = (n) => entries.find((e) => e.n === n);
+  const first = d.firstN !== null ? by(d.firstN) : null;
+  const closed = cs.isClosed === true;
+  const sum = (e) => e.actions.map((a, i) => (i ? `then ${a.short.charAt(0).toLowerCase()}${a.short.slice(1)}` : a.short).replace(/\.$/, "")).join("; ");
+  const timing = first && !closed ? timingWords(first, cs, fmt) : { text: "", kind: "" };
+  let outcome;
+  if (!entries.length) outcome = "The rule has no entries, so it escalates nothing.";
+  else if (closed) outcome = `The case is closed, so no further escalation is expected.${first ? ` (Entry ${first.n} would match: ${sum(first)}.)` : ""}`;
+  else if (d.status === "first") outcome = `Today entry ${first.n} is the first that matches. ${sum(first)}. ${timing.text}`;
+  else if (d.status === "depends") {
+    const mb = d.maybeBefore.length ? d.maybeBefore : d.maybeAll;
+    const list = mb.join(", ");
+    outcome = first
+      ? `Entry ${first.n} matches, but ${mb.length === 1 ? "entry" : "entries"} ${list} before it could not be checked, so ${mb.length === 1 ? "it" : "they"} may match first. If ${mb.length === 1 ? "it does" : "they do"} not, ${sum(first)}. ${timing.text}`
+      : `No entry clearly matches. ${mb.length === 1 ? "Entry" : "Entries"} ${list} could not be checked and may match.`;
+  } else outcome = "No entry matches this case today, so the rule would not escalate it.";
+  if (cs.isEscalated && first && !closed && d.status !== "none" && timing.kind === "stopped") outcome += " The case is marked as escalated; that may have happened before the change, or come from a flow or a person. The data does not show which.";
+  else if (cs.isEscalated && first && !closed && d.status !== "none" && timing.kind !== "ahead") outcome += " Because the case is already marked as escalated, this may be what happened, but the data does not show that it was.";
+  const ties = escalationTies(entries, facts, fmt);
+  return {
+    state: "entries", title,
+    header: `The active escalation rule is '${rule.name}'. Its entries are checked in order, and the first one that matches decides.`,
+    statusLine, entries, outcome: outcome.replace(/\s+/g, " ").trim(), ties, caveat: escalationNote, ruleName: rule.name, decision: d, notes: [],
+  };
+}
+
+/** When the first action of an entry is due, when that can be told. Hedged: it assumes the case is open and unchanged. */
+function timingWords(e, cs, fmt) {
+  const a = e.actions[0];
+  if (!a || !Number.isFinite(a.minutes)) return { text: "", kind: "" };
+  const createdMs = new Date(cs.created).getTime(), modMs = new Date(cs.lastModified).getTime();
+  if (e.stopWhenModified && e.startFrom === "created" && Number.isFinite(createdMs) && Number.isFinite(modMs) && modMs - createdMs > 60000) {
+    return { kind: "stopped", text: `The case was changed after it was created (created ${fmt(cs.created)}, last changed ${fmt(cs.lastModified)}), and this entry's escalation stops when the case is changed, so it may already be switched off for this case. No due time is given, because it may not happen. The data does not show which changes count.` };
+  }
+  if (e.clock === "hours") return { kind: "hours", text: "The time counts only business hours, so the exact moment is not worked out here." };
+  const startIso = e.startFrom === "modified" ? cs.lastModified : cs.created;
+  if (!startIso || Number.isNaN(new Date(startIso).getTime())) return { text: "", kind: "" };
+  const due = new Date(new Date(startIso).getTime() + a.minutes * 60000);
+  const dueText = fmt(due.toISOString());
+  const startWord = e.startFrom === "modified" ? "the last change to the case" : "the creation of the case";
+  const ahead = due.getTime() > Date.now();
+  if (cs.isEscalated && ahead) return { kind: "ahead", text: `The first action is due about ${dueText} (${minutesWords(a.minutes)} after ${startWord}), which is still ahead, so the escalated mark may have come from somewhere else.` };
+  if (cs.isEscalated) return { kind: "passed", text: `The first action fell due about ${dueText} (${minutesWords(a.minutes)} after ${startWord}), if nothing changed the case in between.` };
+  if (ahead) return { kind: "ahead", text: `If the case stays open and unchanged, the first action would run at about ${dueText} (${minutesWords(a.minutes)} after ${startWord}), or a little later.` };
+  return { kind: "passed", text: `The first action fell due about ${dueText} (${minutesWords(a.minutes)} after ${startWord}) but the case is not marked as escalated, so it may not have run (for example the case was changed meanwhile, or the entry did not match then).` };
 }
 
 // ---------- 3. flows that set the owner ----------
@@ -420,15 +621,17 @@ export function explain(facts, opts = {}) {
   const ownerLine = c.ownerName ? `Current owner: ${c.ownerName}${c.ownerKind === "queue" ? " (a queue)" : " (a user)"}` : "Current owner: not shown";
   const history = historyView(facts, fmt);
   const rule = ruleView(facts);
+  const escalation = escalationView(facts, fmt);
   const flows = flowsView(facts, fmt);
   const omni = omniView(facts, fmt);
   const lines = [];
   if (history.state === "found") lines.push(`The owner was last changed on ${history.items[0].when}: ${history.items[0].text.replace(/ Salesforce logs.*$| Automated Process is.*$/, "")}`);
   else lines.push(history.lead.split(/(?<=\.)\s/)[0]); // no change, not tracked, or not read: the first sentence
   if (rule.state === "entries") lines.push(rule.outcome);
+  if (escalation.ties.length) lines.push(`An escalation rule could explain the owner change on ${escalation.ties[0].when}.`);
   const headline = lines.join(" ");
   return {
-    schema: SCHEMA, caseLine, ownerLine, headline, history, rule, flows, omni,
+    schema: SCHEMA, caseLine, ownerLine, headline, history, rule, escalation, flows, omni,
     notes: [...(facts.notes || [])], warnings: [...(facts.warnings || [])],
   };
 }
@@ -453,12 +656,24 @@ export function toPlainText(view) {
   if (view.rule.outcome) out.push(view.rule.outcome);
   if (view.rule.caveat) out.push(view.rule.caveat);
   out.push("");
-  out.push("3. Flows that set the owner");
+  out.push("3. Escalation rule");
+  out.push(view.escalation.header);
+  if (view.escalation.statusLine) out.push(view.escalation.statusLine);
+  for (const e of view.escalation.entries) {
+    out.push(`- Entry ${e.n}: ${e.stateText}${e.skipped ? " (after the first match, so Salesforce does not get to it)" : ""}. When: ${e.words}${e.detail && e.state === "no" ? ` (${e.detail})` : ""}.${e.formula ? ` Formula: ${e.formula.replace(/\s+/g, " ")}.` : ""} Timing: ${e.clockText}.${e.stopWhenModified ? " Escalation stops when the case is changed." : ""}`);
+    for (const a of e.actions) out.push(`    ${a.text}`);
+  }
+  if (view.escalation.outcome) out.push(view.escalation.outcome);
+  if (view.escalation.ties.length) out.push("Owner changes an escalation could explain:");
+  for (const t of view.escalation.ties) out.push(`- ${t.when}: ${t.text}`);
+  if (view.escalation.caveat) out.push(view.escalation.caveat);
+  out.push("");
+  out.push("4. Flows that set the owner");
   out.push(view.flows.header);
   for (const f of view.flows.items) out.push(`- ${f.name}${f.api && f.api !== f.name ? ` (${f.api})` : ""}: ${f.trigger}. ${f.steps.map((s) => `${s.text}${s.may ? " (possible)" : ""}`).join("; ")}. ${f.verdict}`);
   for (const n of view.flows.notes) out.push(n);
   out.push("");
-  out.push("4. Omni-Channel");
+  out.push("5. Omni-Channel");
   out.push(view.omni.header);
   for (const p of view.omni.pending) out.push(`- ${p.text}${p.skills ? ` ${p.skills}` : ""}`);
   for (const w of view.omni.work) out.push(`- ${w.text}`);

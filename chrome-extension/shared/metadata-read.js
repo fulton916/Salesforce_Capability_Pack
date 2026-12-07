@@ -7,7 +7,7 @@
 // nothing in the org, but it is a POST, so it is fenced tightly:
 //   - `readMetadata` below is the ONLY code in the extension that sets a request method other than GET
 //     (tests scan every source file for this);
-//   - only the types in METADATA_TYPES can be asked for (two today: SharingRules and AssignmentRules), and only names that are plain
+//   - only the types in METADATA_TYPES can be asked for (three today: SharingRules, AssignmentRules and EscalationRules), and only names that are plain
 //     API names (letters, digits, underscore), at most MAX_NAMES per call;
 //   - the request is built here from a fixed template; the type and names are checked first and XML-escaped, and the session
 //     id is escaped too. No other path, method or body can be sent through it;
@@ -18,7 +18,7 @@
 // To allow another type later, add it to METADATA_TYPES, here and in
 // dev/dev_server.py, and add a test.
 
-export const METADATA_TYPES = Object.freeze(["SharingRules", "AssignmentRules"]);
+export const METADATA_TYPES = Object.freeze(["SharingRules", "AssignmentRules", "EscalationRules"]);
 export const MAX_NAMES = 10;
 export const NAME_PATTERN = /^[A-Za-z][A-Za-z0-9_]*$/;
 const MAX_ANSWER = 8_000_000; // characters; a longer answer is refused rather than parsed

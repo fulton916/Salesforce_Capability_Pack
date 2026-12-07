@@ -11,7 +11,7 @@ import {
   ACTION_LIST, ACTIONS, CONFIG_ID_HELP, CONFIG_ID_BAD, CHANGE_WARNING, NO_UNDO_ADD, AFTER_STEP, INSPECTOR_UNVERIFIED, READ_ONLY_NOTE,
   NOT_VERIFIED_NOTE, MOVE_ORDER_NOTE, MOVE_UNDO_NOTE, PROFILE_ASSIGNMENT_NOTE, GIVE_BACK_NOTE,
   validConfigId, inspectorSteps, parsePasted, matchPasted, knownConfigs, entryFromRow, entryFromUser, entryFromRecord, entryKey,
-  planChange, planUserCount, planRemovalCount, involvedPermissions, permissionWarning, permissionRowFrom, skipGroups, skipHelp, previewSummary,
+  FLAGS_UNREAD_NOTE, planChange, planUserCount, planRemovalCount, involvedPermissions, permissionWarning, permissionRowFrom, skipGroups, skipHelp, previewSummary,
   outputFor, changeFileName, copyWithFallback, duplicatesText,
 } from "./user-access-eac-changes.js";
 import {
@@ -1060,7 +1060,7 @@ function renderPreview(plan) {
       nameList(users.map((i) => {
         const n = i.removals?.length || 0;
         const how = n > 1 ? ` (${n} assignments, and they lose Einstein Activity Capture only when all are deleted)` : "";
-        return `${i.name}${i.fromName ? ` (now in ${i.fromName})` : ""}${how}${i.note ? ` ${i.note}` : ""}`;
+        return `${i.name}${i.fromName ? ` (now in ${i.fromName})` : ""}${how}${i.note ? ` ${i.note}` : ""}${i.flagNotes?.length ? ` Check: ${i.flagNotes.join(" ")}` : ""}`;
       })));
   }
   const involved = involvedPermissions(plan);
@@ -1069,7 +1069,12 @@ function renderPreview(plan) {
       el("ul", { class: "eac-names" }, involved.map((p) => el("li", {},
         el("strong", { text: p.label }),
         ` (${p.kind === "group" ? "permission set group" : "permission set"}${p.apiName ? `, ${p.apiName}` : ""}): ${num(p.users)} ${p.users === 1 ? "user" : "users"}. `,
-        el("span", { class: "eac-warn-text", text: permissionWarning(p.kind) })))));
+        el("span", { class: "eac-warn-text", text: permissionWarning(p.kind) }),
+        ...p.notes.map((t) => el("div", { class: "eac-warn-text", text: t }))))));
+  }
+  if (plan.flagsUnread && involved.length) {
+    parts.push(el("div", { class: "eac-warn", text: FLAGS_UNREAD_NOTE }));
+    if (plan.flagsRaw) parts.push(el("details", { class: "tech" }, el("summary", { text: "Technical details" }), el("div", { text: plan.flagsRaw })));
   }
   if (plan.action === "move" && users.length) parts.push(el("p", { class: "help", text: MOVE_ORDER_NOTE }));
   for (const g of skipGroups(plan)) {

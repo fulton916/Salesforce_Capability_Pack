@@ -212,14 +212,29 @@ export async function readEacPermissionAssignments(api, userIds, { onCount = () 
   const add = (list) => { for (const r of list) byId.set(r.Id, r); onCount(byId.size); };
   let separate = false;
   let first = null;
+  let unread = false; // true once an answer came from the plain query: the flags were not read
+  let extra = true; // the session and license fields; dropped for good if this org's API version lacks one
+  const ask = async (part, cond) => {
+    if (extra) {
+      try { return await queryPaged(api, permissionQuery(part, cond, { extra: true })); } catch (e) { first = first || e; extra = false; }
+    }
+    try {
+      const plain = await queryPaged(api, permissionQuery(part, cond, { extra: false }));
+      unread = true;
+      return plain;
+    } catch (e) {
+      extra = true; // the plain query fails too, so the extra fields were not the problem (a permission field may be missing)
+      throw e;
+    }
+  };
   for (const part of chunk(safeIds(userIds), PERMISSION_BATCH)) {
     if (!separate) {
-      try { add(await queryPaged(api, permissionQuery(part, both))); continue; } catch (e) { first = e; separate = true; }
+      try { add(await ask(part, both)); continue; } catch (e) { first = e; separate = true; }
     }
     // One of the two fields may not exist in this org: ask each alone and use every answer that works.
     let worked = false;
     for (const cond of alone) {
-      try { add(await queryPaged(api, permissionQuery(part, cond))); worked = true; } catch { /* the other field may still work */ }
+      try { add(await ask(part, cond)); worked = true; } catch { /* the other field may still work */ }
     }
     if (!worked) {
       const err = new Error(PERMISSION_READ_FAILED);
@@ -228,5 +243,8 @@ export async function readEacPermissionAssignments(api, userIds, { onCount = () 
       throw err;
     }
   }
-  return [...byId.values()].map(permissionRowFrom);
+  const rows = [...byId.values()].map(permissionRowFrom);
+  // Still an array. `flagsUnread` tells the plan that no set could be checked for activation or a license (issue #90).
+  if (unread) { rows.flagsUnread = true; rows.flagsRaw = first?.message || ""; }
+  return rows;
 }
