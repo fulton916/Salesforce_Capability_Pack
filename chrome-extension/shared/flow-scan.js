@@ -560,7 +560,9 @@ export function hitText(h) {
 
 /** Group scans into what the page shows.
  *  `scans`: [{def, versionId, versionKind: "active" | "latest", hits, possible, wholeRecord, error?}].
- *  Returns {sure, possible, unreadable, flowsSure, flowsActive, flowsPossible}. */
+ *  Returns {sure, possible, unreadable, flowsSure, flowsActive, flowsPossible, flowsPossibleListed}.
+ *  `flowsPossible` counts only the flows that are not already among the sure ones (the "more flows" number);
+ *  `flowsPossibleListed` counts every flow in the Possible matches list, including those also sure. */
 export function buildResults(scans) {
   const sure = scans.filter((s) => !s.error && s.hits?.length);
   const possible = scans.filter((s) => !s.error && s.possible?.length);
@@ -575,7 +577,8 @@ export function buildResults(scans) {
     unreadable: unreadable.sort(byName),
     flowsSure: flows.size,
     flowsActive: active.size,
-    flowsPossible: distinct(possible).size,
+    flowsPossible: [...distinct(possible)].filter((k) => !flows.has(k)).length,
+    flowsPossibleListed: distinct(possible).size,
   };
 }
 
@@ -619,6 +622,16 @@ export function summaryLine(r, target) {
   }
   if (r.flowsPossible) s += ` ${r.flowsPossible} more ${r.flowsPossible === 1 ? "flow" : "flows"} may use it (see Possible matches).`;
   return s;
+}
+
+/** The title of the Possible matches section, saying how many of its flows are already counted as sure. */
+export function possibleTitle(r) {
+  const listed = r.flowsPossibleListed ?? r.flowsPossible ?? 0;
+  const extra = Math.min(listed, Math.max(0, listed - (r.flowsPossible ?? listed)));
+  const word = listed === 1 ? "flow" : "flows";
+  if (!extra) return `Possible matches (${listed} ${word})`;
+  if (extra === listed) return listed === 1 ? "Possible matches (1 flow, already listed above)" : `Possible matches (${listed} flows, all already listed above)`;
+  return `Possible matches (${listed} flows, ${extra} already listed above)`;
 }
 
 export const CSV_HEADER = [
