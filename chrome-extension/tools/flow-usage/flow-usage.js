@@ -5,8 +5,12 @@ import { SfApi, findSession, isSalesforceHost } from "../../shared/sfconn.js";
 import { readOrg } from "../../shared/sfread.js";
 import { searchWords, matchesWords } from "../../shared/pick.js";
 import { readFlowList, versionsToRead, readFlowVersion, readVersions, whyUnreadable, resolveContext } from "./flow-usage-read.js";
-import { scanFlow, startInfo, stepName, buildResults, summaryLine, plainFlowType, versionWords, nameWithApi, uniqueSteps, looksLikeId, csvText, csvFileName, localStamp, startSearchNotes } from "./flow-usage-scan.js";
-import { buildObjectView, RUN_ORDER_RULE, noOrderBlockText, metaWords, objectSummary, objectCsvText, objectCsvFileName } from "./flow-usage-object.js";
+import { scanFlow, startInfo, stepName, buildResults, summaryLine, plainFlowType, versionWords, nameWithApi, uniqueSteps, looksLikeId, csvFileName, localStamp, startSearchNotes } from "./flow-usage-scan.js";
+import { buildObjectView, RUN_ORDER_RULE, noOrderBlockText, metaWords, objectSummary, objectCsvRows, objectCsvFileName } from "./flow-usage-object.js";
+import { readPlaces, unreadResult } from "./flow-usage-places-read.js";
+import { placesModel, ticketText, flowLists, withPlaces, missedHeading, missedHelp, versionsNote } from "./flow-usage-places.js";
+import { toCsv } from "../../shared/csv.js";
+import { csvRows } from "./flow-usage-scan.js";
 import { contextFromParams } from "../../shared/urlcontext.js";
 import { startLiveReload } from "../../shared/livereload.js";
 import { issueUrl, FEEDBACK_TOOLS, versionText } from "../../shared/feedback.js";
@@ -49,6 +53,10 @@ const state = {
   describes: new Map(), // object API name -> describe (promise); one describe call per object for the whole page session
   scans: new Map(), // flow version Id -> {start, records}, what the object view needs from a flow's contents
   objectView: null, // what the object view shows now
+  placesCache: new Map(), // "Object.Field" -> what the dependency list returned; memory only, for the page session
+  places: null, // {target, result} for the search on screen
+  flowsDone: null, // the target whose flow results are on screen
+  model: null, // what the "other places" panel shows now
 };
 
 // ---------- where the data comes from: the org, or the made-up sample in demo mode ----------
@@ -78,6 +86,15 @@ const source = {
       })().catch((e) => { state.describes.delete(k); throw e; }));
     }
     return state.describes.get(k);
+  },
+  async places(target) {
+    if (!DEMO) return readPlaces(state.api, target);
+    const skip = unreadResult(target);
+    if (skip) return skip;
+    const d = (await sample()).dependencies || {};
+    const key = target.kind === "field" ? `${target.object}.${target.field}` : target.object;
+    const e = d[key] || { rows: [] };
+    return { status: "ok", rows: e.rows, objectOf: e.objectOf || {}, capped: !!e.capped };
   },
   async flows() {
     if (DEMO) return (await sample()).flows.map((f) => f.def);
@@ -123,7 +140,7 @@ function showOrg(o, host, via) {
     via ? el("span", { class: "badge demo", text: via }) : "",
     el("span", { class: "host", text: host })
   );
-  document.title = `Where is it used in flows? – ${o.name || host}`;
+  document.title = `Where is it used? – ${o.name || host}`;
 }
 
 async function connect() {
@@ -316,9 +333,89 @@ function run(target) {
   Object.assign(state, startSearchNotes(state.pending));
   state.target = target;
   // One at a time: a second search waits for the first read, then finds everything already in memory.
+  state.places = null;
+  state.model = null;
+  state.flowsDone = null;
+  state.flowsFailed = false;
+  $("#placesPanel").hidden = true;
+  if (target.kind !== "text") loadPlaces(target, my);
   state.chain = state.chain.then(() => (target.kind === "object" ? doRunObject(target, my) : doRun(target, my))).catch(() => {});
   return state.chain;
 }
+
+// ---------- other places: Salesforce's dependency list ----------
+
+const placesKey = (t) => (t.kind === "field" ? `${t.object}.${t.field}` : t.object);
+
+/** Read the other places for a field or an object. Runs beside the flow reading; the panel draws when both are ready. */
+async function loadPlaces(target, my) {
+  const key = placesKey(target);
+  let result = state.placesCache.get(key);
+  if (!result) {
+    try { result = await source.places(target); } catch (e) { result = { status: "failed", error: { message: e.message, raw: e.message } }; }
+    if (result.status === "ok" || result.status === "standard" || result.status === "unsupported" || result.status === "notfound") state.placesCache.set(key, result); // a failed read is tried again
+  }
+  if (my !== state.seq) return;
+  if (result.status === "failed" && result.error?.raw) state.tech.push(`Other places: ${result.error.raw}`);
+  state.places = { target, result };
+  maybeDrawPlaces();
+}
+
+const NO_FLOWS = { sure: [], possible: [], unreadable: [] };
+
+/** Draw the panel once what it needs is there: the dependency list, and for a field the flow results (they decide which flows are "new"). */
+function maybeDrawPlaces() {
+  const p = state.places;
+  if (!p || p.target !== state.target) return;
+  const t = p.target;
+  if (t.kind === "field" && state.flowsDone !== t) return;
+  // With no flow results (the flow read failed) there is nothing to compare with, so every flow Salesforce lists is an ordinary entry.
+  const known = t.kind === "field" && !state.flowsFailed ? [...state.results.sure, ...state.results.possible].map((s) => ({ id: s.def.id, label: s.def.label, apiName: s.def.apiName })) : null;
+  const m = placesModel(p.result, t, known);
+  state.model = m;
+  drawPlaces(m);
+  if (t.kind === "field") {
+    const r = state.results || NO_FLOWS;
+    $("#download").disabled = !r.sure.length && !r.possible.length && !r.unreadable.length && !m.total;
+  }
+}
+
+function placeItem(it) {
+  return el("li", {}, el("span", { class: "nm", text: it.shown }), it.objectLabel ? el("span", { class: "on", text: ` on ${it.objectLabel}` }) : null, it.versions > 1 ? el("span", { class: "on", text: versionsNote(it) }) : null);
+}
+
+function drawPlaces(m) {
+  $("#placesPanel").hidden = false;
+  $("#placesLead").textContent = m.lead;
+  const big = m.total > 40;
+  $("#placesGroups").replaceChildren(...m.groups.map((g) => el("details", { class: "group", open: !big || g.items.length <= 10 }, el("summary", { text: `${g.label} (${g.items.length})` }), el("ul", {}, g.items.map(placeItem)))));
+  $("#placesMissed").replaceChildren(...(m.missed.length ? [el("details", { class: "group", open: true },
+    el("summary", { text: `${missedHeading} (${m.missed.length})` }), el("p", { class: "hint", text: missedHelp }), el("ul", {}, m.missed.map(placeItem)))] : []));
+  const notes = m.notes.map((n) => el("li", { text: n }));
+  if (m.raw) notes.push(el("li", {}, el("details", { class: "tech" }, el("summary", { text: "Technical details" }), el("div", { text: m.raw }))));
+  $("#placesNotes").replaceChildren(...notes);
+  $("#placesTools").hidden = m.status !== "ok" || m.total === 0;
+  $("#placesCopyBox").hidden = true;
+}
+
+$("#placesCopy").addEventListener("click", async () => {
+  const m = state.model;
+  const t = state.target;
+  if (!m || !t) return;
+  const title = t.kind === "field" ? `Where is ${nameWithApi(t.fieldLabel, t.field)} on ${nameWithApi(t.objectLabel, t.object)} used?` : `Where is ${nameWithApi(t.objectLabel, t.object)} used?`;
+  const text = ticketText({ title, flowNames: t.kind === "field" && state.results && !state.flowsFailed ? flowLists(state.results) : null, model: m });
+  const box = $("#placesCopyBox");
+  try {
+    await navigator.clipboard.writeText(text);
+    box.hidden = false;
+    box.replaceChildren(el("p", { class: "hint", text: "Copied. Paste it into your ticket." }));
+  } catch {
+    const ta = el("textarea", { readonly: true, "aria-label": "Text to copy" });
+    ta.value = text;
+    box.hidden = false;
+    box.replaceChildren(el("p", { class: "hint", text: "Select all and copy." }), ta);
+  }
+});
 
 async function doRun(target, my) {
   if (my !== state.seq) return; // a newer search is already queued
@@ -338,12 +435,15 @@ async function doRun(target, my) {
     }
     if (my !== state.seq) return;
     state.results = buildResults(scans);
+    state.flowsDone = target;
     setProgress("");
     render();
+    maybeDrawPlaces();
   } catch (e) {
     setProgress("");
     showError(plainError(e, "The flows could not be read. Your user may not be allowed to see them."), rawOf(e));
     state.tech.push(`Flows: ${rawOf(e)}`);
+    if (my === state.seq) { state.flowsFailed = true; state.results = null; state.flowsDone = target; maybeDrawPlaces(); } // the other places do not depend on the flow read
   } finally {
     $("#find").disabled = false;
   }
@@ -413,6 +513,7 @@ async function doRunObject(target, my) {
     state.readCalls += state.cache.size - before;
     await show(false);
     setProgress("");
+    maybeDrawPlaces();
   } catch (e) {
     setProgress("");
     showError(plainError(e, "The flows could not be read. Your user may not be allowed to see them."), rawOf(e));
@@ -606,13 +707,13 @@ function downloadCsv(text, name) {
 }
 
 $("#download").addEventListener("click", () => {
-  if (!state.results) return;
-  downloadCsv(csvText(state.results), csvFileName(state.target, stamp()));
+  if (!state.results && !state.model) return;
+  downloadCsv(toCsv(withPlaces(csvRows(state.results || NO_FLOWS), state.model)), csvFileName(state.target, stamp()));
 });
 
 $("#objDownload").addEventListener("click", () => {
   if (!state.objectView || state.objectView.partial) return;
-  downloadCsv(objectCsvText(state.objectView), objectCsvFileName(state.target?.object, stamp()));
+  downloadCsv(toCsv(withPlaces(objectCsvRows(state.objectView), state.model)), objectCsvFileName(state.target?.object, stamp()));
 });
 
 // ---------- start ----------

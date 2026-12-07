@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Sean R Fulton. All rights reserved. No permission is granted to use, copy, modify,
 // or distribute this software without written permission.
 
-// Offline tests for the "Where is it used in flows?" page. Called from run_tests.mjs with its shared `test` function.
+// Offline tests for the "Where is it used?" page. Called from run_tests.mjs with its shared `test` function.
 // Synthetic data only.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -18,6 +18,11 @@ import {
   groupOf, whenWords, compareRunOrder, runBand, runOrderWords, RUN_ORDER_RULE, noOrderBlockText, metaWords, entryConditions, pathWords, scheduleWords, buildObjectView, objectSummary, objectCsvRows, objectCsvText,
   objectCsvFileName, kindWords, OBJECT_CSV_HEADER,
 } from "../tools/flow-usage/flow-usage-object.js";
+import {
+  kindLabel, displayName, normalizeRows, groupItems, splitFlows, placesModel, placesLines, ticketText, flowLists, placesCsvRows, withPlaces, standardText, failureText, capText, OBJECT_NOTE, missedHeading, LIST_LIMIT, versionsNote, unsupportedText,
+} from "../tools/flow-usage/flow-usage-places.js";
+import { splitApiName, customObjectQuery, customFieldQuery, dependencyQuery, labelQuery, covered, coverage, unreadResult, readPlaces } from "../tools/flow-usage/flow-usage-places-read.js";
+import { toCsv } from "../shared/csv.js";
 import { readFlowList, versionsToRead, readFlowVersion, readVersions, whyUnreadable, resolveContext } from "../tools/flow-usage/flow-usage-read.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -1101,7 +1106,7 @@ export async function run(test) {
     assert.match(page, /readVersions\(\(id\) => source\.version\(id\), list, state\.cache/); // the same cache as the field search
     assert.match(page, /versionsToRead\(state\.defs, \{ includeInactive: \$\("#inactive"\)\.checked \}\)/);
     assert.ok(!/[Cc]reatedDate|state\.created|unconfirmed/.test(page + text("tools/flow-usage/flow-usage-object.js") + text("tools/flow-usage/flow-usage-read.js")), "no created-date read");
-    assert.match(page, /objectCsvText\(state\.objectView\)/);
+    assert.match(page, /objectCsvRows\(state\.objectView\)/);
     assert.match(page, /if \(!field\) \{ runObject\(obj\)/); // from a record page or list view
     assert.ok(!/TriggerObjectOrEventLabel|\.triggerObject\b/.test(page), "the page never matches on a label");
     const lib = text("tools/flow-usage/flow-usage-object.js");
@@ -1110,21 +1115,455 @@ export async function run(test) {
     for (const id of ["objectView", "objSummary", "objSections", "objDownload", "fieldView"]) assert.ok(html.includes(`id="${id}"`), id);
   });
 
+  // ---------- other places (Salesforce's dependency list) ----------
+
+  const OBJ_ID = "01I000000000001AAA";
+  const FLD_ID = "00N000000000001AAA";
+  const dep = (type, id, name, ns = null) => ({ MetadataComponentId: id, MetadataComponentName: name, MetadataComponentType: type, MetadataComponentNamespace: ns });
+  const placesRoutes = (extra = []) => [
+    [/FROM CustomObject WHERE DeveloperName = 'Rec'/, () => [{ Id: OBJ_ID }]],
+    [/FROM CustomField WHERE TableEnumOrId = '01I000000000001AAA' AND DeveloperName = 'Amount'/, () => [{ Id: FLD_ID }]],
+    [/FROM CustomField WHERE TableEnumOrId = 'Account' AND DeveloperName = 'Status'/, () => [{ Id: "00N000000000002AAA" }]],
+    [/FROM MetadataComponentDependency/, () => [
+      dep("ApexClass", "01p000000000001AAA", "Reader"), dep("ApexClass", "01p000000000001AAA", "Reader"), dep("ApexTrigger", "01q000000000001AAA", "Trig"),
+      dep("CustomField", "00N000000000009AAA", "Double"), dep("ValidationRule", "03d000000000001AAA", "Not_Negative"), dep("PromptVersion", "0Pv000000000001AAA", "Coach"),
+      dep("Flow", "301000000000001AAA", "Router"), dep("LookupFilter", "0DG000000000001AAA", "nf_Opportunity_Account"),
+    ]],
+    [/FROM CustomField WHERE Id IN/, () => [{ Id: "00N000000000009AAA", EntityDefinition: { QualifiedApiName: "Rec__c", Label: "Rec" } }]],
+    [/FROM ValidationRule WHERE Id IN/, () => [{ Id: "03d000000000001AAA", EntityDefinition: { QualifiedApiName: "Rec__c", Label: "Rec" } }]],
+    [/FROM LookupFilter WHERE Id IN/, () => [{ Id: "0DG000000000001AAA", SourceFieldDefinitionId: "Opportunity.Account" }]],
+    [/FROM Flow WHERE Id IN/, () => [{ Id: "301000000000001AAA", DefinitionId: "300000000000001AAA", Definition: { DeveloperName: "Account_Router" } }]],
+    ...extra,
+  ];
+  const FIELD = { kind: "field", object: "Rec__c", field: "Amount__c", objectLabel: "Rec", fieldLabel: "Amount" };
+
+  await test("places: API names split into developer name and namespace; __c, __mdt and __e are covered, other kinds are said to be unsupported", () => {
+    assert.deepEqual(splitApiName("Amount__c"), { custom: true, other: false, ns: "", dev: "Amount", suffix: "c" });
+    assert.deepEqual(splitApiName("acme__Amount__c"), { custom: true, other: false, ns: "acme", dev: "Amount", suffix: "c" });
+    assert.deepEqual(splitApiName("Thing__mdt"), { custom: true, other: false, ns: "", dev: "Thing", suffix: "mdt" });
+    assert.equal(splitApiName("acme__Evt__e").ns, "acme");
+    assert.equal(splitApiName("Name").custom, false);
+    assert.equal(splitApiName("Name").other, false);
+    assert.equal(splitApiName("Big__b").custom, false);
+    assert.equal(splitApiName("Big__b").other, true);
+    assert.equal(covered({ kind: "field", object: "Account", field: "Industry" }), false);
+    assert.equal(covered({ kind: "field", object: "Account", field: "Status__c" }), true);
+    assert.equal(covered({ kind: "field", object: "Rec__c", field: "Name" }), false);
+    assert.equal(covered({ kind: "object", object: "Account" }), false);
+    assert.equal(covered({ kind: "object", object: "Rec__c" }), true);
+    assert.equal(covered({ kind: "text", text: "x" }), false);
+    // a custom metadata type, a platform event and their fields were read from a sandbox and answer like a custom object
+    assert.equal(coverage({ kind: "object", object: "Setting__mdt" }), "yes");
+    assert.equal(coverage({ kind: "object", object: "Evt__e" }), "yes");
+    assert.equal(coverage({ kind: "field", object: "Setting__mdt", field: "Flag__c" }), "yes");
+    assert.equal(coverage({ kind: "field", object: "Evt__e", field: "Note__c" }), "yes");
+    assert.equal(coverage({ kind: "field", object: "Setting__mdt", field: "DeveloperName" }), "standard");
+    // kinds not checked get their own true message, never "custom objects only"
+    for (const t of [{ kind: "object", object: "Big__b" }, { kind: "object", object: "Ext__x" }, { kind: "field", object: "Ext__x", field: "Col__c" }, { kind: "field", object: "Big__b", field: "Name__c" }]) {
+      assert.equal(coverage(t), "other");
+      assert.deepEqual(unreadResult(t), { status: "unsupported" });
+    }
+    assert.equal(unreadResult({ kind: "object", object: "Rec__c" }), null);
+    const m = placesModel({ status: "unsupported" }, { kind: "object", object: "Ext__x", objectLabel: "Ext" });
+    assert.equal(m.lead, unsupportedText("Ext"));
+    assert.match(m.lead, /__mdt/);
+    assert.match(m.lead, /another kind of object/);
+    assert.ok(!/custom fields and custom objects only/.test(m.lead));
+  });
+
+  await test("places: a custom metadata type and a platform event are looked up like a custom object; their fields through the object's Id", async () => {
+    for (const [obj, fld, dev] of [["Setting__mdt", "Flag__c", "Setting"], ["Evt__e", "Note__c", "Evt"]]) {
+      const log = [];
+      const api = fakeApi([
+        [new RegExp(`FROM CustomObject WHERE DeveloperName = '${dev}' AND NamespacePrefix = null`), () => [{ Id: OBJ_ID }]],
+        [/FROM CustomField WHERE TableEnumOrId = '01I000000000001AAA' AND DeveloperName = '(Flag|Note)'/, () => [{ Id: FLD_ID }]],
+        [/FROM MetadataComponentDependency WHERE RefMetadataComponentId = '(00N|01I)000000000001AAA'/, () => [dep("ApexClass", "01p000000000001AAA", "Reader")]],
+      ], log);
+      const f = await readPlaces(api, { kind: "field", object: obj, field: fld });
+      assert.equal(f.status, "ok");
+      assert.equal(f.rows.length, 1);
+      const o = await readPlaces(api, { kind: "object", object: obj });
+      assert.equal(o.status, "ok");
+      assert.ok(log.every((c) => c.method === "GET" && c.tooling));
+    }
+    const log = [];
+    assert.equal((await readPlaces(fakeApi([], log), { kind: "object", object: "Ext__x" })).status, "unsupported");
+    assert.equal(log.length, 0, "nothing is asked for a kind that was not checked");
+  });
+
+  await test("places: queries escape values, filter by table, and use the namespace or null", () => {
+    assert.equal(customObjectQuery("Rec__c"), "SELECT Id FROM CustomObject WHERE DeveloperName = 'Rec' AND NamespacePrefix = null");
+    assert.equal(customObjectQuery("acme__Rec__c"), "SELECT Id FROM CustomObject WHERE DeveloperName = 'Rec' AND NamespacePrefix = 'acme'");
+    assert.match(customFieldQuery("Account", "Status__c"), /TableEnumOrId = 'Account' AND DeveloperName = 'Status' AND NamespacePrefix = null$/);
+    assert.match(customFieldQuery("01I000000000001AAA", "acme__Amount__c"), /TableEnumOrId = '01I000000000001AAA' AND DeveloperName = 'Amount' AND NamespacePrefix = 'acme'$/);
+    assert.match(customFieldQuery("A'B", "X'Y__c"), /'A\\'B'.*'X\\'Y'/);
+    assert.equal(dependencyQuery(FLD_ID), `SELECT MetadataComponentId, MetadataComponentName, MetadataComponentType, MetadataComponentNamespace FROM MetadataComponentDependency WHERE RefMetadataComponentId = '${FLD_ID}' LIMIT 2000`);
+    assert.ok(!/COUNT/.test(dependencyQuery(FLD_ID)));
+    assert.equal(labelQuery("ValidationRule", ["a", "b"]), "SELECT Id, EntityDefinition.QualifiedApiName, EntityDefinition.Label FROM ValidationRule WHERE Id IN ('a', 'b')");
+  });
+
+  await test("places: a custom field on a custom object is found through the object Id, then one dependency query; everything is a Tooling GET", async () => {
+    const log = [];
+    const r = await readPlaces(fakeApi(placesRoutes(), log), FIELD);
+    assert.equal(r.status, "ok");
+    assert.equal(r.rows.length, 8);
+    assert.equal(r.objectOf["00N000000000009AAA"].label, "Rec");
+    assert.equal(r.objectOf["03d000000000001AAA"].api, "Rec__c");
+    assert.deepEqual(r.objectOf["0DG000000000001AAA"], { api: "Opportunity", label: "Opportunity" }, "a lookup filter is on the object that holds the lookup");
+    assert.deepEqual(r.flowDefOf["301000000000001AAA"], { defId: "300000000000001AAA", apiName: "Account_Router" });
+    assert.ok(log.every((c) => c.method === "GET" && c.tooling));
+    assert.equal(log.filter((c) => /MetadataComponentDependency/.test(c.q)).length, 1);
+    assert.ok(log.findIndex((c) => /FROM CustomObject/.test(c.q)) < log.findIndex((c) => /FROM CustomField WHERE Table/.test(c.q)));
+  });
+
+  await test("places: a custom field on a standard object uses the object's API name; a namespaced one asks for its prefix", async () => {
+    const log = [];
+    const r = await readPlaces(fakeApi(placesRoutes(), log), { kind: "field", object: "Account", field: "Status__c" });
+    assert.equal(r.status, "ok");
+    assert.ok(!log.some((c) => /FROM CustomObject/.test(c.q)), "no object lookup for a standard object");
+    const log2 = [];
+    const api = fakeApi([[/FROM CustomField WHERE TableEnumOrId = 'Account' AND DeveloperName = 'Status' AND NamespacePrefix = 'acme'/, () => [{ Id: FLD_ID }]], [/MetadataComponentDependency/, () => []]], log2);
+    assert.equal((await readPlaces(api, { kind: "field", object: "Account", field: "acme__Status__c" })).status, "ok");
+  });
+
+  await test("places: an object is looked up by its Id and its list is read; a field the org does not list is 'notfound'", async () => {
+    const r = await readPlaces(fakeApi(placesRoutes()), { kind: "object", object: "Rec__c" });
+    assert.equal(r.status, "ok");
+    const nf = await readPlaces(fakeApi([[/FROM CustomObject/, () => [{ Id: OBJ_ID }]], [/FROM CustomField/, () => []]]), FIELD);
+    assert.equal(nf.status, "notfound");
+    const nobj = await readPlaces(fakeApi([[/FROM CustomObject/, () => []]]), FIELD);
+    assert.equal(nobj.status, "notfound");
+  });
+
+  await test("places: a standard field or object is answered with no query at all", async () => {
+    const log = [];
+    const api = fakeApi([], log);
+    for (const t of [{ kind: "field", object: "Account", field: "Industry" }, { kind: "field", object: "Rec__c", field: "Name" }, { kind: "object", object: "Account" }]) {
+      assert.equal((await readPlaces(api, t)).status, "standard");
+    }
+    assert.equal(log.length, 0);
+    const m = placesModel({ status: "standard" }, { kind: "field", object: "Account", field: "Industry", fieldLabel: "Industry" });
+    assert.equal(m.lead, standardText("Industry"));
+    assert.match(m.lead, /custom fields and custom objects only/);
+    assert.match(m.lead, /flow results still cover it/);
+  });
+
+  await test("places: a failed query keeps the flow results alone, says so in one plain line, and keeps the raw text apart", async () => {
+    const r = await readPlaces(fakeApi([[/FROM CustomObject/, () => ({ fail: "INSUFFICIENT_ACCESS on MetadataComponentDependency" })]]), FIELD);
+    assert.equal(r.status, "failed");
+    const m = placesModel(r, FIELD);
+    assert.equal(m.lead, failureText);
+    assert.match(m.raw, /INSUFFICIENT_ACCESS/);
+    assert.ok(!m.lead.includes("INSUFFICIENT"));
+    assert.equal(m.groups.length, 0);
+    // a failed which-object read is soft
+    const soft = await readPlaces(fakeApi(placesRoutes().filter(([re]) => !/ValidationRule WHERE Id/.test(re.source)).concat([[/ValidationRule WHERE Id/, () => ({ fail: "no" })]])), FIELD);
+    assert.equal(soft.status, "ok");
+    assert.equal(soft.labelsFailed, true);
+    assert.match(placesModel(soft, FIELD).notes.join(" "), /could not be read/);
+    // an expired session keeps its own words
+    const auth = placesModel({ status: "failed", auth: true, error: { message: "Your Salesforce session has expired." } }, FIELD);
+    assert.match(auth.lead, /session has expired/);
+  });
+
+  await test("places: kinds have plain words; an unknown type is split into words, never dropped", () => {
+    assert.equal(kindLabel("ApexClass"), "Apex class");
+    assert.equal(kindLabel("ApexPage"), "Visualforce page");
+    assert.equal(kindLabel("Layout"), "Page layout");
+    assert.equal(kindLabel("FlexiPage"), "Lightning page");
+    assert.equal(kindLabel("CustomField"), "Formula or other field");
+    assert.equal(kindLabel("WebLink"), "Button or link");
+    assert.equal(kindLabel("PromptVersion"), "Prompt version");
+    assert.equal(kindLabel("SomeNewThing2"), "Some new thing2");
+    assert.equal(kindLabel(""), "Other");
+    const g = groupItems(normalizeRows([dep("PromptVersion", "1", "P"), dep("ApexClass", "2", "Z"), dep("ApexClass", "3", "a"), dep("Layout", "4", "L")]));
+    assert.deepEqual(g.map((x) => x.label), ["Apex class", "Page layout", "Prompt version"]);
+    assert.deepEqual(g[0].items.map((i) => i.shown), ["a", "Z"]);
+  });
+
+  await test("places: a repeated type and Id is shown once; a custom field gets __c back and a namespace its prefix", () => {
+    const items = normalizeRows([dep("ApexClass", "A", "X"), dep("ApexClass", "A", "X"), dep("ApexTrigger", "A", "X"), dep("CustomField", "F", "Double"), dep("ApexClass", "N", "Thing", "acme")]);
+    assert.equal(items.length, 4);
+    assert.equal(displayName(items[2]), "Double__c");
+    assert.equal(displayName(items[3]), "acme__Thing");
+  });
+
+  await test("places: groups carry counts and the object a field or rule is on", () => {
+    const r = { status: "ok", rows: [dep("ValidationRule", "V", "Not_Negative"), dep("CustomField", "F", "Double"), dep("ApexClass", "C", "Reader")], objectOf: { V: { api: "Rec__c", label: "Rec" }, F: { api: "Rec__c", label: "Rec" } } };
+    const m = placesModel(r, FIELD);
+    assert.equal(m.total, 3);
+    assert.match(m.lead, /names 3 other places that use Amount/);
+    assert.equal(m.groups.find((g) => g.type === "ValidationRule").items[0].objectLabel, "Rec");
+    const lines = placesLines(m).join("\n");
+    assert.match(lines, /Validation rule \(1\):\n- Not_Negative \(on Rec\)/);
+    assert.match(lines, /Apex class \(1\):\n- Reader/);
+    assert.ok(!lines.includes("00N") && !lines.includes("03d"), "no raw Ids in the text");
+    assert.equal(placesModel({ status: "ok", rows: [] }, FIELD).lead, "Salesforce's dependency list shows nothing else that uses Amount.");
+    assert.equal(placesModel({ status: "ok", rows: [dep("Layout", "L", "A")] }, FIELD).lead.includes("1 other place that uses"), true);
+  });
+
+  await test("places: 2,000 rows read means the list may be incomplete, and says so (page, text and CSV)", async () => {
+    const rows = Array.from({ length: LIST_LIMIT }, (_, i) => dep("ApexClass", `01p${String(i).padStart(12, "0")}AAA`, `C${i}`));
+    const r = await readPlaces(fakeApi([[/CustomObject/, () => [{ Id: OBJ_ID }]], [/CustomField WHERE Table/, () => [{ Id: FLD_ID }]], [/MetadataComponentDependency/, () => rows]]), FIELD);
+    assert.equal(r.capped, true);
+    const m = placesModel(r, FIELD);
+    assert.ok(m.notes.includes(capText));
+    assert.match(capText, /2,000/);
+    assert.match(capText, /may be incomplete/);
+    assert.ok(placesLines(m).includes(capText));
+    assert.ok(placesCsvRows(m).some((row) => row[0] === capText));
+    assert.equal(m.total, 2000);
+    const under = await readPlaces(fakeApi(placesRoutes()), FIELD);
+    assert.equal(under.capped, false);
+  });
+
+  await test("places: flows the flow search already showed are left out; one it did not find has its own heading", () => {
+    const r = { status: "ok", rows: [dep("Flow", "1", "Router"), dep("Flow", "2", "Legacy Sync"), dep("ApexClass", "3", "C")] };
+    const m = placesModel(r, FIELD, [{ label: "router", apiName: "Account_Router" }]);
+    assert.deepEqual(m.missed.map((i) => i.shown), ["Legacy Sync"]);
+    assert.ok(!m.groups.some((g) => g.type === "Flow"));
+    assert.equal(m.total, 2);
+    assert.match(placesLines(m).join("\n"), new RegExp(`${missedHeading} \\(1\\):\\n- Legacy Sync`));
+    // an API name matches too; an object search has no flow search to compare with, so flows are an ordinary group
+    assert.equal(placesModel(r, FIELD, [{ label: "x", apiName: "Legacy Sync" }, { label: "Router" }]).missed.length, 0);
+    const om = placesModel(r, { kind: "object", object: "Rec__c", objectLabel: "Rec" });
+    assert.ok(om.groups.some((g) => g.type === "Flow"));
+    assert.equal(om.missed.length, 0);
+    assert.deepEqual(splitFlows([{ type: "Flow", name: "A" }], null).rest.length, 1);
+  });
+
+  await test("places: for an object the short list is explained and points to the fields", () => {
+    const m = placesModel({ status: "ok", rows: [dep("QuickAction", "Q", "Rec__c.New")] }, { kind: "object", object: "Rec__c", objectLabel: "Rec" });
+    assert.ok(m.notes.includes(OBJECT_NOTE));
+    assert.match(OBJECT_NOTE, /short/);
+    assert.match(OBJECT_NOTE, /field/);
+    assert.ok(!placesModel({ status: "ok", rows: [] }, FIELD).notes.includes(OBJECT_NOTE));
+  });
+
+  await test("places: ticket text lists each flow once; a flow both sure and possible is only under 'use it'; counts equal the page's", () => {
+    const def = (apiName, label) => ({ apiName, label, namespace: "" });
+    const a = def("Flow_A", "Flow A");
+    const b = def("Flow_B", "Flow B");
+    const r = buildResults([
+      { def: a, versionId: "301000000000001AAA", versionKind: "active", hits: [{ kind: "Update", label: "u", element: "u", action: "sets", field: "Amount", ref: "Amount" }], possible: [{ kind: "Get", label: "g", element: "g", action: "uses", field: "Amount", ref: "Amount" }] },
+      { def: a, versionId: "301000000000002AAA", versionKind: "latest", hits: [{ kind: "Update", label: "u", element: "u", action: "sets", field: "Amount", ref: "Amount" }], possible: [] },
+      { def: b, versionId: "301000000000003AAA", versionKind: "active", hits: [], possible: [{ kind: "Get", label: "g", element: "g", action: "uses", field: "Amount", ref: "Amount" }] },
+    ]);
+    assert.equal(r.flowsSure, 1);
+    const lists = flowLists(r);
+    assert.deepEqual(lists, { sure: ["Flow A"], possible: ["Flow B"] });
+    const m = placesModel({ status: "ok", rows: [] }, FIELD, []);
+    const text = ticketText({ title: "t", flowNames: lists, model: m });
+    assert.match(text, /Flows that use it \(1\):\n- Flow A\n\nFlows that may use it \(1\):\n- Flow B\n\nOther places:/);
+    assert.equal((text.match(/Flow A/g) || []).length, 1);
+    assert.match(ticketText({ title: "t", flowNames: { sure: [], possible: [] }, model: m }), /Flows that use it: none found\./);
+  });
+
+  await test("places: a field on another kind of object names the object, not the field, as the other kind", () => {
+    const t = { kind: "field", object: "Foo__x", objectLabel: "", field: "Bar__c", fieldLabel: "" };
+    const m = placesModel({ status: "unsupported" }, t);
+    assert.match(m.lead, /Bar__c is on Foo__x, another kind of object, so the other places are not shown/);
+    assert.ok(!/Bar__c is another kind/.test(m.lead));
+    const m2 = placesModel({ status: "unsupported" }, { ...t, objectLabel: "Foo", fieldLabel: "Bar" });
+    assert.match(m2.lead, /Bar is on Foo, another kind of object/);
+  });
+
+  await test("places: ticket text and CSV rows carry the same list, with no Ids; the CSV guards formula cells", () => {
+    const r = { status: "ok", rows: [dep("ApexClass", "01p000000000001AAA", "Reader"), dep("Report", "00O000000000001AAA", "=HYPERLINK(1)"), dep("Flow", "301000000000009AAA", "Legacy")], objectOf: {} };
+    const m = placesModel(r, FIELD, []);
+    const text = ticketText({ title: "Where is Amount used?", flowNames: ["Router"], model: m });
+    assert.match(text, /^Where is Amount used\?\n\nFlows that use it \(1\):\n- Router\n\nOther places:/);
+    assert.match(text, /Apex class \(1\):\n- Reader/);
+    assert.ok(!/01p0|00O0|3010/.test(text));
+    assert.ok(!ticketText({ title: "t", flowNames: null, model: m }).includes("Flows that"));
+    const rows = placesCsvRows(m);
+    assert.deepEqual(rows[0].slice(1), ["Kind", "Name", "On object", "Note"]);
+    assert.ok(rows.some((row) => row[1] === "Apex class" && row[2] === "Reader"));
+    assert.ok(rows.some((row) => row[2] === "Legacy" && row[4] === missedHeading));
+    const csv = toCsv(withPlaces([["A"], ["b"]], m));
+    assert.ok(csv.includes("'=HYPERLINK(1)"));
+    assert.ok(csv.includes("Reader"));
+    assert.deepEqual(withPlaces([["A"]], null), [["A"]]);
+    assert.equal(placesCsvRows(placesModel({ status: "standard" }, FIELD))[1][0], placesModel({ status: "standard" }, FIELD).lead);
+  });
+
+  await test("places: the demo sample has a long list, an unknown type, a repeated row and a flow the search did not find", () => {
+    const d = sample().dependencies["Account.Status__c"];
+    const rows = d.rows;
+    const model = (known) => placesModel({ status: "ok", rows, objectOf: d.objectOf }, { kind: "field", object: "Account", field: "Status__c", fieldLabel: "Account Status" }, known);
+    const m = model([{ label: "Account Status Router", apiName: "Account_Status_Router" }]);
+    assert.ok(m.total > 40, "long list");
+    assert.ok(m.groups.some((g) => g.label === "Prompt version"), "unknown type");
+    assert.ok(normalizeRows(rows).length < rows.length, "repeated row");
+    assert.deepEqual(m.missed.map((i) => i.shown), ["Legacy Status Sync"]);
+    assert.equal(m.missed[0].versions, 3, "the demo flow has several version rows and is listed once");
+    assert.ok(rows.filter((r) => r.MetadataComponentType === "Flow").length > new Set(rows.filter((r) => r.MetadataComponentType === "Flow").map((r) => r.MetadataComponentName)).size);
+    assert.ok(m.groups.find((g) => g.type === "ValidationRule").items.every((i) => i.objectLabel));
+    assert.ok(!JSON.stringify(sample().dependencies).match(/00D|005[0-9A-Za-z]{12}/));
+    assert.ok(sample().dependencies["Partner_Account__c"].rows.every((r) => r.MetadataComponentType === "QuickAction"));
+  });
+
+  await test("places: the page shows the panel through textContent, reads the list beside the flows, never for text or Ids, and adds it to both downloads", () => {
+    const page = text("tools/flow-usage/flow-usage.js");
+    const html = text("tools/flow-usage/flow-usage.html");
+    for (const id of ["placesPanel", "placesLead", "placesGroups", "placesMissed", "placesNotes", "placesCopy"]) assert.ok(html.includes(`id="${id}"`), id);
+    assert.match(page, /if \(target\.kind !== "text"\) loadPlaces\(target, my\)/);
+    assert.match(page, /withPlaces\(csvRows\(state\.results \|\| NO_FLOWS\), state\.model\)/);
+    assert.match(page, /withPlaces\(objectCsvRows\(state\.objectView\), state\.model\)/);
+    assert.match(page, /state\.flowsDone !== t\) return/);
+    const code = page.slice(page.indexOf("function drawPlaces"), page.indexOf("async function doRun"));
+    assert.ok(!/innerHTML|insertAdjacentHTML/.test(code));
+    assert.match(code, /textContent = m\.lead/);
+    assert.ok(!/00N|01I|\.id\b/.test(code.replace(/\/\/.*$/gm, "")), "no raw Ids drawn");
+  });
+
+  // Salesforce lists every saved version of a flow as its own row: 113 rows, 113 version Ids (prefix 301), 13 flows (seen in a sandbox).
+  const FLOW_NAMES = Array.from({ length: 13 }, (_, i) => `Sample flow ${String.fromCharCode(65 + i)}`);
+  const VERSIONS = [18, 14, 12, 10, 9, 9, 8, 8, 7, 6, 5, 4, 3]; // 113 in all
+  const manyVersionRows = () => {
+    const rows = [];
+    let n = 0;
+    FLOW_NAMES.forEach((name, i) => { for (let v = 0; v < VERSIONS[i]; v++) rows.push(dep("Flow", `301${String(++n).padStart(12, "0")}AAA`, name)); });
+    for (let i = 0; i < 35; i++) rows.push(dep("ApexClass", `01p${String(i).padStart(12, "0")}AAA`, `Class_${i}`));
+    for (let i = 0; i < 8; i++) rows.push(dep("Layout", `00h${String(i).padStart(12, "0")}AAA`, `Account-Layout ${i}`));
+    for (let i = 0; i < 7; i++) rows.push(dep("ValidationRule", `03d${String(i).padStart(12, "0")}AAA`, `Rule_${i}`));
+    rows.push(dep("LookupFilter", "0DG000000000001AAA", "nf_Opportunity_Account"));
+    return rows;
+  };
+
+  await test("places: versions of one flow count once (113 version rows, 13 flows, 51 other places)", () => {
+    const rows = manyVersionRows();
+    assert.equal(rows.filter((r) => r.MetadataComponentType === "Flow").length, 113);
+    assert.equal(new Set(rows.filter((r) => r.MetadataComponentType === "Flow").map((r) => r.MetadataComponentId)).size, 113);
+    const items = normalizeRows(rows);
+    const flows = items.filter((i) => i.type === "Flow");
+    assert.equal(flows.length, 13);
+    assert.deepEqual(flows.map((f) => f.versions), VERSIONS);
+    assert.equal(items.length, 64);
+    assert.equal(versionsNote(flows[0]), " (18 versions)");
+    assert.equal(versionsNote({ versions: 1 }), "");
+    // nothing from the flow search: every flow is listed once, the lead counts each once
+    const none = placesModel({ status: "ok", rows }, FIELD, []);
+    assert.equal(none.total, 64);
+    assert.match(none.lead, /names 64 other places/);
+    assert.equal(none.missed.length, 13);
+    assert.equal(new Set(none.missed.map((i) => i.shown)).size, 13, "no flow twice");
+    assert.equal(none.groups.reduce((n, g) => n + g.items.length, 0), 51);
+    // the same count in the ticket text and the CSV
+    const lines = placesLines(none);
+    assert.ok(lines.includes(`${missedHeading} (13):`));
+    assert.equal(lines.filter((l) => l.startsWith("- Sample flow A")).length, 1);
+    assert.ok(lines.includes("- Sample flow A (18 versions)"));
+    const csv = placesCsvRows(none);
+    assert.equal(csv.length - 1, 64);
+    assert.equal(csv.filter((r) => r[2] === "Sample flow A").length, 1);
+    assert.equal(csv.find((r) => r[2] === "Sample flow A")[4], `${missedHeading} (18 versions)`);
+    // the flow search found 5 of them (by label, in any version): only the other 8 are left
+    const some = placesModel({ status: "ok", rows }, FIELD, FLOW_NAMES.slice(0, 5).map((n) => ({ label: n, apiName: n.replace(/ /g, "_") })));
+    assert.equal(some.missed.length, 8);
+    assert.equal(some.total, 51 + 8);
+    assert.match(some.lead, /names 59 other places/);
+    // all of them found: only the 51 non-flow places remain and no flow heading
+    const all = placesModel({ status: "ok", rows }, FIELD, FLOW_NAMES.map((n) => ({ label: n })));
+    assert.equal(all.total, 51);
+    assert.equal(all.missed.length, 0);
+    assert.ok(!placesLines(all).join("\n").includes(missedHeading));
+    // an object search has no flow list to compare with: flows are one group, still once each
+    const obj = placesModel({ status: "ok", rows }, { kind: "object", object: "Rec__c", objectLabel: "Rec" });
+    assert.equal(obj.groups.find((g) => g.type === "Flow").items.length, 13);
+    assert.equal(obj.total, 64);
+    // no other type repeats per version: the same names with different Ids stay separate
+    assert.equal(normalizeRows([dep("ApexClass", "A1", "Same"), dep("ApexClass", "A2", "Same"), dep("ValidationRule", "V1", "Same"), dep("ValidationRule", "V2", "Same")]).length, 4);
+  });
+
+  await test("places: versions are joined by the flow they belong to when that was read, even when a version was renamed; the flow search matches by its Id", () => {
+    const rows = [dep("Flow", "301000000000001AAA", "Old name"), dep("Flow", "301000000000002AAA", "New name"), dep("Flow", "301000000000003AAA", "Other"), dep("Flow", "301000000000003AAA", "Other")];
+    const flowDefOf = { "301000000000001AAA": { defId: "300000000000001AAA", apiName: "The_Flow" }, "301000000000002AAA": { defId: "300000000000001AAA", apiName: "The_Flow" }, "301000000000003AAA": { defId: "300000000000002AAA", apiName: "Other" } };
+    const items = normalizeRows(rows, flowDefOf);
+    assert.equal(items.length, 2);
+    assert.equal(items[0].versions, 2);
+    assert.equal(items[1].versions, 1, "the same version Id twice is one version");
+    const found = placesModel({ status: "ok", rows, flowDefOf }, FIELD, [{ id: "300000000000001AAA", label: "Renamed again", apiName: "x" }]);
+    assert.deepEqual(found.missed.map((i) => i.shown), ["Other"]);
+    // the version row of a flow the search found by API name only
+    assert.equal(placesModel({ status: "ok", rows, flowDefOf }, FIELD, [{ label: "z", apiName: "The_Flow" }, { label: "Other" }]).missed.length, 0);
+  });
+
+  await test("places: the page still draws the other places when the flow read fails; the flows are then ordinary entries", async () => {
+    const nodes = {};
+    const mk = () => {
+      const n = { hidden: false, disabled: false, textContent: "", value: "", children: [], handlers: {}, attrs: {}, className: "" };
+      n.addEventListener = (t, f) => { (n.handlers[t] ||= []).push(f); };
+      n.append = (...c) => { n.children.push(...c); };
+      n.replaceChildren = (...c) => { n.children = c; n.textContent = ""; };
+      n.setAttribute = (k, v) => { n.attrs[k] = v; };
+      n.removeAttribute = () => {};
+      n.focus = n.select = n.scrollIntoView = () => {};
+      n.querySelector = () => mk();
+      n.querySelectorAll = () => [];
+      return n;
+    };
+    const flat = (n) => (typeof n === "string" ? n : n?.data !== undefined ? n.data : `${n?.textContent || ""}${(n?.children || []).map(flat).join("")}`);
+    const saved = {};
+    const set = (k, v) => { saved[k] = Object.getOwnPropertyDescriptor(globalThis, k); Object.defineProperty(globalThis, k, { value: v, configurable: true, writable: true }); };
+    class FakeNode {}
+    const routes = [
+      [/FROM Organization/, () => [{ Id: "00D000000000001AAA", Name: "Test Org", IsSandbox: true }]],
+      [/FROM FlowDefinitionView/, () => ({ fail: "INSUFFICIENT_ACCESS: you cannot read flows", code: "INSUFFICIENT_ACCESS" })],
+      ...placesRoutes(),
+    ];
+    routes.objects = ["Rec__c"];
+    DESCRIBES.Rec__c = { fields: [{ name: "Amount__c", label: "Amount" }] };
+    const api = fakeApi(routes);
+    set("Node", FakeNode);
+    set("location", { search: "?dev=1&object=Rec__c&field=Amount__c", host: "127.0.0.1:8766", origin: "http://127.0.0.1:8766", protocol: "http:", port: "8766" });
+    set("navigator", { userAgent: "test", clipboard: { writeText: async () => {} } });
+    set("document", {
+      title: "", activeElement: null,
+      querySelector: (sel) => (nodes[sel] ||= mk()),
+      querySelectorAll: () => [],
+      getElementById: () => null,
+      createTextNode: (data) => ({ data }),
+      createElement: () => { const n = mk(); Object.setPrototypeOf(n, FakeNode.prototype); return n; },
+    });
+    set("fetch", async (url, opts) => {
+      if (/^http:\/\/127\.0\.0\.1:8766\/sf/.test(url)) return api.fetch(url.replace("http://127.0.0.1:8766/sf", "https://test.example.com"), opts);
+      throw new Error("no network in tests");
+    });
+    try {
+      await import("../tools/flow-usage/flow-usage.js?flow-read-fails");
+      const end = Date.now() + 15000;
+      while ((nodes["#placesPanel"]?.hidden ?? true) && Date.now() < end) await new Promise((r) => setTimeout(r, 10));
+      assert.equal(nodes["#placesPanel"].hidden, false, "the other places panel is drawn although the flows could not be read");
+      assert.match(nodes["#placesLead"].textContent, /names 7 other places that use Amount/);
+      assert.ok(nodes["#placesGroups"].children.length > 0);
+      const shown = nodes["#placesGroups"].children.map(flat).join("\n");
+      assert.match(shown, /Flow \(1\)/, "with no flow results, Salesforce's flow is an ordinary entry");
+      assert.match(shown, /Opportunity/, "the object a lookup filter is on is shown");
+      assert.equal(nodes["#placesMissed"].children.length, 0);
+      assert.equal(nodes["#error"].hidden, false, "the flow failure is still said");
+      assert.equal(nodes["#download"].disabled, false, "the download still has the other places");
+    } finally {
+      for (const [k, d] of Object.entries(saved)) { if (d) Object.defineProperty(globalThis, k, d); else delete globalThis[k]; }
+      delete DESCRIBES.Rec__c;
+    }
+  });
+
   // ---------- guards ----------
 
   await test("flow files: no innerHTML, no storage, no write verbs, no outside hosts; the pure files stay pure", () => {
-    const files = [["tools/flow-usage/flow-usage.js"], ["tools/flow-usage/flow-usage.html"], ["tools/flow-usage/flow-usage.css"], ["tools/flow-usage/flow-usage-scan.js"], ["tools/flow-usage/flow-usage-read.js"], ["shared/flow-scan.js"], ["shared/flows-read.js"], ["shared/urlcontext.js"], ["tools/flow-usage/flow-usage-object.js"]];
+    const files = [["tools/flow-usage/flow-usage.js"], ["tools/flow-usage/flow-usage.html"], ["tools/flow-usage/flow-usage.css"], ["tools/flow-usage/flow-usage-scan.js"], ["tools/flow-usage/flow-usage-read.js"], ["tools/flow-usage/flow-usage-places.js"], ["tools/flow-usage/flow-usage-places-read.js"], ["shared/flow-scan.js"], ["shared/flows-read.js"], ["shared/urlcontext.js"], ["tools/flow-usage/flow-usage-object.js"]];
     for (const f of files) {
       const t = text(...f);
       for (const bad of ["innerHTML", "insertAdjacentHTML", "outerHTML", "localStorage", "sessionStorage", "chrome.storage", "document.write", "eval("]) {
         assert.ok(!t.includes(bad), `${f.join("/")} uses ${bad}`);
       }
     }
-    for (const f of ["tools/flow-usage/flow-usage-scan.js", "shared/flow-scan.js", "shared/urlcontext.js", "tools/flow-usage/flow-usage-object.js"]) {
+    for (const f of ["tools/flow-usage/flow-usage-scan.js", "tools/flow-usage/flow-usage-places.js", "shared/flow-scan.js", "shared/urlcontext.js", "tools/flow-usage/flow-usage-object.js"]) {
       const t = text(...f.split("/"));
       for (const bad of ["document.", "window.", "fetch(", "chrome.", "location.", "XMLHttpRequest"]) assert.ok(!t.includes(bad), `${f} contains ${bad}`);
     }
-    for (const f of ["tools/flow-usage/flow-usage-read.js", "shared/flows-read.js"]) {
+    for (const f of ["tools/flow-usage/flow-usage-read.js", "tools/flow-usage/flow-usage-places-read.js", "tools/flow-usage/flow-usage-places.js", "shared/flows-read.js"]) {
       const read = text(f);
       assert.ok(!/\b(INSERT|UPDATE|DELETE|UPSERT|POST|PATCH|PUT)\b/.test(read.replace(/\/\*\*[\s\S]*?\*\//g, "").replace(/\/\/.*$/gm, "")), `${f} has a write verb`);
     }
@@ -1136,7 +1575,7 @@ export async function run(test) {
 
   await test("flow page: links, menu entry, feedback tool and version", () => {
     const popup = text("menu.js") + text("shared/tool-list.js"); // the tool entry lives in the shared list
-    assert.match(popup, /page: "tools\/flow-usage\/flow-usage\.html"[\s\S]*?title: "Where is it used in flows\?"[\s\S]*?description: "Find the flows that use an object, a field or a record Id"/);
+    assert.match(popup, /page: "tools\/flow-usage\/flow-usage\.html"[\s\S]*?title: "Where is it used\?"[\s\S]*?description: "Find the flows, Apex, page layouts, validation rules and other places that use an object, a field or a record Id"/);
     assert.match(popup, /contextQuery\(parseUrlContext\(tab\?\.url\)\)/);
     const html = text("tools/flow-usage/flow-usage.html");
     assert.ok(html.indexOf("shared/pack.css") < html.indexOf("flow-usage.css"));

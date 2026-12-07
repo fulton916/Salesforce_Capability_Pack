@@ -26,7 +26,7 @@ They use the Salesforce login you already have and never change anything in the 
 - **User access summary and comparison**: see what a user can access, compare two users (or the same person in two orgs), or see who is in each Einstein Activity Capture configuration.
 - **Territory & role hierarchy**: see the whole tree, narrow it to one branch, export it for Excel.
 - **Why can a user see this record?**: explain who can see the record open in the tab, and why.
-- **Where is it used in flows?**: find the flows that use an object, a field or a record Id.
+- **Where is it used?**: find the flows, Apex, page layouts, validation rules and other places that use an object, a field or a record Id.
 - **Page details for a ticket**: copy who you are, which org and which page, to paste into a ticket.
 - **Error Tracer: read a debug log**: see what failed, where and for which user.
 - **Where does a user get this permission?**: find every profile, permission set and group that gives a user one permission.

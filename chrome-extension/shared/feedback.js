@@ -16,7 +16,7 @@ export const FEEDBACK_TOOLS = {
   access: "User access summary and comparison (extension)",
   hierarchy: "Territory & role hierarchy (extension)",
   record: "Why can a user see this record? (extension)",
-  flows: "Where is it used in flows? (extension)",
+  flows: "Where is it used? (extension)",
   snapshot: "Page details for a ticket (extension)",
   errors: "Error Tracer: read a debug log (extension)",
   grants: "Where does a user get this permission? (extension)",

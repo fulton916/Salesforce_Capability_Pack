@@ -338,7 +338,7 @@ export function flowsView(facts, fmt = formatUtc) {
   const f = facts.flows;
   const title = "Flows that set the owner";
   if (!f) return { state: "unread", title, header: "The flows were not read.", items: [], notes: [] };
-  if (f.read === false) return { state: "failed", title, header: `The flows could not be read${f.error ? ` (${f.error})` : ""}. Use “Where is it used in flows?” on Case, Owner ID.`, items: [], notes: [] };
+  if (f.read === false) return { state: "failed", title, header: `The flows could not be read${f.error ? ` (${f.error})` : ""}. Use “Where is it used?” on Case, Owner ID.`, items: [], notes: [] };
   const hist = historyOwnerChanges(facts);
   const created = facts.case?.created;
   const items = (f.items || []).map((it) => {
@@ -354,7 +354,7 @@ export function flowsView(facts, fmt = formatUtc) {
   });
   const notes = [];
   if ((f.unreadable || []).length) notes.push(`${plural(f.unreadable.length, "flow", "flows")} could not be looked inside: ${f.unreadable.slice(0, 5).map((u) => u.label).join(", ")}${f.unreadable.length > 5 ? ", ..." : ""}.`);
-  if (f.otherActive) notes.push(`${plural(f.otherActive, "other active flow", "other active flows")} (triggered by other objects, or screen, scheduled and autolaunched flows) ${f.otherActive === 1 ? "was" : "were"} not looked inside. A flow like that can set the owner when something calls it. Use “Where is it used in flows?” on Case, Owner ID to search them.`);
+  if (f.otherActive) notes.push(`${plural(f.otherActive, "other active flow", "other active flows")} (triggered by other objects, or screen, scheduled and autolaunched flows) ${f.otherActive === 1 ? "was" : "were"} not looked inside. A flow like that can set the owner when something calls it. Use “Where is it used?” on Case, Owner ID to search them.`);
   if (f.capped) notes.push("Only the first flows were looked inside (the list was long).");
   const header = items.length
     ? `${plural(items.length, "active flow sets", "active flows set")} the owner of a case. Each may have set the owner of this case; they are listed because of what they contain, not because we know they ran for it.`

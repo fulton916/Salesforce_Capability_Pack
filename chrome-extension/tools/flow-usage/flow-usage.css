@@ -1,6 +1,6 @@
 /* Copyright (c) 2026 Sean R Fulton. All rights reserved. No permission is granted to use, copy, modify,
    or distribute this software without written permission. */
-/* Additions for the "Where is it used in flows?" page. pack.css (shared) is loaded first and does the rest. */
+/* Additions for the "Where is it used?" page. pack.css (shared) is loaded first and does the rest. */
 .findrow .chiprow { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; max-width: 700px; }
 .findrow .combo { flex: 1; min-width: 260px; }
 .findrow .hint { margin: 6px 0 10px; }
@@ -46,3 +46,17 @@
 li > .flowmeta + .flowmeta, li > .why + .flowmeta { margin-top: 0; }
 .flows > li > p.flowmeta { margin: 2px 0; }
 .flows > li.orderblock { border-style: dashed; background: var(--a-bg); font-size: 14px; }
+
+/* Other places (Salesforce's dependency list) */
+#placesPanel h2 { font-size: 17px; margin: 0 0 6px; }
+#placesPanel .group { margin: 8px 0; border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; background: var(--panel); }
+#placesPanel .group > summary { font-weight: 600; cursor: pointer; }
+#placesPanel .group ul { list-style: none; margin: 6px 0 0; padding: 0; }
+#placesPanel .group li { padding: 3px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+#placesPanel .group li:first-child { border-top: 0; }
+#placesPanel .on { color: var(--muted); font-size: 14px; }
+#placesPanel .placenotes { margin: 10px 0 0; padding-left: 18px; color: var(--muted); font-size: 14px; }
+#placesPanel .tech { margin-top: 4px; font-size: 12px; }
+#placesPanel .tech div { margin-top: 4px; font-family: var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+#placesCopyBox textarea { width: 100%; min-height: 120px; font: 13px var(--mono); }
+#placesPanel [hidden] { display: none !important; }

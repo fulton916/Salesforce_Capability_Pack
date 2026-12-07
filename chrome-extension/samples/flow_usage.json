@@ -1644,5 +1644,405 @@
     }
    }
   }
- ]
+ ],
+ "dependencies": {
+  "Account.Status__c": {
+   "rows": [
+    {
+     "MetadataComponentId": "00N000000000001AAA",
+     "MetadataComponentName": "Account_Status_Sync",
+     "MetadataComponentType": "ApexClass",
+     "MetadataComponentNamespace": null
+    },
+    {
+     "MetadataComponentId": "00N000000000002AAA",
+     "MetadataComponentName": "Account_Status_Report_Builder",
+     "MetadataComponentType": "ApexClass",
+     "MetadataComponentNamespace": null
+    },
+    {
+     "MetadataComponentId": "00N000000000003AAA",
+     "MetadataComponentName": "Status_Reader",
+     "MetadataComponentType": "ApexClass",
+     "MetadataComponentNamespace": null
+    },
+    {
+     "MetadataComponentId": "00N000000000004AAA",
+     "MetadataComponentName": "Status_Writer",
+     "MetadataComponentType": "ApexClass",
+     "MetadataComponentNamespace": null
+    },
+    {
+     "MetadataComponentId": "00N000000000005AAA",
+     "MetadataComponentName": "Status_Batch",
+     "MetadataComponentType": "ApexClass",
+     "MetadataComponentNamespace": null
+    },
+    {
+     "MetadataComponentId": "00N000000000006AAA",
+     "MetadataComponentName": "Status_Batch_Test",
+     "MetadataComponentType": "ApexClass",
+     "MetadataComponentNamespace": null
+    },
+    {
+     "MetadataComponentId": "00N000000000007AAA",
+     "MetadataComponentName": "Status_Helper",
+     "MetadataComponentType": "ApexClass",
+     "MetadataComponentNamespace": null
+    },
+    {
+     "MetadataComponentId": "00N000000000008AAA",
+     "MetadataComponentName": "Status_Mapper",
+     "MetadataComponentType": "ApexClass",
+     "MetadataComponentNamespace": null
+    },
+    {
+     "MetadataComponentId": "00N000000000009AAA",
+     "MetadataComponentName": "Status_Service",
+     "MetadataComponentType": "ApexClass",
+     "MetadataComponentNamespace": null
+    },
+    {
+     "MetadataComponentId": "00N000000000010AAA",
+     "MetadataComponentName": "Status_Service_Test",
+     "MetadataComponentType": "ApexClass",
+     "MetadataComponentNamespace": null
+    },
+    {
+     "MetadataComponentId": "00N000000000011AAA",
+     "MetadataComponentName": "Status_Cache",
+     "MetadataComponentType": "ApexClass",
+     "MetadataComponentNamespace": null
+    },
+    {
+     "MetadataComponentId": "00N000000000012AAA",
+     "MetadataComponentName": "Status_Utils",
+     "MetadataComponentType": "ApexClass",
+     "MetadataComponentNamespace": null
+    },
+    {
+     "MetadataComponentId": "00N000000000013AAA",
+     "MetadataComponentName": "Account_Status_Trigger",
+     "MetadataComponentType": "ApexTrigger",
+     "MetadataComponentNamespace": null
+    },
+    {
+     "MetadataComponentId": "00N000000000014AAA",
+     "MetadataComponentName": "Account_Status_Audit_Trigger",
+     "MetadataComponentType": "ApexTrigger",
+     "MetadataComponentNamespace": null
+    },
+    {
+     "MetadataComponentId": "00N000000000015AAA",
+     "MetadataComponentName": "Account_Status_Page",
+     "MetadataComponentType": "ApexPage",
+     "MetadataComponentNamespace": null
+    },
+    {
+     "MetadataComponentId": "00N000000000016AAA",
+     "MetadataComponentName": "Account (Marketing) Layout",
+     "MetadataComponentType": "Layout",
+     "MetadataComponentNamespace": null
+    },
+    {
+     "MetadataComponentId": "00N000000000017AAA",
+     "MetadataComponentName": "Account (Sales) Layout",
+     "MetadataComponentType": "Layout",
+     "MetadataComponentNamespace": null
+    },
+    {
+     "MetadataComponentId": "00N000000000018AAA",
+     "MetadataComponentName": "Account (Support) Layout",
+     "MetadataComponentType": "Layout",
+     "MetadataComponentNamespace": null
+    },
+    {
+     "MetadataComponentId": "00N000000000019AAA",
+     "MetadataComponentName": "Account Layout",
+     "MetadataComponentType": "Layout",
+     "MetadataComponentNamespace": null
+    },
+    {
+     "MetadataComponentId": "00N000000000020AAA",
+     "MetadataComponentName": "Partner Account Layout",
+     "MetadataComponentType": "Layout",
+     "MetadataComponentNamespace": null
+    },
+    {
+     "MetadataComponentId": "00N000000000021AAA",
+     "MetadataComponentName": "Account_Record_Page",
+     "MetadataComponentType": "FlexiPage",
+     "MetadataComponentNamespace": null
+    },
+    {
+     "MetadataComponentId": "00N000000000022AAA",
+     "MetadataComponentName": "Account_Home_Page",
+     "MetadataComponentType": "FlexiPage",
+     "MetadataComponentNamespace": null
+    },
+    {
+     "MetadataComponentId": "00N000000000023AAA",
+     "MetadataComponentName": "Account_Mobile_Page",
+     "MetadataComponentType": "FlexiPage",
+     "MetadataComponentNamespace": null
+    },
+    {
+     "MetadataComponentId": "00N000000000024AAA",
+     "MetadataComponentName": "Account_Status_Console",
+     "MetadataComponentType": "FlexiPage",
+     "MetadataComponentNamespace": null
+    },
+    {
+     "MetadataComponentId": "00N000000000025AAA",
+     "MetadataComponentName": "Status_Not_Blank",
+     "MetadataComponentType": "ValidationRule",
+     "MetadataComponentNamespace": null
+    },
+    {
+     "MetadataComponentId": "00N000000000026AAA",
+     "MetadataComponentName": "Status_Closed_Needs_Reason",
+     "MetadataComponentType": "ValidationRule",
+     "MetadataComponentNamespace": null
+    },
+    {
+     "MetadataComponentId": "00N000000000027AAA",
+     "MetadataComponentName": "Contact_Status_Match",
+     "MetadataComponentType": "ValidationRule",
+     "MetadataComponentNamespace": null
+    },
+    {
+     "MetadataComponentId": "00N000000000028AAA",
+     "MetadataComponentName": "Status_Locked",
+     "MetadataComponentType": "ValidationRule",
+     "MetadataComponentNamespace": null
+    },
+    {
+     "MetadataComponentId": "00N000000000029AAA",
+     "MetadataComponentName": "Status_Label_Formula",
+     "MetadataComponentType": "CustomField",
+     "MetadataComponentNamespace": null
+    },
+    {
+     "MetadataComponentId": "00N000000000030AAA",
+     "MetadataComponentName": "Status_Score",
+     "MetadataComponentType": "CustomField",
+     "MetadataComponentNamespace": null
+    },
+    {
+     "MetadataComponentId": "00N000000000031AAA",
+     "MetadataComponentName": "Last_Status_Text",
+     "MetadataComponentType": "CustomField",
+     "MetadataComponentNamespace": null
+    },
+    {
+     "MetadataComponentId": "00N000000000032AAA",
+     "MetadataComponentName": "Account.Update_Status",
+     "MetadataComponentType": "QuickAction",
+     "MetadataComponentNamespace": null
+    },
+    {
+     "MetadataComponentId": "00N000000000033AAA",
+     "MetadataComponentName": "Account.Close_Out",
+     "MetadataComponentType": "QuickAction",
+     "MetadataComponentNamespace": null
+    },
+    {
+     "MetadataComponentId": "00N000000000034AAA",
+     "MetadataComponentName": "Show_Status_History",
+     "MetadataComponentType": "WebLink",
+     "MetadataComponentNamespace": null
+    },
+    {
+     "MetadataComponentId": "00N000000000035AAA",
+     "MetadataComponentName": "Status_Changed_Email",
+     "MetadataComponentType": "EmailTemplate",
+     "MetadataComponentNamespace": null
+    },
+    {
+     "MetadataComponentId": "00N000000000036AAA",
+     "MetadataComponentName": "Status_Welcome_Email",
+     "MetadataComponentType": "EmailTemplate",
+     "MetadataComponentNamespace": null
+    },
+    {
+     "MetadataComponentId": "00N000000000037AAA",
+     "MetadataComponentName": "Accounts_By_Status_1",
+     "MetadataComponentType": "Report",
+     "MetadataComponentNamespace": null
+    },
+    {
+     "MetadataComponentId": "00N000000000038AAA",
+     "MetadataComponentName": "Accounts_By_Status_2",
+     "MetadataComponentType": "Report",
+     "MetadataComponentNamespace": null
+    },
+    {
+     "MetadataComponentId": "00N000000000039AAA",
+     "MetadataComponentName": "Accounts_By_Status_3",
+     "MetadataComponentType": "Report",
+     "MetadataComponentNamespace": null
+    },
+    {
+     "MetadataComponentId": "00N000000000040AAA",
+     "MetadataComponentName": "Accounts_By_Status_4",
+     "MetadataComponentType": "Report",
+     "MetadataComponentNamespace": null
+    },
+    {
+     "MetadataComponentId": "00N000000000041AAA",
+     "MetadataComponentName": "Accounts_By_Status_5",
+     "MetadataComponentType": "Report",
+     "MetadataComponentNamespace": null
+    },
+    {
+     "MetadataComponentId": "00N000000000042AAA",
+     "MetadataComponentName": "Accounts_By_Status_6",
+     "MetadataComponentType": "Report",
+     "MetadataComponentNamespace": null
+    },
+    {
+     "MetadataComponentId": "00N000000000043AAA",
+     "MetadataComponentName": "Accounts_By_Status_7",
+     "MetadataComponentType": "Report",
+     "MetadataComponentNamespace": null
+    },
+    {
+     "MetadataComponentId": "00N000000000044AAA",
+     "MetadataComponentName": "Accounts_By_Status_8",
+     "MetadataComponentType": "Report",
+     "MetadataComponentNamespace": null
+    },
+    {
+     "MetadataComponentId": "00N000000000045AAA",
+     "MetadataComponentName": "Status_Board",
+     "MetadataComponentType": "CustomTab",
+     "MetadataComponentNamespace": null
+    },
+    {
+     "MetadataComponentId": "00N000000000046AAA",
+     "MetadataComponentName": "Status_Coach_Prompt",
+     "MetadataComponentType": "PromptVersion",
+     "MetadataComponentNamespace": null
+    },
+    {
+     "MetadataComponentId": "00N000000000047AAA",
+     "MetadataComponentName": "Status_Summary_Prompt",
+     "MetadataComponentType": "PromptVersion",
+     "MetadataComponentNamespace": null
+    },
+    {
+     "MetadataComponentId": "00N000000000048AAA",
+     "MetadataComponentName": "Account Status Router",
+     "MetadataComponentType": "Flow",
+     "MetadataComponentNamespace": null
+    },
+    {
+     "MetadataComponentId": "00N000000000049AAA",
+     "MetadataComponentName": "Legacy Status Sync",
+     "MetadataComponentType": "Flow",
+     "MetadataComponentNamespace": null
+    },
+    {
+     "MetadataComponentId": "301000000000101AAA",
+     "MetadataComponentName": "Account Status Router",
+     "MetadataComponentType": "Flow",
+     "MetadataComponentNamespace": null
+    },
+    {
+     "MetadataComponentId": "301000000000102AAA",
+     "MetadataComponentName": "Account Status Router",
+     "MetadataComponentType": "Flow",
+     "MetadataComponentNamespace": null
+    },
+    {
+     "MetadataComponentId": "301000000000103AAA",
+     "MetadataComponentName": "Account Status Router",
+     "MetadataComponentType": "Flow",
+     "MetadataComponentNamespace": null
+    },
+    {
+     "MetadataComponentId": "301000000000104AAA",
+     "MetadataComponentName": "Legacy Status Sync",
+     "MetadataComponentType": "Flow",
+     "MetadataComponentNamespace": null
+    },
+    {
+     "MetadataComponentId": "301000000000105AAA",
+     "MetadataComponentName": "Legacy Status Sync",
+     "MetadataComponentType": "Flow",
+     "MetadataComponentNamespace": null
+    },
+    {
+     "MetadataComponentId": "00N000000000001AAA",
+     "MetadataComponentName": "Account_Status_Sync",
+     "MetadataComponentType": "ApexClass",
+     "MetadataComponentNamespace": null
+    }
+   ],
+   "objectOf": {
+    "00N000000000025AAA": {
+     "api": "Account",
+     "label": "Account"
+    },
+    "00N000000000026AAA": {
+     "api": "Account",
+     "label": "Account"
+    },
+    "00N000000000027AAA": {
+     "api": "Contact",
+     "label": "Contact"
+    },
+    "00N000000000028AAA": {
+     "api": "Account",
+     "label": "Account"
+    },
+    "00N000000000029AAA": {
+     "api": "Account",
+     "label": "Account"
+    },
+    "00N000000000030AAA": {
+     "api": "Account",
+     "label": "Account"
+    },
+    "00N000000000031AAA": {
+     "api": "Contact",
+     "label": "Contact"
+    }
+   }
+  },
+  "Contact.Status__c": {
+   "rows": [
+    {
+     "MetadataComponentId": "00N000000000050AAA",
+     "MetadataComponentName": "Contact Layout",
+     "MetadataComponentType": "Layout",
+     "MetadataComponentNamespace": null
+    },
+    {
+     "MetadataComponentId": "00N000000000051AAA",
+     "MetadataComponentName": "Contact_Status_Reader",
+     "MetadataComponentType": "ApexClass",
+     "MetadataComponentNamespace": null
+    }
+   ],
+   "objectOf": {}
+  },
+  "Partner_Account__c": {
+   "rows": [
+    {
+     "MetadataComponentId": "00N000000000052AAA",
+     "MetadataComponentName": "Partner_Account__c.New_Partner",
+     "MetadataComponentType": "QuickAction",
+     "MetadataComponentNamespace": null
+    },
+    {
+     "MetadataComponentId": "00N000000000053AAA",
+     "MetadataComponentName": "Partner_Account__c.Review",
+     "MetadataComponentType": "QuickAction",
+     "MetadataComponentNamespace": null
+    }
+   ],
+   "objectOf": {}
+  }
+ }
 }

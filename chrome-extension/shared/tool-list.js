@@ -35,8 +35,8 @@ export const TOOLS = [
   {
     id: "flow-usage",
     page: "tools/flow-usage/flow-usage.html",
-    title: "Where is it used in flows?",
-    description: "Find the flows that use an object, a field or a record Id",
+    title: "Where is it used?",
+    description: "Find the flows, Apex, page layouts, validation rules and other places that use an object, a field or a record Id",
     context: true, // the page can start from the object or field of the Salesforce page that is open
   },
   {
