@@ -61,6 +61,43 @@ export const MOVE_UNDO_NOTE = "To undo a move, read again and use Move with thei
 export const PROFILE_ASSIGNMENT_NOTE = "A profile assigned to a configuration cannot be removed here. Change it in Setup > Einstein Activity Capture > Configurations.";
 export const PERMISSION_READ_FAILED = "Which permissions give these users Einstein Activity Capture could not be read. Your user may not have permission to see permission assignments.";
 
+/**
+ * Issue #90. Some sets that give Einstein Activity Capture are not ordinary. Seen in two sandboxes (read only): a "Session" set
+ * that needs activation (HasActivationRequired), "Standard" sets, and sets tied to a permission set license. What deleting or giving
+ * back such an assignment does is NOT verified, so the notes only warn and say so; nobody is skipped.
+ */
+export const NOT_VERIFIED_SHORT = "Not verified.";
+const SESSION_BEFORE_REMOVING = "needs activation in each session: if you give it back later, that does not turn it on by itself.";
+/** The note under one set in the preview, and in the user's line (session). It fits Remove and Move. */
+export const flagNote = (kind, label) => kind === "session"
+  ? `"${label}" ${SESSION_BEFORE_REMOVING} ${NOT_VERIFIED_SHORT}`
+  : kind === "license"
+    ? `"${label}" comes with a permission set license: deleting or giving back its assignment may not work like an ordinary set. ${NOT_VERIFIED_SHORT}`
+    : `"${label}" is a Standard set (made by Salesforce): deleting or giving back its assignment may not work like an ordinary set. ${NOT_VERIFIED_SHORT}`;
+
+/** Once per step, when at least one Standard or licensed set is in the plan (not once per user or per set). */
+export const LICENSE_STEP_NOTE = `Some of these sets are Standard sets or come with a permission set license (see the notes under each set above). Deleting or giving back their assignment has not been tried with this tool. ${NOT_VERIFIED_SHORT}`;
+/** Shown once in the preview and once per step when the session and license fields could not be read (so no set was checked). */
+export const FLAGS_UNREAD_NOTE = "We could not check whether these permission sets need activation or come with a license, so no such notes are shown. Check the sets in Setup before you load this.";
+/** Once per step, naming the session-based sets. `step` is "delete" (before deleting) or "giveBack" (Move step 2, undo). */
+export const sessionStepNote = (labels, step = "delete") => {
+  const one = labels.length === 1;
+  const text = step === "giveBack"
+    ? `${one ? "needs" : "need"} activation in each session: giving ${one ? "it" : "them"} back does not turn ${one ? "it" : "them"} on by itself.`
+    : `${one ? "needs" : "need"} activation in each session: if you give ${one ? "it" : "them"} back later, that does not turn ${one ? "it" : "them"} on by itself.`;
+  return `${labels.map((l) => `"${l}"`).join(", ")} ${text} ${NOT_VERIFIED_SHORT}`;
+};
+
+/** The kinds of unusual set a row has: "session" (needs activation), "license" (tied to a permission set license) and "standard" (Type Standard). Group rows have none. */
+export function permissionFlags(p) {
+  if (!p || p.groupId) return [];
+  const out = [];
+  if (p.setType === "Session" || p.activationRequired === true) out.push("session");
+  if (p.licenseId) out.push("license");
+  if (p.setType === "Standard") out.push("standard");
+  return out;
+}
+
 /** What deleting an assignment takes away besides Einstein Activity Capture. */
 export const permissionWarning = (kind) =>
   `Deleting this assignment takes away everything else in this permission ${kind === "group" ? "set group" : "set"} from these users, not only Einstein Activity Capture.`;
@@ -132,15 +169,19 @@ export function matchPasted(tokens, users) {
 
 const PERMISSION_SELECT = "SELECT Id, AssigneeId, PermissionSetId, PermissionSet.Name, PermissionSet.Label, PermissionSet.IsOwnedByProfile, PermissionSet.Profile.Name, " +
   "PermissionSet.Type, PermissionSetGroupId, PermissionSetGroup.DeveloperName, PermissionSetGroup.MasterLabel FROM PermissionSetAssignment";
+// Fields that tell an ordinary set from a session or license one (issue #90). If an org's API version lacks one, the query is asked again
+// without them (see readEacPermissionAssignments), so a missing field never stops Remove or Move.
+export const PERMISSION_EXTRA_FIELDS = ["PermissionSet.HasActivationRequired", "PermissionSet.LicenseId", "PermissionSet.IsCustom", "PermissionSet.NamespacePrefix"];
+const withExtra = (select) => select.replace(" FROM PermissionSetAssignment", `, ${PERMISSION_EXTRA_FIELDS.join(", ")} FROM PermissionSetAssignment`);
 
 /**
  * One read-only query: the assignments of these users whose permission set grants Einstein Activity Capture. `cond` is the
  * permission part (for example "PermissionSet.PermissionsAutomaticActivityCapture = true"). The WHERE is on PermissionSetAssignment
  * only (never on the two EAC objects). Ids that do not look like Ids are left out; values go through soqlString.
  */
-export function permissionQuery(userIds, cond) {
+export function permissionQuery(userIds, cond, { extra = true } = {}) {
   const ids = [...new Set((userIds || []).filter((i) => typeof i === "string" && SAFE_ID.test(i)))];
-  return `${PERMISSION_SELECT} WHERE AssigneeId IN (${ids.map(soqlString).join(", ")}) AND (${cond})`;
+  return `${extra ? withExtra(PERMISSION_SELECT) : PERMISSION_SELECT} WHERE AssigneeId IN (${ids.map(soqlString).join(", ")}) AND (${cond})`;
 }
 
 /** A PermissionSetAssignment record as the page uses it. A permission set group's assignment has `groupId` filled in. */
@@ -156,6 +197,11 @@ export function permissionRowFrom(r) {
     profileName: set.Profile?.Name || "",
     setName: set.Name || "",
     setLabel: set.Label || set.Name || "",
+    setType: set.Type || "",
+    activationRequired: set.HasActivationRequired === true,
+    licenseId: set.LicenseId || "",
+    isCustom: set.IsCustom === false ? false : set.IsCustom === true ? true : null,
+    namespace: set.NamespacePrefix || "",
     groupName: group?.DeveloperName || "",
     groupLabel: group?.MasterLabel || group?.DeveloperName || "",
   };
@@ -213,8 +259,9 @@ const names = (list) => [...new Set(list)].join(", ");
  * configurations they are in directly (for the Add-back text).
  */
 export function planChange({ action, targetId = "", entries = [], rows = [], notFound = [], configs = null, permissions = null } = {}) {
+  const unread = !!permissions?.flagsUnread && action !== "add";
   const a = ACTIONS[action];
-  const plan = { action, targetId: null, targetName: "", items: [], skipped: [], notFound: [...notFound], duplicates: 0, error: "", previewed: false };
+  const plan = { action, targetId: null, targetName: "", items: [], skipped: [], notFound: [...notFound], duplicates: 0, error: "", previewed: false, flagsUnread: unread, flagsRaw: unread ? String(permissions.flagsRaw || "") : "" };
   if (!a) { plan.error = "Pick what to do: Add, Move or Remove."; return plan; }
   const known = configs || knownConfigs(rows);
   const nameOfConfig = (id) => known.find((c) => id15(c.id) === id15(id))?.name || (id ? unnamedConfig(id) : UNNAMED_CONFIG);
@@ -280,14 +327,15 @@ export function planChange({ action, targetId = "", entries = [], rows = [], not
       if (!SAFE_ID.test(p.id || "") || !SAFE_ID.test((group ? p.groupId : p.setId) || "")) { bad = true; break; }
       if (seenAsg.has(id15(p.id))) continue;
       seenAsg.add(id15(p.id));
-      removals.push({ id: p.id, kind: group ? "group" : "set", setId: p.setId, groupId: p.groupId, label: group ? p.groupLabel : p.setLabel, apiName: group ? p.groupName : p.setName });
+      removals.push({ id: p.id, kind: group ? "group" : "set", setId: p.setId, groupId: p.groupId, label: group ? p.groupLabel : p.setLabel, apiName: group ? p.groupName : p.setName, flags: permissionFlags(p) });
     }
     if (bad) { skip(e, "badId"); continue; }
     const stillIn = own.filter((r) => r.profiles?.length);
+    const flagNotes = [...new Set(removals.filter((r) => r.flags.includes("session")).map((r) => flagNote("session", r.label)))]; // the license flag has no per-user note
     plan.items.push({
       userId: e.userId, name: e.name, fromConfigId: direct[0].configId, fromName: names(direct.map((r) => r.configuration)),
       configs: [...new Map(direct.map((r) => [id15(r.configId), { id: r.configId, name: r.configuration }])).values()],
-      removals,
+      removals, flagNotes,
       note: stillIn.length ? `Still in ${names(stillIn.map((r) => r.configuration))} through the profile ${names(stillIn.flatMap((r) => r.profiles))}.` : "",
     });
   }
@@ -309,12 +357,12 @@ export function involvedPermissions(plan) {
   for (const i of plan.items) {
     for (const r of i.removals || []) {
       const key = r.kind === "group" ? `group:${id15(r.groupId)}` : `set:${id15(r.setId)}`;
-      const c = m.get(key) || { kind: r.kind, key, label: r.label, apiName: r.apiName, users: new Set() };
+      const c = m.get(key) || { kind: r.kind, key, label: r.label, apiName: r.apiName, flags: r.flags || [], users: new Set() };
       c.users.add(id15(i.userId));
       m.set(key, c);
     }
   }
-  return [...m.values()].map((c) => ({ kind: c.kind, key: c.key, label: c.label, apiName: c.apiName, users: c.users.size })).sort((x, y) => x.label.localeCompare(y.label));
+  return [...m.values()].map((c) => ({ kind: c.kind, key: c.key, label: c.label, apiName: c.apiName, flags: c.flags, notes: c.flags.map((k) => flagNote(k, c.label)), users: c.users.size })).sort((x, y) => x.label.localeCompare(y.label));
 }
 
 /** The skipped users, grouped by reason: [{code, title, entries: [{name, detail}]}]. */
@@ -376,6 +424,14 @@ function makeLoad(key, rows) {
   return checkTable({ key, ...LOADS[key], header: [...LOADS[key].header], rows });
 }
 
+/** The notes for the sets involved that are not ordinary (once each), joined for a step. "" when there are none. */
+export function flagText(plan, step = "delete") {
+  const inv = involvedPermissions(plan);
+  const sess = inv.filter((p) => p.flags.includes("session")).map((p) => p.label);
+  return [plan.flagsUnread && inv.length ? FLAGS_UNREAD_NOTE : "", sess.length ? sessionStepNote(sess, step) : "", inv.some((p) => p.flags.includes("license") || p.flags.includes("standard")) ? LICENSE_STEP_NOTE : ""].filter(Boolean).join(" ");
+}
+const withFlags = (note, plan, step = "delete") => [note, flagText(plan, step)].filter(Boolean).join(" ");
+
 const removalRows = (plan) => plan.items.flatMap((i) => (i.removals || []).map((r) => [r.id]));
 function giveBackLoads(plan) {
   const sets = [];
@@ -396,10 +452,10 @@ function giveBackLoads(plan) {
 export function changeSteps(plan) {
   if (plan.action === "add") return [{ title: "Add them to the configuration", note: "", loads: [makeLoad("add", plan.items.map((i) => [i.userId, plan.targetId]))].filter(Boolean) }];
   const del = makeLoad("delete", removalRows(plan));
-  if (plan.action === "remove") return [{ title: "Take the permission away (delete the permission assignments)", note: HOW_REMOVE_WORKS, loads: [del].filter(Boolean) }];
+  if (plan.action === "remove") return [{ title: "Take the permission away (delete the permission assignments)", note: withFlags(HOW_REMOVE_WORKS, plan), loads: [del].filter(Boolean) }];
   return [
-    { title: "Step 1: take the permission away (delete the permission assignments)", note: HOW_REMOVE_WORKS, loads: [del].filter(Boolean) },
-    { title: "Step 2: give the permission back", note: GIVE_BACK_NOTE, loads: giveBackLoads(plan) },
+    { title: "Step 1: take the permission away (delete the permission assignments)", note: withFlags(HOW_REMOVE_WORKS, plan), loads: [del].filter(Boolean) },
+    { title: "Step 2: give the permission back", note: withFlags(GIVE_BACK_NOTE, plan, "giveBack"), loads: giveBackLoads(plan) },
     { title: `Step 3: add them to ${plan.targetName}`, note: "", loads: [makeLoad("add", plan.items.map((i) => [i.userId, plan.targetId]))].filter(Boolean) },
   ];
 }
@@ -408,7 +464,7 @@ export function changeSteps(plan) {
 export function undoSteps(plan) {
   if (plan.action !== "remove") return [];
   return [
-    { title: "Undo step 1: give the permission back", note: GIVE_BACK_NOTE, loads: giveBackLoads(plan) },
+    { title: "Undo step 1: give the permission back", note: withFlags(GIVE_BACK_NOTE, plan, "giveBack"), loads: giveBackLoads(plan) },
     { title: "Undo step 2: put them back in their configuration", note: "", loads: [makeLoad("add", plan.items.flatMap((i) => (i.configs || []).map((c) => [i.userId, c.id])))].filter(Boolean) },
   ];
 }
