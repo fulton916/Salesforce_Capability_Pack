@@ -50,6 +50,7 @@ Each folder is self-contained. They need the Salesforce CLI (`sf` v2) and Python
 | [sf-country-state-codes](sf-country-state-codes/) | Export State and Country/Territory picklists to Excel. |
 | [sf-territory-export](sf-territory-export/) | Read-only Territory Management export to Excel. |
 | [sf-user-access-teardown](sf-user-access-teardown/) | Query user access and, only with `--execute` plus confirmation, remove it. |
+| [sf-user-password-reset](sf-user-password-reset/) | Send Salesforce's reset-password email to a list of users by clicking Reset Password in Setup, with a read-only preflight, a dry run, a confirm count and a check against the Setup Audit Trail. Needs Playwright. |
 
 The translation tools fit one flow: toolkit, then defect-repair and triage, then safe-push, then reconcile.
 
@@ -64,7 +65,7 @@ The extension has the same two links built in. Describe problems with made-up na
 
 ## Safety
 
-The Chrome extension is read-only. Command-line tools that can write (production metadata, user access) default to read-only or dry run, and their READMEs say which step writes. Rehearse in a sandbox first; check the "not tested" notes in each README.
+The Chrome extension is read-only. Command-line tools that can write (production metadata, user access, password resets) default to read-only or dry run, and their READMEs say which step writes. Rehearse in a sandbox first; check the "not tested" notes in each README.
 
 ## For contributors
 
@@ -72,7 +73,6 @@ The Chrome extension is read-only. Command-line tools that can write (production
 - Test data is made up. No real org data, credentials, tokens or user lists in the repo.
 - Offline tests: `python tests/run_tests.py` in a Python package (needs `openpyxl`), `node tests/run_tests.mjs` in `chrome-extension`. CI runs them all on every pull request.
 - The work is done with AI assistant roles (manager, developer, tester); see [CLAUDE.md](CLAUDE.md). Releases are built by `.github/workflows/release.yml`.
-- `sf-user-password-reset` is a local one-off tool. It is not part of the pack and is never committed.
 
 ## License
 
