@@ -116,7 +116,7 @@ async function useCase(input) {
     renderCase();
     $("#caseInput").value = "";
     const progress = (t) => { if (token === state.run) setProgress(t); };
-    setProgress("Reading the owner history, the assignment rule, flows and Omni-Channel…");
+    setProgress("Reading the owner history, the rules, flows and Omni-Channel…");
     const facts = DEMO ? state.demo : await readCaseRouting(state.api, state.ctx, { cache: state.flowCache, progress });
     if (token !== state.run) return;
     state.view = explain(facts, { formatTime: formatLocal });
@@ -176,8 +176,30 @@ function drawRule(r) {
   return nodes;
 }
 
+function drawEscalation(x) {
+  const nodes = [head(3, "Escalation rule"), el("p", { class: "lead", text: x.header })];
+  if (x.statusLine) nodes.push(el("p", { class: "row", text: x.statusLine }));
+  if (x.entries.length) {
+    nodes.push(el("ol", { class: "entries" }, x.entries.map((e) => el("li", { class: `${e.state}${e.skipped ? " skipped" : ""}` },
+      el("div", { class: "head" }, el("span", { text: `Entry ${e.n}` }), el("span", { class: `chip ${e.state}`, text: e.stateText }), e.winner ? el("span", { class: "chip yes", text: "First match: this one decides" }) : null,
+        e.skipped ? el("span", { class: "chip skipchip", text: "After the first match, so Salesforce does not get to it" }) : null),
+      el("div", { class: "row", text: `When: ${e.words}` }),
+      e.state === "no" && e.detail ? el("div", { class: "row", text: `Why not: ${e.detail}` }) : null,
+      e.formula ? el("div", { class: "formula", text: e.formula }) : null,
+      el("div", { class: "row", text: `Timing: ${e.clockText}${e.stopWhenModified ? ". Escalation stops when the case is changed." : "."}` }),
+      ...e.actions.map((a) => el("div", { class: "row", text: a.text }))))));
+    nodes.push(el("p", { class: "outcome", text: x.outcome }));
+  }
+  if (x.ties.length) {
+    nodes.push(el("h3", { text: "Owner changes an escalation could explain" }));
+    nodes.push(el("ol", { class: "timeline" }, x.ties.map((t) => el("li", {}, el("span", { class: "when", text: t.when }), t.text))));
+  }
+  if (x.caveat) nodes.push(el("p", { class: "hint", text: x.caveat }));
+  return nodes;
+}
+
 function drawFlows(f) {
-  const nodes = [head(3, "Flows that set the owner"), el("p", { class: "lead", text: f.header })];
+  const nodes = [head(4, "Flows that set the owner"), el("p", { class: "lead", text: f.header })];
   if (f.items.length) {
     nodes.push(el("ul", { class: "flowlist" }, f.items.map((i) => el("li", {},
       el("div", { class: "fname", text: i.api && i.api !== i.name ? `${i.name} (${i.api})` : i.name }),
@@ -190,7 +212,7 @@ function drawFlows(f) {
 }
 
 function drawOmni(o) {
-  const nodes = [head(4, "Omni-Channel"), el("p", { class: "lead", text: o.header })];
+  const nodes = [head(5, "Omni-Channel"), el("p", { class: "lead", text: o.header })];
   const rows = [...o.pending.map((p) => el("li", {}, p.text, p.skills ? el("div", { class: "hint", text: p.skills }) : null)), ...o.work.map((w) => el("li", { text: w.text }))];
   if (rows.length) nodes.push(el("ul", { class: "omnilist" }, rows));
   for (const n of o.notes) nodes.push(el("p", { class: "hint", text: n }));
@@ -205,6 +227,7 @@ function renderResult() {
   $("#copied").textContent = "";
   $("#history").replaceChildren(...drawHistory(v.history));
   $("#rule").replaceChildren(...drawRule(v.rule));
+  $("#escalation").replaceChildren(...drawEscalation(v.escalation));
   $("#flows").replaceChildren(...drawFlows(v.flows));
   $("#omni").replaceChildren(...drawOmni(v.omni));
   $("#notesPanel").hidden = !v.notes.length && !v.warnings.length;

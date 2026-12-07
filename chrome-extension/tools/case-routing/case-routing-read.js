@@ -2,7 +2,7 @@
 // or distribute this software without written permission.
 
 // Reads for the case routing page. Read-only: SELECT and describe through SfApi (every call is a GET), plus the one fixed,
-// allow-listed Metadata API read in shared/metadata-read.js (the case assignment rule's entries). Nothing is written, nothing is stored.
+// allow-listed Metadata API read in shared/metadata-read.js (the case assignment rule's and the escalation rule's entries). Nothing is written, nothing is stored.
 // Each part fails softly: one thing that cannot be read leaves the others, and the page says what is missing.
 
 import { chunk, soqlString } from "../../shared/sfconn.js";
@@ -11,7 +11,7 @@ import { describeFacts } from "../../shared/criteria.js";
 import { SHARING_FIELD_TYPES, usableFields, readFieldValues } from "../../shared/criteria-read.js";
 import { readFlowList, versionsToRead, readFlowVersion, readVersions } from "../../shared/flows-read.js";
 import { scanFlow, startInfo, stepLineText } from "../../shared/flow-scan.js";
-import { SCHEMA, parseCaseInput, caseNumberForms, parseAssignmentRules, entryFields } from "./case-routing-logic.js";
+import { SCHEMA, parseCaseInput, caseNumberForms, parseAssignmentRules, parseEscalationRules, entryFields } from "./case-routing-logic.js";
 
 const ID_OK = /^[A-Za-z0-9]{15}(?:[A-Za-z0-9]{3})?$/;
 const IDENT = /^[A-Za-z][A-Za-z0-9_]*$/;
@@ -136,6 +136,58 @@ export async function readAssignmentRule(api, ctx, warnings = []) {
       const { records } = await api.query(`SELECT Id, DeveloperName, Name FROM Group WHERE Type = 'Queue' AND DeveloperName IN (${list(part)})`);
       for (const r of records) out.assignees.queues[String(r.DeveloperName).toLowerCase()] = { id: r.Id, name: r.Name };
     } catch (e) { warnings.push(`Queues named in the rule: ${reasonOf(e)}`); }
+  }
+  return out;
+}
+
+// ---------- 2b. the escalation rule ----------
+
+/** The active escalation rule (one fixed metadata read), whether the case is marked escalated, the case's values for the criteria,
+ *  and who each action reassigns to or notifies. Fails softly: `read` false with a short plain `error`. */
+export async function readEscalationRules(api, ctx, warnings = []) {
+  const out = { read: false, error: "", entriesRead: false, parsed: [], caseState: { read: false }, values: {}, describe: null, assignees: { users: {}, queues: {} } };
+  try {
+    const nodes = await readMetadata(api, "EscalationRules", ["Case"]);
+    out.parsed = parseEscalationRules(nodes).filter((r) => r.active);
+    out.read = true;
+    out.entriesRead = true;
+  } catch (e) {
+    out.error = String(e?.reason || reasonOf(e)).replace(/(through the Metadata API): .*$/, "$1"); // the raw text of Salesforce's answer goes to the technical details only
+    warnings.push(`Escalation rules: ${e?.message || e}`);
+    return out;
+  }
+  const rule = out.parsed[0];
+  if (!rule) return out;
+  try {
+    const { records } = await api.query(`SELECT IsEscalated, IsClosed, CreatedDate, LastModifiedDate FROM Case WHERE Id = ${soqlString(ctx.id)}`);
+    const r = records[0] || {};
+    out.caseState = { read: true, isEscalated: !!r.IsEscalated, isClosed: !!r.IsClosed, created: r.CreatedDate || ctx.created || "", lastModified: r.LastModifiedDate || "" };
+  } catch (e) { warnings.push(`Is the case escalated: ${reasonOf(e)}`); }
+  const wanted = entryFields(rule.entries).slice(0, 60);
+  if (wanted.length) {
+    try { out.describe = describeFacts(await api.describe("Case"), wanted); } catch (e) { warnings.push(`Case field labels (escalation): ${reasonOf(e)}`); }
+    try {
+      const fields = await usableFields(api, "Case", wanted, SHARING_FIELD_TYPES);
+      out.values = await readFieldValues(api, "Case", ctx.id, fields);
+    } catch (e) { warnings.push(`The case's values for escalation criteria: ${reasonOf(e)}`); }
+  }
+  const actions = rule.entries.flatMap((e) => e.actions);
+  const users = uniq([
+    ...actions.filter((a) => a.assignedTo && (/^user$/i.test(a.assignedToType) || !a.assignedToType)).map((a) => a.assignedTo),
+    ...actions.map((a) => a.notifyTo),
+  ]).filter((u) => u.length <= 120).slice(0, 200);
+  const queues = uniq(actions.filter((a) => a.assignedTo && /^queue$/i.test(a.assignedToType)).map((a) => a.assignedTo)).filter((q) => IDENT.test(q)).slice(0, 200);
+  for (const part of chunk(users, 50)) {
+    try {
+      const { records } = await api.query(`SELECT Id, Username, Name, IsActive FROM User WHERE Username IN (${list(part)})`);
+      for (const r of records) out.assignees.users[String(r.Username).toLowerCase()] = { id: r.Id, name: r.Name, active: !!r.IsActive };
+    } catch (e) { warnings.push(`Users named in the escalation rule: ${reasonOf(e)}`); }
+  }
+  for (const part of chunk(queues, 50)) {
+    try {
+      const { records } = await api.query(`SELECT Id, DeveloperName, Name FROM Group WHERE Type = 'Queue' AND DeveloperName IN (${list(part)})`);
+      for (const r of records) out.assignees.queues[String(r.DeveloperName).toLowerCase()] = { id: r.Id, name: r.Name };
+    } catch (e) { warnings.push(`Queues named in the escalation rule: ${reasonOf(e)}`); }
   }
   return out;
 }
@@ -268,15 +320,16 @@ export async function readOmni(api, ctx, warnings = []) {
 
 // ---------- all together ----------
 
-/** Read everything for one case. `ctx` = readCase's answer. The four parts run together; each fails softly. */
+/** Read everything for one case. `ctx` = readCase's answer. The five parts run together; each fails softly. */
 export async function readCaseRouting(api, ctx, { cache, progress } = {}) {
   const warnings = [];
   const notes = [];
-  const [history, rule, flows, omni] = await Promise.all([
+  const [history, rule, escalation, flows, omni] = await Promise.all([
     readOwnerHistory(api, ctx.id, warnings),
     readAssignmentRule(api, ctx, warnings),
+    readEscalationRules(api, ctx, warnings),
     readFlowsSettingOwner(api, { cache, progress }, warnings),
     readOmni(api, ctx, warnings),
   ]);
-  return { schema: SCHEMA, case: ctx, history, rule, flows, omni, notes, warnings };
+  return { schema: SCHEMA, case: ctx, history, rule, escalation, flows, omni, notes, warnings };
 }

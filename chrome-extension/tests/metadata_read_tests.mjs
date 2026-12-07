@@ -59,11 +59,11 @@ export async function run(test) {
   console.log("metadata read");
 
   await test("readMetadata refuses a type that is not on the allow-list and bad names, without making a request", async () => {
-    assert.deepEqual([...METADATA_TYPES], ["SharingRules", "AssignmentRules"]);
+    assert.deepEqual([...METADATA_TYPES], ["SharingRules", "AssignmentRules", "EscalationRules"]);
     const { api, calls } = apiWith({ status: 200, text: RULES_XML });
     for (const [type, names] of [
       ["CustomObject", ["Account"]], ["Flow", ["Account"]], ["sharingrules", ["Account"]], [undefined, ["Account"]],
-      ["assignmentrules", ["Case"]], ["AssignmentRule", ["Case"]], ["EscalationRules", ["Case"]], ["Workflow", ["Case"]], ["AssignmentRules", []], ["AssignmentRules", ["Case</fullNames><type>X"]], ["AssignmentRules", ["Bad name"]],
+      ["assignmentrules", ["Case"]], ["AssignmentRule", ["Case"]], ["escalationrules", ["Case"]], ["EscalationRule", ["Case"]], ["EscalationRules", []], ["EscalationRules", ["Case</fullNames><type>X"]], ["EscalationRules", ["Bad name"]], ["Workflow", ["Case"]], ["AutoResponseRules", ["Case"]], ["BusinessProcess", ["Case"]], ["AssignmentRules", []], ["AssignmentRules", ["Case</fullNames><type>X"]], ["AssignmentRules", ["Bad name"]],
       ["SharingRules", []], ["SharingRules", "Account"], ["SharingRules", ["Account</fullNames><type>X"]], ["SharingRules", ["Bad name"]],
       ["SharingRules", ["1Account"]], ["SharingRules", [""]], ["SharingRules", ["A&B"]], ["SharingRules", [null]],
       ["SharingRules", ["A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K"]], ["SharingRules", ["x".repeat(81)]],
@@ -83,6 +83,21 @@ export async function run(test) {
     assert.equal(calls[0].url, "https://acme.my.salesforce.com/services/Soap/m/67.0");
     assert.ok(calls[0].opts.body.includes("<readMetadata><type>AssignmentRules</type><fullNames>Case</fullNames></readMetadata>"));
     assert.deepEqual(calls[0].opts.headers, { "Content-Type": "text/xml", SOAPAction: '""' });
+  });
+
+  await test("readMetadata allows EscalationRules (for Case) and sends the same fixed envelope with that type; the dev server route gets a plain GET", async () => {
+    const { api, calls } = apiWith({ status: 200, text: RULES_XML });
+    await readMetadata(api, "EscalationRules", ["Case"]);
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].opts.method, "POST");
+    assert.equal(calls[0].url, "https://acme.my.salesforce.com/services/Soap/m/67.0");
+    assert.ok(calls[0].opts.body.includes("<readMetadata><type>EscalationRules</type><fullNames>Case</fullNames></readMetadata>"));
+    assert.deepEqual(calls[0].opts.headers, { "Content-Type": "text/xml", SOAPAction: '""' });
+    const dev = apiWith({ status: 200, text: RULES_XML });
+    dev.api.metaBase = "http://127.0.0.1:8765/sfmeta";
+    await readMetadata(dev.api, "EscalationRules", ["Case"]);
+    assert.equal(dev.calls[0].url, "http://127.0.0.1:8765/sfmeta/read?type=EscalationRules&names=Case");
+    assert.equal(dev.calls[0].opts.method, undefined);
   });
 
   await test("readMetadata makes exactly one request: a POST to /services/Soap/m/<version> with the fixed, escaped envelope", async () => {

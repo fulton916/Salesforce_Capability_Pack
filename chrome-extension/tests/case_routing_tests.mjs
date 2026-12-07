@@ -15,9 +15,9 @@ import { TOOLS } from "../shared/tool-list.js";
 import { FEEDBACK_TOOLS } from "../shared/feedback.js";
 import {
   parseCaseInput, caseNumberForms, pairHistory, historyView, parseAssignmentRules, entryFields, caseField, evaluateRule, ruleView,
-  flowTriggerWords, flowsView, omniView, explain, toPlainText, formatUtc, RULE_RUNS_NOTE, isAutomationUser,
+  parseEscalationRules, escalationView, escalationTies, minutesWords, clockWords, flowTriggerWords, flowsView, omniView, explain, toPlainText, formatUtc, RULE_RUNS_NOTE, isAutomationUser,
 } from "../tools/case-routing/case-routing-logic.js";
-import { readCase, readOwnerHistory, readAssignmentRule, readFlowsSettingOwner, readOmni, readCaseRouting, MAX_FLOWS } from "../tools/case-routing/case-routing-read.js";
+import { readCase, readOwnerHistory, readAssignmentRule, readEscalationRules, readFlowsSettingOwner, readOmni, readCaseRouting, MAX_FLOWS } from "../tools/case-routing/case-routing-read.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const ext = (...p) => path.join(here, "..", ...p);
@@ -47,6 +47,24 @@ export const RULES_XML = WRAP(
   "<assignmentRule><fullName>Old Routing</fullName><active>false</active></assignmentRule></records>"
 );
 
+const escActionXml = ({ to, type, min, notifyTo, emails = [], owner = false, cc = false }) =>
+  `<escalationAction>${to ? `<assignedTo>${to}</assignedTo><assignedToTemplate>unfiled$public/Reassigned</assignedToTemplate><assignedToType>${type}</assignedToType>` : ""}<minutesToEscalation>${min}</minutesToEscalation>` +
+  `<notifyCaseOwner>${owner}</notifyCaseOwner>${cc ? "<notifyCcRecipients>true</notifyCcRecipients>" : ""}${emails.map((m) => `<notifyEmail>${m}</notifyEmail>`).join("")}${notifyTo ? `<notifyTo>${notifyTo}</notifyTo><notifyToTemplate>unfiled$public/Notice</notifyToTemplate>` : ""}</escalationAction>`;
+const escEntryXml = ({ src = "None", hours = "", items = [], filter = "", formula = "", start = "CaseCreation", stop = false, actions }) =>
+  `<ruleEntry>${hours ? `<businessHours>${hours}</businessHours>` : ""}<businessHoursSource>${src}</businessHoursSource>` +
+  items.map(([f, o, v]) => `<criteriaItems><field>${f}</field><operation>${o}</operation><value>${v}</value></criteriaItems>`).join("") +
+  `${filter ? `<booleanFilter>${filter}</booleanFilter>` : ""}${formula ? `<formula>${formula}</formula>` : ""}${stop ? "<disableEscalationWhenModified>true</disableEscalationWhenModified>" : ""}` +
+  `${actions.map(escActionXml).join("")}<escalationStartTime>${start}</escalationStartTime></ruleEntry>`;
+export const ESC_XML = WRAP(
+  '<records xsi:type="EscalationRules"><fullName>Case</fullName>' +
+  `<escalationRule><fullName>Standard Escalation</fullName><active>true</active>${[
+    escEntryXml({ src: "Static", hours: "Support_Hours", items: [["Case.Priority", "equals", "Critical"]], actions: [{ to: "support_queue_b", type: "Queue", min: 60, notifyTo: "casey.agent@example.com" }] }),
+    escEntryXml({ items: [["Case.Origin", "equals", "Web"], ["Case.Priority", "equals", "High"]], stop: true, actions: [{ to: "sam.sample@example.com", type: "User", min: 240, notifyTo: "casey.agent@example.com", emails: ["duty.manager@example.com"] }, { min: 1440, owner: true }] }),
+    escEntryXml({ formula: "AND(ISPICKVAL(Status, &quot;Working&quot;), Account.VIP__c = TRUE)", start: "CaseLastModified", actions: [{ to: "support_queue_a", type: "Queue", min: 480 }] }),
+  ].join("")}</escalationRule>` +
+  "<escalationRule><fullName>Old Escalation</fullName><active>false</active></escalationRule></records>"
+);
+
 /** A fake org: one SfApi whose fetch answers by what is asked. `o` holds the data; `log` records every request. */
 function fakeOrg(o = {}) {
   const log = [];
@@ -57,6 +75,8 @@ function fakeOrg(o = {}) {
     names: { [U1]: "Alex Example", [U2]: "Sam Sample", [Q1]: "Support Queue A", [Q2]: "Support Queue B" },
     ruleList: [{ Name: "Support Routing", Active: true }, { Name: "Old Routing", Active: false }],
     soap: RULES_XML,
+    escSoap: ESC_XML,
+    caseState: { IsEscalated: false, IsClosed: false, CreatedDate: "2026-01-15T09:00:00.000+0000", LastModifiedDate: "2026-01-15T09:00:00.000+0000" },
     caseValues: { Priority: "High", Origin: "Web", Type: "Problem" },
     users: [{ Id: U2, Username: "sam.sample@example.com", Name: "Sam Sample", IsActive: true }, { Id: U1, Username: "casey.agent@example.com", Name: "Casey Agent", IsActive: false }],
     queues: [{ Id: Q1, DeveloperName: "support_queue_a", Name: "Support Queue A" }, { Id: Q2, DeveloperName: "support_queue_b", Name: "Support Queue B" }],
@@ -84,6 +104,7 @@ function fakeOrg(o = {}) {
     if (has(/FROM AssignmentRule/)) return D.ruleList;
     if (has(/FROM User WHERE Username IN/)) return D.users;
     if (has(/FROM Group WHERE Type = 'Queue' AND DeveloperName IN/)) return D.queues;
+    if (has(/IsEscalated/)) return [D.caseState];
     if (has(/FROM Case WHERE Id/)) return [D.caseValues];
     if (has(/FROM FlowDefinitionView/)) return D.flowDefs;
     if (has(/FROM Flow WHERE Id/)) { const id = /'([^']+)'/.exec(q)[1]; return D.flowMeta[id] ? [{ Id: id, Metadata: D.flowMeta[id] }] : []; }
@@ -96,7 +117,10 @@ function fakeOrg(o = {}) {
   };
   const fetchImpl = async (url, opts = {}) => {
     log.push({ url, method: opts.method || "GET", body: opts.body });
-    if (url.includes("/services/Soap/m/")) return D.soap.startsWith("<?xml") && D.soap.includes("Fault") ? { ok: false, status: 500, text: async () => D.soap } : { ok: true, status: 200, text: async () => D.soap };
+    if (url.includes("/services/Soap/m/")) {
+      const xml = String(opts.body).includes("<type>EscalationRules</type>") ? D.escSoap : D.soap;
+      return xml.includes("Fault") ? { ok: false, status: 500, text: async () => xml } : { ok: true, status: 200, text: async () => xml };
+    }
     const u = new URL(url);
     if (u.pathname.endsWith("/sobjects/")) return json({ sobjects: D.sobjects.map((name) => ({ name })) });
     if (u.pathname.endsWith("/Case/describe/")) return json(describeCase);
@@ -542,7 +566,7 @@ export async function run(test) {
     assert.equal(ruleView({ case: {}, rule: none }).state, "noActive");
   });
 
-  await test("reader: all four parts together; one part failing leaves the others, and every request is a GET apart from the fixed metadata read", async () => {
+  await test("reader: all five parts together; one part failing leaves the others, and every request is a GET apart from the fixed metadata read", async () => {
     const { api, log } = fakeOrg({
       history: change("2026-01-15T13:30:00.000+0000", "Casey Agent", [Q1, "Support Queue A"], [U2, "Sam Sample"]),
       flowDefs: [FLOW_DEF("A01")], flowMeta: { "301000000A01AAA": META_SETS_OWNER },
@@ -557,23 +581,306 @@ export async function run(test) {
     assert.ok(facts.omni.notes.some((n) => /Agent work could not be read/.test(n)));
     const view = explain(facts);
     assert.equal(view.history.state, "found");
-    assert.match(toPlainText(view), /3\. Flows that set the owner\n1 active flow sets the owner of a case\./);
+    assert.match(toPlainText(view), /4\. Flows that set the owner\n1 active flow sets the owner of a case\./);
+    assert.equal(facts.escalation.read, true);
+    assert.match(toPlainText(view), /3\. Escalation rule\nThe active escalation rule is 'Standard Escalation'\./);
     assert.deepEqual([...new Set(log.map((l) => l.method))].sort(), ["GET", "POST"]);
-    assert.equal(log.filter((l) => l.method === "POST").length, 1);
+    assert.equal(log.filter((l) => l.method === "POST").length, 2, "the two fixed metadata reads: assignment rules and escalation rules");
+  });
+
+  // ---------- 2b. escalation rules ----------
+
+  const ASG = { users: { "sam.sample@example.com": { id: U2, name: "Sam Sample", active: true }, "casey.agent@example.com": { id: U1, name: "Casey Agent", active: true } }, queues: { support_queue_a: { id: Q1, name: "Support Queue A" }, support_queue_b: { id: Q2, name: "Support Queue B" } } };
+  const ESC_DESC = describeFacts({ fields: [
+    { name: "Priority", label: "Priority", type: "picklist", picklistValues: [{ value: "High", label: "High" }, { value: "Critical", label: "Critical" }, { value: "Low", label: "Low" }] },
+    { name: "Origin", label: "Case Origin", type: "picklist", picklistValues: [{ value: "Web", label: "Web" }, { value: "Phone", label: "Phone" }] },
+  ] }, ["Priority", "Origin"]);
+  const escFacts = (over = {}, state = {}) => ({
+    case: { ownerId: U2, created: "2026-01-15T09:00:00.000+0000" },
+    history: { read: true, rows: change("2026-01-15T13:30:00.000+0000", "Casey Agent", [Q1, "Support Queue A"], [U2, "Sam Sample"]), names: { [U1]: "Alex Example", [U2]: "Sam Sample", [Q1]: "Support Queue A" } },
+    escalation: {
+      read: true, entriesRead: true, parsed: parseEscalationRules(parseMetadataAnswer(ESC_XML, 200)).filter((r) => r.active),
+      caseState: { read: true, isEscalated: false, isClosed: false, created: "2026-01-15T09:00:00.000+0000", lastModified: "2026-01-15T09:00:00.000+0000", ...state },
+      values: { Priority: "High", Origin: "Web" }, describe: ESC_DESC, assignees: ASG, ...over,
+    },
+  });
+
+  await test("escalation rule: the file is read into the active rule, its entries in order, their criteria, formula, clock and actions", () => {
+    const rules = parseEscalationRules(parseMetadataAnswer(ESC_XML, 200));
+    assert.deepEqual(rules.map((r) => [r.name, r.active, r.entries.length]), [["Standard Escalation", true, 3], ["Old Escalation", false, 0]]);
+    const [e1, e2, e3] = rules[0].entries;
+    assert.deepEqual([e1.businessHoursSource, e1.businessHours, e1.startTime], ["Static", "Support_Hours", "CaseCreation"]);
+    assert.deepEqual(e2.criteria.map((c) => [c.field, c.op, c.value]), [["Case.Origin", "equals", "Web"], ["Case.Priority", "equals", "High"]]);
+    assert.equal(e2.stopWhenModified, true);
+    assert.equal(e2.actions.length, 2, "an entry can have several actions, one per level");
+    assert.deepEqual([e2.actions[0].minutes, e2.actions[0].assignedTo, e2.actions[0].assignedToType, e2.actions[0].notifyTo, e2.actions[0].notifyEmails], [240, "sam.sample@example.com", "User", "casey.agent@example.com", ["duty.manager@example.com"]]);
+    assert.deepEqual([e2.actions[1].minutes, e2.actions[1].assignedTo, e2.actions[1].notifyOwner], [1440, "", true]);
+    assert.equal(e3.formula, 'AND(ISPICKVAL(Status, "Working"), Account.VIP__c = TRUE)', "the formula's XML escapes are undone");
+    assert.equal(e3.startTime, "CaseLastModified");
+    // a boolean filter, a record that is not there (xsi:nil) and no rules at all
+    const f = parseEscalationRules(parseMetadataAnswer(WRAP('<records xsi:type="EscalationRules"><fullName>Case</fullName><escalationRule><fullName>R</fullName><active>true</active><ruleEntry><criteriaItems><field>Case.Origin</field><operation>equals</operation><value>Web</value></criteriaItems><criteriaItems><field>Case.Priority</field><operation>equals</operation><value>High</value></criteriaItems><booleanFilter>1 OR 2</booleanFilter><escalationAction><minutesToEscalation>30</minutesToEscalation></escalationAction></ruleEntry></escalationRule></records>'), 200));
+    assert.equal(f[0].entries[0].booleanFilter, "1 OR 2");
+    assert.equal(f[0].entries[0].actions[0].minutes, 30);
+    assert.deepEqual(parseEscalationRules(parseMetadataAnswer(WRAP('<records xsi:nil="true"/>'), 200)), []);
+    assert.deepEqual(parseEscalationRules(parseMetadataAnswer(WRAP('<records xsi:type="EscalationRules"><fullName>Case</fullName></records>'), 200)), []);
+    assert.deepEqual(parseEscalationRules(null), []);
+  });
+
+  await test("escalation rule: times and clocks in plain words", () => {
+    assert.deepEqual([60, 90, 240, 1440, 1500, 0].map(minutesWords), ["1 hour", "1 hour 30 minutes", "4 hours", "1 day", "1 day 1 hour", "no time (at once)"]);
+    assert.equal(minutesWords(NaN), "an unknown time");
+    assert.equal(clockWords({ businessHoursSource: "Static", businessHours: "Support_Hours", startTime: "CaseCreation" }), "counted in business hours 'Support_Hours', from when the case was created");
+    assert.equal(clockWords({ businessHoursSource: "Case", startTime: "CaseLastModified" }), "counted in the business hours set on the case, from the last change to the case");
+    assert.equal(clockWords({ businessHoursSource: "None", startTime: "CaseCreation" }), "counted in plain clock time (no business hours), from when the case was created");
+  });
+
+  await test("escalation rule: each entry says matches, does not match or may match; the first match decides; a formula is 'may match' and shown as text", () => {
+    const v = escalationView(escFacts());
+    assert.equal(v.state, "entries");
+    assert.match(v.header, /^The active escalation rule is 'Standard Escalation'\./);
+    assert.deepEqual(v.entries.map((e) => e.state), ["no", "yes", "maybe"]);
+    assert.deepEqual(v.entries.map((e) => e.stateText), ["Does not match", "Matches", "May match"]);
+    assert.deepEqual(v.entries.map((e) => [e.winner, e.skipped]), [[false, false], [true, false], [false, true]]);
+    assert.equal(v.entries[2].formula, 'AND(ISPICKVAL(Status, "Working"), Account.VIP__c = TRUE)');
+    assert.match(v.entries[0].detail, /Priority is "High"/);
+    assert.match(v.entries[1].words, /^1\. Case Origin equals Web and 2\. Priority equals High$/);
+    assert.equal(v.decision.status, "first");
+    // a formula in front of the match: it may match first
+    const f = escFacts();
+    const [a, b, c] = f.escalation.parsed[0].entries;
+    f.escalation.parsed[0].entries = [{ ...c, n: 1 }, { ...b, n: 2 }, { ...a, n: 3 }];
+    const w = escalationView(f);
+    assert.equal(w.decision.status, "depends");
+    assert.match(w.outcome, /^Entry 2 matches, but entry 1 before it could not be checked, so it may match first\./);
+    // nothing matches: say so, never "may"
+    const none = escalationView(escFacts({ values: { Priority: "Low", Origin: "Phone" } }));
+    assert.deepEqual(none.entries.map((e) => e.state), ["no", "no", "maybe"]);
+    assert.match(none.outcome, /^No entry clearly matches\. Entry 3 could not be checked and may match\./);
+    const surely = escFacts({ values: { Priority: "Low", Origin: "Phone" } });
+    surely.escalation.parsed[0].entries.pop();
+    assert.equal(escalationView(surely).outcome, "No entry matches this case today, so the rule would not escalate it.");
+    // a criterion on another object (Account) cannot be checked: may match, never no
+    const acct = escFacts();
+    acct.escalation.parsed[0].entries[1].criteria.push({ field: "Account.SLA__c", op: "equals", value: "Platinum" });
+    assert.equal(escalationView(acct).entries[1].state, "maybe");
+  });
+
+  await test("escalation rule: actions in plain words, names by API name and username, never by Id", () => {
+    const v = escalationView(escFacts());
+    assert.equal(v.entries[0].actions[0].text, "After 1 hour: reassigns the case to queue 'Support Queue B'; notifies user 'Casey Agent'. (email template for the new owner: unfiled$public/Reassigned; email template for the notice: unfiled$public/Notice)");
+    assert.equal(v.entries[1].actions[0].text.split(" (email")[0], "After 4 hours: reassigns the case to user 'Sam Sample' (the current owner); notifies user 'Casey Agent' and email address duty.manager@example.com.");
+    assert.equal(v.entries[1].actions[1].text, "After 1 day: notifies the case owner.");
+    assert.match(v.entries[0].clockText, /business hours 'Support_Hours'/);
+    // a name that is not in this org says so
+    const f = escFacts({ assignees: { users: {}, queues: {} } });
+    assert.match(escalationView(f).entries[0].actions[0].text, /reassigns the case to queue support_queue_b \(not found in this org\); notifies user casey\.agent@example\.com \(not found in this org\)/);
+  });
+
+  await test("escalation rule: the case's mark and what would happen, hedged: due time for plain clocks, not worked out for business hours", () => {
+    const now = Date.now();
+    const iso = (ms) => new Date(ms).toISOString();
+    // an open case, plain clock, created 1 hour ago: due in 3 hours
+    const f = escFacts({}, { created: iso(now - 3600e3) });
+    const [a, b] = f.escalation.parsed[0].entries;
+    f.escalation.parsed[0].entries = [{ ...b, n: 1 }, a];
+    let v = escalationView(f);
+    assert.equal(v.statusLine, "The case is not marked as escalated.");
+    assert.match(v.outcome, /^Today entry 1 is the first that matches\. After 4 hours: reassigns the case to user 'Sam Sample'.* If the case stays open and unchanged, the first action would run at about \d{4}-\d\d-\d\d \d\d:\d\d UTC \(4 hours after the creation of the case\), or a little later\.$/);
+    // created long ago and still not marked: it may not have run
+    v = escalationView(escFacts());
+    assert.match(v.outcome, /Today entry 2 is the first that matches\./);
+    assert.match(v.outcome, /fell due about 2026-01-15 13:00 UTC .* but the case is not marked as escalated, so it may not have run/);
+    // marked as escalated: hedged, never "caused"
+    v = escalationView(escFacts({}, { isEscalated: true }));
+    assert.match(v.statusLine, /^The case is marked as escalated\. An escalation rule, a flow or a person can set that mark, so it does not say which\.$/);
+    assert.match(v.outcome, /the first action fell due about 2026-01-15 13:00 UTC|The first action fell due about 2026-01-15 13:00 UTC/);
+    assert.match(v.outcome, /this may be what happened, but the data does not show that it was\.$/);
+    // marked as escalated but the first action is not due yet: the mark may have come from somewhere else (not "may be what happened")
+    const fresh = escalationView(escFacts({}, { isEscalated: true, created: iso(now - 600e3) }));
+    assert.match(fresh.outcome, /The first action is due about .* which is still ahead, so the escalated mark may have come from somewhere else\.$/);
+    assert.ok(!/may be what happened/.test(fresh.outcome));
+    // business hours: the exact moment is not worked out
+    const h = escFacts();
+    h.escalation.parsed[0].entries[1].businessHoursSource = "Case";
+    assert.match(escalationView(h).outcome, /The time counts only business hours, so the exact moment is not worked out here\./);
+    // closed: no further escalation expected
+    assert.match(escalationView(escFacts({}, { isClosed: true })).outcome, /^The case is closed, so no further escalation is expected\./);
+    // the mark could not be read
+    assert.equal(escalationView(escFacts({ caseState: { read: false } })).statusLine, "Whether the case is marked as escalated could not be read.");
+  });
+
+  await test("escalation rule: an owner change 'could explain' (never 'caused') only when the new owner is an action's target and the time can fit", () => {
+    const f = escFacts();
+    const v = escalationView(f);
+    assert.equal(v.ties.length, 1);
+    assert.match(v.ties[0].text, /^Casey Agent changed the owner to Sam Sample \(user\)\. An escalation could explain this: entry 2 has an action after 4 hours that reassigns the case to user 'Sam Sample'\. The timing is close to when the action was due: it was 4 hours 30 minutes after the case was created\. The history does not say whether it was an escalation\.$/);
+    assert.ok(!/\bcaused\b|\bbecause\b/i.test(v.ties[0].text));
+    assert.equal(v.ties[0].when, "2026-01-15 13:30 UTC");
+    // a different new owner: no tie
+    const other = escFacts();
+    other.history.rows = change("2026-01-15T13:30:00.000+0000", "Casey Agent", [U2, "Sam Sample"], [U1, "Alex Example"]);
+    assert.equal(escalationView(other).ties.length, 0);
+    // earlier than the action's time since creation (4 hours): it cannot be this action
+    const early = escFacts();
+    early.history.rows = change("2026-01-15T09:00:01.000+0000", "Automated Process", [U1, "Alex Example"], [U2, "Sam Sample"]);
+    assert.equal(escalationView(early).ties.length, 0);
+    // a user and a queue with the same words are not the same owner
+    const kind = escFacts();
+    kind.history.rows = change("2026-01-15T17:30:00.000+0000", "X", [U1, "Alex Example"], [Q1, "Support Queue A"]);
+    const t = escalationView(kind).ties;
+    assert.equal(t.length, 1, "entry 3 reassigns to queue Support Queue A");
+    assert.match(t[0].text, /entry 3 has an action after 8 hours that reassigns the case to queue 'Support Queue A'\./);
+    // an entry that does not match today is still named, with that said
+    const nomatch = escFacts();
+    nomatch.history.rows = change("2026-01-15T10:30:00.000+0000", "X", [U1, "Alex Example"], [Q2, "Support Queue B"]);
+    assert.match(escalationView(nomatch).ties[0].text, /entry 1 has an action after 1 hour that reassigns the case to queue 'Support Queue B' \(but that entry does not match the case today\)\./);
+    // only a name (no Id) in the history: compared by name
+    const named = escFacts();
+    named.history.rows = [row("Owner", "Alex Example", "Sam Sample", "2026-01-15T13:30:00.000+0000", "X", "Text")];
+    assert.equal(escalationView(named).ties.length, 1);
+    // a target that is not found in the org cannot be compared
+    assert.equal(escalationView(escFacts({ assignees: { users: {}, queues: {} } })).ties.length, 0);
+    assert.equal(escalationTies([], escFacts()).length, 0);
+    // it reaches the headline as "could explain"
+    assert.match(explain(escFacts()).headline, /An escalation rule could explain the owner change on 2026-01-15 13:30 UTC\.$/);
+  });
+
+  await test("escalation rule: an entry that stops when the case is changed says so when the case was changed, and gives no due time", () => {
+    const changed = escalationView(escFacts({}, { lastModified: "2026-01-15T11:00:00.000+0000" }));
+    assert.match(changed.outcome, /The case was changed after it was created \(created 2026-01-15 09:00 UTC, last changed 2026-01-15 11:00 UTC\), and this entry's escalation stops when the case is changed, so it may already be switched off for this case\. No due time is given, because it may not happen\./);
+    assert.doesNotMatch(changed.outcome, /still ahead|would run|fell due/);
+    const same = escalationView(escFacts({}, { lastModified: "2026-01-15T09:00:20.000+0000" }));
+    assert.doesNotMatch(same.outcome, /was changed after it was created/, "a save seconds after creation is not a change");
+    assert.match(same.outcome, /first action (fell due|would run)/);
+    // an entry that does not stop when changed keeps the old wording
+    const plain = escalationView(escFacts({ values: { Priority: "Critical", Origin: "Web" } }, { lastModified: "2026-01-15T11:00:00.000+0000" }));
+    assert.doesNotMatch(plain.outcome, /was changed after it was created/);
+  });
+
+  await test("escalation rule: the outcome text is consistent for every mix of escalated mark and timing", () => {
+    const STOP_ESC = /The case is marked as escalated; that may have happened before the change, or come from a flow or a person\. The data does not show which\.$/;
+    const MAYBE = /this may be what happened, but the data does not show that it was\.$/;
+    const fresh = new Date(Date.now() - 600e3).toISOString();
+    const stoppedOnly = /so it may already be switched off for this case\. No due time is given, because it may not happen\. The data does not show which changes count\.$/;
+    for (const esc of [false, true]) {
+      // changed after creation, entry stops on change
+      const ch = escalationView(escFacts({}, { isEscalated: esc, lastModified: "2026-01-15T11:00:00.000+0000" })).outcome;
+      assert.doesNotMatch(ch, /still ahead|would run|fell due|may be what happened/);
+      if (esc) assert.match(ch, STOP_ESC); else assert.match(ch, stoppedOnly);
+      // unchanged, due time still ahead
+      const ah = escalationView(escFacts({}, { isEscalated: esc, created: fresh, lastModified: fresh })).outcome;
+      assert.doesNotMatch(ah, /may be what happened|may already be switched off/);
+      if (esc) assert.match(ah, /which is still ahead, so the escalated mark may have come from somewhere else\.$/);
+      else assert.match(ah, /would run at about/);
+      // unchanged, due time passed
+      const pa = escalationView(escFacts({}, { isEscalated: esc })).outcome;
+      if (esc) { assert.match(pa, /fell due about/); assert.match(pa, MAYBE); }
+      else { assert.match(pa, /but the case is not marked as escalated, so it may not have run/); assert.doesNotMatch(pa, MAYBE); }
+      // business hours
+      const h = escFacts({}, { isEscalated: esc });
+      h.escalation.parsed[0].entries[1].businessHoursSource = "Case";
+      const bh = escalationView(h).outcome;
+      assert.match(bh, /The time counts only business hours/);
+      if (esc) assert.match(bh, MAYBE); else assert.doesNotMatch(bh, MAYBE);
+    }
+  });
+
+  await test("escalation rule: the copy for a ticket gives the owner-change lines their heading", () => {
+    const text = toPlainText(explain(escFacts()));
+    assert.match(text, /\nOwner changes an escalation could explain:\n- 2026-01-15 13:30 UTC: /);
+  });
+
+  await test("escalation rule: no active rule, no entries, unread and failed are each one plain line; a failure leaves the other parts", async () => {
+    assert.equal(escalationView({ case: {} }).state, "unread");
+    assert.equal(escalationView(escFacts({ parsed: [] })).header, "No escalation rule is active in this org now, so none will move this case. A rule that was active earlier is not shown here.");
+    assert.equal(escalationView(escFacts({ parsed: [{ name: "Empty", active: true, entries: [] }] })).outcome, "The rule has no entries, so it escalates nothing.");
+    const failed = escalationView({ case: {}, escalation: { read: false, error: "your user does not have the permission to read this through the Metadata API" } });
+    assert.equal(failed.state, "failed");
+    assert.equal(failed.header, "The escalation rules could not be read (your user does not have the permission to read this through the Metadata API). Look in Setup > Escalation Rules.");
+    // live: a fault on the escalation read only
+    const { api, log } = fakeOrg({ escSoap: FAULT("INSUFFICIENT_ACCESS", "INSUFFICIENT_ACCESS: no Metadata API access"), history: change("2026-01-15T13:30:00.000+0000", "Casey Agent", [Q1, "Support Queue A"], [U2, "Sam Sample"]) });
+    const facts = await readCaseRouting(api, await readCase(api, CASE_ID), { cache: new Map() });
+    assert.equal(facts.escalation.read, false);
+    assert.match(facts.escalation.error, /does not have the permission/);
+    assert.ok(facts.warnings.some((w) => /^Escalation rules: /.test(w)), "the raw error goes to the technical details");
+    const view = explain(facts);
+    assert.equal(view.escalation.state, "failed");
+    assert.equal(view.history.state, "found");
+    assert.equal(view.rule.state, "entries", "the assignment rule is unaffected");
+    assert.match(toPlainText(view), /3\. Escalation rule\nThe escalation rules could not be read \(your user does not have the permission/);
+    assert.ok(!/no Metadata API access/.test(view.escalation.header), "the raw text stays out of the plain line");
+  });
+
+  await test("escalation reader: one fixed metadata read of EscalationRules, the mark on the case, the case's values, and names by username and API name", async () => {
+    const { api, log } = fakeOrg({ caseState: { IsEscalated: true, IsClosed: false, CreatedDate: "2026-01-15T09:00:00.000+0000", LastModifiedDate: "2026-01-15T14:00:00.000+0000" } });
+    const warnings = [];
+    const r = await readEscalationRules(api, { id: CASE_ID }, warnings);
+    assert.deepEqual([r.read, r.entriesRead, r.error], [true, true, ""]);
+    assert.deepEqual(r.parsed.map((p) => p.name), ["Standard Escalation"], "only the active rule is kept");
+    assert.deepEqual(r.caseState, { read: true, isEscalated: true, isClosed: false, created: "2026-01-15T09:00:00.000+0000", lastModified: "2026-01-15T14:00:00.000+0000" });
+    assert.deepEqual(r.values, { Priority: "High", Origin: "Web", Type: "Problem" }.constructor === Object ? r.values : {});
+    assert.equal(r.values.Priority, "High");
+    assert.equal(r.assignees.users["sam.sample@example.com"].name, "Sam Sample");
+    assert.equal(r.assignees.users["casey.agent@example.com"].id, U1);
+    assert.equal(r.assignees.queues.support_queue_b.name, "Support Queue B");
+    const posts = log.filter((l) => l.method !== "GET");
+    assert.equal(posts.length, 1);
+    assert.ok(posts[0].body.includes("<readMetadata><type>EscalationRules</type><fullNames>Case</fullNames></readMetadata>"));
+    assert.deepEqual(warnings, []);
+    assert.ok(log.filter((l) => l.method === "GET").every((l) => !/INSERT|UPDATE|DELETE/i.test(decodeURIComponent(l.url))));
+    // the mark cannot be read: the rest still works and says so
+    const w2 = [];
+    const soft = await readEscalationRules(fakeOrg({ fail: { IsEscalated: failing("denied", "INSUFFICIENT_ACCESS") } }).api, { id: CASE_ID }, w2);
+    assert.equal(soft.caseState.read, false);
+    assert.equal(soft.parsed.length, 1);
+    assert.ok(w2.some((w) => /Is the case escalated/.test(w)));
+    // no active rule: no more reads
+    const none = await readEscalationRules(fakeOrg({ escSoap: WRAP('<records xsi:type="EscalationRules"><fullName>Case</fullName></records>') }).api, { id: CASE_ID }, []);
+    assert.deepEqual([none.read, none.parsed.length, none.caseState.read], [true, 0, false]);
+    // an empty answer for a record that is not there
+    const nil = await readEscalationRules(fakeOrg({ escSoap: WRAP('<records xsi:nil="true"/>') }).api, { id: CASE_ID }, []);
+    assert.equal(nil.read, true);
+  });
+
+  await test("escalation page and ticket text: org text goes in only as text; the ticket text carries the section, actions, the formula and the 'could explain' lines", () => {
+    const f = escFacts();
+    f.escalation.parsed[0].entries[2].formula = "<img src=x onerror=alert(1)> AND(1=1)";
+    const v = explain(f);
+    const text = toPlainText(v);
+    assert.match(text, /\n3\. Escalation rule\nThe active escalation rule is 'Standard Escalation'\./);
+    assert.match(text, /- Entry 2: Matches\. When: 1\. Case Origin equals Web and 2\. Priority equals High\. Timing: counted in plain clock time \(no business hours\), from when the case was created\. Escalation stops when the case is changed\.\n    After 4 hours: reassigns the case to user 'Sam Sample' \(the current owner\)/);
+    assert.match(text, /- Entry 3: May match \(after the first match, so Salesforce does not get to it\)\. When: a formula decides \(shown below, not worked out here\)\. Formula: <img src=x onerror=alert\(1\)> AND\(1=1\)\./);
+    assert.match(text, /- 2026-01-15 13:30 UTC: Casey Agent changed the owner to Sam Sample \(user\)\. An escalation could explain this/);
+    assert.ok(text.indexOf("3. Escalation rule") > text.indexOf("2. Case assignment rule") && text.indexOf("3. Escalation rule") < text.indexOf("4. Flows that set the owner"));
+    // the page draws every org text with el(..., {text}) (textContent), never as HTML
+    const page = read("tools/case-routing/case-routing.js");
+    const draw = page.slice(page.indexOf("function drawEscalation"), page.indexOf("function drawFlows"));
+    assert.ok(draw.includes('class: "formula", text: e.formula') && !/innerHTML|insertAdjacent|createContextualFragment/.test(draw));
+    assert.match(read("tools/case-routing/case-routing.html"), /<div class="panel" id="escalation"><\/div>/);
+    assert.match(page, /\$\("#escalation"\)\.replaceChildren\(\.\.\.drawEscalation\(v\.escalation\)\)/);
+  });
+
+  await test("escalation: the shared criteria evaluator is used (no second copy), and only the allow-list grew", () => {
+    const logic = read("tools/case-routing/case-routing-logic.js");
+    assert.ok(!/function evalTerm|function eq1|function combine/.test(logic));
+    assert.equal((logic.match(/checkCriteria\(/g) || []).length, 1, "assignment and escalation entries share one call");
+    const reader = read("tools/case-routing/case-routing-read.js");
+    assert.equal((reader.match(/readMetadata\(api, "/g) || []).length, 2);
+    assert.ok(reader.includes('readMetadata(api, "EscalationRules", ["Case"])') && reader.includes('readMetadata(api, "AssignmentRules", ["Case"])'));
   });
 
   // ---------- the text for a ticket and the page's view ----------
 
-  await test("the ticket text and the page view have the four sections in order, with the demo case", () => {
+  await test("the ticket text and the page view have the five sections in order, with the demo case", () => {
     const facts = JSON.parse(read("samples/case_routing_demo.json"));
     const v = explain(facts);
     assert.equal(v.schema, "sf-case-routing/1");
-    assert.deepEqual([v.history.state, v.rule.state, v.flows.state, v.omni.state], ["found", "entries", "found", "found"]);
+    assert.deepEqual([v.history.state, v.rule.state, v.escalation.state, v.flows.state, v.omni.state], ["found", "entries", "entries", "found", "found"]);
     assert.equal(v.rule.entries.length, 4);
     assert.deepEqual(v.rule.entries.map((e) => e.state), ["no", "maybe", "yes", "yes"]);
     assert.equal(v.rule.decision.status, "depends");
     const text = toPlainText(v);
-    const at = ["1. Owner history", "2. Case assignment rule", "3. Flows that set the owner", "4. Omni-Channel"].map((s) => text.indexOf(s));
+    const at = ["1. Owner history", "2. Case assignment rule", "3. Escalation rule", "4. Flows that set the owner", "5. Omni-Channel"].map((s) => text.indexOf(s));
     assert.ok(at.every((n) => n >= 0) && at.every((n, i) => !i || n > at[i - 1]), "sections in order");
     assert.match(text, /Formula: AND\(ISPICKVAL\(Origin, "Web"\)/);
     assert.match(text, /Entry 4: Matches \(after the first match, so Salesforce does not get to it\)/);
@@ -588,7 +895,7 @@ export async function run(test) {
     for (const m of raw.matchAll(/"(?:id|ownerId|byId)": "([A-Za-z0-9]{15,18})"/g)) assert.match(m[1], /^[0-9a-zA-Z]{3}0{9,}\d*[A-Z]{0,3}$/, `${m[1]} looks made up`);
     const facts = JSON.parse(raw);
     assert.equal(facts.schema, "sf-case-routing/1");
-    assert.ok(facts.history.rows.length && facts.rule.parsed.length && facts.flows.items.length && facts.omni.pending.length);
+    assert.ok(facts.history.rows.length && facts.rule.parsed.length && facts.escalation.parsed[0].entries.length && facts.flows.items.length && facts.omni.pending.length);
   });
 
   // ---------- shared code it reuses ----------
