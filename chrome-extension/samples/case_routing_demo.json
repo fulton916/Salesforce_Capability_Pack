@@ -235,6 +235,208 @@
       }
     }
   },
+  "escalation": {
+    "read": true,
+    "error": "",
+    "entriesRead": true,
+    "caseState": {
+      "read": true,
+      "isEscalated": true,
+      "isClosed": false,
+      "created": "2026-01-15T09:00:00.000+0000",
+      "lastModified": "2026-01-15T13:30:00.000+0000"
+    },
+    "parsed": [
+      {
+        "name": "Standard Escalation",
+        "active": true,
+        "entries": [
+          {
+            "n": 1,
+            "criteria": [
+              {
+                "field": "Case.Priority",
+                "op": "equals",
+                "value": "Critical"
+              }
+            ],
+            "booleanFilter": "",
+            "formula": "",
+            "businessHoursSource": "Static",
+            "businessHours": "Support Hours",
+            "startTime": "CaseCreation",
+            "stopWhenModified": false,
+            "actions": [
+              {
+                "minutes": 60,
+                "assignedTo": "support_queue_b",
+                "assignedToType": "Queue",
+                "assignedToTemplate": "",
+                "notifyTo": "casey.agent@example.com",
+                "notifyToTemplate": "",
+                "notifyEmails": [],
+                "notifyCc": false,
+                "notifyOwner": false
+              }
+            ]
+          },
+          {
+            "n": 2,
+            "criteria": [
+              {
+                "field": "Case.Origin",
+                "op": "equals",
+                "value": "Web"
+              },
+              {
+                "field": "Case.Priority",
+                "op": "equals",
+                "value": "High"
+              }
+            ],
+            "booleanFilter": "",
+            "formula": "",
+            "businessHoursSource": "Case",
+            "businessHours": "",
+            "startTime": "CaseCreation",
+            "stopWhenModified": true,
+            "actions": [
+              {
+                "minutes": 240,
+                "assignedTo": "sam.sample@example.com",
+                "assignedToType": "User",
+                "assignedToTemplate": "",
+                "notifyTo": "casey.agent@example.com",
+                "notifyToTemplate": "",
+                "notifyEmails": [],
+                "notifyCc": false,
+                "notifyOwner": false
+              },
+              {
+                "minutes": 1440,
+                "assignedTo": "",
+                "assignedToType": "",
+                "assignedToTemplate": "",
+                "notifyTo": "",
+                "notifyToTemplate": "",
+                "notifyEmails": [
+                  "duty.manager@example.com"
+                ],
+                "notifyCc": false,
+                "notifyOwner": true
+              }
+            ]
+          },
+          {
+            "n": 3,
+            "criteria": [],
+            "booleanFilter": "",
+            "formula": "AND(ISPICKVAL(Status, \"Working\"), Account.VIP__c = TRUE)",
+            "businessHoursSource": "None",
+            "businessHours": "",
+            "startTime": "CaseLastModified",
+            "stopWhenModified": false,
+            "actions": [
+              {
+                "minutes": 480,
+                "assignedTo": "support_queue_a",
+                "assignedToType": "Queue",
+                "assignedToTemplate": "",
+                "notifyTo": "",
+                "notifyToTemplate": "",
+                "notifyEmails": [],
+                "notifyCc": false,
+                "notifyOwner": false
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "values": {
+      "Priority": "High",
+      "Origin": "Web",
+      "Type": "Problem"
+    },
+    "describe": {
+      "fields": {
+        "priority": {
+          "name": "Priority",
+          "label": "Priority",
+          "type": "picklist",
+          "picklist": [
+            {
+              "value": "High",
+              "label": "High"
+            },
+            {
+              "value": "Critical",
+              "label": "Critical"
+            },
+            {
+              "value": "Low",
+              "label": "Low"
+            }
+          ]
+        },
+        "origin": {
+          "name": "Origin",
+          "label": "Case Origin",
+          "type": "picklist",
+          "picklist": [
+            {
+              "value": "Web",
+              "label": "Web"
+            },
+            {
+              "value": "Phone",
+              "label": "Phone"
+            }
+          ]
+        },
+        "type": {
+          "name": "Type",
+          "label": "Case Type",
+          "type": "picklist",
+          "picklist": [
+            {
+              "value": "Problem",
+              "label": "Problem"
+            },
+            {
+              "value": "Question",
+              "label": "Question"
+            }
+          ]
+        }
+      },
+      "recordTypes": []
+    },
+    "assignees": {
+      "users": {
+        "casey.agent@example.com": {
+          "id": "005000000000003AAA",
+          "name": "Casey Agent",
+          "active": true
+        },
+        "sam.sample@example.com": {
+          "id": "005000000000002AAA",
+          "name": "Sam Sample",
+          "active": true
+        }
+      },
+      "queues": {
+        "support_queue_b": {
+          "id": "00G000000000002AAA",
+          "name": "Support Queue B"
+        },
+        "support_queue_a": {
+          "id": "00G000000000001AAA",
+          "name": "Support Queue A"
+        }
+      }
+    }
+  },
   "flows": {
     "read": true,
     "error": "",
