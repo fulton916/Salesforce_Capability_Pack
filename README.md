@@ -31,7 +31,7 @@ They use the Salesforce login you already have and never change anything in the 
 - **Error Tracer: read a debug log**: see what failed, where and for which user.
 - **Where does a user get this permission?**: find every profile, permission set and group that gives a user one permission.
 - **Search the Setup Audit Trail**: find who changed what in Setup, without downloading a file.
-- **Why does this case have this owner?**: start from a case and see its owner history, which active case assignment rule entry matches it today, the flows that may set the owner, and the Omni-Channel routing.
+- **Why does this case have this owner?**: start from a case and see its owner history, which active case assignment rule entry matches it today, which active escalation rule entry matches it today, the flows that may set the owner, and the Omni-Channel routing.
 
 More detail, and the access your Salesforce user needs, is in the [extension README](chrome-extension/README.md).
 

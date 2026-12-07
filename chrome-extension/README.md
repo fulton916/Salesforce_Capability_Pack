@@ -347,7 +347,7 @@ Try it: `python dev/dev_server.py --no-org`, then open
 Use it when you are asked **"why did this case go to that queue or person?"**. It starts from a case (the one open in the
 tab, or a case number, Id or link you type) and shows, in this order, what Salesforce has that can answer it. Salesforce's own
 way is the Case History related list, then Setup > Case Assignment Rules (open the active rule, read the entries in order), then
-Flow Builder for flows that set the owner; this page puts the four together and does the matching for you. It is read-only.
+Flow Builder for flows that set the owner; this page puts the five together and does the matching for you. It is read-only.
 
 1. **Who changed the owner, and when.** From the case's history (`CaseHistory`, fields Owner and "Owner assignment"): one line per
    change with who made it, when, and the old and new owner (user or queue). Salesforce stores two rows per change; the page shows one.
@@ -361,24 +361,35 @@ Flow Builder for flows that set the owner; this page puts the four together and 
    never guessed. When a "May match" entry stands before the first match the page says the answer depends on it. A rule runs when
    a case is created (or when someone ticks "Assign using active assignment rules"), so today's match can differ from what matched
    then; the owner history shows what happened.
-3. **Flows that set the owner.** Active record-triggered flows on Case and Process Builder processes on Case that have a step setting
+3. **Escalation rule.** The active escalation rule's name, and its entries in order, each with the number, the criteria in plain words,
+   whether this case matches **today** (Matches, Does not match or May match, worded as in section 2: a formula, or a field of another
+   object, is always "May match" and the formula is shown as text), and what its actions do in plain words: after how long, who the case
+   is reassigned to and who is notified, and the clock (plain time or business hours, counted from when the case was created or last changed).
+   The first entry that matches wins. The page says whether the case is marked as escalated (a rule, a flow or a person can set that mark,
+   so it does not say which) and, when it can, when the first action is due. If the entry stops when the case is changed and the case was
+   changed after it was created, the page says the escalation may already be off for this case and gives no due time. If the history shows
+   an owner change to the person or queue that an action reassigns to, and the change is not earlier than that action's time after the case
+   was created, the page lists it as something an escalation **could explain**. It never says an escalation was the cause. If no escalation
+   rule is active it says so. If the entries cannot be read it says why in a short line, the other sections still work, and Salesforce's own
+   text is under the technical details.
+4. **Flows that set the owner.** Active record-triggered flows on Case and Process Builder processes on Case that have a step setting
    Owner ID, with the flow name, when it runs (before or after the save, create or update) and the step. They are always "may have
    set the owner": the page does not know a flow ran for this case. It says "fits" only when the history shows an owner change by Automated
    Process at the time the case was created. Other active flows (screen, scheduled, autolaunched, or triggered by other objects) are only counted;
    "Where is it used in flows?" searches them.
-4. **Omni-Channel.** If the org has Omni-Channel, the case's pending routing request (queue, the queue's routing configuration,
+5. **Omni-Channel.** If the org has Omni-Channel, the case's pending routing request (queue, the queue's routing configuration,
    skills-based or queue-based, ready or not) and its agent work (status, which agent, requested, assigned, accepted, declined,
    closed, required skills). If not, one line says Omni-Channel is not on.
 
-**Copy for a ticket** puts all four, in plain text, on the clipboard.
+**Copy for a ticket** puts all five, in plain text, on the clipboard.
 
 What it reads: `Case`, `CaseHistory`, `AssignmentRule`, the user and queue names, `FlowDefinitionView` and the Tooling `Flow` contents,
 the Omni-Channel objects (`PendingServiceRouting`, `AgentWork`, `QueueRoutingConfig`, `SkillRequirement`, `ServiceChannel`) when they exist,
-and the entries of the Case assignment rule. The entries can only be read through the Metadata API, so the extension makes the one fixed read-only
-`readMetadata` request it already makes for sharing rules (now for type AssignmentRules, name Case); it changes nothing. If that read fails
+the entries of the Case assignment rule and of the Case escalation rule. The entries can only be read through the Metadata API, so the extension makes the one fixed read-only
+`readMetadata` request it already makes for sharing rules (now for types AssignmentRules and EscalationRules, name Case); it changes nothing. If the assignment rule read fails
 (for example no permission) the page says "Assignment rule entries could not be read (reason)" and still names the active rule.
 
-Not covered: escalation rules, a Setup-wide view of all rules, assignment done by Apex or by an outside system, whether a flow
+Not covered: a Setup-wide view of all rules, assignment done by Apex or by an outside system, whether a flow
 actually ran for this case, other active flows beyond the Case ones, and the case as it was when a rule last ran (the rule is checked
 against the case as it is now).
 
@@ -565,6 +576,7 @@ the extension itself (only the dev server and demo were exercised).
   Inactive users can be removed (but not moved: they could not be added to the new configuration). A permission set group's assignment is named by the group's label.
 - *Move* is three steps, each with its own copy and download buttons and its own Inspector steps: (1) the Remove text above, (2) give the permission back (Insert on `PermissionSetAssignment`, in one table for permission sets, `AssigneeId, PermissionSetId`, and one for groups, `AssigneeId, PermissionSetGroupId`, so no cell is blank), (3) Add to the target configuration (`AssignedId, ConfigurationId`). Load each step only after the one before has finished, and click "Show everyone" after step 1 to check that they left the old configuration. Giving the permission back does not put them back in the configuration by itself; step 3 does. Move no longer updates `UserEmailCalendarSync` rows by Id.
 - *Preview first.* Nothing is built until the preview is shown: counts of users and of assignments to delete, the names, every permission set and group involved with how many picked users it affects and a warning for each (deleting the assignment takes away everything else in that permission set or group from those users, not only Einstein Activity Capture), and what is skipped and why. Add skips users already in the target, inactive users, users who are already directly in another configuration (use Move) and users who are in only through a profile. Move also skips users already in the target and inactive users. Pasted names that match nobody are listed. The same user picked twice is listed once ("N picks were the same assignment and are listed once"). Move and Remove show "This changes who captures email and calendar activity. Check the preview first." and a note that we have not verified the load in a real org.
+- *Sets that need care.* If a user gets Einstein Activity Capture from a permission set that needs activation in each session, the preview says so on that user and in the steps (giving it back later does not turn it on by itself). Standard sets and sets that come with a permission set license get a note under the set and one line in each step. Nothing is skipped. We have not verified what deleting or giving back these does in a real org. If the org does not let us check this, the preview and each step say so once, so a missing note is not an all-clear.
 - *Output:* "Copy for Salesforce Inspector" (tab-separated, API field names as the first line: Excel paste format; if the browser refuses to copy, the text shows in a box with "Select all and copy") and "Download CSV (Data Loader)", for every table. The output holds only API names and Ids, never names, usernames or emails.
 - *Files:* the Data Loader CSV has no byte order mark, so the first header is read as `Id`, not `﻿Id`.
 - *Undo of a Remove,* two steps in this order: (a) give the permission back (Insert on `PermissionSetAssignment`: one table for sets, one for groups), then (b) put them back in the configuration (the Add text, `AssignedId, ConfigurationId`, to their original configuration). Giving the permission back does not put them back in the configuration by itself. A Move is undone by Move with the old configuration as the target. An add cannot be undone this way: read again and use Remove.

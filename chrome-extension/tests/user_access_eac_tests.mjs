@@ -18,9 +18,9 @@ import {
 } from "../tools/user-access/user-access-eac.js";
 import {
   ACTIONS, LOADS, validConfigId, inspectorSteps, parsePasted, userLookupQueries, matchPasted, knownConfigs, entryFromRow, entryFromUser, entryFromRecord,
-  planChange, planUserCount, planRemovalCount, involvedPermissions, permissionWarning, permissionRowFrom, skipGroups, previewSummary, duplicatesText, skipHelp,
-  changeSteps, tabText, csvText, outputFor, changeFileName, copyWithFallback,
-  CHANGE_WARNING, NO_UNDO_ADD, AFTER_STEP, CONFIG_ID_HELP, NOT_VERIFIED_NOTE, MOVE_ORDER_NOTE, MOVE_UNDO_NOTE, GIVE_BACK_NOTE, PROFILE_ASSIGNMENT_NOTE, PERMISSION_READ_FAILED,
+  planChange, planUserCount, planRemovalCount, involvedPermissions, permissionWarning, permissionRowFrom, permissionFlags, skipGroups, previewSummary, duplicatesText, skipHelp,
+  changeSteps, undoSteps, FLAGS_UNREAD_NOTE, tabText, csvText, outputFor, changeFileName, copyWithFallback,
+  CHANGE_WARNING, NO_UNDO_ADD, AFTER_STEP, CONFIG_ID_HELP, NOT_VERIFIED_NOTE, MOVE_ORDER_NOTE, MOVE_UNDO_NOTE, GIVE_BACK_NOTE, PROFILE_ASSIGNMENT_NOTE, PERMISSION_READ_FAILED, LICENSE_STEP_NOTE, flagNote, HOW_REMOVE_WORKS,
 } from "../tools/user-access/user-access-eac-changes.js";
 import { compareUsers, validateAccess, toRows, toRowsSingle, SECTION_KEYS } from "../tools/user-access/user-access-logic.js";
 
@@ -88,6 +88,7 @@ function fakeOrg(eac = {}, log = []) {
       const p = eac.perms || {};
       const fields = EAC_PERMISSION_FIELDS.filter((f) => q.includes(f));
       const gone = fields.find((f) => (p.missing || []).includes(f));
+      if (p.noExtra && q.includes("PermissionSet.HasActivationRequired")) return resp(400, [{ message: "No such column 'HasActivationRequired' on entity 'PermissionSet'.", errorCode: "INVALID_FIELD" }]);
       if (p.failAll || gone) return resp(400, [{ message: `No such column '${gone || fields[0]}' on entity 'PermissionSet'.`, errorCode: "INVALID_FIELD" }]);
       const ids = new Set(idList(q, /AssigneeId IN \(([^)]*)\)/));
       return page((p.records || []).filter((r) => ids.has(r.AssigneeId) && fields.some((f) => (r.grants || []).includes(f))));
@@ -969,7 +970,8 @@ export async function run(test) {
     assert.equal(log.length, 1, "one query for one batch");
     assert.ok(log.every((l) => l.method === "GET"), "only GET requests");
     const q = log[0].q;
-    assert.ok(q.startsWith("SELECT Id, AssigneeId, PermissionSetId, PermissionSet.Name, PermissionSet.Label, PermissionSet.IsOwnedByProfile, PermissionSet.Profile.Name, PermissionSet.Type, PermissionSetGroupId, PermissionSetGroup.DeveloperName, PermissionSetGroup.MasterLabel FROM PermissionSetAssignment WHERE AssigneeId IN ("));
+    assert.ok(q.startsWith("SELECT Id, AssigneeId, PermissionSetId, PermissionSet.Name, PermissionSet.Label, PermissionSet.IsOwnedByProfile, PermissionSet.Profile.Name, PermissionSet.Type, PermissionSetGroupId, PermissionSetGroup.DeveloperName, PermissionSetGroup.MasterLabel, " +
+      "PermissionSet.HasActivationRequired, PermissionSet.LicenseId, PermissionSet.IsCustom, PermissionSet.NamespacePrefix FROM PermissionSetAssignment WHERE AssigneeId IN ("));
     assert.ok(q.includes("(PermissionSet.PermissionsAutomaticActivityCapture = true OR PermissionSet.PermissionsStdAutomaticActivityCapture = true)"));
     assert.ok(!/DROP|not an id/.test(q), "values that do not look like Ids are left out");
     assert.ok(!/UserEmailCalendarSync|ActivityUsrConnectionStatus/.test(q), "no WHERE on the EAC objects");
@@ -1012,12 +1014,155 @@ export async function run(test) {
     const log2 = [];
     const got2 = await readEacPermissionAssignments(fakeOrg({ perms: { records: many, missing: [EAC_PERMISSION_FIELDS[1]] } }, log2), ids);
     assert.equal(got2.length, 450);
-    assert.equal(log2.filter((l) => l.q && l.q.includes(" OR ")).length, 1, "the combined query was tried once");
+    assert.equal(log2.filter((l) => l.q && l.q.includes(" OR ")).length, 2, "the combined query was tried once (with the session and license fields, then without), not again for later batches");
     await assert.rejects(readEacPermissionAssignments(fakeOrg({ perms: { records, failAll: true } }, []), [U(1)]), (e) => {
       assert.equal(e.message, PERMISSION_READ_FAILED);
       assert.match(e.raw, /No such column/);
       return true;
     });
+  });
+
+  // ---- issue #90: session-based and license-managed sets ----
+  const rawFlag = (n, user, kind) => ({
+    Id: PA(n), AssigneeId: U(user), PermissionSetId: PS(500 + n), PermissionSetGroupId: null, PermissionSetGroup: null,
+    PermissionSet: {
+      Name: `Flag_${n}`, Label: `Flag ${n}`, IsOwnedByProfile: false, Profile: null,
+      ...(kind === "session" ? { Type: "Session", HasActivationRequired: true, LicenseId: null, IsCustom: true, NamespacePrefix: "ns" }
+        : kind === "license" ? { Type: "Standard", HasActivationRequired: false, LicenseId: "0PLDEMO00000001", IsCustom: false, NamespacePrefix: "force" }
+        : kind === "both" ? { Type: "Session", HasActivationRequired: true, LicenseId: "10LDEMO00000001", IsCustom: true, NamespacePrefix: "ns" }
+        : { Type: "Regular", HasActivationRequired: false, LicenseId: null, IsCustom: true, NamespacePrefix: null }),
+    },
+  });
+
+  await test("flags: the reader asks for the session and license fields, and keeps them on the row", async () => {
+    const records = ["session", "license", "both", "plain"].map((k, i) => ({ ...rawFlag(i + 1, i + 1, k), grants: [EAC_PERMISSION_FIELDS[0]] }));
+    const log = [];
+    const got = await readEacPermissionAssignments(fakeOrg({ perms: { records } }, log), [1, 2, 3, 4].map(U));
+    for (const f of ["PermissionSet.HasActivationRequired", "PermissionSet.LicenseId", "PermissionSet.IsCustom", "PermissionSet.NamespacePrefix"]) assert.ok(log[0].q.includes(f), f);
+    assert.deepEqual(got.map((r) => [r.setType, r.activationRequired, !!r.licenseId]), [["Session", true, false], ["Standard", false, true], ["Session", true, true], ["Regular", false, false]]);
+    assert.deepEqual(got.map((r) => permissionFlags(r)), [["session"], ["license", "standard"], ["session", "license"], []]);
+    assert.deepEqual(permissionFlags({ groupId: PG(1), setType: "Standard" }), [], "a group row has no flags");
+  });
+
+  await test("flags: a field that is not in this org's API version does not break the read, and the permission fallback still works", async () => {
+    const records = [{ ...rawPerm(1, 1, 1), grants: [EAC_PERMISSION_FIELDS[0]] }, { ...rawPerm(2, 2, 1), grants: [EAC_PERMISSION_FIELDS[1]] }];
+    const log = [];
+    const got = await readEacPermissionAssignments(fakeOrg({ perms: { records, noExtra: true } }, log), [U(1), U(2)]);
+    assert.deepEqual(got.map((r) => r.id), [PA(1), PA(2)]);
+    assert.ok(got.every((r) => permissionFlags(r).length === 0), "no flags without the fields (an ordinary set)");
+    assert.equal(log.length, 2, "one failed query, one plain query; later batches go straight to the plain one");
+    assert.ok(!log[1].q.includes("HasActivationRequired"));
+    const log2 = [];
+    const g2 = await readEacPermissionAssignments(fakeOrg({ perms: { records, missing: [EAC_PERMISSION_FIELDS[1]] } }, log2), [U(1), U(2)]);
+    assert.deepEqual(g2.map((r) => r.id), [PA(1)]);
+    assert.ok(log2.some((l) => l.q && l.q.includes("HasActivationRequired") && !l.q.includes(" OR ")), "the single-field retry still asks for the flags");
+  });
+
+  await test("flags: when the fields are rejected, the result says so once in the plan, the preview text and each step; when they were read, never", async () => {
+    const { rows } = world();
+    const records = [{ ...rawPerm(1, 1, 1), grants: [EAC_PERMISSION_FIELDS[0]] }];
+    const unread = await readEacPermissionAssignments(fakeOrg({ perms: { records, noExtra: true } }, []), [U(1)]);
+    assert.equal(unread.flagsUnread, true);
+    assert.ok(Array.isArray(unread) && unread.length === 1, "still an array of rows");
+    assert.match(unread.flagsRaw, /HasActivationRequired/, "the raw error stays for the technical details");
+    const read = await readEacPermissionAssignments(fakeOrg({ perms: { records: [{ ...rawFlag(1, 1, "plain"), grants: [EAC_PERMISSION_FIELDS[0]] }] } }, []), [U(1)]);
+    assert.ok(!read.flagsUnread, "fields read: no marker");
+    const count = (t) => (t.match(/We could not check whether these permission sets need activation/g) || []).length;
+    for (const action of ["remove", "move"]) {
+      const plan = planChange({ action, targetId: B, entries: asEntries(rows, 1), rows, permissions: unread });
+      assert.equal(plan.flagsUnread, true);
+      const steps = [...changeSteps(plan), ...(action === "remove" ? undoSteps(plan) : [])].filter((s) => s.loads.length);
+      for (const st of steps) assert.equal(count(st.note), /permission/.test(st.title) ? 1 : 0, st.title); // delete and give-back steps only, not the add steps
+      const ok = planChange({ action, targetId: B, entries: asEntries(rows, 1), rows, permissions: read });
+      assert.ok(!ok.flagsUnread);
+      for (const st of changeSteps(ok)) assert.equal(count(st.note), 0);
+    }
+    assert.equal(count(FLAGS_UNREAD_NOTE), 1);
+    assert.equal(FLAGS_UNREAD_NOTE, "We could not check whether these permission sets need activation or come with a license, so no such notes are shown. Check the sets in Setup before you load this.");
+    assert.equal(planChange({ action: "add", targetId: B, entries: asEntries(rows, 1), rows, permissions: unread }).flagsUnread, false, "Add reads no sets");
+    const page = readFileSync(path.join(here, "..", "tools", "user-access", "user-access.js"), "utf-8");
+    assert.equal((page.match(/FLAGS_UNREAD_NOTE/g) || []).length, 2, "the page shows the line once (import plus one use)");
+  });
+
+  await test("flags: Remove and Move warn for session and license sets, in the user's line, the involved list and the step text; ordinary sets get nothing", () => {
+    const { rows } = world();
+    const fp = (n, user, kind) => permissionRowFrom(rawFlag(n, user, kind));
+        for (const action of ["remove", "move"]) {
+      const plan = planChange({ action, targetId: B, entries: asEntries(rows, 1, 9), rows, permissions: [fp(20, 1, "session"), fp(22, 9, "license")] });
+      const by = Object.fromEntries(plan.items.map((i) => [i.name, i.flagNotes]));
+      assert.equal(plan.skipped.length, 0, "nobody is skipped: the notes only warn");
+      assert.equal(by["Uma One"].length, 1);
+      assert.match(by["Uma One"][0], /^"Flag 20" needs activation in each session: if you give it back later, that does not turn it on by itself\. Not verified\.$/);
+      assert.deepEqual(by["Gus Group"], [], "the license flag has no per-user note");
+      const inv = involvedPermissions(plan);
+      assert.deepEqual(inv.map((p) => [p.label, p.flags]), [["Flag 20", ["session"]], ["Flag 22", ["license", "standard"]]]);
+      const out = outputFor(shown(plan));
+      const del = out.steps[0];
+      assert.ok(del.note.includes(`"Flag 20" needs activation`) && del.note.includes("permission set license"), "the delete step carries both notes");
+      assert.ok(del.note.includes("if you give it back later") && !/Move|Undo/.test(del.note.replace(HOW_REMOVE_WORKS, "")), "the delete step talks about before deleting");
+      const back = action === "move" ? out.steps[1].note : out.undoSteps[0].note;
+      assert.ok(back.includes(`"Flag 20" needs activation in each session: giving it back does not turn it on by itself. Not verified.`), "the give-back step says giving it back does not turn it on");
+      // The text to load is unchanged: Ids only.
+      for (const l of out.steps.flatMap((s) => s.loads)) assert.ok(!/Flag|activation|Standard/.test(l.text));
+    }
+    const both = planChange({ action: "remove", entries: [entryFromRow(rowOf(rows, 3))], rows, permissions: [fp(23, 3, "both")] });
+    assert.equal(both.items[0].flagNotes.length, 1, "a set that is both gets only the session note per user");
+    assert.equal(involvedPermissions(both)[0].notes.length, 2, "and both notes under the set");
+    const plain = planChange({ action: "remove", entries: [entryFromRow(rowOf(rows, 2))], rows, permissions: [fp(21, 2, "plain")] });
+    assert.equal(plain.items.length, 1);
+    assert.deepEqual(plain.items[0].flagNotes, [], "an ordinary set has no note");
+    assert.equal(involvedPermissions(plain)[0].notes.length, 0);
+    assert.ok(!outputFor(shown(plain)).steps[0].note.includes("Not verified"));
+  });
+
+  await test("flags: each kind of set gets only notes that are true for it", () => {
+    const row = (type, licensed) => permissionRowFrom({ ...rawFlag(60, 1, "plain"), PermissionSet: { Name: "K", Label: "K Set", IsOwnedByProfile: false, Profile: null, Type: type, HasActivationRequired: type === "Session", LicenseId: licensed ? "0PLDEMO00000001" : null, IsCustom: type !== "Standard" } });
+    const notesOf = (r) => permissionFlags(r).map((k) => flagNote(k, "K Set"));
+    const LIC = `"K Set" comes with a permission set license: deleting or giving back its assignment may not work like an ordinary set. Not verified.`;
+    const STD = `"K Set" is a Standard set (made by Salesforce): deleting or giving back its assignment may not work like an ordinary set. Not verified.`;
+    const SES = `"K Set" needs activation in each session: if you give it back later, that does not turn it on by itself. Not verified.`;
+    assert.deepEqual(notesOf(row("Standard", true)), [LIC, STD], "Standard with a license");
+    assert.deepEqual(notesOf(row("Session", true)), [SES, LIC], "Session with a license is not called Standard");
+    assert.deepEqual(notesOf(row("Session", false)), [SES], "Session without a license");
+    assert.deepEqual(notesOf(row("Regular", true)), [LIC], "custom with a license");
+    assert.deepEqual(notesOf(row("Standard", false)), [STD], "Standard without a license");
+    assert.deepEqual(notesOf(row("Regular", false)), []);
+    assert.ok(!notesOf(row("Session", true)).some((n) => /Standard/.test(n)));
+  });
+
+  await test("flags: the license note is once per step, however many users have a license set", () => {
+    const { rows } = world();
+    const perms = [1, 9, 10, 11].map((u, i) => permissionRowFrom(rawFlag(30 + i, u, "license")));
+    for (const action of ["remove", "move"]) {
+      const plan = planChange({ action, targetId: B, entries: asEntries(rows, 1, 9, 10, 11), rows, permissions: perms });
+      assert.ok(plan.items.length >= 3);
+      assert.ok(plan.items.every((i) => i.flagNotes.length === 0), "no per-user note");
+      assert.equal(involvedPermissions(plan).filter((p) => p.notes.some((n) => /Standard set/.test(n))).length, plan.items.length, "each set shows its note in the involved list");
+      const out = outputFor(shown(plan));
+      const notes = [out.steps[0].note, ...(action === "move" ? [out.steps[1].note] : out.undoSteps.slice(0, 1).map((s) => s.note))];
+      for (const n of notes) assert.equal(n.split(LICENSE_STEP_NOTE).length - 1, 1, "exactly once per step");
+      assert.ok(!notes.join(" ").includes("needs activation"));
+    }
+    const one = planChange({ action: "remove", entries: asEntries(rows, 1, 2), rows, permissions: [permissionRowFrom(rawFlag(40, 1, "plain")), permissionRowFrom(rawFlag(41, 2, "session"))] });
+    assert.ok(!outputFor(shown(one)).steps[0].note.includes(LICENSE_STEP_NOTE), "no license note without a license row");
+  });
+
+  await test("flags: the page shows the notes (user line, involved list) through textContent", () => {
+    const page = readFileSync(path.join(here, "..", "tools", "user-access", "user-access.js"), "utf-8");
+    assert.ok(page.includes("i.flagNotes?.length") && page.includes("p.notes.map"));
+  });
+
+  await test("flags: the demo has a session set and a Standard licensed set, and Remove shows both notes", () => {
+    const raw = sample("eac_all_demo.json");
+    const { rows } = buildEacRows(raw);
+    const permissions = raw.permissionAssignments.map(permissionRowFrom);
+    const plan = planChange({ action: "remove", entries: ["Kai Demo", "Logan Placeholder"].map((n) => entryFromRow(rows.find((r) => r.name === n && r.direct))), rows, permissions });
+    assert.equal(plan.items.length, 2);
+    const notes = plan.items.flatMap((i) => i.flagNotes).join(" ");
+    assert.match(notes, /needs activation/);
+    assert.ok(!/Standard set/.test(notes), "the license flag has no per-user note");
+    assert.ok(involvedPermissions(plan).some((p) => p.flags.includes("license") && p.notes.length), "but it shows under its set");
+    assert.ok(outputFor(shown(plan)).steps[0].note.includes(LICENSE_STEP_NOTE));
   });
 
   await test("changes: building and previewing make no request at all; the lookup makes only GET", async () => {
