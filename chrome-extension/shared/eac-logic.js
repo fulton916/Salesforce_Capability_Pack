@@ -1,9 +1,9 @@
 // Copyright (c) 2026 Sean R Fulton. All rights reserved. No permission is granted to use, copy, modify,
 // or distribute this software without written permission.
 
-// Einstein Activity Capture (EAC) for the User access page. Pure: no browser or network APIs.
+// Einstein Activity Capture (EAC) for the Einstein Activity Capture page and the User access page. Pure: no browser or network APIs.
 //
-// Two objects are read (user-access-eac-read.js):
+// Two objects are read (eac-read.js):
 //   UserEmailCalendarSync        who is assigned to which EAC configuration (AssignedId is a user, or a profile)
 //   ActivityUsrConnectionStatus  one row per connected user and configuration, with ConnectivityStatus
 // Facts that shape this file (seen in real sandboxes):
@@ -15,7 +15,7 @@
 //   * A user can be assigned with no status row at all: "Assigned, not connected yet".
 // Only ACTIVE counts as connected. Everything else (including blank) is "not connected".
 
-import { toCsv } from "../../shared/csv.js";
+import { toCsv } from "./csv.js";
 
 export { toCsv };
 
@@ -253,8 +253,19 @@ export function buildEacRows({ statuses = [], assignments = [], configs = {}, us
   return { rows, profileAssignments, profileRows, noConfig };
 }
 
-/** Counts worked out from the rows (never from COUNT(), which reads 0 on these objects). */
-export function eacCounts(rows) {
+/** The value of "All configurations" in the Configuration choice. A configuration is chosen by its shown name. */
+export const ALL_CONFIGS = "";
+export const ALL_CONFIGS_LABEL = "All configurations";
+
+/** The rows of one configuration (by its shown name); `config` empty or missing means all of them. */
+export const rowsOfConfig = (rows, config = ALL_CONFIGS) => (config ? rows.filter((r) => r.configuration === config) : rows);
+
+/**
+ * Counts worked out from the rows (never from COUNT(), which reads 0 on these objects). With `config`, the counts are for
+ * that one configuration only (`scope` in the result says which; empty means all of them).
+ */
+export function eacCounts(allRows, { config = ALL_CONFIGS } = {}) {
+  const rows = rowsOfConfig(allRows, config);
   const users = new Set(rows.map((r) => id15(r.userId)));
   const byConfig = new Map();
   const byStatus = new Map();
@@ -272,6 +283,7 @@ export function eacCounts(rows) {
   // Distinct users: connected when any of their rows is ACTIVE.
   const connectedIds = new Set(rows.filter((r) => r.connected).map((r) => id15(r.userId)));
   return {
+    scope: config || ALL_CONFIGS,
     rows: rows.length, users: users.size, connectedUsers: connectedIds.size, notConnectedUsers: users.size - connectedIds.size, connected, notConnected: rows.length - connected,
     inactive: rows.filter((r) => !r.isActive).length, nothingSynced: rows.filter((r) => r.nothingSynced).length,
     byConfig: [...byConfig.values()].sort(bigFirst), byStatus: [...byStatus.values()].sort(bigFirst),
@@ -302,10 +314,14 @@ export function flagText(r) {
   return f.join("; ");
 }
 
-/** The "Show" selector and the search box. Search needs every word, in any column the table shows. */
-export function filterEacRows(rows, { show = "all", onlyNotConnected = false, search = "" } = {}) {
+/**
+ * The "Configuration" choice, the "Show" selector and the search box, all together. `config` is a configuration's shown name
+ * (empty: all of them). Search needs every word, in any column the table shows.
+ */
+export function filterEacRows(rows, { show = "all", onlyNotConnected = false, search = "", config = ALL_CONFIGS } = {}) {
   const w = searchWords(search);
   return rows.filter((r) => {
+    if (config && r.configuration !== config) return false;
     if ((onlyNotConnected || show === "notConnected") && r.connected) return false;
     if (show === "inactive" && r.isActive) return false;
     if (show === "nothingSynced" && !r.nothingSynced) return false;
@@ -370,10 +386,65 @@ export function noConfigCsvRows(list) {
   return out;
 }
 
-/** The sentence at the top of the everyone view. */
+/** The sentence at the top of the everyone view. For one configuration (`c.scope`), it says which one. */
 export function eacSummaryLine(c) {
-  return `${c.users} ${c.users === 1 ? "user" : "users"}: ${c.connectedUsers} connected, ${c.notConnectedUsers} not connected.`;
+  const line = `${c.users} ${c.users === 1 ? "user" : "users"}: ${c.connectedUsers} connected, ${c.notConnectedUsers} not connected.`;
+  return c.scope ? `In the configuration “${c.scope}”: ${line}` : line;
 }
+
+const fmtNum = (n) => Number(n).toLocaleString("en-US");
+
+/**
+ * The choices of the "Configuration" selector: "All configurations", then each configuration by its shown name with its member
+ * count (one row per user and configuration), by name. A configuration with no rows cannot be listed (Salesforce does not let us read them).
+ */
+export function configChoices(rows) {
+  return [
+    { value: ALL_CONFIGS, label: ALL_CONFIGS_LABEL },
+    ...groupByConfig(rows).map((g) => ({ value: g.name, label: `${g.name} (${fmtNum(g.rows.length)})` })),
+  ];
+}
+
+/** After a new read: keep the chosen configuration if it is still there, else fall back to all of them. */
+export const keepConfig = (rows, config) => (config && rows.some((r) => r.configuration === config) ? config : ALL_CONFIGS);
+
+/** "Has access but is in no configuration" is not tied to a configuration, so it only works with All configurations. */
+export const NO_CONFIG_NEEDS_ALL_TEXT = "“Has access but is in no configuration” is not tied to one configuration, so it is only available with All configurations.";
+
+/**
+ * The Show choices for the chosen configuration. With one configuration chosen the no-configuration list is disabled (and says
+ * why in its label); every other choice stays.
+ */
+export function showChoices(config = ALL_CONFIGS) {
+  return SHOW_CHOICES.map((c) => (config && c.value === "noConfig" ? { ...c, label: `${c.label} (all configurations only)`, disabled: true } : { ...c, disabled: false }));
+}
+
+/** The Show value to use once the configuration changes: the no-configuration list cannot stay with one configuration. */
+export const showFor = (show, config) => (config && show === "noConfig" ? "all" : show);
+
+/** One plain line that says what the list, the counts and the CSV "What is shown now" cover. */
+export function scopeLine({ config = ALL_CONFIGS, show = "all", search = "", shown = 0, total = 0 } = {}) {
+  const narrow = search.trim() ? `, matching “${search.trim()}”` : "";
+  const count = `${fmtNum(shown)} of ${fmtNum(total)}`;
+  if (show === "noConfig") return `Has access but is in no configuration${narrow}: ${count} ${total === 1 ? "user" : "users"}.`;
+  const what = show === "all" ? "Everyone" : SHOW_CHOICES.find((c) => c.value === show)?.label || "Everyone";
+  const where = config ? `in the configuration “${config}”` : "in all configurations";
+  return `${what} ${where}${narrow}: ${count} ${total === 1 ? "user" : "users"}.`;
+}
+
+/**
+ * The two numbers of the scope line, in people (the unit of the summary): a person in two configurations counts once.
+ * Show "noConfig" counts the no-configuration list; every other Show counts configuration members only, never that list.
+ */
+export function scopeCounts(rows, noConfig, { config = ALL_CONFIGS, show = "all", search = "" } = {}) {
+  if (show === "noConfig") return { shown: filterNoConfig(noConfig, { search }).length, total: (noConfig || []).length };
+  const people = (list) => new Set(list.map((r) => id15(r.userId))).size;
+  return { shown: people(filterEacRows(rows, { show, search, config })), total: people(rowsOfConfig(rows, config)) };
+}
+
+const SHOW_FILE_WORDS = { all: "everyone", notConnected: "not_connected", inactive: "inactive", nothingSynced: "nothing_synced", noConfig: "no_configuration" };
+/** The Show part of the "What is shown now" file name, in plain lowercase words. */
+export const showFileWord = (show) => SHOW_FILE_WORDS[show] || "everyone";
 
 /** Note about profile assignments whose members could not be listed. "" when none. */
 export function profileNote(profileAssignments) {

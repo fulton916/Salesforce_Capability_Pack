@@ -1,0 +1,89 @@
+<!doctype html>
+<!-- Copyright (c) 2026 Sean R Fulton. All rights reserved. No permission is granted to use, copy, modify,
+     or distribute this software without written permission. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Einstein Activity Capture (email and calendar)</title>
+<link rel="stylesheet" href="../../shared/pack.css">
+<link rel="stylesheet" href="eac.css">
+</head>
+<body>
+<header class="top">
+  <h1>Einstein Activity Capture (email and calendar)</h1>
+  <div class="org" id="org">Not connected</div>
+  <div class="feedback-links" id="feedback" aria-label="Feedback"></div>
+</header>
+
+<main>
+  <section class="panel org-only" id="eacPanel">
+    <h2 class="step">Who is in each email and calendar configuration?</h2>
+    <p class="hint">Lists every user in each Einstein Activity Capture configuration, with no 500-user limit: users assigned directly, and everyone on a profile that is assigned. It also shows who is not connected, inactive users who are still assigned, users who are connected but have synced nothing, and users who have Einstein Activity Capture access but are in no configuration. Only &ldquo;Connected&rdquo; counts as connected: a blank status means the user has not connected yet. Choose one configuration to see only its users. Every list can be downloaded for Excel. This reads every user, so it can take a moment in a large org.</p>
+    <div class="actions"><button id="eacLoad" class="primary">Show everyone</button><span id="eacProgress" role="status"></span></div>
+    <div id="eacError" class="error" hidden></div>
+    <div id="eacResult" hidden>
+      <p class="eac-summary" id="eacSummary"></p>
+      <p class="help" id="eacConfigNote"></p>
+      <p class="help" id="eacExtra"></p>
+      <p class="help" id="eacNote" hidden></p>
+      <div class="toolbar">
+        <label for="eacConfig">Configuration</label>
+        <select id="eacConfig"></select>
+        <label for="eacShow">Show</label>
+        <select id="eacShow"></select>
+        <input type="search" id="eacSearch" placeholder="Search by name, username or email…" aria-label="Search the lists">
+        <label class="check"><input type="checkbox" id="eacShowApi"> Show API names</label>
+        <details class="menu">
+          <summary class="button">Download ▾</summary>
+          <div class="menu-items">
+            <button id="eacCsvAll">Everyone in every configuration (CSV for Excel)</button>
+            <button id="eacCsvShown">What is shown now (CSV for Excel)</button>
+            <button id="eacCsvNoConfig">Users in no configuration (CSV for Excel)</button>
+          </div>
+        </details>
+      </div>
+      <details class="eac-change" id="eacChange">
+        <summary>Prepare a change: add, move or remove users</summary>
+        <p class="help" id="eacChangeNote"></p>
+        <p class="help">Pick users with the tick boxes below, with the buttons that select everything shown, by pasting names, or from the &ldquo;Has access but is in no configuration&rdquo; list. Then choose what to do and click Preview.</p>
+        <div class="actions">
+          <span id="eacSelCount" role="status"></span>
+          <button id="eacSelShown">Select everything shown</button>
+          <button id="eacSelClear">Clear selection</button>
+        </div>
+        <div class="eac-paste">
+          <label for="eacPaste">Or paste usernames or emails (one per line, or separated by commas)</label>
+          <textarea id="eacPaste" rows="4" spellcheck="false"></textarea>
+          <div class="actions"><button id="eacPasteGo">Find these users</button><span id="eacPasteStatus" role="status"></span></div>
+          <div id="eacPasteResult"></div>
+        </div>
+        <div class="eac-what">
+          <label for="eacAction">What to do</label>
+          <select id="eacAction"></select>
+          <span id="eacTargetWrap">
+            <label for="eacTarget" class="sr-label">Configuration to move or add to</label>
+            <select id="eacTarget"></select>
+            <input type="text" id="eacTargetId" placeholder="063..." autocomplete="off" spellcheck="false" aria-label="Configuration Id" hidden>
+          </span>
+        </div>
+        <p class="help" id="eacTargetHelp"></p>
+        <div id="eacProfileList" hidden></div>
+        <div class="actions"><button id="eacPreview" class="primary">Preview</button><span id="eacPreviewStatus" role="status"></span></div>
+        <div id="eacPreviewBox" hidden></div>
+      </details>
+      <p class="help" id="eacScopeNote" hidden></p>
+      <p class="eac-scope" id="eacScope"></p>
+      <div id="eacGroups"></div>
+      <details class="eac-counts-box">
+        <summary id="eacCountsTitle">Counts by configuration and status</summary>
+        <div class="eac-counts" id="eacCounts"></div>
+      </details>
+    </div>
+  </section>
+
+  <p class="footer">Read-only: this page only reads from your org and never changes anything. Changes are prepared as text for you to load yourself. Nothing about the users is saved.</p>
+</main>
+<script type="module" src="eac.js"></script>
+</body>
+</html>

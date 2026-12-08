@@ -1,27 +1,31 @@
 // Copyright (c) 2026 Sean R Fulton. All rights reserved. No permission is granted to use, copy, modify,
 // or distribute this software without written permission.
 
-// Offline tests for Einstein Activity Capture inside the User access page. Called from run_tests.mjs.
+// Offline tests for the Einstein Activity Capture page (and its one-user area on the User access page). Called from run_tests.mjs.
 // Synthetic data only.
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readFileSync, existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 
 import { SfApi } from "../shared/sfconn.js";
+import { TOOLS } from "../shared/tool-list.js";
+import { FEEDBACK_TOOLS } from "../shared/feedback.js";
 import { readUserAccess } from "../tools/user-access/user-access-read.js";
-import { readEacRaw, readEacAccessUserIds, readPastedUsers, readEacPermissionAssignments, EAC_PERMISSION_FIELDS } from "../tools/user-access/user-access-eac-read.js";
+import { readEacRaw, readEacAccessUserIds, EAC_PERMISSION_FIELDS } from "../shared/eac-read.js";
+import { readPastedUsers, readEacPermissionAssignments } from "../tools/eac/eac-read.js";
 import {
   STATUS_WORDS, NO_STATUS_TEXT, ASSIGNED_ONLY_TEXT, EAC_OFF_TEXT, NO_CONFIG_TITLE, NOTHING_SYNCED_TEXT, INACTIVE_TEXT, SHOW_CHOICES,
   statusWords, isConnected, buildEacRows, eacCounts, filterEacRows, filterNoConfig, groupByConfig,
   eacCsvRows, noConfigCsvRows, eacDetailText, eacItem, profileNote, assignedText, toCsv, eacSummaryLine, EMPTY_CONFIG_NOTE, NO_EAC_USER_TEXT,
-} from "../tools/user-access/user-access-eac.js";
+  ALL_CONFIGS, rowsOfConfig, configChoices, keepConfig, showChoices, showFor, scopeLine, scopeCounts, showFileWord, NO_CONFIG_NEEDS_ALL_TEXT,
+} from "../shared/eac-logic.js";
 import {
   ACTIONS, LOADS, validConfigId, inspectorSteps, parsePasted, userLookupQueries, matchPasted, knownConfigs, entryFromRow, entryFromUser, entryFromRecord,
   planChange, planUserCount, planRemovalCount, involvedPermissions, permissionWarning, permissionRowFrom, permissionFlags, skipGroups, previewSummary, duplicatesText, skipHelp,
   changeSteps, undoSteps, FLAGS_UNREAD_NOTE, tabText, csvText, outputFor, changeFileName, copyWithFallback,
   CHANGE_WARNING, NO_UNDO_ADD, AFTER_STEP, CONFIG_ID_HELP, NOT_VERIFIED_NOTE, MOVE_ORDER_NOTE, MOVE_UNDO_NOTE, GIVE_BACK_NOTE, PROFILE_ASSIGNMENT_NOTE, PERMISSION_READ_FAILED, LICENSE_STEP_NOTE, flagNote, HOW_REMOVE_WORKS,
-} from "../tools/user-access/user-access-eac-changes.js";
+} from "../tools/eac/eac-changes.js";
 import { compareUsers, validateAccess, toRows, toRowsSingle, SECTION_KEYS } from "../tools/user-access/user-access-logic.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -553,8 +557,8 @@ export async function run(test) {
   await test("eac: plain notes for empty configurations and a user with no setup; the demo users agree", () => {
     assert.match(EMPTY_CONFIG_NOTE, /Configurations with no users are not shown/);
     assert.match(NO_EAC_USER_TEXT, /Not in any Einstein Activity Capture configuration/);
-    const html = readFileSync(path.join(here, "..", "tools", "user-access", "user-access.html"), "utf-8");
-    assert.ok(html.includes("Everyone in a configuration (CSV for Excel)"));
+    const html = readFileSync(path.join(here, "..", "tools", "eac", "eac.html"), "utf-8");
+    assert.ok(html.includes("Everyone in every configuration (CSV for Excel)"));
     assert.ok(!html.includes(">Everyone (CSV"));
     const b = sample("user_b.json").sections.eac[0];
     const demo = buildEacRows(sample("eac_all_demo.json")).rows.find((r) => r.name === "Blake Sample");
@@ -596,16 +600,182 @@ export async function run(test) {
   });
 
   await test("eac: new files never use innerHTML, localStorage or chrome.storage, and send no write verbs", () => {
-    for (const f of ["user-access-eac.js", "user-access-eac-read.js", "user-access-eac-changes.js"]) {
-      const text = readFileSync(path.join(here, "..", "tools", "user-access", f), "utf-8");
+    for (const f of ["shared/eac-logic.js", "shared/eac-read.js", "tools/eac/eac-read.js", "tools/eac/eac-changes.js", "tools/eac/eac.js", "tools/eac/eac.html", "tools/eac/eac.css"]) {
+      const text = readFileSync(path.join(here, "..", f), "utf-8");
       for (const bad of ["innerHTML", "insertAdjacentHTML", "outerHTML", "localStorage", "chrome.storage", "POST", "PATCH", "DELETE", "method:"]) assert.ok(!text.includes(bad), `${f} contains ${bad}`);
-      assert.ok(!/\bCOUNT\s*\(/i.test(text.replace(/\/\/.*|\/\*[\s\S]*?\*\//g, "")), `${f} has no COUNT() call`);
-      assert.ok(!/from\s+["']\.\.\/(?!\.\.\/shared)[a-z-]+\//.test(text), "no imports from another tool");
+      assert.ok(!/COUNT\s*\(/i.test(text.replace(/\/\/.*|\/\*[\s\S]*?\*\//g, "")), `${f} has no COUNT() call`);
+      assert.ok(!/from\s+["']\.\.\/(?!\.\.\/shared)[a-z-]+\//.test(text), `${f}: no imports from another tool`);
+      assert.ok(!/from\s+["'](?:\.\.\/){2}tools\//.test(text) && !/from\s+["']\.\.\/tools\//.test(text), `${f} imports from tools/`);
+      assert.ok(!/sessionId/.test(text.replace(/sessionId: "dev"/, "")), `${f} never touches the session id`);
     }
-    const page = readFileSync(path.join(here, "..", "tools", "user-access", "user-access.js"), "utf-8");
-    assert.ok(!page.includes("innerHTML"));
+    for (const f of ["tools/eac/eac.js", "tools/user-access/user-access.js"]) {
+      const page = readFileSync(path.join(here, "..", f), "utf-8");
+      assert.ok(!page.includes("innerHTML"), f);
+      assert.ok(!/localStorage|chrome\.storage/.test(page), f);
+    }
+    // The page code only reads: no fetch of the org, apart from the demo sample.
+    const eacPage = readFileSync(path.join(here, "..", "tools", "eac", "eac.js"), "utf-8");
+    assert.deepEqual(eacPage.match(/fetch\([^)]*\)/g), ['fetch("../../samples/eac_all_demo.json")']);
   });
 
+  await test("eac: the page is its own tool (eleventh, right after User access), and the User access page keeps only the one-user area", () => {
+    const html = readFileSync(path.join(here, "..", "tools", "user-access", "user-access.html"), "utf-8");
+    assert.ok(!html.includes("eacPanel") && !/id="eac/.test(html), "the everyone panel moved out of the User access page");
+    assert.ok(!html.includes("Show everyone"));
+    assert.match(html, /Einstein Activity Capture \(email and calendar\)&rdquo; tool from the Salesforce Capability Pack menu/);
+    assert.ok(!/href=|<a /.test(html.slice(html.indexOf("Choose a user"), html.indexOf("orgpick"))), "words only, no link");
+    const ua = readFileSync(path.join(here, "..", "tools", "user-access", "user-access.js"), "utf-8");
+    assert.ok(!/#eac|readEacRaw|buildEacRows|eac-changes/.test(ua), "no panel code left in the User access page");
+    assert.ok(ua.includes("EAC_KEY"), "the one-user area is still drawn");
+    assert.ok(new Set(SECTION_KEYS).has("eac"), "the one-user area is still a section");
+    const demoA = sample("user_a.json");
+    assert.ok(demoA.sections.eac.length, "the demo user still has an Einstein Activity Capture area");
+    const page = readFileSync(path.join(here, "..", "tools", "eac", "eac.html"), "utf-8");
+    for (const id of ["eacLoad", "eacConfig", "eacShow", "eacSearch", "eacShowApi", "eacCsvAll", "eacCsvShown", "eacCsvNoConfig", "eacChange", "eacGroups", "eacCounts", "eacSummary", "eacScope", "org", "feedback"]) assert.ok(page.includes(`id="${id}"`), id);
+    assert.match(page, /<label for="eacConfig">Configuration<\/label>/);
+    assert.ok(page.startsWith("<!doctype html>\n<!-- Copyright (c) 2026 Sean R Fulton."));
+    const tools = TOOLS.map((t) => t.id);
+    assert.equal(tools.indexOf("eac"), tools.indexOf("user-access") + 1);
+    const t = TOOLS.find((x) => x.id === "eac");
+    assert.equal(t.title, "Einstein Activity Capture (email and calendar)");
+    assert.equal(t.page, "tools/eac/eac.html");
+    assert.ok(existsSync(path.join(here, "..", t.page)));
+    assert.equal(FEEDBACK_TOOLS.eac, "Einstein Activity Capture (email and calendar) (extension)");
+    for (const f of ["bug.yml", "enhancement.yml"]) assert.ok(readFileSync(path.join(here, "..", "..", ".github", "ISSUE_TEMPLATE", f), "utf-8").includes(`- ${FEEDBACK_TOOLS.eac}`), f);
+    assert.ok(readFileSync(path.join(here, "..", "tools", "eac", "eac.js"), "utf-8").includes("FEEDBACK_TOOLS.eac"));
+    for (const f of ["eac.js", "eac.css", "eac-read.js", "eac-changes.js"]) assert.ok(readFileSync(path.join(here, "..", "tools", "eac", f), "utf-8").startsWith(f.endsWith(".css") ? "/* Copyright (c) 2026" : "// Copyright (c) 2026"), f);
+    assert.ok(!existsSync(path.join(here, "..", "tools", "user-access", "user-access-eac.js")), "old names are gone");
+  });
+
+  // ----- look at one configuration -----
+  await test("eac config: the choices are All configurations, then each configuration by shown name with its member count", () => {
+    const { rows } = buildEacRows(sample("eac_all_demo.json"));
+    const choices = configChoices(rows);
+    assert.deepEqual(choices[0], { value: "", label: "All configurations" });
+    const names = [...new Set(rows.map((r) => r.configuration))].sort((a, b) => a.localeCompare(b));
+    assert.deepEqual(choices.slice(1).map((c) => c.value), names);
+    for (const c of choices.slice(1)) assert.equal(c.label, `${c.value} (${rows.filter((r) => r.configuration === c.value).length.toLocaleString("en-US")})`);
+    assert.ok(choices.some((c) => /^Unnamed configuration \(Id 063DEMO\w+\) \(\d+\)$/.test(c.label)), "an unnamed one keeps its name");
+    const big = Array.from({ length: 1204 }, (_, i) => ({ userId: `005${String(i).padStart(12, "0")}AAA`, configuration: "Sales EMEA", connected: false }));
+    assert.equal(configChoices(big)[1].label, "Sales EMEA (1,204)");
+  });
+
+  await test("eac config: filterEacRows narrows to one configuration, and Show and the search still apply inside it", () => {
+    const { rows } = buildEacRows(sample("eac_all_demo.json"));
+    const cfg = configChoices(rows).slice(1).sort((a, b) => b.label.localeCompare(a.label)).map((c) => c.value);
+    for (const name of cfg) {
+      const mine = rows.filter((r) => r.configuration === name);
+      assert.deepEqual(filterEacRows(rows, { config: name }), mine);
+      assert.deepEqual(filterEacRows(rows, { config: name, show: "notConnected" }), mine.filter((r) => !r.connected));
+      assert.deepEqual(filterEacRows(rows, { config: name, show: "inactive" }), mine.filter((r) => !r.isActive));
+      assert.deepEqual(filterEacRows(rows, { config: name, show: "nothingSynced" }), mine.filter((r) => r.nothingSynced));
+      assert.deepEqual(rowsOfConfig(rows, name), mine);
+    }
+    assert.deepEqual(filterEacRows(rows, { config: "" }), filterEacRows(rows, {}), "empty means all configurations");
+    assert.deepEqual(filterEacRows(rows, { config: "No such configuration" }), []);
+    const some = rows.find((r) => r.name === "Blake Sample");
+    const hit = filterEacRows(rows, { config: some.configuration, search: "blake sample" });
+    assert.ok(hit.length >= 1 && hit.every((r) => r.configuration === some.configuration && r.name === "Blake Sample"));
+    const other = cfg.find((n) => n !== some.configuration);
+    assert.deepEqual(filterEacRows(rows, { config: other, search: "blake sample" }).filter((r) => r.configuration === some.configuration), []);
+    assert.ok(cfg.some((n) => filterEacRows(rows, { config: n, show: "notConnected" }).length > 0), "someone in some configuration is not connected");
+  });
+
+  await test("eac config: counts and the summary line are for the one configuration, and say which", () => {
+    const { rows } = buildEacRows(sample("eac_all_demo.json"));
+    const all = eacCounts(rows);
+    assert.equal(all.scope, "");
+    assert.ok(!/configuration/.test(eacSummaryLine(all)));
+    const name = configChoices(rows)[1].value;
+    const mine = rows.filter((r) => r.configuration === name);
+    const one = eacCounts(rows, { config: name });
+    assert.deepEqual(one, { ...eacCounts(mine), scope: name });
+    assert.equal(one.rows, mine.length);
+    assert.deepEqual(one.byConfig.map((c) => c.name), [name]);
+    assert.ok(one.rows < all.rows);
+    assert.equal(eacSummaryLine(one), `In the configuration \u201c${name}\u201d: ${eacSummaryLine(eacCounts(mine))}`);
+    assert.equal(eacCounts(rows, { config: "Nope" }).users, 0);
+    // every configuration's users add up to the rows
+    assert.equal(configChoices(rows).slice(1).reduce((n, c) => n + eacCounts(rows, { config: c.value }).rows, 0), all.rows);
+  });
+
+  await test("eac config: Read again keeps the configuration if it is still there, else All", () => {
+    const { rows } = buildEacRows(sample("eac_all_demo.json"));
+    const name = configChoices(rows)[2].value;
+    assert.equal(keepConfig(rows, name), name);
+    assert.equal(keepConfig(rows.filter((r) => r.configuration !== name), name), ALL_CONFIGS);
+    assert.equal(keepConfig(rows, ""), "");
+    assert.equal(keepConfig([], "X"), "");
+  });
+
+  await test("eac config: the no-configuration list is only for All configurations (disabled otherwise, and the page says so)", () => {
+    assert.ok(showChoices("").every((c) => !c.disabled));
+    const one = showChoices("Sales");
+    assert.deepEqual(one.filter((c) => c.disabled).map((c) => c.value), ["noConfig"]);
+    assert.match(one.find((c) => c.value === "noConfig").label, /all configurations only/);
+    assert.deepEqual(one.filter((c) => !c.disabled).map((c) => c.value), SHOW_CHOICES.filter((c) => c.value !== "noConfig").map((c) => c.value));
+    assert.equal(showFor("noConfig", "Sales"), "all");
+    assert.equal(showFor("noConfig", ""), "noConfig");
+    assert.equal(showFor("notConnected", "Sales"), "notConnected");
+    assert.match(NO_CONFIG_NEEDS_ALL_TEXT, /not tied to one configuration/);
+    const page = readFileSync(path.join(here, "..", "tools", "eac", "eac.js"), "utf-8");
+    assert.ok(page.includes("NO_CONFIG_NEEDS_ALL_TEXT"));
+  });
+
+  await test("eac config: one effective Show value (showFor) is used everywhere, so a stray noConfig never shows", () => {
+    const page = readFileSync(path.join(here, "..", "tools", "eac", "eac.js"), "utf-8");
+    assert.ok(page.includes("const effShow = () => showFor(eac.show, eac.config);"));
+    // eac.show is only read through effShow() or showFor(), except where it is stored or compared in the two change handlers and the state.
+    const raw = page.split(/\r?\n/).filter((l) => /eac\.show(?!Api)/.test(l) && !/effShow|showFor|^\s*eac: \{|^\s*eac\.show = |e\.target\.value = eac\.show/.test(l));
+    assert.deepEqual(raw, []);
+    assert.match(page, /eac\.show = showFor\(e\.target\.value, eac\.config\)/);
+    // the pure decision the page relies on: a stray value with one configuration chosen is corrected, all else unchanged
+    for (const s of ["all", "notConnected", "inactive", "noConfig"]) {
+      assert.equal(showFor(s, "Sales"), s === "noConfig" ? "all" : s);
+      assert.equal(showFor(s, ""), s);
+    }
+  });
+
+  await test("eac config: the scope line says what is shown, and the CSV and select-all cover only the chosen configuration", () => {
+    assert.equal(scopeLine({ config: "Sales EMEA", show: "notConnected", shown: 37, total: 1204 }), "Not connected in the configuration \u201cSales EMEA\u201d: 37 of 1,204 users.");
+    assert.equal(scopeLine({ config: "Sales EMEA", show: "all", search: " ann ", shown: 2, total: 3 }), "Everyone in the configuration \u201cSales EMEA\u201d, matching \u201cann\u201d: 2 of 3 users.");
+    assert.equal(scopeLine({ show: "all", shown: 5, total: 5 }), "Everyone in all configurations: 5 of 5 users.");
+    assert.equal(scopeLine({ show: "noConfig", shown: 1, total: 1 }), "Has access but is in no configuration: 1 of 1 user.");
+    const page = readFileSync(path.join(here, "..", "tools", "eac", "eac.js"), "utf-8");
+    assert.ok(page.includes("filterEacRows(eac.rows, { show: effShow(), search: eac.search, config: eac.config })"), "what is shown goes through the config filter");
+    assert.ok(/csv.*eacCsvRows\(eacShown\(\)\)/.test(page.replace(/\n/g, " ")), "the shown CSV uses what is shown");
+    assert.ok(page.includes('toCsv(eacCsvRows(eac.rows))') && page.includes("noConfigCsvRows(eac.noConfig || [])"), "Everyone and no-configuration downloads stay everyone");
+    assert.ok(page.includes("keepConfig(built.rows, eac.config)"));
+    const html = readFileSync(path.join(here, "..", "tools", "eac", "eac.html"), "utf-8");
+    assert.ok(html.indexOf('id="eacConfig"') < html.indexOf('id="eacShow"'), "the Configuration choice sits next to Show");
+  });
+
+  await test("eac scope: counts people in configurations (never the no-configuration list), same as the summary; plain file words", () => {
+    const mk = (n, cfg, ok = true) => ({ userId: `005${String(n).padStart(12, "0")}AAA`, configuration: cfg, connected: ok, isActive: true, name: `P${n}`, username: `p${n}@example.com`, email: "" });
+    const rows = [mk(1, "A"), mk(1, "B", false), mk(2, "A", false), mk(3, "B")];
+    const noConfig = Array.from({ length: 300 }, (_, i) => ({ name: `N${i}`, username: `n${i}@example.com`, email: "" }));
+    const all = scopeCounts(rows, noConfig, {});
+    assert.deepEqual(all, { shown: 3, total: 3 });
+    assert.equal(all.total, eacCounts(rows, {}).users);
+    assert.equal(scopeLine({ show: "all", ...all }), "Everyone in all configurations: 3 of 3 users.");
+    assert.deepEqual(scopeCounts(rows, noConfig, { config: "A" }), { shown: 2, total: 2 });
+    assert.deepEqual(scopeCounts(rows, noConfig, { show: "notConnected" }), { shown: 2, total: 3 });
+    assert.deepEqual(scopeCounts(rows, noConfig, { show: "noConfig" }), { shown: 300, total: 300 });
+    assert.deepEqual(scopeCounts(rows, noConfig, { show: "noConfig", search: "n12" }), { shown: 11, total: 300 });
+    assert.deepEqual(scopeCounts(rows, null, { show: "noConfig" }), { shown: 0, total: 0 });
+    assert.equal(showFileWord("notConnected"), "not_connected");
+    assert.equal(showFileWord("nothingSynced"), "nothing_synced");
+    assert.equal(showFileWord("all"), "everyone");
+    const page = readFileSync(path.join(here, "..", "tools", "eac", "eac.js"), "utf-8");
+    assert.ok(page.includes("${showFileWord(show)}_${stamp()}") && !page.includes("${eac.show}_${stamp()}"));
+  });
+
+  await test("eac config: the read stays the same (no WHERE on the two objects, even when the page narrows to one configuration)", () => {
+    for (const f of ["shared/eac-read.js", "tools/eac/eac-read.js", "tools/eac/eac.js"]) {
+      const text = readFileSync(path.join(here, "..", f), "utf-8").replace(/\/\/.*$/gm, "");
+      assert.ok(!/FROM (UserEmailCalendarSync|ActivityUsrConnectionStatus)[^`"]*WHERE/i.test(text), f);
+    }
+  });
 
   // ----- changes as text (issue #42) -----
   const pad = (n) => String(n).padStart(12, "0");
@@ -734,7 +904,7 @@ export async function run(test) {
     assert.deepEqual(inv.map((p) => [p.kind, p.label, p.users]), [["set", "Email and Calendar", 2], ["group", "Sales Productivity", 2]]);
     assert.match(permissionWarning("set"), /takes away everything else in this permission set from these users, not only Einstein Activity Capture/);
     assert.match(permissionWarning("group"), /everything else in this permission set group/);
-    const page = readFileSync(path.join(here, "..", "tools", "user-access", "user-access.js"), "utf-8");
+    const page = readFileSync(path.join(here, "..", "tools", "eac", "eac.js"), "utf-8");
     assert.ok(page.includes("involvedPermissions(plan)") && page.includes("permissionWarning(p.kind)"));
     assert.ok(page.includes("lose Einstein Activity Capture only when all are deleted"), "several rows: the user loses access only when all are gone");
   });
@@ -784,7 +954,7 @@ export async function run(test) {
     assert.match(MOVE_UNDO_NOTE, /Move with their old configuration/);
     assert.match(previewSummary(plan), /^Move 2 users to Config B: delete 2 permission assignments, give the permission back, then add them to the configuration\.$/);
     assert.match(skipHelp("move", "inactive"), /cannot be moved/);
-    const page = readFileSync(path.join(here, "..", "tools", "user-access", "user-access.js"), "utf-8");
+    const page = readFileSync(path.join(here, "..", "tools", "eac", "eac.js"), "utf-8");
     assert.ok(page.includes("MOVE_ORDER_NOTE") && page.includes("NOT_VERIFIED_NOTE") && page.includes("CHANGE_WARNING"));
   });
 
@@ -919,7 +1089,7 @@ export async function run(test) {
     const plan = planChange({ action: "remove", entries: asEntries(rows, 4), rows, permissions: PERMS });
     assert.equal(plan.profileItems, undefined);
     assert.deepEqual(skippedBy(plan), { "Pia Profile": "profileOnly" });
-    const page = readFileSync(path.join(here, "..", "tools", "user-access", "user-access.js"), "utf-8");
+    const page = readFileSync(path.join(here, "..", "tools", "eac", "eac.js"), "utf-8");
     assert.ok(page.includes("PROFILE_ASSIGNMENT_NOTE") && !/profileSel/.test(page));
     assert.ok(!/noRealId|NO_REAL_ID|allNoRealId/.test(page));
   });
@@ -1080,7 +1250,7 @@ export async function run(test) {
     assert.equal(count(FLAGS_UNREAD_NOTE), 1);
     assert.equal(FLAGS_UNREAD_NOTE, "We could not check whether these permission sets need activation or come with a license, so no such notes are shown. Check the sets in Setup before you load this.");
     assert.equal(planChange({ action: "add", targetId: B, entries: asEntries(rows, 1), rows, permissions: unread }).flagsUnread, false, "Add reads no sets");
-    const page = readFileSync(path.join(here, "..", "tools", "user-access", "user-access.js"), "utf-8");
+    const page = readFileSync(path.join(here, "..", "tools", "eac", "eac.js"), "utf-8");
     assert.equal((page.match(/FLAGS_UNREAD_NOTE/g) || []).length, 2, "the page shows the line once (import plus one use)");
   });
 
@@ -1148,7 +1318,7 @@ export async function run(test) {
   });
 
   await test("flags: the page shows the notes (user line, involved list) through textContent", () => {
-    const page = readFileSync(path.join(here, "..", "tools", "user-access", "user-access.js"), "utf-8");
+    const page = readFileSync(path.join(here, "..", "tools", "eac", "eac.js"), "utf-8");
     assert.ok(page.includes("i.flagNotes?.length") && page.includes("p.notes.map"));
   });
 
@@ -1188,7 +1358,7 @@ export async function run(test) {
     assert.deepEqual(await copyWithFallback("x", { writeText: () => { throw new Error("sync throw"); } }), { copied: false });
     assert.deepEqual(await copyWithFallback("x", undefined), { copied: false });
     assert.deepEqual(await copyWithFallback("x", {}), { copied: false });
-    const page = readFileSync(path.join(here, "..", "tools", "user-access", "user-access.js"), "utf-8");
+    const page = readFileSync(path.join(here, "..", "tools", "eac", "eac.js"), "utf-8");
     assert.ok(page.includes("fallbackBox(text)") && page.includes("ta.value = text") && page.includes("Select all and copy"));
     assert.ok(page.includes("navigator.clipboard"), "uses the clipboard API");
   });
@@ -1201,11 +1371,11 @@ export async function run(test) {
     assert.equal(AFTER_STEP, "Then click Show everyone again here to check the result.");
     assert.equal(CHANGE_WARNING, "This changes who captures email and calendar activity. Check the preview first.");
     assert.match(NOT_VERIFIED_NOTE, /not verified this load in a real org/);
-    const page = readFileSync(path.join(here, "..", "tools", "user-access", "user-access.js"), "utf-8");
+    const page = readFileSync(path.join(here, "..", "tools", "eac", "eac.js"), "utf-8");
     for (const t of ["Copy for Salesforce Inspector: ${load.label}", "Download CSV (Data Loader): ${load.label}", "Undo the Remove", "Select all ${num("]) assert.ok(page.includes(t), t);
     const showLine = page.split("\n").find((l) => l.includes('$("#eacShow").addEventListener("change"'));
     assert.ok(showLine && !/\bsel\b|plan/.test(showLine), "the Show filter does not touch the picks");
-    const html = readFileSync(path.join(here, "..", "tools", "user-access", "user-access.html"), "utf-8");
+    const html = readFileSync(path.join(here, "..", "tools", "eac", "eac.html"), "utf-8");
     for (const id of ["eacPaste", "eacAction", "eacTarget", "eacTargetId", "eacPreview", "eacPreviewBox", "eacSelShown", "eacPreviewStatus"]) assert.ok(html.includes(`id="${id}"`), id);
     assert.ok(!/localStorage|chrome\.storage|innerHTML/.test(page));
     assert.ok(page.includes("readEacPermissionAssignments(state.api"), "the page reads the assignments through the reader");
@@ -1225,7 +1395,7 @@ export async function run(test) {
   });
 
   await test("changes: the page adds no null text to the pasted-name result", () => {
-    const page = readFileSync(path.join(here, "..", "tools", "user-access", "user-access.js"), "utf-8");
+    const page = readFileSync(path.join(here, "..", "tools", "eac", "eac.js"), "utf-8");
     const fn = page.slice(page.indexOf("async function findPasted"), page.indexOf("/** The text to copy by hand"));
     assert.ok(fn.includes(".filter(Boolean)"), "null entries are dropped before append");
   });

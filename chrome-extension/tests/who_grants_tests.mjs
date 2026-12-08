@@ -1205,7 +1205,7 @@ export async function run(test) {
     assert.equal(manifest.version, "0.14.0");
     assert.ok(manifest.description.length <= 132, `manifest description is ${manifest.description.length} characters (Chrome allows 132)`);
     assert.match(manifest.description, /permission/);
-    assert.match(read(ext("package.json")), /ten read-only tools/);
+    assert.match(read(ext("package.json")), /eleven read-only tools/);
   });
 
   await test("grants: visible text avoids PSG and snapshot, and uses American 'license'", () => {

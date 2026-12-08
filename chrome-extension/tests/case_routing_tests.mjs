@@ -927,13 +927,13 @@ export async function run(test) {
     assert.equal(t.title, "Why does this case have this owner?");
     assert.equal(t.needsRecord, true);
     assert.ok(t.noRecordDescription && t.description);
-    assert.equal(TOOLS.length, 10);
+    assert.equal(TOOLS.length, 11);
     assert.equal(FEEDBACK_TOOLS.cases, `${t.title} (extension)`);
     const html = read("tools/case-routing/case-routing.html");
     assert.ok(html.includes(`<title>${t.title}</title>`) && html.includes('id="feedback"') && html.includes("../../shared/pack.css"));
     assert.ok(read("tools/case-routing/case-routing.js").includes("FEEDBACK_TOOLS.cases"));
     for (const f of ["bug.yml", "enhancement.yml"]) assert.ok(readFileSync(path.join(here, "..", "..", ".github/ISSUE_TEMPLATE", f), "utf-8").replace(/\r\n/g, "\n").includes(`- ${t.title} (extension)\n`), f);
-    assert.match(read("package.json"), /ten read-only tools/);
+    assert.match(read("package.json"), /eleven read-only tools/);
   });
 
   // ---------- guards ----------

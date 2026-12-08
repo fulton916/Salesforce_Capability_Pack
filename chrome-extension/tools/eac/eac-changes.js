@@ -15,7 +15,7 @@
 
 import { toCsv } from "../../shared/csv.js";
 import { soqlString, chunk } from "../../shared/sfconn.js";
-import { unnamedConfig, UNNAMED_CONFIG } from "./user-access-eac.js";
+import { unnamedConfig, UNNAMED_CONFIG } from "../../shared/eac-logic.js";
 
 const id15 = (v) => (v ? String(v).slice(0, 15) : "");
 const SAFE_ID = /^[A-Za-z0-9]{15,18}$/;
