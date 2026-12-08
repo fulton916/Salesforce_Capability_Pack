@@ -2,6 +2,7 @@
 // or distribute this software without written permission.
 
 // The one list of tools. The toolbar menu (menu.js) and the Settings page (settings.js) both read it.
+// The order here is the default order of the menu (people can change their own order in Settings).
 // To add a tool: add an entry here and ship its page. `id` is the tool's folder name under tools/;
 // it is what the Settings page remembers, so never rename one.
 export const TOOLS = [
@@ -40,19 +41,6 @@ export const TOOLS = [
     context: true, // the page can start from the object or field of the Salesforce page that is open
   },
   {
-    id: "page-details",
-    page: "tools/page-details/page-details.html",
-    title: "Page details for a ticket",
-    description: "Copy who you are, which org and which page, to paste into a ticket",
-    withPageAddress: true,
-  },
-  {
-    id: "error-tracer",
-    page: "tools/error-tracer/error-tracer.html",
-    title: "Error Tracer: read a debug log",
-    description: "See what failed, where and for which user, from a debug log",
-  },
-  {
     id: "who-grants",
     page: "tools/who-grants/who-grants.html",
     title: "Where does a user get this permission?",
@@ -72,5 +60,18 @@ export const TOOLS = [
     // Starts from the case open in this tab: its Id goes in the address of the page (a case number can also be typed there).
     needsRecord: true,
     noRecordDescription: "Open a case first, or type a case number on the page, to see why it has its owner",
+  },
+  {
+    id: "page-details",
+    page: "tools/page-details/page-details.html",
+    title: "Page details for a ticket",
+    description: "Copy who you are, which org and which page, to paste into a ticket",
+    withPageAddress: true,
+  },
+  {
+    id: "error-tracer",
+    page: "tools/error-tracer/error-tracer.html",
+    title: "Error Tracer: read a debug log",
+    description: "See what failed, where and for which user, from a debug log",
   },
 ];

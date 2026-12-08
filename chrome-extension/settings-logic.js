@@ -1,11 +1,12 @@
 // Copyright (c) 2026 Sean R Fulton. All rights reserved. No permission is granted to use, copy, modify,
 // or distribute this software without written permission.
 
-// What the Settings page does when a switch or "Show all tools" is used. Pure: no DOM, no storage of its own.
-// `store` is a settings store (shared/menu-settings.js); `ui` is { draw(hiddenIds), say(text, bad) }.
+// What the Settings page does when a switch, a move or one of the two buttons ("Show all tools", "Put tools
+// back in the default order") is used. Pure: no DOM, no storage of its own.
+// `store` is a settings store (shared/menu-settings.js); `ui` is { draw(hiddenIds, orderIds), say(text, bad) }.
 //
 // Rule: while saves are in flight the boxes show what the person clicked. When the LAST in-flight save
-// finishes (worked or failed), every box is redrawn from store.getHidden() (queued behind the saves, so it
+// finishes (worked or failed), every row is redrawn from store.getState() (queued behind the saves, so it
 // is what is stored) and only then one status is shown: "Saved" if every save in that burst worked,
 // otherwise the plain error. Nothing says "Saved" while a save is still running.
 
@@ -20,13 +21,13 @@ export function createSettingsPage(store, ui) {
 
   async function settle() {
     const mine = ++latest;
-    let hidden = null;
-    try { hidden = await store.getHidden(); } catch { /* keep what is shown */ }
+    let state = null;
+    try { state = await store.getState(); } catch { /* keep what is shown */ }
     if (inFlight > 0 || mine !== latest) return; // the person clicked again meanwhile; a later burst will redraw and say its status
     // `failed` is cleared only here, once a status is actually said, so an error is never lost.
     const bad = failed;
     failed = false;
-    if (hidden) ui.draw(hidden);
+    if (state) ui.draw(state.hidden, state.order);
     if (bad) ui.say(SAVE_ERROR, true); else ui.say(savedText());
   }
 
@@ -39,8 +40,12 @@ export function createSettingsPage(store, ui) {
 
   return {
     // Show the stored state (first draw).
-    async load() { ui.draw(await store.getHidden()); },
+    async load() { const state = await store.getState(); ui.draw(state.hidden, state.order); },
     toggle(id, on) { return save(() => store.setToolOn(id, on)); },
     showAll() { return save(() => store.showAll()); },
+    // Moves go through the same rule. `delta` is -1 (up) or 1 (down); `place` puts a tool at a place (0 = first).
+    move(id, delta) { return save(() => store.moveTool(id, delta)); },
+    place(id, index) { return save(() => store.placeTool(id, index)); },
+    resetOrder() { return save(() => store.resetOrder()); },
   };
 }

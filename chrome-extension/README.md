@@ -859,11 +859,18 @@ Not every tool applies to everyone. Open **Settings** (the link at the bottom of
 extension icon and choose **Options**) and untick the tools you do not use. They disappear from the Salesforce Capability Pack menu; tick
 one again, or press **Show all tools**, to bring it back. Each change saves at once and says "Saved".
 
+**Change the order.** The menu lists the tools in the order Settings shows them. Press the up or down arrow beside a tool to move it
+one place (the arrow stays under your keyboard focus, so you can press it again), or drag a row to a new place. The default order is:
+Compare permission set groups, User access summary and comparison, Territory & role hierarchy, Why can a user see this record?,
+Where is it used?, Where does a user get this permission?, Search the Setup Audit Trail, Why does this case have this owner?,
+Page details for a ticket, Error Tracer: read a debug log. **Put tools back in the default order** returns to it and does not change which tools are on
+or off. Tools you have turned off still show in Settings, so you can move them and turn them back on.
+
 - Hiding a tool only removes it from the menu. It changes nothing in Salesforce and does not stop anyone opening the tool.
 - Your choice is kept by Chrome on this computer only. It is never synced or sent anywhere, so on another computer (or
   another loaded copy of the extension) you choose again. Only the
-  names of the tools you hid are stored; nothing from Salesforce, no login and no user names.
-- Tools added in a later version show up by default.
+  names of the tools you hid, and the tool names in the order you chose, are stored; nothing from Salesforce, no login and no user names.
+- Tools added in a later version show up by default, at the end of your order.
 - If Chrome cannot read the choice, every tool shows. When the page is opened from the dev server instead of the
   extension (`http://127.0.0.1:8765/settings.html`), changes are not kept.
 
@@ -938,10 +945,10 @@ Each tool has its own folder under `tools/`: `<tool>.html/.js/.css` is the page,
 |---|---|
 | `manifest.json` | Chrome MV3 manifest (permissions: cookies, tabs, storage; Salesforce hosts only; registers the Settings page as the options page) |
 | `menu.html`, `menu.js` | The toolbar menu: a menu of the tools that are turned on. Detects the org in the current tab and opens the chosen page |
-| `settings.html`, `settings.js` | The Settings page: turn each tool on or off in the menu |
+| `settings.html`, `settings.js` | The Settings page: turn each tool on or off in the menu, and move tools up or down (arrow buttons or dragging) |
 | `settings-logic.js` | What the Settings page does on a click: keeps the boxes in step with what is saved, then shows one status |
-| `shared/tool-list.js` | The one list of tools (id, page, title, description) that the menu and Settings both read. Add a tool here |
-| `shared/menu-settings.js` | The only file that uses `chrome.storage`: keeps the list of hidden tool ids (`hiddenTools`) in Chrome's local storage (this computer only); falls back to showing every tool |
+| `shared/tool-list.js` | The one list of tools (id, page, title, description) that the menu and Settings both read. Its order is the default menu order. Add a tool here |
+| `shared/menu-settings.js` | The only file that uses `chrome.storage`: keeps the list of hidden tool ids (`hiddenTools`) and the chosen order of tool ids (`toolOrder`) in Chrome's local storage (this computer only); falls back to showing every tool in the default order |
 | `tools/compare-groups/compare-groups.*` | The Compare permission set groups page |
 | `tools/user-access/user-access.*` | The User access summary and comparison page (html, js, and a little extra css on top of `shared/pack.css` and `shared/user-picker.css`) |
 | `tools/user-access/user-access-read.js` | Reads one user's access from the org (`readUserAccess`) |

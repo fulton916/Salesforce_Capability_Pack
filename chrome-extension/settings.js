@@ -2,31 +2,93 @@
 // or distribute this software without written permission.
 
 import { TOOLS } from "./shared/tool-list.js";
-import { createSettingsStore } from "./shared/menu-settings.js";
+import { createSettingsStore, moveInOrder } from "./shared/menu-settings.js";
 
 import { createSettingsPage } from "./settings-logic.js";
 
 const store = createSettingsStore(TOOLS);
 const list = document.getElementById("tools");
 const status = document.getElementById("status");
-const boxes = new Map();
+const rows = new Map(); // tool id -> { li, box, up, down }
+let order = TOOLS.map((t) => t.id); // the order shown now (what the person last did, then what is stored)
+let dragId = null;       // the tool being dragged
+let waitingDraw = null;  // a redraw that arrived during a drag: [hidden, order]
 
 function say(text, bad) {
   status.textContent = text;
   status.className = bad ? "bad" : "";
 }
 
-function draw(hidden) {
+// Put the rows in `order` and set which arrow buttons work. `keep` is the button that had the keyboard
+// before (it may have been moved in the page, or have just been switched off).
+function showOrder(keep) {
+  order.forEach((id, i) => {
+    const li = rows.get(id).li;
+    if (list.children[i] !== li) list.insertBefore(li, list.children[i] || null); // only rows out of place move
+  });
+  order.forEach((id, i) => {
+    const row = rows.get(id);
+    row.up.disabled = i === 0;
+    row.down.disabled = i === order.length - 1;
+  });
+  if (keep && keep.isConnected) {
+    let target = keep;
+    if (target.disabled) target = target.dataset.dir === "up" ? target.nextElementSibling : target.previousElementSibling;
+    if (target && !target.disabled) target.focus({ preventScroll: true });
+  }
+}
+
+function draw(hidden, newOrder) {
+  if (dragId) { waitingDraw = [hidden, newOrder]; return; } // do not shuffle rows under a drag
   const off = new Set(hidden);
-  for (const [id, box] of boxes) box.checked = !off.has(id);
+  for (const [id, row] of rows) row.box.checked = !off.has(id);
+  if (Array.isArray(newOrder)) order = [...newOrder];
+  const active = document.activeElement;
+  showOrder(list.contains(active) && active.tagName === "BUTTON" ? active : null);
 }
 
 const page = createSettingsPage(store, { draw, say });
 
 if (!store.persistent) document.getElementById("notkept").hidden = false;
 
+function moveBy(id, delta, button) {
+  const to = order.indexOf(id) + delta;
+  if (to < 0 || to >= order.length) return;
+  order = moveInOrder(order, id, to);
+  showOrder(button); // the rows show the change at once; the save follows
+  page.move(id, delta);
+}
+
+function placeAt(id, to) {
+  if (order.indexOf(id) === to) return;
+  order = moveInOrder(order, id, to);
+  showOrder(null);
+  page.place(id, to);
+}
+
+function arrow(tool, dir, text) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.dataset.dir = dir;
+  button.textContent = dir === "up" ? "↑" : "↓";
+  button.setAttribute("aria-label", `Move ${tool.title} ${dir}`);
+  button.title = text;
+  button.addEventListener("click", () => { moveBy(tool.id, dir === "up" ? -1 : 1, button); });
+  return button;
+}
+
+function clearMarks() {
+  for (const { li } of rows.values()) li.classList.remove("drop-before", "drop-after", "dragging");
+}
+
 for (const tool of TOOLS) {
   const li = document.createElement("li");
+  li.draggable = true;
+  const grip = document.createElement("span");
+  grip.className = "grip";
+  grip.setAttribute("aria-hidden", "true");
+  grip.title = "Drag to move";
+  grip.textContent = "⋮⋮";
   const label = document.createElement("label");
   const box = document.createElement("input");
   box.type = "checkbox";
@@ -40,11 +102,57 @@ for (const tool of TOOLS) {
   desc.textContent = tool.description;
   text.append(title, desc);
   label.append(box, text);
-  li.append(label);
+  const move = document.createElement("div");
+  move.className = "move";
+  const up = arrow(tool, "up", "Move up");
+  const down = arrow(tool, "down", "Move down");
+  move.append(up, down);
+  li.append(grip, label, move);
+
+  li.addEventListener("dragstart", (event) => {
+    if (event.target !== li) return;
+    dragId = tool.id;
+    event.dataTransfer.effectAllowed = "move";
+    event.dataTransfer.setData("text/plain", tool.id);
+    li.classList.add("dragging");
+  });
+  li.addEventListener("dragover", (event) => {
+    if (!dragId) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = "move";
+    const box2 = li.getBoundingClientRect();
+    const after = event.clientY > box2.top + box2.height / 2;
+    li.classList.toggle("drop-after", after);
+    li.classList.toggle("drop-before", !after);
+  });
+  li.addEventListener("dragleave", () => { li.classList.remove("drop-before", "drop-after"); });
+  li.addEventListener("drop", (event) => {
+    if (!dragId) return;
+    event.preventDefault();
+    const box2 = li.getBoundingClientRect();
+    const after = event.clientY > box2.top + box2.height / 2;
+    const moving = dragId;
+    const from = order.indexOf(moving);
+    let to = order.indexOf(tool.id) + (after ? 1 : 0);
+    if (from < to) to -= 1;
+    clearMarks();
+    placeAt(moving, to);
+  });
+  li.addEventListener("dragend", () => {
+    dragId = null;
+    clearMarks();
+    if (waitingDraw) { const [h, o] = waitingDraw; waitingDraw = null; draw(h, o); }
+  });
+
   list.append(li);
-  boxes.set(tool.id, box);
+  rows.set(tool.id, { li, box, up, down });
 }
 
 await page.load();
 
 document.getElementById("show-all").addEventListener("click", () => { page.showAll(); });
+document.getElementById("reset-order").addEventListener("click", () => {
+  order = TOOLS.map((t) => t.id); // the rows show the default order at once; the save follows
+  showOrder(null);
+  page.resetOrder();
+});
