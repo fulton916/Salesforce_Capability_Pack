@@ -8,14 +8,21 @@ import { fileURLToPath } from "node:url";
 import path from "node:path";
 
 import { TOOLS } from "../shared/tool-list.js";
-import { HIDDEN_KEY, cleanHidden, visibleTools, createSettingsStore } from "../shared/menu-settings.js";
+import { HIDDEN_KEY, ORDER_KEY, cleanHidden, cleanOrder, orderedTools, moveInOrder, visibleTools, createSettingsStore } from "../shared/menu-settings.js";
 import { createSettingsPage } from "../settings-logic.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const ext = (...p) => path.join(here, "..", ...p);
 const read = (f) => readFileSync(ext(f), "utf-8");
 
-const IDS = ["compare-groups", "user-access", "hierarchy", "record-access", "flow-usage", "page-details", "error-tracer", "who-grants", "audit-trail", "case-routing"];
+const IDS = ["compare-groups", "user-access", "hierarchy", "record-access", "flow-usage", "who-grants", "audit-trail", "case-routing", "page-details", "error-tracer"];
+
+// What a fake storage hands back for a key or a list of keys (copies, like the browser).
+function pickKeys(data, key) {
+  const out = {};
+  for (const k of Array.isArray(key) ? key : [key]) if (k in data) out[k] = Array.isArray(data[k]) ? [...data[k]] : data[k];
+  return out;
+}
 
 // A fake chrome.storage.local that records what it was asked.
 function fakeStorage(initial = {}, { failGet = false, failSet = false } = {}) {
@@ -23,7 +30,7 @@ function fakeStorage(initial = {}, { failGet = false, failSet = false } = {}) {
   const calls = { get: [], set: [] };
   return {
     data, calls,
-    async get(key) { calls.get.push(key); if (failGet) throw new Error("no"); return key in data ? { [key]: data[key] } : {}; },
+    async get(key) { calls.get.push(key); if (failGet) throw new Error("no"); return pickKeys(data, key); },
     async set(obj) { calls.set.push(obj); if (failSet) throw new Error("no"); Object.assign(data, obj); },
   };
 }
@@ -40,7 +47,7 @@ function walkJs(dir, rel = "") {
 }
 
 export async function run(test) {
-  await test("settings: the tool list has the ten ids, in menu order, each with a page, title and description", () => {
+  await test("settings: the tool list has the ten ids, in the default menu order (Page details and Error Tracer last), each with a page, title and description", () => {
     assert.deepEqual(TOOLS.map((t) => t.id), IDS);
     for (const t of TOOLS) {
       assert.ok(t.page === `tools/${t.id}/${t.id}.html`, t.id);
@@ -50,12 +57,12 @@ export async function run(test) {
 
   await test("settings: visibleTools with none hidden, some hidden, all hidden", () => {
     assert.deepEqual(visibleTools(TOOLS, []).map((t) => t.id), IDS);
-    assert.deepEqual(visibleTools(TOOLS, ["hierarchy", "page-details"]).map((t) => t.id), ["compare-groups", "user-access", "record-access", "flow-usage", "error-tracer", "who-grants", "audit-trail", "case-routing"]);
+    assert.deepEqual(visibleTools(TOOLS, ["hierarchy", "page-details"]).map((t) => t.id), ["compare-groups", "user-access", "record-access", "flow-usage", "who-grants", "audit-trail", "case-routing", "error-tracer"]);
     assert.deepEqual(visibleTools(TOOLS, IDS), []);
   });
 
   await test("settings: visibleTools ignores unknown ids and bad input, and keeps the order", () => {
-    assert.deepEqual(visibleTools(TOOLS, ["nope", 7, null, "user-access"]).map((t) => t.id), ["compare-groups", "hierarchy", "record-access", "flow-usage", "page-details", "error-tracer", "who-grants", "audit-trail", "case-routing"]);
+    assert.deepEqual(visibleTools(TOOLS, ["nope", 7, null, "user-access"]).map((t) => t.id), ["compare-groups", "hierarchy", "record-access", "flow-usage", "who-grants", "audit-trail", "case-routing", "page-details", "error-tracer"]);
     for (const bad of [undefined, null, "user-access", { a: 1 }, 5]) assert.equal(visibleTools(TOOLS, bad).length, 10);
     assert.deepEqual(cleanHidden(["page-details", "page-details", "x", "compare-groups"], TOOLS), ["compare-groups", "page-details"]);
     const copy = visibleTools(TOOLS, ["hierarchy"]);
@@ -113,7 +120,7 @@ export async function run(test) {
     let n = 0;
     return {
       data,
-      async get(key) { if (failOn.includes(++n)) throw new Error("no"); return key in data ? { [key]: [...data[key]] } : {}; },
+      async get(key) { if (failOn.includes(++n)) throw new Error("no"); return pickKeys(data, key); },
       async set(obj) { Object.assign(data, obj); },
     };
   };
@@ -155,7 +162,7 @@ export async function run(test) {
     const wait = () => new Promise((r) => setTimeout(r, 10 + (n++ % 3) * 5));
     return {
       data,
-      async get(key) { await wait(); return key in data ? { [key]: [...data[key]] } : {}; },
+      async get(key) { await wait(); return pickKeys(data, key); },
       async set(obj) {
         const k = ++sets;
         await wait();
@@ -302,7 +309,7 @@ export async function run(test) {
       data,
       async get(key) {
         if (gate && sets >= 1) { const g = gate; gate = null; reached(); await g; }
-        return key in data ? { [key]: [...data[key]] } : {};
+        return pickKeys(data, key);
       },
       async set(obj) { if (++sets === 1) throw new Error("no"); Object.assign(data, obj); },
     };
@@ -441,12 +448,285 @@ export async function run(test) {
   await test("settings: the page has one labelled checkbox per tool, a Show all button and the note", () => {
     const html = read("settings.html");
     const js = read("settings.js");
-    assert.ok(html.includes("<h1>Settings</h1>") && html.includes("Choose which tools show in the Salesforce Capability Pack menu."));
+    assert.ok(html.includes("<h1>Settings</h1>") && html.includes("Choose which tools show in the Salesforce Capability Pack menu, and in what order."));
     assert.ok(html.includes("Show all tools") && html.includes("changes nothing in Salesforce"));
     assert.ok(js.includes('createElement("label")') && js.includes('box.type = "checkbox"'));
     assert.ok(read("settings-logic.js").includes('"Saved"') && read("settings-logic.js").includes("not kept"));
     assert.ok(js.includes("createSettingsPage") && js.includes("page.toggle") && js.includes("page.showAll"));
-    assert.ok(!/store\.(setToolOn|showAll|setHidden)/.test(js), "the page goes through settings-logic.js");
+    assert.ok(!/store\.(setToolOn|showAll|setHidden|moveTool|placeTool|resetOrder)/.test(js), "the page goes through settings-logic.js");
     assert.ok(js.includes("TOOLS") && js.includes("tool.title") && js.includes("tool.description"));
+  });
+
+  // ---- the order of the tools (issue 107) ----
+  const names = (tools) => tools.map((t) => t.id);
+  const DEFAULT = IDS;
+
+  await test("order: the default order puts Page details and Error Tracer last, in that order", () => {
+    assert.deepEqual(DEFAULT.slice(-2), ["page-details", "error-tracer"]);
+    assert.deepEqual(names(TOOLS), DEFAULT);
+    assert.deepEqual(cleanOrder(undefined, TOOLS), DEFAULT);
+    assert.deepEqual(names(visibleTools(TOOLS, [])), DEFAULT, "no order given: the default");
+  });
+
+  await test("order: cleaning a saved order drops unknown ids and repeats and puts missing tools last", () => {
+    assert.deepEqual(cleanOrder(["who-grants", "ghost", "who-grants", 4, null, "compare-groups"], TOOLS),
+      ["who-grants", "compare-groups", ...DEFAULT.filter((id) => id !== "who-grants" && id !== "compare-groups")]);
+    // a tool added in a later version (here: the saved order is from an older list) goes at the end, in default order
+    const older = ["hierarchy", "compare-groups", "user-access"];
+    assert.deepEqual(cleanOrder(older, TOOLS), ["hierarchy", "compare-groups", "user-access", "record-access", "flow-usage", "who-grants", "audit-trail", "case-routing", "page-details", "error-tracer"]);
+    for (const junk of [undefined, null, "who-grants", 7, { a: 1 }, true]) assert.deepEqual(cleanOrder(junk, TOOLS), DEFAULT);
+    assert.deepEqual(cleanOrder([], TOOLS), DEFAULT);
+    const all = cleanOrder([...DEFAULT].reverse(), TOOLS);
+    assert.equal(new Set(all).size, 10);
+    assert.equal(orderedTools(TOOLS, [...DEFAULT].reverse())[0], TOOLS[9], "entries are the tool list's own objects");
+  });
+
+  await test("order: visible tools come in the saved order with the hidden ones removed", () => {
+    const order = ["error-tracer", "audit-trail", "compare-groups"];
+    assert.deepEqual(names(visibleTools(TOOLS, ["audit-trail", "ghost"], order)),
+      ["error-tracer", "compare-groups", "user-access", "hierarchy", "record-access", "flow-usage", "who-grants", "case-routing", "page-details"]);
+    assert.deepEqual(names(visibleTools(TOOLS, DEFAULT, order)), []);
+    assert.deepEqual(names(visibleTools(TOOLS, [], "junk")), DEFAULT);
+  });
+
+  await test("order: moveInOrder puts a tool at a place, and moving past the ends keeps it at the end", () => {
+    assert.deepEqual(moveInOrder(["a", "b", "c"], "c", 0), ["c", "a", "b"]);
+    assert.deepEqual(moveInOrder(["a", "b", "c"], "a", 2), ["b", "c", "a"]);
+    assert.deepEqual(moveInOrder(["a", "b", "c"], "a", 99), ["b", "c", "a"]);
+    assert.deepEqual(moveInOrder(["a", "b", "c"], "b", -5), ["b", "a", "c"]);
+    assert.deepEqual(moveInOrder(["a", "b", "c"], "zz", 1), ["a", "b", "c"]);
+  });
+
+  await test("order store: no saved order reads as the default; only toolOrder is written, in the local area", async () => {
+    assert.equal(ORDER_KEY, "toolOrder");
+    const st = fakeStorage({ other: "x" });
+    const store = createSettingsStore(TOOLS, st);
+    assert.deepEqual(await store.getOrder(), DEFAULT);
+    assert.deepEqual((await store.getState()), { hidden: [], order: DEFAULT });
+    await store.moveTool("error-tracer", -1);
+    assert.deepEqual(st.data.toolOrder.slice(-3), ["case-routing", "error-tracer", "page-details"]);
+    for (const call of st.calls.set) assert.deepEqual(Object.keys(call), ["toolOrder"]);
+    assert.deepEqual(Object.keys(st.data).sort(), ["other", "toolOrder"], "nothing else is stored");
+    assert.equal(st.data.other, "x");
+  });
+
+  await test("order store: a stored order with junk is cleaned on read", async () => {
+    const st = fakeStorage({ [ORDER_KEY]: ["audit-trail", "ghost", "audit-trail", "hierarchy"], [HIDDEN_KEY]: ["ghost", "flow-usage"] });
+    const store = createSettingsStore(TOOLS, st);
+    const state = await store.getState();
+    assert.deepEqual(state.order, ["audit-trail", "hierarchy", "compare-groups", "user-access", "record-access", "flow-usage", "who-grants", "case-routing", "page-details", "error-tracer"]);
+    assert.deepEqual(state.hidden, ["flow-usage"]);
+    for (const junk of ["x", 5, { a: 1 }, null]) {
+      assert.deepEqual(await createSettingsStore(TOOLS, fakeStorage({ [ORDER_KEY]: junk })).getOrder(), DEFAULT);
+    }
+  });
+
+  await test("order store: move up and down, and nothing is saved at the edges", async () => {
+    const st = fakeStorage();
+    const store = createSettingsStore(TOOLS, st);
+    await store.moveTool("user-access", -1);
+    assert.deepEqual(st.data.toolOrder.slice(0, 3), ["user-access", "compare-groups", "hierarchy"]);
+    await store.moveTool("user-access", -1); // already first
+    await store.moveTool("error-tracer", 1); // already last
+    await store.moveTool("ghost", 1); // unknown
+    assert.equal(st.calls.set.length, 1, "moves past an end store nothing");
+    await store.moveTool("user-access", 1);
+    assert.deepEqual(st.data.toolOrder, DEFAULT);
+    await store.moveTool("compare-groups", 1);
+    await store.moveTool("compare-groups", 1);
+    assert.deepEqual(st.data.toolOrder.slice(0, 3), ["user-access", "hierarchy", "compare-groups"]);
+  });
+
+  await test("order store: placeTool puts a tool at a place (dragging); the same place stores nothing", async () => {
+    const st = fakeStorage();
+    const store = createSettingsStore(TOOLS, st);
+    await store.placeTool("audit-trail", 0);
+    assert.deepEqual(st.data.toolOrder.slice(0, 2), ["audit-trail", "compare-groups"]);
+    const n = st.calls.set.length;
+    await store.placeTool("audit-trail", 0);
+    assert.equal(st.calls.set.length, n);
+    await store.placeTool("compare-groups", 9);
+    assert.equal(st.data.toolOrder.at(-1), "compare-groups");
+  });
+
+  await test("order store: the three most used to the top, one rarely used to the bottom, then back to the default", async () => {
+    const st = fakeStorage();
+    const store = createSettingsStore(TOOLS, st);
+    await store.placeTool("audit-trail", 0);
+    await store.placeTool("who-grants", 1);
+    await store.placeTool("record-access", 2);
+    await store.placeTool("hierarchy", 9);
+    const state = await store.getState();
+    assert.deepEqual(state.order.slice(0, 3), ["audit-trail", "who-grants", "record-access"]);
+    assert.equal(state.order.at(-1), "hierarchy");
+    assert.deepEqual(names(visibleTools(TOOLS, state.hidden, state.order)).slice(0, 3), ["audit-trail", "who-grants", "record-access"]);
+    await store.setToolOn("compare-groups", false);
+    await store.resetOrder();
+    const back = await store.getState();
+    assert.deepEqual(back.order, DEFAULT);
+    assert.deepEqual(back.hidden, ["compare-groups"], "putting the order back does not change which tools are on");
+    assert.deepEqual(names(visibleTools(TOOLS, back.hidden, back.order)), DEFAULT.filter((id) => id !== "compare-groups"));
+  });
+
+  await test("order store: Show all tools does not change the order, and a move does not change the hidden list", async () => {
+    const st = fakeStorage({ [HIDDEN_KEY]: ["hierarchy"], [ORDER_KEY]: ["case-routing"] });
+    const store = createSettingsStore(TOOLS, st);
+    await store.showAll();
+    assert.equal(st.data.toolOrder[0], "case-routing");
+    await store.moveTool("case-routing", 1);
+    assert.deepEqual(st.data.hiddenTools, [], "unchanged since Show all tools");
+    assert.equal(st.data.toolOrder[1], "case-routing");
+  });
+
+  await test("order store: a failed read never overwrites the stored order; the next try works", async () => {
+    const stored = ["audit-trail", "who-grants"];
+    const st = flakyGet({ [ORDER_KEY]: stored }, [1, 2]);
+    const store = createSettingsStore(TOOLS, st);
+    await assert.rejects(() => store.moveTool("who-grants", -1));
+    await assert.rejects(() => store.placeTool("who-grants", 0));
+    assert.deepEqual(st.data[ORDER_KEY], stored, "nothing was written");
+    await store.moveTool("who-grants", -1);
+    assert.deepEqual(st.data[ORDER_KEY].slice(0, 2), ["who-grants", "audit-trail"]);
+    // the getters never throw: they give the last order read, or the default
+    const first = createSettingsStore(TOOLS, flakyGet({ [ORDER_KEY]: stored }, [1]));
+    assert.deepEqual(await first.getOrder(), DEFAULT);
+    const later = createSettingsStore(TOOLS, flakyGet({ [ORDER_KEY]: stored }, [2]));
+    const good = await later.getOrder();
+    assert.equal(good[0], "audit-trail");
+    assert.deepEqual(await later.getOrder(), good, "the read fails; the last good order comes back");
+  });
+
+  await test("order store: a failed save throws and leaves the stored order as it was", async () => {
+    const st = fakeStorage({ [ORDER_KEY]: ["audit-trail"] }, { failSet: true });
+    const store = createSettingsStore(TOOLS, st);
+    await assert.rejects(() => store.moveTool("who-grants", -1));
+    await assert.rejects(() => store.resetOrder());
+    assert.equal(st.data[ORDER_KEY][0], "audit-trail");
+    assert.equal((await store.getOrder())[0], "audit-trail");
+  });
+
+  await test("order store: quick moves started together each build on the one before", async () => {
+    const st = slowStorage();
+    const store = createSettingsStore(TOOLS, st);
+    await Promise.all([
+      store.moveTool("error-tracer", -1),
+      store.moveTool("error-tracer", -1),
+      store.moveTool("error-tracer", -1),
+      store.placeTool("compare-groups", 9),
+    ]);
+    assert.deepEqual(st.data[ORDER_KEY], ["user-access", "hierarchy", "record-access", "flow-usage", "who-grants", "error-tracer", "audit-trail", "case-routing", "page-details", "compare-groups"]);
+  });
+
+  await test("order store: with no chrome.storage the order lives in memory only", async () => {
+    const store = createSettingsStore(TOOLS, null);
+    assert.deepEqual(await store.getOrder(), DEFAULT);
+    await store.moveTool("user-access", -1);
+    assert.equal((await store.getOrder())[0], "user-access");
+    assert.deepEqual(await createSettingsStore(TOOLS, null).getOrder(), DEFAULT, "another store does not see it");
+    await store.resetOrder();
+    assert.deepEqual(await store.getOrder(), DEFAULT);
+  });
+
+  await test("order store: uses chrome.storage.local for the order and never the sync area", async () => {
+    const keep = globalThis.chrome;
+    const st = fakeStorage();
+    globalThis.chrome = { storage: { local: st, sync: { get() { throw new Error("sync is never used"); }, set() { throw new Error("sync is never used"); } } } };
+    try {
+      const store = createSettingsStore(TOOLS);
+      await store.moveTool("page-details", -1);
+      assert.deepEqual(Object.keys(st.data), ["toolOrder"]);
+    } finally {
+      if (keep === undefined) delete globalThis.chrome; else globalThis.chrome = keep;
+    }
+  });
+
+  // The page's rules for moves, run for real over the real store (the rig reads like the page does).
+  function orderRig({ failSetOn = [], initial = {} } = {}) {
+    const r = rig({ failSetOn, initial });
+    r.orders = [];
+    const store = createSettingsStore(TOOLS, r.st);
+    const says = [], draws = [];
+    const page = createSettingsPage(store, {
+      draw(hidden, order) { draws.push({ hidden: [...hidden], order: [...order] }); },
+      say(text, bad) { says.push({ text, bad: !!bad }); },
+    });
+    const pending = [];
+    const pause = (ms) => new Promise((res) => setTimeout(res, ms));
+    return {
+      st: r.st, says, draws, page,
+      async act(fn, wait = 3) { pending.push(fn(page)); await pause(wait); },
+      done: async () => { await Promise.all(pending); await pause(80); },
+    };
+  }
+
+  await test("order page: a burst of moves says Saved once, after the last save, and redraws from what is stored", async () => {
+    const r = orderRig();
+    await r.act((p) => p.move("user-access", -1), 5);
+    await r.act((p) => p.move("error-tracer", -1), 5);
+    await r.act((p) => p.place("audit-trail", 0), 5);
+    assert.deepEqual(r.says, [], "nothing is said while saves are running");
+    await r.done();
+    assert.deepEqual(r.says, [{ text: "Saved", bad: false }]);
+    assert.equal(r.draws.length, 1);
+    assert.deepEqual(r.draws[0].order, r.st.data[ORDER_KEY]);
+    assert.equal(r.draws[0].order[0], "audit-trail");
+    assert.deepEqual(r.draws[0].hidden, []);
+  });
+
+  await test("order page: Put tools back in the default order saves at once, says Saved and keeps the hidden tools hidden", async () => {
+    const r = orderRig({ initial: { [HIDDEN_KEY]: ["hierarchy"], [ORDER_KEY]: ["error-tracer", "page-details"] } });
+    await r.act((p) => p.resetOrder());
+    await r.done();
+    assert.deepEqual(r.st.data[ORDER_KEY], DEFAULT);
+    assert.deepEqual(r.st.data[HIDDEN_KEY], ["hierarchy"]);
+    assert.deepEqual(r.draws.at(-1), { hidden: ["hierarchy"], order: DEFAULT });
+    assert.deepEqual(r.says, [{ text: "Saved", bad: false }]);
+  });
+
+  await test("order page: a failed save redraws the stored order and says the plain error; the next burst starts clean", async () => {
+    const r = orderRig({ failSetOn: [2], initial: { [ORDER_KEY]: ["audit-trail"] } });
+    await r.act((p) => p.move("who-grants", -1));
+    await r.act((p) => p.move("case-routing", -1)); // this save fails
+    await r.act((p) => p.move("page-details", -1));
+    await r.done();
+    assert.deepEqual(r.draws.at(-1).order, r.st.data[ORDER_KEY], "the rows match what is stored");
+    assert.deepEqual(r.says, [{ text: "Could not save this change. Try again.", bad: true }]);
+    await r.act((p) => p.move("page-details", -1));
+    await r.done();
+    assert.deepEqual(r.says.at(-1), { text: "Saved", bad: false });
+    assert.equal(r.says.length, 2);
+  });
+
+  await test("order page: a failed read during a move says the error, writes nothing and draws the last good order", async () => {
+    const st = flakyGet({ [ORDER_KEY]: ["audit-trail"] }, [2, 3]);
+    const store = createSettingsStore(TOOLS, st);
+    const draws = [], says = [];
+    const page = createSettingsPage(store, { draw: (h, o) => draws.push([...o]), say: (t, bad) => says.push({ text: t, bad: !!bad }) });
+    await page.load(); // read 1 works
+    await page.move("who-grants", -1); // the move's read and the redraw's read fail
+    assert.deepEqual(st.data[ORDER_KEY], ["audit-trail"]);
+    assert.equal(draws.at(-1)[0], "audit-trail");
+    assert.deepEqual(says, [{ text: "Could not save this change. Try again.", bad: true }]);
+  });
+
+  await test("order page: outside the extension a move says it is not kept", async () => {
+    const page = createSettingsPage(createSettingsStore(TOOLS, null), { draw() {}, say: (t) => says.push(t) });
+    const says = [];
+    await page.move("user-access", -1);
+    assert.equal(says.length, 1);
+    assert.ok(says[0].includes("not kept"));
+  });
+
+  await test("order: the menu reads both settings before drawing, and Settings has Move buttons, drag and the reset button", () => {
+    const menu = read("menu.js");
+    assert.ok(/await createSettingsStore\(TOOLS\)\.getState\(\)/.test(menu));
+    assert.ok(menu.indexOf("getState()") < menu.indexOf("for (const tool of shown)"));
+    assert.ok(menu.includes("visibleTools(TOOLS, settings.hidden, settings.order)"));
+    const js = read("settings.js"), html = read("settings.html");
+    assert.ok(js.includes("`Move ${tool.title} ${dir}`"), "each arrow has a plain accessible name");
+    assert.ok(js.includes("draggable = true") && js.includes('"dragstart"') && js.includes('"drop"'));
+    assert.ok(js.includes("page.move(") && js.includes("page.place(") && js.includes("page.resetOrder()"));
+    assert.ok(html.includes('id="reset-order"') && html.includes("Put tools back in the default order"));
+    assert.ok(html.indexOf('id="show-all"') < html.indexOf('id="reset-order"'));
   });
 }

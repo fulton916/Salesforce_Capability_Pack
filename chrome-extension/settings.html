@@ -9,9 +9,15 @@
 <style>
   main { max-width: 640px; }
   #tools { list-style: none; margin: 16px 0; padding: 0; }
-  #tools li { border-top: 1px solid var(--line); }
+  #tools li { display: flex; align-items: flex-start; gap: 8px; border-top: 1px solid var(--line); }
   #tools li:last-child { border-bottom: 1px solid var(--line); }
-  #tools label { display: flex; gap: 12px; align-items: flex-start; padding: 12px 4px; cursor: pointer; }
+  #tools li.dragging { opacity: .45; }
+  #tools li.drop-before { box-shadow: 0 -3px 0 var(--accent); }
+  #tools li.drop-after { box-shadow: 0 3px 0 var(--accent); }
+  #tools .grip { flex: none; padding: 12px 0 0 4px; color: var(--muted); cursor: grab; user-select: none; line-height: 1.5; }
+  #tools label { flex: 1; min-width: 0; display: flex; gap: 12px; align-items: flex-start; padding: 12px 4px; cursor: pointer; }
+  #tools .move { flex: none; display: flex; gap: 4px; padding: 9px 4px 0 0; }
+  #tools .move button { width: 34px; height: 34px; padding: 0; line-height: 1; }
   #tools input { width: 20px; height: 20px; margin: 2px 0 0; flex: none; cursor: pointer; }
   #tools .tool-title { display: block; font-weight: 600; }
   #tools .tool-desc { display: block; font-size: 13px; color: var(--muted); margin-top: 2px; }
@@ -24,14 +30,15 @@
 <body>
   <main>
     <h1>Settings</h1>
-    <p class="hint">Choose which tools show in the Salesforce Capability Pack menu.</p>
+    <p class="hint">Choose which tools show in the Salesforce Capability Pack menu, and in what order. Use the arrow buttons, or drag a row, to move a tool. The menu shows the tools in this order.</p>
     <p id="notkept" hidden>This page is not running inside the extension, so your changes are not kept.</p>
     <ul id="tools"></ul>
     <div class="row">
       <button type="button" id="show-all">Show all tools</button>
+      <button type="button" id="reset-order">Put tools back in the default order</button>
       <span id="status" role="status" aria-live="polite"></span>
     </div>
-    <p class="hint">Hiding a tool only removes it from the menu. It changes nothing in Salesforce and does not stop anyone from opening the tool.</p>
+    <p class="hint">Hiding a tool only removes it from the menu, and moving one only changes where it is in the menu. It changes nothing in Salesforce and does not stop anyone from opening the tool.</p>
   </main>
   <script type="module" src="settings.js"></script>
 </body>

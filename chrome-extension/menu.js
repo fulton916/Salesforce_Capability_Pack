@@ -31,8 +31,10 @@ if (inOrg) {
   state.textContent = "These tools work on a Salesforce page. Go to a Salesforce tab (any page in your org), then click the Salesforce Capability Pack icon again.";
 }
 
-// Wait for the setting before drawing, so the menu never shows a tool and then hides it.
-const shown = visibleTools(TOOLS, await createSettingsStore(TOOLS).getHidden());
+// Wait for both settings (which tools are on, and their order) before drawing, so the menu never shows
+// a tool and then hides it, or draws in one order and then another.
+const settings = await createSettingsStore(TOOLS).getState();
+const shown = visibleTools(TOOLS, settings.hidden, settings.order);
 
 // Opens the Settings page (works with or without a Salesforce tab), then closes the menu.
 async function openSettings() {
