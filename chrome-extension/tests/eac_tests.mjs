@@ -633,7 +633,7 @@ export async function run(test) {
     const page = readFileSync(path.join(here, "..", "tools", "eac", "eac.html"), "utf-8");
     for (const id of ["eacLoad", "eacConfig", "eacShow", "eacSearch", "eacShowApi", "eacCsvAll", "eacCsvShown", "eacCsvNoConfig", "eacChange", "eacGroups", "eacCounts", "eacSummary", "eacScope", "org", "feedback"]) assert.ok(page.includes(`id="${id}"`), id);
     assert.match(page, /<label for="eacConfig">Configuration<\/label>/);
-    assert.ok(page.startsWith("<!doctype html>\n<!-- Copyright (c) 2026 Sean R Fulton."));
+    assert.ok(/^<!doctype html>\r?\n<!-- Copyright \(c\) 2026 Sean R Fulton\./.test(page));
     const tools = TOOLS.map((t) => t.id);
     assert.equal(tools.indexOf("eac"), tools.indexOf("user-access") + 1);
     const t = TOOLS.find((x) => x.id === "eac");
