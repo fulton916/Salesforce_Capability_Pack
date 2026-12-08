@@ -3,7 +3,7 @@
 (Formerly the `sf-psg-compare` folder. Saved group files still use the schema ids `sf-psg-snapshot/1`, `/2` and `/3`.)
 
 A Chrome extension with ten read-only tools: **Compare permission set groups**, **User access summary and
-comparison**, **Territory & role hierarchy**, **Why can a user see this record?**, **Where is it used in flows?**,
+comparison**, **Territory & role hierarchy**, **Why can a user see this record?**, **Where is it used?**,
 **Page details for a ticket**, **Error Tracer: read a debug log**, **Where does a user get this permission?** and
 **Search the Setup Audit Trail** and **Why does this case have this owner?**.
 
@@ -33,10 +33,11 @@ Why can a user see this record?:
   territory, a manual share, the org-wide default, View All?
 - Why can one user see it and another can't, and what would change that?
 
-Where is it used in flows?:
+Where is it used?:
 - I am about to change how Account records work. Which flows run when one is created, updated or deleted, in what order, and which other flows change or read Account records?
 - I am about to change a field. Which flows use it, what does each one do with it (set it, check it, or just use it), and can I get the list into Excel?
 - Which flows contain this text, or this record Id?
+- Before I change or delete a custom field, what else uses it: Apex, page layouts, validation rules, formulas, reports, and can I put the list in a ticket?
 
 Page details for a ticket:
 - Who am I, which org is this, and which page was I on, in a form I can paste into a support ticket?
@@ -124,9 +125,9 @@ the dev server: `?dev=1`. The toolbar menu opens it as `hierarchy.html?host=<org
 Not checked against a live org yet: the reads were tested only against faked answers, and the page only
 in the demo.
 
-## Where is it used in flows?
+## Where is it used?
 
-Finds the flows that use an object, a field, a piece of text or a record Id, and shows the step inside each flow.
+Finds the flows that use an object, a field, a piece of text or a record Id, and shows the step inside each flow. For a custom field or a custom object it also lists the other places that use it (Apex, page layouts, validation rules, formulas and so on), from Salesforce's own dependency list.
 
 - One search box. Type an object (label or API name) and pick it: the page at once shows the **object view** (below).
   Then type a field of that object and pick it to see which flows use that field. Suggestions show the label first and
@@ -182,7 +183,23 @@ Finds the flows that use an object, a field, a piece of text or a record Id, and
   silently; flows with a version Id have an "Open in Flow Builder" link. Raw error text is folded under "Technical details" and "Notes".
 - "Download for Excel (.csv)": one row per flow step, with "How sure" saying Sure or Possible, and one row for each flow
   that could not be looked inside.
-- Not covered: Apex, validation rules, workflow rules, page layouts and anything else that is not a flow; Apex-defined types.
+- **Other places that use it** (a panel after the flow results, for a custom field or a custom object): Salesforce's dependency list, the data behind
+  Setup's "Where is this used?" button, read with one extra query (Tooling `MetadataComponentDependency`, up to 2,000 entries). Items are
+  grouped by kind in plain words (Apex class, Apex trigger, Visualforce page, Page layout, Lightning page, Validation rule,
+  Formula or other field, Quick action, Button or link, Email template, Report, Tab, App, ...; a kind the page does not know
+  is still shown, with its name split into words), with a count each, and a field or validation rule says which object it is on. No Ids are shown.
+  A flow is listed once, however many saved versions Salesforce lists (in a sandbox, 113 version rows were 12 flows); a flow with several versions
+  says "(N versions)". Flows the flow search already listed (in any version) are left out, and every count, the copied text and the downloads count each flow once.
+  A flow Salesforce names that the flow search did not find has its own heading
+  ("Flows Salesforce lists that the flow search did not find"). A lookup filter says which object it is on. "Copy for a ticket" copies the flows and the other places as plain text (first "Flows that use it (N)", then, only if there are any, "Flows that may use it (M)", each flow once and a flow in the first list left out of the second, then "Other places"), and both
+  downloads (field and object) add the other places under the flow rows.
+  - Custom objects (`__c`), custom metadata types (`__mdt`), platform events (`__e`) and their custom fields are looked up (the same answers were seen for all three in a developer org).
+  - A standard field or standard object (Industry, Account) gets one line saying Salesforce's list covers custom fields and objects only; the flow results still cover it. Any other kind of custom object (big object `__b`, external object `__x` and so on, not checked) gets its own line saying so; for a field on such an object the line names the object ("Bar__c is on Foo__x, another kind of object, ...").
+  - If the flows cannot be read (for example no access to flows), the other places still show, with Salesforce's flows as ordinary entries.
+  - For an object the list is short (in a test only quick actions came back, not its layouts or Lightning pages), so the page says to pick a field. A record Id or text search shows no other places.
+  - If the list cannot be read, one plain line says so and the flow results still show; the raw error is under Notes.
+  - At 2,000 entries the page says the list may be incomplete. Salesforce's list may also leave things out (for example not every report), and the page says so; check before you change or delete anything.
+- Not covered: workflow rules and anything else Salesforce's dependency list does not return; Apex-defined types. Nothing is searched inside Apex or formulas by this page; it only repeats Salesforce's list.
 
 Try it: `python dev/dev_server.py --no-org`, then open
 <http://127.0.0.1:8765/tools/flow-usage/flow-usage.html?demo=1> (made-up flows). Against an org through the dev server: `?dev=1`.
@@ -262,7 +279,7 @@ What it picks out: unhandled Apex errors (with the stack trace turned into "Apex
 n"), saves that failed (a validation rule, a required field, a duplicate, a locked record, missing
 access and so on, with the kind of record being saved), validation rules (which rule, on which
 object, the message the user saw), flows that failed (the flow, the failing step; to find other
-flows that use the same flow, open "Where is it used in flows?" from the Salesforce Capability Pack button), Salesforce limits (too
+flows that use the same flow, open "Where is it used?" from the Salesforce Capability Pack button), Salesforce limits (too
 many queries, CPU time), and errors that were raised but may have been handled by the code (listed
 separately, never as the cause). The line under the headline says once when the log was cut off, or when a category was not
 recorded at a level high enough; Notes say what to change in Setup (so "no flow errors" is never claimed when flows were not recorded). The green headline "No errors found in this log" appears only when the log is complete and everything above was recorded. If an area was not recorded (for example Workflow below Info) or the log was cut off, the headline is plain, not green: "No errors found in the parts of this log that were recorded", and the line under it says what was not recorded. A log with no levels line at all also gets the plain headline "No errors found in this log", and the line under it says the log does not say what it recorded.
@@ -376,7 +393,7 @@ Flow Builder for flows that set the owner; this page puts the five together and 
    Owner ID, with the flow name, when it runs (before or after the save, create or update) and the step. They are always "may have
    set the owner": the page does not know a flow ran for this case. It says "fits" only when the history shows an owner change by Automated
    Process at the time the case was created. Other active flows (screen, scheduled, autolaunched, or triggered by other objects) are only counted;
-   "Where is it used in flows?" searches them.
+   "Where is it used?" searches them.
 5. **Omni-Channel.** If the org has Omni-Channel, the case's pending routing request (queue, the queue's routing configuration,
    skills-based or queue-based, ready or not) and its agent work (status, which agent, requested, assigned, accepted, declined,
    closed, required skills). If not, one line says Omni-Channel is not on.
@@ -440,7 +457,7 @@ push it by policy.
    differ"), **User access summary and comparison** ("See what a user can access, compare two users or the same person in two orgs, or see who is in each Einstein Activity Capture configuration"),
    **Territory & role hierarchy** ("See the whole territory or role tree; export it for Excel"),
    **Why can a user see this record?** ("Explain who can see the record open in this tab, and why"),
-   **Where is it used in flows?** ("Find the flows that use an object, a field or a record Id") and
+   **Where is it used?** ("Find the flows, Apex, page layouts, validation rules and other places that use an object, a field or a record Id") and
    **Page details for a ticket** ("Copy who you are, which org and which page, to paste into a
    ticket"), **Error Tracer: read a debug log** ("See what failed, where and for which user, from a
    debug log") and **Where does a user get this permission?** ("Find every profile, permission set and group that
@@ -942,10 +959,12 @@ Each tool has its own folder under `tools/`: `<tool>.html/.js/.css` is the page,
 | `shared/metadata-read.js` | The one Metadata API read (`readMetadata`, SOAP, only the allow-listed type SharingRules, names checked, fixed request), plus a small XML reader. The only code that sets a request method other than GET (a test checks) |
 | `tools/record-access/record-access-sharing.js` | Pure: parses sharing rules and matches them to a share row (group and level, then owner or criteria) |
 | `tools/record-access/record-access-read.js` | Reads the facts for it from the org (`SELECT`, `COUNT()` and describe only; each area fails softly into notes) |
-| `tools/flow-usage/flow-usage.*` | The Where is it used in flows? page (html, js, and extra css on top of `shared/pack.css`) |
+| `tools/flow-usage/flow-usage.*` | The Where is it used? page (html, js, and extra css on top of `shared/pack.css`) |
 | `tools/flow-usage/flow-usage-scan.js` | Looks inside one flow version for a field, text or an Id; also lists each record element's object and operation (get, create, update, delete), the trigger and how the flow starts (`startInfo`). Pure, no browser APIs |
 | `tools/flow-usage/flow-usage-object.js` | The object view: groups, run order, entry conditions in words, changes and reads, CSV. Pure, no browser APIs |
 | `tools/flow-usage/flow-usage-read.js` | Reads the flow list (`FlowDefinitionView`) and one flow version at a time (Tooling `Flow.Metadata`), `SELECT` only |
+| `tools/flow-usage/flow-usage-places.js` | The other places that use a custom field or object: kind words, grouping, the standard-field line, the 2,000 note, ticket text and CSV rows. Pure, no browser APIs |
+| `tools/flow-usage/flow-usage-places-read.js` | Reads those places from Salesforce's dependency list (Tooling `MetadataComponentDependency`, `SELECT` only) |
 | `tools/error-tracer/error-tracer.*` | The Error Tracer: read a debug log page (html, js, extra css on top of `shared/pack.css`) |
 | `tools/error-tracer/error-tracer-logic.js` | Reads one debug log text in a single pass into plain findings (what failed, where, which rule or flow step, notes); Copy text. Pure, no browser APIs |
 | `tools/error-tracer/error-tracer-read.js` | Reads the log list (one `SELECT` on `ApexLog`) and one log's body (`GET`). GET only; never touches a trace flag or debug level |

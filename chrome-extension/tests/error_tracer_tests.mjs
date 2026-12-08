@@ -322,7 +322,7 @@ export async function run(test) {
     assert.equal(f.where, "Flow Case_Escalation_Flow, step Update_Related_Cases");
     assert.match(f.message, /The flow “Case_Escalation_Flow” failed at the step “Update_Related_Cases” \(record update\)/);
     assert.equal(f.flowPointer, flowPointer("Case_Escalation_Flow"));
-    assert.match(f.flowPointer, /open “Where is it used in flows\?” from the Salesforce Capability Pack button and search for Case_Escalation_Flow/);
+    assert.match(f.flowPointer, /open “Where is it used?\?” from the Salesforce Capability Pack button and search for Case_Escalation_Flow/);
     assert.equal(f.handled, false);
   });
 

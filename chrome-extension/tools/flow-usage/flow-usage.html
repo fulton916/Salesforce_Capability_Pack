@@ -5,13 +5,13 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Where is it used in flows?</title>
+<title>Where is it used?</title>
 <link rel="stylesheet" href="../../shared/pack.css">
 <link rel="stylesheet" href="flow-usage.css">
 </head>
 <body>
 <header class="top">
-  <h1>Where is it used in flows?</h1>
+  <h1>Where is it used?</h1>
   <div class="org" id="org">Not connected</div>
   <div class="feedback-links" id="feedback" aria-label="Feedback"></div>
 </header>
@@ -72,6 +72,18 @@
         <div id="objSections"></div>
       </div>
     </div>
+
+    <section class="panel" id="placesPanel" hidden>
+      <h2 id="placesTitle">Other places that use it</h2>
+      <p id="placesLead" role="status"></p>
+      <div id="placesGroups"></div>
+      <div id="placesMissed"></div>
+      <ul class="placenotes" id="placesNotes"></ul>
+      <div class="toolbar" id="placesTools">
+        <button id="placesCopy">Copy for a ticket</button>
+      </div>
+      <div id="placesCopyBox" hidden></div>
+    </section>
 
     <details class="panel notes" id="notesPanel" hidden>
       <summary id="notesTitle">Notes</summary>

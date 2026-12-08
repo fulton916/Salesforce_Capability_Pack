@@ -506,7 +506,7 @@ export function analyzeLog(text, meta = {}) {
 
 /** Plain pointer to the flow-usage tool. Words only: tools never link to each other. */
 export function flowPointer(name) {
-  return `To see which other flows use \u201c${name}\u201d, open \u201cWhere is it used in flows?\u201d from the Salesforce Capability Pack button and search for ${name}.`;
+  return `To see which other flows use \u201c${name}\u201d, open \u201cWhere is it used?\u201d from the Salesforce Capability Pack button and search for ${name}.`;
 }
 
 const SETUP_NAME = { APEX_CODE: "Apex Code", DB: "Database", VALIDATION: "Validation", WORKFLOW: "Workflow" };
