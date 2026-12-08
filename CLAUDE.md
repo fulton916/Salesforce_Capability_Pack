@@ -21,6 +21,7 @@ Org administration:
 - `sf-country-state-codes`: CLI. Export State and Country/Territory picklists to Excel.
 - `sf-territory-export`: CLI. Read-only Territory Management export to Excel.
 - `sf-user-access-teardown`: CLI. Query, and only with `--execute` plus confirmation, remove user access.
+- `sf-user-password-reset`: CLI. Send Salesforce's reset-password email to a list of users by clicking Reset Password in Setup (Playwright), with a read-only preflight, a dry run, `--confirm N`, `--prod` for production, and a check against the Setup Audit Trail.
 - `chrome-extension`: the pack's main toolkit (formerly `sf-psg-compare`). Chrome extension (plain ES modules, no build step). "Salesforce Capability Pack" toolbar menu with ten read-only tools: "Compare permission set groups" (PSG Compare; compares two groups), "User access summary and comparison" (looks up or compares users' access, in one org or the same person across two orgs open in the browser; also shows Einstein Activity Capture (email and calendar): who is in each configuration, who is not connected, and text to paste into Salesforce Inspector to add users to a configuration (move and remove work through the Einstein Activity Capture permission assignments, not verified in a real org), the extension itself staying read-only), "Territory & role hierarchy" (shows the whole territory or role tree, narrows it to one branch, exports it for Excel), "Why can a user see this record?" (explains how one user, or why one of two users, can see the record open in the tab), "Where is it used?" (finds the flows, Apex, page layouts, validation rules and other places that use an object, a field or a record Id), "Page details for a ticket" (copies who you are, which org and which page, as plain text for a support ticket), "Error Tracer: read a debug log" (reads an existing debug log and says what failed, where and for which user; never sets a trace flag), and "Where does a user get this permission?" (for one user and one permission, lists every profile, permission set and group that gives it, what muting removes and what only counts after activation, and copies the answer for a ticket), and "Search the Setup Audit Trail" (reads Setup's audit trail for a period and lets you search and filter it on the page, so no file download is needed; copies one entry or the shown list for a ticket, or downloads it as CSV), and "Why does this case have this owner?" (starts from a case: owner history, the active case assignment rule and which entry matches today, the active escalation rule and which entry matches today (and which owner changes it could explain), flows that may set the owner, Omni-Channel routing; never states a rule or flow as the cause unless the data shows it).
 
 CLI tools are Python 3.10+ scripts using the Salesforce CLI (`sf` v2); most need `openpyxl`
@@ -72,7 +73,7 @@ It never deletes old releases; that cleanup stays manual.
 - No imports across package folders.
 - `chrome-extension` (all ten tools): read-only, never inserts org data as HTML, no remote code, never stores the
   session id, matches across orgs by API name, not Id. One exception: a fixed read-only Metadata API `readMetadata` request for allow-listed types (`shared/metadata-read.js`; today `SharingRules` for the record access page, and `AssignmentRules` and `EscalationRules` for the case routing page).
-- `sf-user-password-reset/` is a local one-off tool, not part of the pack. It is git-ignored and never committed.
+- `sf-user-password-reset` is the one package whose `run` writes (it clicks Reset Password in Setup). Its safeguards stay: read-only preflight, `--dry-run`, `--confirm N`, `--prod`, the list fingerprint, the username check on every page, the stop after 3 failures, resume. Assistants never run `run` without the user's go-ahead for that plan and count.
 
 ## Tests
 
@@ -82,7 +83,7 @@ Run from the package folder: `python tests/run_tests.py` (Python packages), `nod
 ```bash
 for d in sf-country-state-codes sf-safe-translation-push sf-territory-export \
          sf-translation-defect-repair sf-translation-deploy-triage \
-         sf-translation-reconcile sf-translation-toolkit sf-user-access-teardown; do
+         sf-translation-reconcile sf-translation-toolkit sf-user-access-teardown sf-user-password-reset; do
   echo "== $d"; (cd "$d" && python tests/run_tests.py) || echo "FAILED: $d"
 done
 echo "== chrome-extension"; (cd chrome-extension && node tests/run_tests.mjs) || echo "FAILED: chrome-extension"

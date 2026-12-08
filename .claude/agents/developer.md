@@ -39,5 +39,5 @@ manager. Do that task, nothing more.
 - Commit, push, create branches or PRs. The project manager does that after review.
 - Run anything that writes to a Salesforce org (deploys, DML, bulk jobs, `--execute`).
 - Add real org data, credentials, tokens or user lists to the repo.
-- Touch `sf-user-password-reset/` (local-only, not part of the pack).
+- Run `sf-user-password-reset`'s `run` or `open-browser` (they click in a real org), or weaken one of its safeguards.
 - Mark your own work as approved or tested; the tester checks it independently.

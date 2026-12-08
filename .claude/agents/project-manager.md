@@ -125,7 +125,7 @@ The bar-and-pick loop is adapted from gauntlet-loop (github.com/robonuggets/gaun
   the session id is never stored; items matched across orgs by API name, not Id.
 - No real org data, credentials, tokens, user lists or snapshots in the repo. Examples and
   fixtures are synthetic.
-- `sf-user-password-reset` is a local one-off tool. It is not part of the pack and is never committed.
+- `sf-user-password-reset` is the one package whose `run` writes (it clicks Reset Password in Setup). Its safeguards stay: read-only preflight, `--dry-run`, `--confirm N`, `--prod`, the list fingerprint, the username check on every page, the stop after 3 failures, resume. No one runs `run` without the user's go-ahead for that plan and count.
 - Each package stays self-contained: no imports across package folders.
 - Every package's offline tests pass before a commit (`python tests/run_tests.py`, or
   `node tests/run_tests.mjs` for chrome-extension). Python packages need `openpyxl`.

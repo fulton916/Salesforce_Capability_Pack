@@ -53,13 +53,21 @@ jobs:
           args=()
           for f in sf-*/requirements.txt; do args+=(-r "$f"); done
           python -m pip install "${args[@]}" openpyxl
+      - name: Install Chromium for Playwright (sf-user-password-reset browser tests)
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            python -m playwright install --with-deps chromium
+          else
+            python -m playwright install chromium
+          fi
       - name: Run tests
         shell: bash
         run: |
           # sf-translation-field-notes is docs only (no tests), so it is left out.
           packages="sf-country-state-codes sf-safe-translation-push sf-territory-export
           sf-translation-defect-repair sf-translation-deploy-triage sf-translation-reconcile
-          sf-translation-toolkit sf-user-access-teardown"
+          sf-translation-toolkit sf-user-access-teardown sf-user-password-reset"
           failed=""
           for d in $packages; do
             echo "::group::$d"
