@@ -1612,4 +1612,15 @@ export async function run(test) {
     const run = readFileSync(path.join(here, "run_tests.mjs"), "utf-8");
     assert.ok(run.includes("flow_usage_tests.mjs"));
   });
+
+  test("flow usage: a replaced search's flow read failure does not touch the page", () => {
+    const page = text("tools/flow-usage/flow-usage.js");
+    const pushes = [...page.matchAll(/state\.tech\.push\(`Flows:/g)];
+    assert.equal(pushes.length, 2);
+    for (const m of pushes) {
+      const catchAt = page.lastIndexOf("} catch (e) {", m.index);
+      const block = page.slice(catchAt, m.index);
+      assert.match(block, /^\} catch \(e\) \{\s*\n\s*if \(my !== state\.seq\) return;/);
+    }
+  });
 }
