@@ -260,7 +260,7 @@ function setObject(obj) {
 /** The heading over the box fits what is on screen: nothing picked, an object, or a field of the object. */
 function setFindLabel(field) {
   const obj = state.object;
-  $("#findLabel").textContent = !obj ? "Find the flows that use an object, a field or a record Id"
+  $("#findLabel").textContent = !obj ? "Find where an object, a field or a record Id is used"
     : field ? `Showing the flows that use ${field.label} of ${obj.label}. Type another field to change it`
     : `Showing the flows on ${obj.label}. Pick a field of ${obj.label} to see only the flows that use it`;
 }
