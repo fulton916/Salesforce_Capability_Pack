@@ -19,7 +19,7 @@
 <main>
   <section class="panel">
     <div class="findrow" id="findRow">
-      <label class="pick-label" for="find" id="findLabel">Find the flows that use an object, a field or a record Id</label>
+      <label class="pick-label" for="find" id="findLabel">Find where an object, a field or a record Id is used</label>
       <div class="chiprow">
         <span class="chip" id="objectChip" hidden>
           <span id="objectChipText"></span>
@@ -30,7 +30,7 @@
           <ul class="psg-list" id="findList" role="listbox" hidden></ul>
         </div>
       </div>
-      <p class="hint" id="findHint">Pick an object to see the flows that run when its records are saved or deleted, and the other flows that change or read them. Then pick one of its fields to see which flows use that field. To look for a piece of text or a record Id instead, type it and choose &ldquo;Find this text in flows&rdquo;.</p>
+      <p class="hint" id="findHint">Pick an object to see the flows that run when its records are saved or deleted, and the other flows that change or read them. Then pick one of its fields to see which flows use that field. For a custom object or custom field, other places that use it (Apex, page layouts, validation rules and more) are listed too. To look for a piece of text or a record Id instead, type it and choose &ldquo;Find this text in flows&rdquo;; that searches flows only.</p>
       <label class="check"><input type="checkbox" id="inactive"> Also look in inactive flows and drafts</label>
     </div>
     <div class="actions"><span id="progress" role="status"></span></div>
