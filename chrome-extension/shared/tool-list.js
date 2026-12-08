@@ -16,7 +16,13 @@ export const TOOLS = [
     id: "user-access",
     page: "tools/user-access/user-access.html",
     title: "User access summary and comparison",
-    description: "See what a user can access, compare two users or the same person in two orgs, or see who is in each Einstein Activity Capture configuration",
+    description: "See what a user can access, compare two users or the same person in two orgs (also their email and calendar connection)",
+  },
+  {
+    id: "eac",
+    page: "tools/eac/eac.html",
+    title: "Einstein Activity Capture (email and calendar)",
+    description: "See who is in each configuration and who is not connected; prepare adds, moves and removes for Salesforce Inspector",
   },
   {
     id: "hierarchy",

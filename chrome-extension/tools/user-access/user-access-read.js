@@ -9,8 +9,8 @@
 
 import { chunk, soqlString } from "../../shared/sfconn.js";
 import { ACCESS_SCHEMA, settingItems, plural } from "./user-access-logic.js";
-import { readUserEac } from "./user-access-eac-read.js";
-import { EAC_OFF_TEXT } from "./user-access-eac.js";
+import { readUserEac } from "../../shared/eac-read.js";
+import { EAC_OFF_TEXT } from "../../shared/eac-logic.js";
 
 export { ACCESS_SCHEMA };
 

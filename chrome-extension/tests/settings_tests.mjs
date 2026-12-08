@@ -15,7 +15,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const ext = (...p) => path.join(here, "..", ...p);
 const read = (f) => readFileSync(ext(f), "utf-8");
 
-const IDS = ["compare-groups", "user-access", "hierarchy", "record-access", "flow-usage", "who-grants", "audit-trail", "case-routing", "page-details", "error-tracer"];
+const IDS = ["compare-groups", "user-access", "eac", "hierarchy", "record-access", "flow-usage", "who-grants", "audit-trail", "case-routing", "page-details", "error-tracer"];
 
 // What a fake storage hands back for a key or a list of keys (copies, like the browser).
 function pickKeys(data, key) {
@@ -47,7 +47,7 @@ function walkJs(dir, rel = "") {
 }
 
 export async function run(test) {
-  await test("settings: the tool list has the ten ids, in the default menu order (Page details and Error Tracer last), each with a page, title and description", () => {
+  await test("settings: the tool list has the eleven ids, in the default menu order (Page details and Error Tracer last), each with a page, title and description", () => {
     assert.deepEqual(TOOLS.map((t) => t.id), IDS);
     for (const t of TOOLS) {
       assert.ok(t.page === `tools/${t.id}/${t.id}.html`, t.id);
@@ -57,16 +57,16 @@ export async function run(test) {
 
   await test("settings: visibleTools with none hidden, some hidden, all hidden", () => {
     assert.deepEqual(visibleTools(TOOLS, []).map((t) => t.id), IDS);
-    assert.deepEqual(visibleTools(TOOLS, ["hierarchy", "page-details"]).map((t) => t.id), ["compare-groups", "user-access", "record-access", "flow-usage", "who-grants", "audit-trail", "case-routing", "error-tracer"]);
+    assert.deepEqual(visibleTools(TOOLS, ["hierarchy", "page-details"]).map((t) => t.id), ["compare-groups", "user-access", "eac", "record-access", "flow-usage", "who-grants", "audit-trail", "case-routing", "error-tracer"]);
     assert.deepEqual(visibleTools(TOOLS, IDS), []);
   });
 
   await test("settings: visibleTools ignores unknown ids and bad input, and keeps the order", () => {
-    assert.deepEqual(visibleTools(TOOLS, ["nope", 7, null, "user-access"]).map((t) => t.id), ["compare-groups", "hierarchy", "record-access", "flow-usage", "who-grants", "audit-trail", "case-routing", "page-details", "error-tracer"]);
-    for (const bad of [undefined, null, "user-access", { a: 1 }, 5]) assert.equal(visibleTools(TOOLS, bad).length, 10);
+    assert.deepEqual(visibleTools(TOOLS, ["nope", 7, null, "user-access"]).map((t) => t.id), ["compare-groups", "eac", "hierarchy", "record-access", "flow-usage", "who-grants", "audit-trail", "case-routing", "page-details", "error-tracer"]);
+    for (const bad of [undefined, null, "user-access", { a: 1 }, 5]) assert.equal(visibleTools(TOOLS, bad).length, 11);
     assert.deepEqual(cleanHidden(["page-details", "page-details", "x", "compare-groups"], TOOLS), ["compare-groups", "page-details"]);
     const copy = visibleTools(TOOLS, ["hierarchy"]);
-    assert.equal(copy[2], TOOLS[3], "entries are the same objects, in the same order");
+    assert.equal(copy[3], TOOLS[4], "entries are the same objects, in the same order");
   });
 
   await test("settings store: reads and writes only hiddenTools; unknown ids are dropped both ways", async () => {
@@ -107,7 +107,7 @@ export async function run(test) {
   await test("settings store: a failed read shows every tool; a failed save throws and changes nothing", async () => {
     const bad = createSettingsStore(TOOLS, fakeStorage({ [HIDDEN_KEY]: ["hierarchy"] }, { failGet: true }));
     assert.deepEqual(await bad.getHidden(), []);
-    assert.equal(visibleTools(TOOLS, await bad.getHidden()).length, 10);
+    assert.equal(visibleTools(TOOLS, await bad.getHidden()).length, 11);
     const st = fakeStorage({ [HIDDEN_KEY]: ["hierarchy"] }, { failSet: true });
     const store = createSettingsStore(TOOLS, st);
     await assert.rejects(() => store.setToolOn("user-access", false));
@@ -473,18 +473,18 @@ export async function run(test) {
       ["who-grants", "compare-groups", ...DEFAULT.filter((id) => id !== "who-grants" && id !== "compare-groups")]);
     // a tool added in a later version (here: the saved order is from an older list) goes at the end, in default order
     const older = ["hierarchy", "compare-groups", "user-access"];
-    assert.deepEqual(cleanOrder(older, TOOLS), ["hierarchy", "compare-groups", "user-access", "record-access", "flow-usage", "who-grants", "audit-trail", "case-routing", "page-details", "error-tracer"]);
+    assert.deepEqual(cleanOrder(older, TOOLS), ["hierarchy", "compare-groups", "user-access", "eac", "record-access", "flow-usage", "who-grants", "audit-trail", "case-routing", "page-details", "error-tracer"]);
     for (const junk of [undefined, null, "who-grants", 7, { a: 1 }, true]) assert.deepEqual(cleanOrder(junk, TOOLS), DEFAULT);
     assert.deepEqual(cleanOrder([], TOOLS), DEFAULT);
     const all = cleanOrder([...DEFAULT].reverse(), TOOLS);
-    assert.equal(new Set(all).size, 10);
-    assert.equal(orderedTools(TOOLS, [...DEFAULT].reverse())[0], TOOLS[9], "entries are the tool list's own objects");
+    assert.equal(new Set(all).size, 11);
+    assert.equal(orderedTools(TOOLS, [...DEFAULT].reverse())[0], TOOLS[10], "entries are the tool list's own objects");
   });
 
   await test("order: visible tools come in the saved order with the hidden ones removed", () => {
     const order = ["error-tracer", "audit-trail", "compare-groups"];
     assert.deepEqual(names(visibleTools(TOOLS, ["audit-trail", "ghost"], order)),
-      ["error-tracer", "compare-groups", "user-access", "hierarchy", "record-access", "flow-usage", "who-grants", "case-routing", "page-details"]);
+      ["error-tracer", "compare-groups", "user-access", "eac", "hierarchy", "record-access", "flow-usage", "who-grants", "case-routing", "page-details"]);
     assert.deepEqual(names(visibleTools(TOOLS, DEFAULT, order)), []);
     assert.deepEqual(names(visibleTools(TOOLS, [], "junk")), DEFAULT);
   });
@@ -514,7 +514,7 @@ export async function run(test) {
     const st = fakeStorage({ [ORDER_KEY]: ["audit-trail", "ghost", "audit-trail", "hierarchy"], [HIDDEN_KEY]: ["ghost", "flow-usage"] });
     const store = createSettingsStore(TOOLS, st);
     const state = await store.getState();
-    assert.deepEqual(state.order, ["audit-trail", "hierarchy", "compare-groups", "user-access", "record-access", "flow-usage", "who-grants", "case-routing", "page-details", "error-tracer"]);
+    assert.deepEqual(state.order, ["audit-trail", "hierarchy", "compare-groups", "user-access", "eac", "record-access", "flow-usage", "who-grants", "case-routing", "page-details", "error-tracer"]);
     assert.deepEqual(state.hidden, ["flow-usage"]);
     for (const junk of ["x", 5, { a: 1 }, null]) {
       assert.deepEqual(await createSettingsStore(TOOLS, fakeStorage({ [ORDER_KEY]: junk })).getOrder(), DEFAULT);
@@ -525,7 +525,7 @@ export async function run(test) {
     const st = fakeStorage();
     const store = createSettingsStore(TOOLS, st);
     await store.moveTool("user-access", -1);
-    assert.deepEqual(st.data.toolOrder.slice(0, 3), ["user-access", "compare-groups", "hierarchy"]);
+    assert.deepEqual(st.data.toolOrder.slice(0, 3), ["user-access", "compare-groups", "eac"]);
     await store.moveTool("user-access", -1); // already first
     await store.moveTool("error-tracer", 1); // already last
     await store.moveTool("ghost", 1); // unknown
@@ -534,7 +534,7 @@ export async function run(test) {
     assert.deepEqual(st.data.toolOrder, DEFAULT);
     await store.moveTool("compare-groups", 1);
     await store.moveTool("compare-groups", 1);
-    assert.deepEqual(st.data.toolOrder.slice(0, 3), ["user-access", "hierarchy", "compare-groups"]);
+    assert.deepEqual(st.data.toolOrder.slice(0, 3), ["user-access", "eac", "compare-groups"]);
   });
 
   await test("order store: placeTool puts a tool at a place (dragging); the same place stores nothing", async () => {
@@ -545,7 +545,7 @@ export async function run(test) {
     const n = st.calls.set.length;
     await store.placeTool("audit-trail", 0);
     assert.equal(st.calls.set.length, n);
-    await store.placeTool("compare-groups", 9);
+    await store.placeTool("compare-groups", 99);
     assert.equal(st.data.toolOrder.at(-1), "compare-groups");
   });
 
@@ -555,7 +555,7 @@ export async function run(test) {
     await store.placeTool("audit-trail", 0);
     await store.placeTool("who-grants", 1);
     await store.placeTool("record-access", 2);
-    await store.placeTool("hierarchy", 9);
+    await store.placeTool("hierarchy", 99);
     const state = await store.getState();
     assert.deepEqual(state.order.slice(0, 3), ["audit-trail", "who-grants", "record-access"]);
     assert.equal(state.order.at(-1), "hierarchy");
@@ -612,9 +612,9 @@ export async function run(test) {
       store.moveTool("error-tracer", -1),
       store.moveTool("error-tracer", -1),
       store.moveTool("error-tracer", -1),
-      store.placeTool("compare-groups", 9),
+      store.placeTool("compare-groups", 99),
     ]);
-    assert.deepEqual(st.data[ORDER_KEY], ["user-access", "hierarchy", "record-access", "flow-usage", "who-grants", "error-tracer", "audit-trail", "case-routing", "page-details", "compare-groups"]);
+    assert.deepEqual(st.data[ORDER_KEY], ["user-access", "eac", "hierarchy", "record-access", "flow-usage", "who-grants", "error-tracer", "audit-trail", "case-routing", "page-details", "compare-groups"]);
   });
 
   await test("order store: with no chrome.storage the order lives in memory only", async () => {

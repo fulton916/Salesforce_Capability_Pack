@@ -18,12 +18,13 @@ Read-only Chrome tools for Salesforce admins (compare permission set groups, che
 
 To update: download the zip again, unzip it over the same folder, then click the reload arrow on the extension in `chrome://extensions`. Tool tabs left open from before the reload stop working, so open the tool again from the icon.
 
-### The ten tools
+### The eleven tools
 
 They use the Salesforce login you already have and never change anything in the org.
 
 - **Compare permission set groups**: find out how two groups differ.
-- **User access summary and comparison**: see what a user can access, compare two users (or the same person in two orgs), or see who is in each Einstein Activity Capture configuration.
+- **User access summary and comparison**: see what a user can access, compare two users (or the same person in two orgs).
+- **Einstein Activity Capture (email and calendar)**: see who is in each configuration (or in one configuration) and who is not connected, download the lists for Excel, and prepare adds, moves and removes as text for Salesforce Inspector.
 - **Territory & role hierarchy**: see the whole tree, narrow it to one branch, export it for Excel.
 - **Why can a user see this record?**: explain who can see the record open in the tab, and why.
 - **Where is it used?**: find the flows, Apex, page layouts, validation rules and other places that use an object, a field or a record Id.

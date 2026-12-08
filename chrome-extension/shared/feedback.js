@@ -14,6 +14,7 @@ export const REPO_URL = "https://github.com/fulton916/Salesforce_Capability_Pack
 export const FEEDBACK_TOOLS = {
   psg: "Compare permission set groups (extension)",
   access: "User access summary and comparison (extension)",
+  eac: "Einstein Activity Capture (email and calendar) (extension)",
   hierarchy: "Territory & role hierarchy (extension)",
   record: "Why can a user see this record? (extension)",
   flows: "Where is it used? (extension)",

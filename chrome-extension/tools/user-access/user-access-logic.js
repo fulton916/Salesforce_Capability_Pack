@@ -8,7 +8,7 @@
 
 import { toCsv } from "../../shared/csv.js";
 import { sfId18 } from "../../shared/users-logic.js";
-import { EAC_KEY, EAC_TITLE, EAC_ONE, EAC_NOUN, EAC_HELP, eacDetailText } from "./user-access-eac.js";
+import { EAC_KEY, EAC_TITLE, EAC_ONE, EAC_NOUN, EAC_HELP, eacDetailText } from "../../shared/eac-logic.js";
 import { sameOrg, orgSideNames, SAME_ORG_TEXT, CROSS_ORG_NOTE } from "./user-access-orgs.js";
 
 export { toCsv };
