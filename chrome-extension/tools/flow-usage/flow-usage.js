@@ -440,6 +440,7 @@ async function doRun(target, my) {
     render();
     maybeDrawPlaces();
   } catch (e) {
+    if (my !== state.seq) return; // a newer search replaced this one: its failure must not touch the page
     setProgress("");
     showError(plainError(e, "The flows could not be read. Your user may not be allowed to see them."), rawOf(e));
     state.tech.push(`Flows: ${rawOf(e)}`);
@@ -515,6 +516,7 @@ async function doRunObject(target, my) {
     setProgress("");
     maybeDrawPlaces();
   } catch (e) {
+    if (my !== state.seq) return; // a newer search replaced this one: its failure must not touch the page
     setProgress("");
     showError(plainError(e, "The flows could not be read. Your user may not be allowed to see them."), rawOf(e));
     state.tech.push(`Flows: ${rawOf(e)}`);
