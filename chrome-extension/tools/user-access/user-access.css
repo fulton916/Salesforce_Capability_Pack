@@ -3,32 +3,33 @@
 /* Additions for the User access page. pack.css (shared) is loaded first and does the rest. */
 .vs.single { grid-template-columns: 1fr; }
 .who-line { color: var(--muted); font-size: 14px; }
-.tag-active { color: var(--muted); border: 1px solid var(--line, currentColor); font-size: 11px; font-weight: 600; margin-left: 8px; padding: 0 7px; border-radius: 9px; }
+.tag-active { color: var(--muted); border: 1px solid var(--line); font-size: 12px; line-height: 18px; font-weight: 500; margin-left: 8px; padding: 0 4px; border-radius: var(--radius); }
 .how { color: var(--muted); font-size: 13px; }
 .card .na { color: var(--muted); }
 .card .one { font-weight: 600; }
-.unavail { color: var(--muted); background: var(--warn-bg); border-radius: 8px; padding: 10px 12px; margin-bottom: 10px; }
-.cs-count { color: var(--muted); font-size: 14px; margin-bottom: 10px; }
+.unavail { color: var(--muted); background: var(--warn-bg); border-left: 3px solid var(--warn); border-radius: var(--radius); padding: 8px 12px; margin-bottom: 12px; }
+.cs-count { color: var(--muted); font-size: 14px; margin-bottom: 12px; }
 .cs-count div + div { margin-top: 4px; }
-.yes { color: var(--good); font-weight: 700; }
+.yes { color: var(--good); font-weight: 600; }
 
 /* One fact per line in the detail text (how a permission set is reached, license, muting). */
 .how { white-space: pre-line; }
 .chip.u { color: var(--muted); }
-/* "Named differently": a calm violet, apart from the yellow "Different". */
-.chip.rn { background: #efe9fb; color: #503391; }
+/* "Named differently": a muted plum, apart from the yellow "Different". Tool tokens, toned to the warm palette. */
+:root { --rn-bg: #eee7ef; --rn-text: #5b3a63; --rn-line: #8e6b97; }
+.chip.rn { background: var(--rn-bg); color: var(--rn-text); border: 1px solid var(--rn-line); }
 @media (prefers-color-scheme: dark) {
-  .chip.rn { background: #2a2342; color: #cdbdf5; }
+  .chip.rn { --rn-bg: #2b2230; --rn-text: #d9c3e0; --rn-line: #6f5a77; }
 }
 
 /* The same person in another org */
 .mode { margin: 0 0 12px; }
-.orgpick { border: 1px solid var(--line, #ddd); border-radius: 8px; padding: 10px 12px; margin: 0 0 14px; }
-.orgpick .actions { margin-top: 6px; }
+.orgpick { border: 1px solid var(--line); border-radius: var(--radius); padding: 12px 16px; margin: 0 0 16px; }
+.orgpick .actions { margin-top: 8px; }
 .orgpick select { min-width: 280px; max-width: 100%; }
-.orgpick details.tech { font-size: 12px; margin-top: 6px; }
+.orgpick details.tech { font-size: 12px; margin-top: 8px; }
 .orgpick details.tech summary { cursor: pointer; }
 .orgpick details.tech div { margin-top: 4px; font-family: var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
-.who-org { font-size: 13px; font-weight: 600; }
+.who-org { font-size: 13px; font-weight: 600; font-family: var(--mono); }
 
 #orgMsg { white-space: pre-line; }

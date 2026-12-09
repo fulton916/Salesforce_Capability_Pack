@@ -1,47 +1,54 @@
 /* Copyright (c) 2026 Sean R Fulton. All rights reserved. No permission is granted to use, copy, modify,
    or distribute this software without written permission. */
 /* Additions for the Error Tracer page. pack.css (shared) is loaded first and does the rest. */
-.stepslist { margin: 10px 0 6px; padding-left: 22px; }
-.stepslist li { margin: 3px 0; }
+.stepslist { margin: 12px 0 8px; padding-left: 24px; }
+.stepslist li { margin: 4px 0; }
+.stepslist b, #steps summary strong { font-weight: 600; }
 #steps summary { cursor: pointer; }
 .top-actions { margin-top: 0; margin-bottom: 12px; }
-.top-actions select { padding: 5px 8px; }
+.top-actions select { padding: 4px 8px; }
 tr.logrow { cursor: pointer; }
-tr.logrow:hover td { background: var(--a-bg); }
-tr.logrow[aria-selected="true"] td { background: var(--a-bg); font-weight: 600; }
-tr.logrow td button.pick { border: 0; background: none; padding: 0; font: inherit; color: var(--accent); text-align: left; cursor: pointer; text-decoration: underline; }
-td.bad { color: var(--risk); }
-td.good { color: var(--good); }
-.headline { font-size: 20px; font-weight: 700; margin: 0 0 4px; }
+tr.logrow:hover td { background: var(--raised); }
+tr.logrow[aria-selected="true"] td { background: var(--accent-bg); font-weight: 600; }
+tr.logrow[aria-selected="true"] td:first-child { box-shadow: inset 3px 0 var(--rule); }
+tr.logrow td button.pick { border: 0; background: none; padding: 0; font: 12px var(--mono); color: var(--accent); text-align: left; cursor: pointer; text-decoration: underline; }
+tr.logrow td[data-label="Size"] { font: 12px var(--mono); white-space: nowrap; }
+/* Result: ink text with a small marker; the colour carries the meaning without painting the whole column. */
+td.bad::before, td.good::before { content: ""; display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 8px; vertical-align: 0; }
+td.bad::before { background: var(--risk); }
+td.good::before { background: var(--good); }
+.headline { font-size: 20px; font-weight: 600; margin: 0 0 4px; }
 .headline.bad { color: var(--risk); }
 .headline.good { color: var(--good); }
 .subline { color: var(--muted); margin: 0 0 12px; }
-dl.facts { display: grid; grid-template-columns: minmax(110px, 160px) minmax(0, 1fr); gap: 4px 14px; margin: 12px 0; }
+dl.facts { display: grid; grid-template-columns: minmax(112px, 160px) minmax(0, 1fr); gap: 4px 16px; margin: 12px 0; }
 dl.facts dt { color: var(--muted); }
 dl.facts dd { margin: 0; overflow-wrap: anywhere; }
-.finding { border: 1px solid var(--line); border-left: 4px solid var(--risk); border-radius: 10px; padding: 12px 14px; margin: 12px 0; }
-.finding.soft { border-left-color: var(--b); }
+.finding { border: 1px solid var(--line); border-left: 3px solid var(--risk); border-radius: var(--radius); background: var(--panel); padding: 12px 16px; margin: 12px 0; }
+.finding.soft { border-left-color: var(--muted); }
 .finding h3 { font-size: 16px; margin-bottom: 4px; }
-.finding .kind { font-size: 12px; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: .03em; }
-.finding p { margin: 6px 0; overflow-wrap: anywhere; }
-.finding .where { font-weight: 600; }
+.finding .kind { font-size: 13px; font-weight: 500; color: var(--muted); text-transform: none; letter-spacing: 0; }
+.finding p { margin: 8px 0; overflow-wrap: anywhere; }
+.finding .where { font-weight: 500; }
 .finding .steps { color: var(--muted); font-size: 14px; }
-.finding .pointer { background: var(--a-bg); border-radius: 8px; padding: 6px 10px; font-size: 14px; }
+.finding .pointer { background: var(--raised); border-radius: var(--radius); padding: 8px 12px; font-size: 14px; }
 details.rawlines { margin-top: 8px; font-size: 13px; }
-details.rawlines summary { cursor: pointer; color: var(--accent); }
-pre.raw { margin: 6px 0 0; padding: 8px 10px; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; overflow-x: auto; font: 12px/1.5 var(--mono); white-space: pre; }
+details.rawlines summary { cursor: pointer; color: var(--link); }
+pre.raw { margin: 8px 0 0; padding: 8px 12px; background: var(--bg); border: 1px solid var(--line); border-radius: var(--radius); overflow-x: auto; font: 12px/1.5 var(--mono); white-space: pre; }
 pre.raw .hit { background: var(--diff-bg); display: block; }
 pre.raw span { display: block; }
-details.tech { margin-top: 6px; font-size: 12px; color: var(--muted); }
+details.tech { margin-top: 8px; font-size: 12px; color: var(--muted); }
 details.tech summary { cursor: pointer; }
 details.tech div { margin-top: 4px; font-family: var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
 @media (max-width: 640px) {
   /* Stack each log as a card so Result and the rest need no sideways scrolling. */
   #logTable, #logTable tbody, #logTable tr, #logTable td { display: block; width: 100%; }
   #logTable thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
-  #logTable tr.logrow { border-bottom: 1px solid var(--line); padding: 6px 0; }
-  #logTable td { border-bottom: 0; padding: 2px 10px; overflow-wrap: anywhere; }
-  #logTable td::before { content: attr(data-label) ": "; color: var(--muted); font-weight: 400; }
+  #logTable tr.logrow { border-bottom: 1px solid var(--line); padding: 8px 0; }
+  #logTable td { border-bottom: 0; padding: 4px 12px; overflow-wrap: anywhere; }
+  #logTable td::before { content: attr(data-label) ": "; color: var(--muted); font-weight: 400; display: inline; width: auto; height: auto; border-radius: 0; background: none; margin-right: 0; }
+  #logTable td.bad { color: var(--risk); }
+  #logTable td.good { color: var(--good); }
   .tablewrap { box-shadow: none; }
 }
 @media (max-width: 480px) {
