@@ -36,6 +36,7 @@ button.mini { padding: 2px 10px; font-size: 13px; }
 .fval { min-width: 0; }
 .vtext { white-space: pre-wrap; overflow-wrap: anywhere; }
 .vtext.empty, .vtext.unread { color: var(--muted); font-style: italic; }
+.vtext.empty { padding: 0; text-align: left; } /* pack.css's .empty is a big centred "nothing here" block */
 .vtext.unread { color: var(--warn); }
 .vtext.long:not(.open) { display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
 .fstored { font-size: 12px; color: var(--muted); margin-top: 2px; display: flex; gap: 6px; align-items: baseline; flex-wrap: wrap; }
@@ -45,6 +46,9 @@ button.mini { padding: 2px 10px; font-size: 13px; }
 @media (max-width: 640px) {
   .frow { grid-template-columns: minmax(0, 1fr) auto; }
   .fname { grid-column: 1 / -1; }
+  .frow { gap: 2px 12px; padding: 8px 4px; }
+  .fval .vtext, .fval .fstored, .fval .fnote { margin-top: 0; }
+  .fcopy { align-self: start; }
 }
 #tech { font: 12px var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; margin-top: 4px; }
 #demoHints { margin-top: 12px; font-size: 14px; }

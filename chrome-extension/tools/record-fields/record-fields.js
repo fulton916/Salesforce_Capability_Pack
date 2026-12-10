@@ -8,7 +8,7 @@ import { startLiveReload } from "../../shared/livereload.js";
 import { issueUrl, FEEDBACK_TOOLS, versionText } from "../../shared/feedback.js";
 import { readRecord } from "./record-fields-read.js";
 import { DEMO_HINTS, IDS, demoFetch } from "./record-fields-demo.js";
-import { buildRows, filterRows, countText, topFacts, copyText, csvRows, parseInput, errorWords, linkProblemText, notReturnedText, versionNoteText, EMPTY_WORD, HIDDEN_NOTE } from "./record-fields-logic.js";
+import { buildRows, filterRows, countText, topFacts, copyText, csvRows, parseInput, createRunTracker, runLookup, recordHeading, errorWords, linkProblemText, notReturnedText, versionNoteText, EMPTY_WORD, HIDDEN_NOTE } from "./record-fields-logic.js";
 
 const params = new URLSearchParams(location.search);
 const DEMO = params.has("demo");
@@ -37,7 +37,8 @@ let manifestVersion = "";
 try { manifestVersion = chrome.runtime.getManifest().version; } catch { /* dev server */ }
 
 // Kept in memory for this page only.
-const state = { api: null, orgName: "", facts: null, rows: [], items: new Map(), shown: [], run: 0, busy: false, id: "" };
+const state = { api: null, orgName: "", facts: null, rows: [], items: new Map(), shown: [], id: "" };
+const tracker = createRunTracker();
 
 function showError(msg, raw) {
   const box = $("#error");
@@ -125,6 +126,8 @@ function render() {
   $("#rows").replaceChildren(...state.items.values());
   $("#facts").replaceChildren(...topFacts(f, FORMAT).flatMap((x) => [el("dt", { text: x.label }),
     el("dd", {}, el("span", { class: x.copy ? "id" : "", text: x.text }), x.copy ? el("button", { class: "mini", type: "button", "aria-label": "Copy the record Id", text: "Copy", onclick: () => copy(x.copy, "record Id", null, "#copiedId") }) : null)]));
+  $("#aboutHead").textContent = `About this record: ${recordHeading(f)}`;
+  $("#fieldsHead").textContent = `Fields of ${recordHeading(f)}`;
   $("#hiddenNote").textContent = HIDDEN_NOTE;
   const lp = [linkProblemText(f.links), notReturnedText(f.notReturned), versionNoteText(f)].filter(Boolean).join(" ");
   $("#linkProblem").hidden = !lp;
@@ -140,31 +143,36 @@ function render() {
 
 // ---------- reading ----------
 
-async function load(text, { keepSearch = false } = {}) {
-  if (state.busy) return;
+/** Start a lookup. The newest lookup wins: an older one that is still reading is dropped, whenever it answers. */
+function load(text, { keepSearch = false } = {}) {
   const p = parseInput(text);
   showError("");
-  if (p.error) { showError(p.error); return; }
-  const token = ++state.run;
-  state.busy = true;
-  $("#show").disabled = $("#refresh").disabled = true;
-  if (!keepSearch) { $("#search").value = ""; $("#hideEmpty").checked = false; }
-  state.facts = null;
-  $("#results").hidden = true; // nothing from an earlier record stays on screen while this one is read
-  $("#recordInput").value = p.id;
-  try {
-    const facts = await readRecord(state.api, p.id, { progress: (t) => { if (token === state.run) setProgress(t); } });
-    if (token !== state.run) return;
-    state.facts = facts;
-    state.id = facts.id;
-    render();
-  } catch (e) {
-    if (token !== state.run) return;
-    const w = errorWords(e);
-    showError(w.message, w.raw);
-  } finally {
-    if (token === state.run) { state.busy = false; setProgress(""); $("#show").disabled = $("#refresh").disabled = false; }
+  if (p.error) {
+    // Nothing is being looked up, so nothing of an earlier record may stay on screen next to this sentence.
+    tracker.cancel();
+    state.facts = null;
+    state.id = "";
+    $("#results").hidden = true;
+    setProgress("");
+    $("#refresh").disabled = false;
+    showError(p.error);
+    return Promise.resolve(false);
   }
+  $("#recordInput").value = p.id;
+  return runLookup(tracker, p.id, (progress) => readRecord(state.api, p.id, { progress }), {
+    onStart() {
+      $("#refresh").disabled = true;
+      if (!keepSearch) { $("#search").value = ""; $("#hideEmpty").checked = false; }
+      state.facts = null;
+      $("#results").hidden = true; // nothing from an earlier record stays on screen while this one is read
+      setProgress("");
+      showError("");
+    },
+    onProgress: setProgress,
+    onResult(facts) { state.facts = facts; state.id = facts.id; render(); },
+    onError(e) { const w = errorWords(e); showError(w.message, w.raw); },
+    onDone() { setProgress(""); $("#refresh").disabled = false; },
+  });
 }
 
 $("#show").addEventListener("click", () => load($("#recordInput").value));

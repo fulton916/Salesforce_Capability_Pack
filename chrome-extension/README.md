@@ -548,7 +548,7 @@ For an admin who has a record open and needs a value that is not on its page lay
 without an open record.
 
 - **At the top:** the object, the record name, the record Id (with a Copy button), the record type if there is one, who created it and when, and who
-  last changed it and when. **Refresh** reads the record again.
+  last changed it and when. **Refresh** reads the record again. The headings name the record (its name and object). If you start another lookup while one is still reading, the newest wins; an empty or invalid box shows its sentence and hides the earlier record.
 - **Every field the Salesforce user may see**, sorted by label: the label, the API name and the type in plain words (for example "Formula, date" or
   "Text, part of Billing Address"), and the value. Salesforce only returns the fields you are allowed to see, so a field that is missing may be hidden
   from you by field-level security; the page says so once.
@@ -556,7 +556,7 @@ without an open record.
   with its Id underneath, also when it can point to several kinds of record (Owner, Name, Related To; the kind is added in brackets) and when the name field is not `Name`
   (a Case shows its case number). A lookup whose name cannot be read shows its Id and says so on the row; it is never shown as empty. A date and time shows in your time zone
   with the stored value underneath; a date without a time is written from its own parts, so it never moves to another day. A time of day is shown as stored (it has no date to move). Numbers,
-  percent and currency use the field's decimal places (the currency code shows when the record has one, and the raw number when the shown one is rounded). A checkbox is Yes or No.
+  percent and currency use the field's decimal places (a whole number from 1000 to 9999, such as a fiscal year, has no thousands separator) (the currency code shows when the record has one, and the raw number when the shown one is rounded). A checkbox is Yes or No.
   A long text keeps its line breaks and folds after four lines with **Show all**. **(empty)** is not the same as 0 or No. File fields (they hold a file) are never downloaded.
   An address, a name or a geolocation shows once as one row; its parts also have rows, marked "part of ...".
 - **Search and hide empty.** One box finds by label, API name or value (also the name shown for a lookup and the label of a picklist); every word must match, in any order.

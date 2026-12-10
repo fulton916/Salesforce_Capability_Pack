@@ -12,7 +12,7 @@ import { FEEDBACK_TOOLS } from "../shared/feedback.js";
 import { SfApi } from "../shared/sfconn.js";
 import { toCsv } from "../shared/csv.js";
 import {
-  parseInput, errorWords, PlainError, formatValue, formatDate, formatDateTime, formatTime, plainFromHtml, typeWords, buildRows, filterRows, countText,
+  parseInput, createRunTracker, runLookup, recordHeading, errorWords, PlainError, formatValue, formatDate, formatDateTime, formatTime, plainFromHtml, typeWords, buildRows, filterRows, countText,
   topFacts, copyText, csvRows, lookupTargets, linkProblemText, notReturnedText, versionNoteText, NO_RECORD_TYPE, EMPTY_WORD, NOT_RETURNED, HIDDEN_NOTE,
 } from "../tools/record-fields/record-fields-logic.js";
 import { readRecord, splitFields } from "../tools/record-fields/record-fields-read.js";
@@ -450,6 +450,127 @@ export async function run(test) {
     for (let i = 0; i < 50; i++) filterRows(rows, "measure 3 sample", i % 2 === 0);
     assert.ok(Date.now() - t0 < 1000, "50 searches over 650 fields");
     assert.ok(copyText(facts, rows, rows.length, FMT).length > 1000);
+  });
+
+  // ===== newest lookup wins, years, heading =====
+
+  const defer = () => { const d = {}; d.promise = new Promise((res, rej) => { d.resolve = res; d.reject = rej; }); return d; };
+  /** Drives runLookup like the page does: one log of what reached the "screen". */
+  function harness() {
+    const tracker = createRunTracker();
+    const ui = { shown: null, error: "", progress: "", refreshDisabled: false, log: [] };
+    const reads = {};
+    const start = (id) => runLookup(tracker, id, (progress) => { (reads[id] ||= []).push({ d: defer(), progress }); return reads[id].at(-1).d.promise; }, {
+      onStart() { ui.refreshDisabled = true; ui.shown = null; ui.error = ""; ui.progress = ""; },
+      onProgress(t) { ui.progress = t; },
+      onResult(r) { ui.shown = r; ui.log.push(`ok ${r}`); },
+      onError(e) { ui.error = e.message; ui.log.push(`err ${e.message}`); },
+      onDone() { ui.progress = ""; ui.refreshDisabled = false; },
+    });
+    return { tracker, ui, reads, start };
+  }
+
+  await test("record-fields: A then B, A answers last: only B shows, buttons and progress end right", async () => {
+    const h = harness();
+    const a = h.start("A"), b = h.start("B");
+    h.reads.A[0].progress("reading A"); assert.equal(h.ui.progress, "", "the old run's progress is dropped");
+    h.reads.B[0].progress("reading B"); assert.equal(h.ui.progress, "reading B");
+    h.reads.B[0].d.resolve("B"); await b;
+    assert.equal(h.ui.shown, "B"); assert.equal(h.ui.refreshDisabled, false); assert.equal(h.ui.progress, "");
+    h.reads.A[0].d.resolve("A"); await a;
+    assert.equal(h.ui.shown, "B", "A answered last and is dropped"); assert.deepEqual(h.ui.log, ["ok B"]);
+    assert.equal(h.tracker.busy, false); assert.equal(h.ui.refreshDisabled, false);
+  });
+
+  await test("record-fields: A then B, A answers first: A is dropped, B still reading keeps the page waiting", async () => {
+    const h = harness();
+    const a = h.start("A"), b = h.start("B");
+    h.reads.A[0].d.resolve("A"); await a;
+    assert.equal(h.ui.shown, null); assert.equal(h.ui.refreshDisabled, true, "B is still reading"); assert.equal(h.tracker.busy, true);
+    h.reads.B[0].d.resolve("B"); await b;
+    assert.equal(h.ui.shown, "B"); assert.equal(h.ui.refreshDisabled, false);
+  });
+
+  await test("record-fields: A fails after B succeeded, and B fails after A: the old error never shows", async () => {
+    let h = harness();
+    let a = h.start("A"), b = h.start("B");
+    h.reads.B[0].d.resolve("B"); await b;
+    h.reads.A[0].d.reject(new Error("A broke")); await a;
+    assert.equal(h.ui.error, ""); assert.equal(h.ui.shown, "B"); assert.equal(h.ui.refreshDisabled, false);
+    h = harness();
+    a = h.start("A"); b = h.start("B");
+    h.reads.A[0].d.resolve("A"); await a;
+    h.reads.B[0].d.reject(new Error("B broke")); await b;
+    assert.equal(h.ui.error, "B broke"); assert.equal(h.ui.shown, null); assert.equal(h.ui.refreshDisabled, false); assert.equal(h.tracker.busy, false);
+    h = harness();
+    a = h.start("A"); b = h.start("B");
+    h.reads.B[0].d.reject(new Error("B broke")); await b;
+    h.reads.A[0].d.resolve("A"); await a;
+    assert.equal(h.ui.error, "B broke"); assert.equal(h.ui.shown, null, "an old answer does not show over the newest error");
+  });
+
+  await test("record-fields: three lookups in a row: only the last counts, in any order of answers", async () => {
+    for (const order of [[0, 1, 2], [2, 1, 0], [1, 2, 0], [2, 0, 1]]) {
+      const h = harness();
+      const ps = ["A", "B", "C"].map((id) => h.start(id));
+      for (const i of order) { h.reads["ABC"[i]][0].d.resolve("ABC"[i]); await ps[i]; }
+      assert.deepEqual(h.ui.log, ["ok C"], order.join());
+      assert.equal(h.ui.refreshDisabled, false); assert.equal(h.tracker.busy, false);
+    }
+  });
+
+  await test("record-fields: Refresh then a new Id: the refresh answer is dropped", async () => {
+    const h = harness();
+    const first = h.start("A"); h.reads.A[0].d.resolve("A"); await first;
+    const refresh = h.start("A");
+    const other = h.start("B");
+    h.reads.B[0].d.resolve("B"); await other;
+    h.reads.A[1].d.resolve("A again"); await refresh;
+    assert.equal(h.ui.shown, "B"); assert.deepEqual(h.ui.log, ["ok A", "ok B"]);
+  });
+
+  await test("record-fields: showing the same record twice while it reads does one read", async () => {
+    const h = harness();
+    const a = h.start("A");
+    assert.equal(await h.start("A"), false, "ignored");
+    assert.equal(h.reads.A.length, 1);
+    h.reads.A[0].d.resolve("A"); assert.equal(await a, true);
+    assert.deepEqual(h.ui.log, ["ok A"]);
+    const again = h.start("A"); assert.equal(h.reads.A.length, 2, "once it is done, the same Id reads again"); h.reads.A[1].d.resolve("A"); await again;
+  });
+
+  await test("record-fields: cancel (an input that is not an Id) drops the run in progress", async () => {
+    const h = harness();
+    const a = h.start("A");
+    h.tracker.cancel();
+    h.reads.A[0].d.resolve("A"); await a;
+    assert.equal(h.ui.shown, null); assert.deepEqual(h.ui.log, []); assert.equal(h.tracker.busy, false);
+  });
+
+  await test("record-fields: the page uses the tracker, nonsense input hides the old results, and the headings name the record", async () => {
+    const page = read(ext("tools/record-fields/record-fields.js"));
+    assert.ok(page.includes("runLookup(tracker") && !page.includes("state.busy"));
+    const errBranch = page.slice(page.indexOf("if (p.error) {"), page.indexOf('$("#recordInput").value = p.id;'));
+    assert.ok(errBranch.includes("tracker.cancel()") && errBranch.includes('$("#results").hidden = true') && errBranch.includes("showError(p.error)"));
+    assert.ok(page.includes("recordHeading(f)") && read(ext("tools/record-fields/record-fields.html")).includes('id="aboutHead"'));
+    const { facts } = await load(IDS.account);
+    assert.match(recordHeading(facts), /\(Account\)$/); assert.ok(recordHeading(facts).length > "(Account)".length + 1);
+    const noName = { ...facts, record: { ...facts.record, Name: "" } };
+    assert.ok(recordHeading(noName).startsWith(facts.id));
+  });
+
+  await test("record-fields: a year in a whole-number field has no thousands separator; other numbers keep it", () => {
+    assert.equal(val(F("int"), 2026).shown, "2026");
+    assert.equal(val(F("long"), 1000).shown, "1000");
+    assert.equal(val(F("int"), 9999).shown, "9999");
+    assert.equal(val(F("double", { scale: 0 }), 2026).shown, "2026");
+    assert.equal(val(F("int"), 10000).shown, "10,000");
+    assert.equal(val(F("int"), 999).shown, "999");
+    assert.equal(val(F("int"), -2026).shown, "-2,026");
+    assert.equal(val(F("double", { scale: 2 }), 2026).shown, "2,026.00", "a number with decimals is not a year");
+    assert.equal(val(F("double"), 2026).shown, "2,026");
+    assert.equal(val(F("currency", { scale: 0 }), 2026).shown, "2,026", "currency unchanged");
+    assert.equal(val(F("percent", { scale: 0 }), 2026).shown, "2,026%");
   });
 
   // ===== the page and the guards =====

@@ -30,6 +30,49 @@ export function parseInput(text) {
   return id ? { id } : { error: "That is not a record Id or the address of a record page. An Id has 15 or 18 letters and digits, for example 001xx000003DGb2AAG." };
 }
 
+/** Which lookup is the current one. Only the newest lookup may change the page: an older one that answers (or fails)
+ *  later is dropped. `start` returns a token; `isCurrent(token)` says whether it is still the newest. */
+export function createRunTracker() {
+  let latest = 0;
+  let activeId = "";
+  let busy = false;
+  return {
+    start(id) { latest += 1; activeId = id; busy = true; return latest; },
+    isCurrent(token) { return token === latest; },
+    /** Ends a run. True only when it was the newest (then nothing is running any more). */
+    finish(token) { if (token !== latest) return false; busy = false; activeId = ""; return true; },
+    /** Drops whatever is running (no answer of it will be used). */
+    cancel() { latest += 1; busy = false; activeId = ""; },
+    get busy() { return busy; },
+    get activeId() { return activeId; },
+  };
+}
+
+/** One lookup with newest-wins. `read(progress)` does the reading. Only the newest run calls onProgress, onResult, onError
+ *  and onDone; onStart runs for every run that starts. A second request for the Id being read right now is ignored
+ *  (returns false); anything else supersedes the run in progress. */
+export async function runLookup(tracker, id, read, { onStart = () => {}, onProgress = () => {}, onResult = () => {}, onError = () => {}, onDone = () => {} } = {}) {
+  if (tracker.busy && tracker.activeId === id) return false;
+  const token = tracker.start(id);
+  onStart();
+  try {
+    const result = await read((t) => { if (tracker.isCurrent(token)) onProgress(t); });
+    if (tracker.isCurrent(token)) onResult(result);
+  } catch (e) {
+    if (tracker.isCurrent(token)) onError(e);
+  } finally {
+    if (tracker.finish(token)) onDone();
+  }
+  return true;
+}
+
+/** The heading that says which record the shown fields belong to: "Acme Corp (Account)", or the Id when the record has no name. */
+export function recordHeading(facts) {
+  const nameField = facts.fields.find((f) => f.nameField);
+  const name = nameField && !isBlank(facts.record[nameField.name]) ? String(facts.record[nameField.name]) : facts.id;
+  return `${name} (${facts.object.label})`;
+}
+
 /** Plain words for a failed read: {message, raw}. */
 export function errorWords(e) {
   if (e instanceof PlainError) return { message: e.message, raw: e.raw };
@@ -59,9 +102,9 @@ export function typeWords(f, parentLabel = "") {
 }
 
 /** A number with the field's decimal places (a number with no place count keeps up to 6). */
-export function formatNumber(v, scale, locale) {
+export function formatNumber(v, scale, locale, grouping = true) {
   const max = Number.isInteger(scale) ? scale : 6;
-  return new Intl.NumberFormat(locale, { minimumFractionDigits: Number.isInteger(scale) && max <= 4 ? max : 0, maximumFractionDigits: max }).format(v);
+  return new Intl.NumberFormat(locale, { useGrouping: grouping, minimumFractionDigits: Number.isInteger(scale) && max <= 4 ? max : 0, maximumFractionDigits: max }).format(v);
 }
 
 /** A date with no time ("2026-12-09"): written from its own parts, so no time zone can move it to another day. */
@@ -114,7 +157,9 @@ export function formatValue(f, v, { locale, timeZone, record = {}, link } = {}) 
       const n = Number(v);
       if (!Number.isFinite(n)) return out(String(v));
       const scale = f.type === "int" || f.type === "long" ? 0 : Number.isInteger(f.scale) ? f.scale : f.type === "double" ? undefined : 2;
-      let s = formatNumber(n, scale, locale);
+      // A whole-number field holding 1000 to 9999 is most likely a year (FiscalYear): no thousands separator, so it never reads "2,026".
+      const wholeField = f.type === "int" || f.type === "long" || (f.type === "double" && f.scale === 0);
+      let s = formatNumber(n, scale, locale, !(wholeField && Number.isInteger(n) && n >= 1000 && n <= 9999));
       if (f.type === "percent") s += "%";
       if (f.type === "currency" && typeof record.CurrencyIsoCode === "string" && record.CurrencyIsoCode) s += ` ${record.CurrencyIsoCode}`;
       const rounded = Number.isInteger(scale) && Number(n.toFixed(Math.min(scale, 100))) !== n;
