@@ -3,7 +3,7 @@
 (Formerly the `sf-psg-compare` folder. Saved group files still use the schema ids `sf-psg-snapshot/1`, `/2` and `/3`.)
 
 A Chrome extension with read-only tools: **Compare permission set groups**, **User access summary and
-comparison**, **What broke since yesterday?**, **Einstein Activity Capture (email and calendar)**, **Territory & role hierarchy**, **Why can a user see this record?**, **Where is it used?**,
+comparison**, **What broke since yesterday?**, **Einstein Activity Capture (email and calendar)**, **Territory & role hierarchy**, **Why can a user see this record?**, **All fields of this record**, **Where is it used?**,
 **Page details for a ticket**, **Error Tracer: read a debug log**, **Where does a user get this permission?**, **Who has this permission?**, **Why can't this user log in?** and
 **Search the Setup Audit Trail** and **Why does this case have this owner?**. A developer tool, **Run a query (SOQL)**, is off until you turn on "Show developer tools in the menu" in Settings.
 
@@ -32,6 +32,10 @@ Why can a user see this record?:
 - How can this user see the record I have open: owner, role hierarchy, which sharing rule (and which roles it shares from and to), a team, a
   territory, a manual share, the org-wide default, View All?
 - Why can one user see it and another can't, and what would change that?
+
+All fields of this record:
+- What is the value of a field that is not on the page layout of the record I have open, and can I copy it?
+- What are the label, the API name and the type of every field, and which fields are empty?
 
 Where is it used?:
 - I am about to change how Account records work. Which flows run when one is created, updated or deleted, in what order, and which other flows change or read Account records?
@@ -429,11 +433,18 @@ Try it: `python dev/dev_server.py --no-org`, then open
 ## What broke since yesterday?
 
 Use it first thing in the morning: it shows what failed in this org since yesterday, in plain words, before users report it.
-It is read-only (only `SELECT` queries and `GET` requests) and nothing is saved. It reads four places side by side, each on its
-own: **Flows**, **Background jobs**, **Data loads** and **Deployments**. Results show as they arrive.
+It is read-only (only `SELECT` queries and `GET` requests) and nothing is saved. It reads eight places side by side, each on its
+own. What failed in the period: **Flows**, **Background jobs**, **Data loads**, **Deployments** and **Failed sign-ins**. What needs attention right now (it does not depend on the period): **Approvals waiting on inactive people**, **Limits nearly used up** and **Integrations that went quiet**. Results show as they arrive.
 
 - **The period.** Since yesterday 12:00 AM (the default), the last 24 hours, the last 3 days, the last 7 days, or a date and time you choose. The page states the exact start and your time zone.
 - **The answer at the top**, in one sentence with the total, for example "3 things failed since yesterday, 12:00 AM: 2 flows and 1 data load." A part that could not be read is never counted as clean: the sentence says "We could not check deployments." A list that was only partly checked is never called clean either: with 400 data loads in the period and the newest 100 checked, none failed, the sentence says "We found nothing that failed ..., but we did not check everything: only the newest 100 of 400 data loads were checked." (when some of those 100 could not be read, the numbers say so: "only 97 of the newest 100 data loads (400 in all) were checked") and the section is marked "Not fully checked". If only some parts lost the login, the sentence says what was found, then that the session expired and which parts were not checked. The sentence counts **things** (flows, job classes, loads, deployments); each section says how many **times** they failed.
+- **Two kinds of finding.** The sentence never calls a limit at 86% a failure: "3 things failed since yesterday, 12:00 AM: 2 flows and 1 data load. 2 things need attention now: 1 approval waiting on an inactive person and the data storage limit is 86% used." With nothing: "Nothing failed since ... and nothing needs attention now. We checked ...". The badge of the second kind says "Needs attention", not "Failed".
+- **Failed sign-ins** (needs the permission "Manage Users"). Login History rows in the period that Salesforce refused, with the same plain words as "Why can't this user log in?" and Salesforce's own text always shown. People and programs are told apart; a program that keeps failing comes first. A program is one user and one app, named in the line and in the first words ("2 programs refused (Vendor Billing Sync as Avery Singh, ...)"): another app signing in fine as the same user does not hide a refused one, and a refusal with no app name (a missing app key) is cleared only by a later sign-in of the same kind with no app name. A person who failed at the login page and then signed in again (browser or single sign-on) is not counted as failed (they are counted on their own line, for example "3 people failed and then got in"); a failure through a connected app is cleared only by that app. A person who has not signed in since, a lockout, and a program whose newest sign-in failed are counted. At most the newest 10,000 sign-ins are read and a cut is said. A failed sign-in with an unknown username never gets a row and single sign-on failures that never reach Salesforce are not here.
+- **Approvals waiting on inactive people** (now). Approval steps waiting on an inactive or a frozen person (frozen is shown as "not checked" if it cannot be read): which record, the approval, the person, since when and who submitted it. Approvals waiting on a queue or group are not checked.
+- **Limits nearly used up** (now). The org's usage limits (`GET /limits`): shown at 80% used or more and called used up at 100%; storage in MB; daily limits count the last 24 hours; limits that count what runs at one moment (concurrent) are left out with a note. A limit that is over shows "Left: 0, 35 over the limit" (the CSV has 0 in Left and "Over the limit by 35" in State). If no limit could be judged at all (every maximum is 0, negative or not understood) the section says "We could not judge any limit" and is never shown as clean.
+- **Integrations that went quiet** (hint, not proof). A program that signed in on at least 5 different days of the 14 days before the period began and has not signed in since, and whose silence is longer than its longest gap before (so a Monday-to-Friday app is not flagged on a Monday morning; weekly ones are never judged). A server-to-server sign-in (JWT, client credentials, SAML bearer, username-password, SOAP and other API logins) is judged for each user and app. An app that people sign in to (refresh token, device) is judged as a whole: if anyone has signed in with it since the period began it is working, so one person who stopped using a phone app that others use is not flagged; an app nobody uses any more is, with "used by N people before". Silence is counted in whole days, so an integration that stopped only hours ago is not flagged yet, and a blocked app usually shows under Failed sign-ins first. Read as summaries (a summary answers at most 2,000 rows; reaching that is said and what could not be confirmed is not called quiet). An app may keep using a saved session.
+- **A viewer who may not see everyone's data does not get an "all clear".** Once per reading the page reads your own permissions (GET only). Without "Manage Users" (or "Monitor Login History", where the org has it) Salesforce may show only your own sign-ins and no error: Failed sign-ins then says "Only your own sign-ins may have been visible ..." and is "Not fully checked", "no sign-in since" is not claimed, and Integrations that went quiet is not checked (nothing is read). Without "View All Data" (or "Modify All Data") Salesforce shows only some approvals: Approvals says so and is "Not fully checked". If the permissions could not be read the sections say that instead, and are also not clean. The top sentence, badge, headline, copy and CSV (`-not-complete`) all say it.
+- **Stopped is not failed.** A data load or an Apex job that was stopped before it finished (nothing refused, no errors) is listed on its own line ("often on purpose") and never counted as failed; the section's sentence says it once ("1 load was stopped before it finished, not counted as failed."), and a section with only stopped things says "Nothing failed, 1 stopped". Stopped Apex jobs are grouped by class (when, how many times, who started them); each stopped data load is its own line (when, who started it, object, what it did, rows processed). Both are also rows in the section's CSV.
 - **Each section** shows its count, a plain sentence, the details (open them), a link to the matching Setup page, and a CSV for Excel. A section with nothing says what was checked. A section that could not be read says so in its own colour and words.
 - **A list of API versions that could not be read is not called clean.** The page then uses an older API version, so rows about newer features may be missing. With nothing found the sentence is "We found nothing that failed ..., but failures in newer features may be missing.", every section shows "Not fully checked", and the note near "Read at" (also in the copy and every CSV) explains it. If the session has expired (only that read got a 401) the note says so and asks you to reload the Salesforce tab, then press Refresh; when the sections also lost the login, only their wording is shown.
 - **A file that is not the whole story says so.** When something was cut or not checked (for example scheduled jobs, a deployment whose reason could not be read, or the API version list), the CSV file name ends in `-not-complete` and its last lines start with `Note:` and repeat the page's sentences; the same notes are in the copied summary. A complete file has neither.
@@ -444,9 +455,11 @@ own: **Flows**, **Background jobs**, **Data loads** and **Deployments**. Results
 - **A start you cannot use** (empty, in the future, or before the year 2000) shows a plain message and clears the earlier results.
 - **What it cannot see** is written on the page: flows that handle their own error with a fault path, runs Salesforce no longer keeps, and screen flows (not tested).
 
+What the new sections read: `LoginHistory` (rows of the period, newest first, picked out in the page because Status cannot be filtered), `ProcessInstanceWorkitem` (with `ActorId IN (SELECT Id FROM User WHERE IsActive = false)` and the same for `UserLogin.IsFrozen`), `GET /services/data/vXX.0/limits`, and `LoginHistory` summaries (`GROUP BY` user, app, type, status and `DAY_ONLY(LoginTime)`; then, for what could be quiet, the sign-ins since the start by user or, for apps judged as a whole, by how they sign in: Salesforce cannot filter Login History by app name), and `PermissionSetAssignment` with the permission fields of its permission set, for you only.
+
 What each section reads: flow runs that ended in an error (`FlowInterview`, repeats grouped by flow, step and message; the Error text has links in it, so tags are removed and it is shown as text); Apex jobs with a failed status or errors (`AsyncApexJob`, grouped by class) and scheduled jobs in an error state (`CronTrigger`); Bulk API loads (`GET /jobs/ingest`, 2.0 and the older 1.0 ones, which Salesforce lists in no fixed order, then the detail of at most 100 loads in the period, three at a time, because only the detail has the count of failed rows; exports, which are queries and not loads, are left out); deployments that failed, partly succeeded or were canceled (Tooling `DeployRequest`, and for the newest 20 the deployment's result at `/metadata/deployRequest/<id>?includeDetails=true`). Each read has a cap and the page says when it was hit. Nothing is written, and row data and result files are never fetched.
 
-Try it without an org: <http://127.0.0.1:8765/tools/what-broke/what-broke.html?demo=1> (a made-up org with failures of each kind, one made-up org with parts that could not be read, one where nothing failed and one where a long list was only partly checked).
+Try it without an org: <http://127.0.0.1:8765/tools/what-broke/what-broke.html?demo=1> (a made-up org with failures and things needing attention of each kind, one made-up org with parts that could not be read (and a viewer without "Manage Users"), one where nothing failed and one where a long list was only partly checked).
 
 ## Search the Setup Audit Trail
 
@@ -525,6 +538,37 @@ against the case as it is now).
 Try it: `python dev/dev_server.py --no-org`, then open <http://127.0.0.1:8765/tools/case-routing/case-routing.html?demo=1> (a made-up case).
 Against an org: `--target-org <alias>` and `?dev=1&record=<case Id>`.
 
+## All fields of this record
+
+For an admin who has a record open and needs a value that is not on its page layout. Open a record, click the icon and choose
+**All fields of this record**. The page also takes a pasted record Id (15 or 18 characters) or the address of a record page, so it works
+without an open record.
+
+- **At the top:** the object, the record name, the record Id (with a Copy button), the record type if there is one, who created it and when, and who
+  last changed it and when. **Refresh** reads the record again. The headings name the record (its name and object). If you start another lookup while one is still reading, the newest wins; an empty or invalid box shows its sentence and hides the earlier record.
+- **Every field the Salesforce user may see**, sorted by label: the label, the API name and the type in plain words (for example "Formula, date" or
+  "Text, part of Billing Address"), and the value. Salesforce only returns the fields you are allowed to see, so a field that is missing may be hidden
+  from you by field-level security; the page says so once.
+- **Values in plain words.** A picklist shows its label, and the stored value underneath when it differs (also for multi-select). A lookup shows the other record's name,
+  with its Id underneath, also when it can point to several kinds of record (Owner, Name, Related To; the kind is added in brackets) and when the name field is not `Name`
+  (a Case shows its case number). A lookup whose name cannot be read shows its Id and says so on the row; it is never shown as empty. A date and time shows in your time zone
+  with the stored value underneath; a date without a time is written from its own parts, so it never moves to another day. A time of day is shown as stored (it has no date to move). Numbers,
+  percent and currency use the field's decimal places (a whole number from 1000 to 9999, such as a fiscal year, has no thousands separator) (the currency code shows when the record has one, and the raw number when the shown one is rounded). A checkbox is Yes or No.
+  A long text keeps its line breaks and folds after four lines with **Show all**. **(empty)** is not the same as 0 or No. File fields (they hold a file) are never downloaded.
+  An address, a name or a geolocation shows once as one row; its parts also have rows, marked "part of ...".
+- **Search and hide empty.** One box finds by label, API name or value (also the name shown for a lookup and the label of a picklist); every word must match, in any order.
+  **Hide empty fields** hides the fields with no value. A line says "Showing 14 of 212 fields".
+- **Copy and Excel.** Each row has **Copy** for its value (and one for its stored value). **Copy the shown fields** and **Download for Excel** both take the fields currently shown (the button says how many,
+  or "all fields"): label, API name, type, value and stored value. The file is a CSV where a cell that begins with = + - or @ gets an apostrophe in front so Excel shows it as text (a plain negative number such as -96.797 does not), and the page says how many values that is, by the download button.
+- **When it cannot read.** Each of these gets its own sentence: an Id with no object (the prefix is not used by any object you can read), an object whose fields cannot be read this way, a record you are not
+  allowed to read, a deleted record (found in the Recycle Bin), a record Salesforce cannot find for you (typo, gone for good or not visible to you), an expired login (reload the Salesforce tab) and a lost connection. Names
+  of lookups that could not be read are counted in one sentence above the list. Nothing that could not be read is shown as empty; a field the record did not return says "Not returned by Salesforce".
+
+What it reads (GET only): the list of objects, the object's field description, the record itself with a query (`SELECT FIELDS(ALL) FROM <Object> WHERE Id = '...' LIMIT 1`; when Salesforce refuses that for an object, the same query with the field names from the field description, split over several queries and merged; a part that fails leaves its fields marked "Not returned by Salesforce", with a sentence that says how many), and one `SELECT Id, <name field> ... WHERE Id IN (...)` per kind of linked record. A record is never read with a record GET (`/sobjects/<Object>/<Id>`), because that sets the record's Last Viewed Date and would change your **Recently viewed** list: this page does not change Recently viewed (checked in a developer org: the Last Viewed Date of a contact and an account was the same before and after). It reads with the org's newest Salesforce version, so fields added in a recent release are listed; if that version cannot be checked, the page says so. When no row comes back it checks `queryAll` for the Id to tell a deleted record from one that is not visible. A record with no record type (Salesforce's "master" record type) shows "No record type". Nothing is stored and nothing is written.
+
+Not checked in the extension's own cookie session: the page was checked through the dev server (`?dev=1`) against a developer org. Try it: `python dev/dev_server.py --no-org`, then open
+<http://127.0.0.1:8765/tools/record-fields/record-fields.html?demo=1> (a made-up account; the page lists more Ids to paste, for each error and for a 650-field object). Against an org: `--target-org <alias>` and `?dev=1&record=<record Id>`.
+
 ## Install (unpacked, for your own browser)
 
 New to GitHub or to loading an extension? Follow the [step-by-step instructions](../README.md#get-the-chrome-extension) in the main README.
@@ -570,8 +614,9 @@ push it by policy.
    differ"), **User access summary and comparison** ("See what a user can access, compare two users or the same person in two orgs (also their email and calendar connection)"),
    **Territory & role hierarchy** ("See the whole territory or role tree; export it for Excel"),
    **Why can a user see this record?** ("Explain who can see the record open in this tab, and why"),
+   **All fields of this record** ("See every field of the record open in this tab, including those not on the page layout, with labels, values and API names"),
    **Where is it used?** ("Find the flows, Apex, page layouts, validation rules and other places that use an object, a field or a record Id"),
-   **What broke since yesterday?** ("See in plain words what failed in this org: flows, background jobs, data loads and deployments"),
+   **What broke since yesterday?** ("See in plain words what failed in this org and what needs attention now: flows, background jobs, data loads, deployments, failed sign-ins, approvals waiting on inactive people, limits and quiet integrations"),
    **Einstein Activity Capture (email and calendar)** ("See who is in each configuration and who is not connected; prepare adds, moves and removes for Salesforce Inspector"),
    **Page details for a ticket** ("Copy who you are, which org and which page, to paste into a
    ticket"), **Error Tracer: read a debug log** ("See what failed, where and for which user, from a
@@ -982,7 +1027,7 @@ one again, or press **Show all tools**, to bring it back. Each change saves at o
 
 **Change the order.** The menu lists the tools in the order Settings shows them. Moves stay inside a group: a developer tool moves only among developer tools, and the first and last tool of each group have that arrow switched off. Press the up or down arrow beside a tool to move it
 one place (the arrow stays under your keyboard focus, so you can press it again), or drag a row to a new place. The default order is:
-Compare permission set groups, User access summary and comparison, What broke since yesterday?, Territory & role hierarchy, Why can a user see this record?,
+Compare permission set groups, User access summary and comparison, What broke since yesterday?, Territory & role hierarchy, Why can a user see this record?, All fields of this record,
 Where is it used?, Where does a user get this permission?, Who has this permission?, Why can't this user log in?, Search the Setup Audit Trail, Why does this case have this owner?,
 Einstein Activity Capture (email and calendar), Page details for a ticket, Error Tracer: read a debug log. The developer group has one tool so far: Run a query (SOQL). **Put tools back in the default order** returns both groups to it and does not change which tools are on
 or off. Tools you have turned off still show in Settings, so you can move them and turn them back on.
@@ -1027,6 +1072,7 @@ python dev/dev_server.py --no-org
 Open <http://127.0.0.1:8765/tools/compare-groups/compare-groups.html?demo=1> (two made-up groups from `samples/`)
 or <http://127.0.0.1:8765/tools/user-access/user-access.html?demo=1> (two made-up users) or
 <http://127.0.0.1:8765/tools/record-access/record-access.html?demo=1> (a made-up account and two made-up users) or
+<http://127.0.0.1:8765/tools/record-fields/record-fields.html?demo=1> (a made-up account with every kind of value) or
 <http://127.0.0.1:8765/tools/error-tracer/error-tracer.html?demo=1> (five made-up debug logs) or
 <http://127.0.0.1:8765/tools/who-grants/who-grants.html?demo=1> (a made-up org and three users) or
 <http://127.0.0.1:8765/tools/audit-trail/audit-trail.html?demo=1> (487 made-up audit trail changes).
@@ -1083,6 +1129,8 @@ Each tool has its own folder under `tools/`: `<tool>.html/.js/.css` is the page,
 | `tools/hierarchy/hierarchy.*` | The Territory & role hierarchy page (html, js, and extra css on top of `shared/pack.css`) |
 | `tools/hierarchy/hierarchy-logic.js` | Builds, searches and exports a hierarchy (tree, branch, Excel layout). Pure, no browser APIs |
 | `tools/hierarchy/hierarchy-read.js` | Reads territory models and territories from the org (`SELECT` only; roles come from `shared/roles-read.js`) |
+| `tools/record-fields/record-fields.*` | The All fields of this record page (html, js, and extra css on top of `shared/pack.css`) |
+| `tools/record-fields/record-fields-logic.js`, `-read.js`, `-demo.js` | Pure value formatting, rows, search, copy and CSV; the reads (GET only); the made-up org for the demo and the tests |
 | `tools/record-access/record-access.*` | The Why can a user see this record? page (html, js, and extra css on top of `shared/pack.css` and `shared/user-picker.css`) |
 | `tools/record-access/record-access-logic.js` | The route reasoning, the two-user difference, the verdict and the plain-text export. Pure, no browser APIs |
 | `shared/metadata-read.js` | The one Metadata API read (`readMetadata`, SOAP, only the allow-listed type SharingRules, names checked, fixed request), plus a small XML reader. The only code that sets a request method other than GET (a test checks) |
@@ -1103,7 +1151,7 @@ Each tool has its own folder under `tools/`: `<tool>.html/.js/.css` is the page,
 | `tools/login-check/login-check-logic.js` | Plain words for sign-in statuses, the headline order, login hours and IP ranges, the passkey rule, the copy text and the demo's made-up org. Pure, no browser APIs |
 | `tools/login-check/login-check-read.js` | The queries (`SELECT` only) for the user, lock state, Login History, Verification History, assignments, the org time zone and one profile's Tooling `Metadata`; each part fails on its own |
 | `tools/who-grants/who-grants-read.js` | Reads the user's assignments, groups, parts, muting sets and the object or field permissions for one permission (GET and `SELECT` only; the newest API version for this page only) |
-| `tools/what-broke/what-broke.*`, `what-broke-logic.js`, `what-broke-read.js`, `what-broke-sections.js`, `what-broke-flows.js`, `what-broke-jobs.js`, `what-broke-loads.js`, `what-broke-deploys.js`, `what-broke-demo.js` | The "What broke since yesterday?" page: the frame (period, answer, copy, CSV, the section contract) and one small module per section; the demo is a made-up org behind the same reads. GET and SELECT only |
+| `tools/what-broke/what-broke.*`, `what-broke-logic.js`, `what-broke-read.js`, `what-broke-sections.js`, `what-broke-flows.js`, `what-broke-jobs.js`, `what-broke-loads.js`, `what-broke-stopped.js`, `what-broke-deploys.js`, `what-broke-logins.js`, `what-broke-approvals.js`, `what-broke-limits.js`, `what-broke-quiet.js`, `what-broke-viewer.js`, `what-broke-demo.js`, `shared/login-words.js` (also used by login-check), `shared/current-user.js` (also used by Page details) | The "What broke since yesterday?" page: the frame (period, answer, copy, CSV, the section contract) and one small module per section; the demo is a made-up org behind the same reads. GET and SELECT only |
 | `tools/who-has/who-has.*` | The "Who has this permission?" page (html, js, extra css on top of `shared/pack.css`, `shared/user-picker.css` and `shared/permission-pages.css`) |
 | `tools/who-has/who-has-logic.js` | Turns what was read into the people, the places, what is not counted, the counts, the "at least" / "up to" / "about" wording and the caveats (groups being recalculated, session activation not known), the CSV and the copy text. Pure, no browser APIs |
 | `tools/who-has/who-has-read.js` | Reads every permission set, the groups, the object or field permissions and then the assignments of the places that can give it, in chunks with progress and Stop (GET and `SELECT` only) |
@@ -1126,7 +1174,7 @@ Each tool has its own folder under `tools/`: `<tool>.html/.js/.css` is the page,
 | `tools/audit-trail/audit-trail-read.js` | The query text and the reader (the whole period, six pages at a time handed over in order, retries, Stop and Keep searching, the limit, plain errors). GET only |
 | `shared/urlcontext.js` | Turns a Salesforce page address into an object and field. Pure |
 | `shared/sfread.js` | `readOrg`: the org name and edition shown in each page's header |
-| `shared/csv.js` | `toCsv`: CSV with a BOM, formula-guarded. Pure |
+| `shared/csv.js` | `toCsv`: CSV with a BOM, formula-guarded (a plain negative number is not guarded); `csvGuards`: the rule. Pure |
 | `shared/pack.css` | The stylesheet every page loads first |
 | `shared/sfconn.js` | Session lookup and REST client (query with paging, describe, and `getText` for a plain-text GET such as a log body) |
 | `tools/compare-groups/compare-groups-read.js` | Reads one group into a snapshot |

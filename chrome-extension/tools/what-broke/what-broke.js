@@ -7,8 +7,8 @@ import { toCsv } from "../../shared/csv.js";
 import { startLiveReload } from "../../shared/livereload.js";
 import { issueUrl, FEEDBACK_TOOLS, versionText } from "../../shared/feedback.js";
 import {
-  PERIODS, DEFAULT_PERIOD, MAX_GROUPS_SHOWN, timeZoneName, periodBounds, formatClock, topSentence, sectionHeadline, sectionTone, TONE_LABEL,
-  summaryText, sectionCsv, sectionNotes, csvFileName, csvButtonNote, versionInfo, whenText, readAtText, nf,
+  PERIODS, DEFAULT_PERIOD, MAX_GROUPS_SHOWN, timeZoneName, periodBounds, formatClock, topSentence, sectionHeadline, sectionTone, toneLabel, groupWhen,
+  summaryText, sectionCsv, sectionNotes, pageNotes, csvFileName, csvButtonNote, versionInfo, readAtText, nf,
 } from "./what-broke-logic.js";
 import { runSections } from "./what-broke-read.js";
 import { createConnector } from "./what-broke-connect.js";
@@ -72,7 +72,7 @@ function remember(key, details) {
 function groupItem(g) {
   return el("li", {},
     el("div", { class: "gtitle", text: g.title }),
-    el("div", { class: "gwhen", text: whenText(g, TZ) }),
+    groupWhen(g, TZ) ? el("div", { class: "gwhen", text: groupWhen(g, TZ) }) : null,
     el("dl", { class: "facts" }, g.lines.map(([k, v]) => [el("dt", { text: k }), el("dd", { text: String(v) })])));
 }
 
@@ -96,11 +96,12 @@ function drawSection(section) {
     $("#sections").append(node);
   }
   node.dataset.tone = tone;
+  node.dataset.kind = section.kind === "attention" ? "attention" : "failed";
   node.setAttribute("aria-busy", String(tone === "pending"));
   const body = [];
   body.push(el("div", { class: "wb-head" },
     el("h2", { id: `h-${section.id}`, text: section.title }),
-    el("span", { class: "tone", text: TONE_LABEL[tone] }),
+    el("span", { class: "tone", text: toneLabel(section, tone, st) }),
     r ? el("span", { class: "count", text: `${nf(r.things)} ${r.things === 1 ? section.noun[0] : section.noun[1]}` }) : null));
   body.push(el("p", { class: "wb-headline", text: sectionHeadline(section, st, vi) }));
   if (st.status === "unreadable" || st.status === "login") {
@@ -108,7 +109,7 @@ function drawSection(section) {
     body.push(el("div", { class: "wb-problem" }, st.problem?.raw ? el("details", { class: "tech" }, el("summary", { text: "Technical details" }), el("div", { text: st.problem.raw })) : null));
   }
   if (r) {
-    for (const c of sectionNotes(st)) body.push(el("p", { class: "cap", text: c }));
+    for (const c of pageNotes(st)) body.push(el("p", { class: "cap", text: c }));
     for (const c of r.caveats || []) body.push(el("p", { class: "hint", text: c }));
     if (!r.groups.length && tone !== "partial") body.push(el("p", { class: "wb-checked", text: section.checked }));
     if (r.groups.length) {

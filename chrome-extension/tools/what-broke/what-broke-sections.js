@@ -9,5 +9,10 @@ import { flowsSection } from "./what-broke-flows.js";
 import { jobsSection } from "./what-broke-jobs.js";
 import { loadsSection } from "./what-broke-loads.js";
 import { deploysSection } from "./what-broke-deploys.js";
+import { loginsSection } from "./what-broke-logins.js";
+import { approvalsSection } from "./what-broke-approvals.js";
+import { limitsSection } from "./what-broke-limits.js";
+import { quietSection } from "./what-broke-quiet.js";
 
-export const SECTIONS = [flowsSection, jobsSection, loadsSection, deploysSection];
+// What failed in the period first (kind "failed"), then what needs attention now (kind "attention").
+export const SECTIONS = [flowsSection, jobsSection, loadsSection, deploysSection, loginsSection, approvalsSection, limitsSection, quietSection];

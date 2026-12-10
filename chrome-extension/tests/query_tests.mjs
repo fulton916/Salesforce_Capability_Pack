@@ -489,8 +489,8 @@ export async function run(test) {
     assert.equal(lines[2], "001000000000002AAA\t'=1+1\t1234567890123456\tfalse");
     assert.ok(tsv.includes('001000000000003AAA\t"line one\nline two"\t\t\r\n'));
     assert.ok(tsv.includes("001000000000004AAA\t'+x\t"));
-    // the same inputs are made safe in the same way as shared/csv.js does for a CSV
-    for (const bad of ["=1", "+1", "-1", "@a", "\t1", "\r1"]) {
+    // the same inputs are made safe as shared/csv.js does for a CSV (a plain negative number such as -1 is the one exception there; the TSV still guards it)
+    for (const bad of ["=1", "+1", "-1-2", "@a", "\t1", "\r1"]) {
       assert.ok(toCsv([[bad]]).includes(`'${bad}`), "csv");
       assert.ok(toTsv([[bad]]).replace(/^"|"\r\n$/g, "").startsWith(`'${bad}`), "tsv");
     }

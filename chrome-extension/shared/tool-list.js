@@ -25,7 +25,7 @@ export const TOOLS = [
     id: "what-broke",
     page: "tools/what-broke/what-broke.html",
     title: "What broke since yesterday?",
-    description: "See in plain words what failed in this org: flows, background jobs, data loads and deployments",
+    description: "See in plain words what failed in this org and what needs attention now: flows, background jobs, data loads, deployments, failed sign-ins, approvals waiting on inactive people, limits and quiet integrations",
   },
   {
     id: "hierarchy",
@@ -41,6 +41,15 @@ export const TOOLS = [
     // Needs the record open in this tab: its Id goes in the address of the page.
     needsRecord: true,
     noRecordDescription: "Open a record first, then explain who can see it and why",
+  },
+  {
+    id: "record-fields",
+    page: "tools/record-fields/record-fields.html",
+    title: "All fields of this record",
+    description: "See every field of the record open in this tab, including those not on the page layout, with labels, values and API names",
+    // Starts from the record open in this tab: its Id goes in the address of the page (an Id or address can also be pasted there).
+    needsRecord: true,
+    noRecordDescription: "Open a record first, or paste a record Id on the page, to see all its fields",
   },
   {
     id: "flow-usage",

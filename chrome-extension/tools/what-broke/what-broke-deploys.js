@@ -151,13 +151,12 @@ export function buildDeployResult(rows, { capped = false, reasons = null, tz } =
   const checks = groups.filter((g) => g.only).length;
   const tail = [];
   if (checks) tail.push(`${nf(checks)} of them ${checks === 1 ? "was" : "were"} only a check (validation).`);
-  if (unread) tail.push(`The reason could not be read for ${nf(unread)} of them.`);
-  if (reasons && rows.length > MAX_REASONS) tail.push(`Reasons were read for the newest ${MAX_REASONS} only; the others show counts.`);
+  // A reason that could not be read, and reasons read for the newest MAX_REASONS only, are said once, in the notes (`gaps` below).
   // What the page, the copy and the CSV must say is missing (not the same as the headline's tail: this is what makes the file not complete).
   const gaps = [];
   if (unread) gaps.push(`The reason could not be read for ${countOf(unread, ["deployment", "deployments"])}; the Reason column of the file says which.`);
-  if (reasons && rows.length > MAX_REASONS) gaps.push(`Reasons were read for the newest ${MAX_REASONS} deployments only; the other ${nf(rows.length - MAX_REASONS)} have counts but no reason.`);
-  if (droppedProblems) gaps.push(`${nf(droppedProblems)} more problems were found than the ${nf(KEPT)} per kind and deployment that are kept, so the file does not list them all.`);
+  if (reasons && rows.length > MAX_REASONS) gaps.push(`Reasons were read for the newest ${MAX_REASONS} deployments only; the other ${nf(rows.length - MAX_REASONS)} ${rows.length - MAX_REASONS === 1 ? "has" : "have"} counts but no reason.`);
+  if (droppedProblems) gaps.push(`${countOf(droppedProblems, ["more problem was", "more problems were"])} found than the ${nf(KEPT)} per kind and deployment that are kept, so the file does not list them all.`);
   if (cutTexts) gaps.push(`${countOf(cutTexts, ["problem text was", "problem texts were"])} longer than ${nf(TEXT_MAX)} letters and shortened (the end is replaced by "...").`);
   return {
     things: groups.length,

@@ -18,6 +18,9 @@
 .wb { border-left: 4px solid var(--line); }
 .wb[data-tone="failed"] { border-left-color: var(--risk); }
 .wb[data-tone="clean"] { border-left-color: var(--good); }
+/* "needs attention now" (approvals, limits, quiet integrations) is not a failure: the warning colour, not the risk colour */
+.wb[data-kind="attention"][data-tone="failed"] { border-left-color: var(--warn); }
+.wb[data-kind="attention"][data-tone="failed"] .tone { color: var(--warn); }
 .wb[data-tone="unreadable"], .wb[data-tone="partial"] { border-left-color: var(--warn); background: var(--warn-bg); }
 .wb[data-tone="partial"] { border-left-style: dashed; }
 .wb[data-tone="pending"] { border-left-color: var(--line); }
