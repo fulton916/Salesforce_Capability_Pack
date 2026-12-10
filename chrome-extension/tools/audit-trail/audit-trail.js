@@ -7,13 +7,13 @@ import { searchUsers } from "../../shared/users-read.js";
 import { matchUsers, pastedUserId } from "../../shared/users-logic.js";
 import { toCsv } from "../../shared/csv.js";
 import { readAuditTrail, plainProblem, plainUserSearchProblem } from "./audit-trail-read.js";
+import { createPipeline } from "./audit-trail-pipeline.js";
 import {
-  PERIODS, DEFAULT_PERIOD, PAGE_ROWS, FACETS, FACET_TITLES, SEARCH_HINT, NO_SECTION, NO_USER, CHOICES, CHOICE_LABELS, PERSON_FACET_HINT, searchLimitNote, STALE_TEXT,
-  READ_STEP, MAX_HELD, OLDER_STALE_TEXT, buildCoverage, olderLabel, olderProgressText, coverageWords, continuationStart,
-  coverageFits, readFor, personView, personWords, whoLabel, id15,
-  periodBounds, timeZoneName, formatLocal, formatUtc, parseSearch, highlightParts, emptyFilters, buildPeople, runFilters, facetOptions,
-  toggleChoice, hasFilters, filterChips, removeChip, clearFilters, sortEntries, timeSpan, partialNote, statusLine, emptyText, progressText,
-  ticketText, shownText, csvRows, matchCounts, readingStatusLine, matchBreakdown, chooseFocus, copyWithFallback, demoRecords, demoApi,
+  PERIODS, DEFAULT_PERIOD, CHANGE_TYPES, DEFAULT_TYPE, typeOf, FLOWS_TIP, PAGE_ROWS, FACETS, FACET_TITLES, SEARCH_HINT, NO_SECTION, NO_USER, CHOICES, CHOICE_LABELS,
+  PERSON_FACET_HINT, SEARCH_LIMIT_NOTE, STALE_TEXT, ANOTHER_USER_TAG, MAX_HELD, STOPPING_TEXT, buildCoverage, coverageWords, continuationStart, widerSearches, choiceName, earlierChoiceText,
+  coverageFits, readFor, personWords, whoLabel, id15, periodBounds, timeZoneName, formatLocal, formatUtc, highlightParts, emptyFilters, facetOptions, facetCountText,
+  toggleChoice, hasFilters, filterChips, removeChip, clearFilters, sortEntries, topEntries, timeSpan, partialNote, statusLine, emptyText, progressText, personEmptied, focusAfterSearch,
+  BY_HINT, clearLabel, readLineText, ticketText, shownText, csvRows, matchCounts, readingStatusLine, matchBreakdown, chooseFocus, copyWithFallback, demoRecords, demoManyRecords, demoApi,
 } from "./audit-trail-logic.js";
 import { startLiveReload } from "../../shared/livereload.js";
 import { issueUrl, FEEDBACK_TOOLS, versionText } from "../../shared/feedback.js";
@@ -24,17 +24,13 @@ const DEV = params.has("dev"); // served by dev/dev_server.py, which forwards AP
 const HOST = params.get("host");
 const TZ = timeZoneName();
 const DEBOUNCE_MS = 150;
-const REFRESH_MS = 250; // while entries arrive, redraw at most this often
+const REFRESH_MS = 250; // while changes arrive, redraw at most this often
+const SLICE_MS = 20; // one slice of filtering takes about this long, so the page can answer typing in between
 const CLIP_OVER = 200; // a "What changed" text longer than this is clipped, with "Show all"
 const FACET_ROWS = 100;
-// One read keeps READ_STEP entries; "Read older entries" adds more, up to MAX_HELD in memory. In demo mode only, ?cap=200
-// makes the step 200 and the limit three steps (600), so the button, the limit and the end can be tried with 480 made-up entries.
-const capParam = DEMO ? Number(params.get("cap")) : 0;
-const STEP = Number.isInteger(capParam) && capParam >= 1 ? capParam : READ_STEP;
-const HELD_MAX = STEP === READ_STEP ? MAX_HELD : STEP * 3;
-const LIMITS = { step: STEP, maxHeld: HELD_MAX };
-const LIMIT_NOTE = searchLimitNote(STEP, HELD_MAX);
-const COLUMNS = [["when", "When"], ["who", "Who"], ["section", "Section"], ["what", "What changed"], ["kind", "Kind of change"]];
+// Demo only: ?demo=1&many=650000 makes that many made-up changes, so a very long list can be tried; ?demo=1&fail=1 loses the connection part way.
+const MANY = DEMO ? Math.min(Number.parseInt(params.get("many"), 10) || 0, 2000000) : 0;
+const COLUMNS = [["when", "When"], ["who", "Who"], ["section", "Area of Setup"], ["what", "What changed"], ["kind", "Kind of change"]];
 
 const $ = (sel, root = document) => root.querySelector(sel);
 
@@ -58,12 +54,13 @@ try { manifestVersion = chrome.runtime.getManifest().version; } catch { /* dev s
 // Kept in memory for this page only.
 const state = {
   api: null, demo: null, orgName: "",
-  choice: "by", // what to find for the picked person (the person itself is `filters.who.person`)
-  entries: [], total: null, cov: null, ctx: null, cover: null, // what was read, and what it was asked for
-  control: null, run: 0, reading: false, continuing: false, readQuery: null, readSig: "", // readQuery and readSig: what the entries held were asked for
+  choice: "by", // which changes to find for the picked person (the person itself is `filters.who.person`)
+  entries: [], total: null, cov: null, ctx: null, cover: null, // what was found, and what it was asked for
+  control: null, run: 0, reading: false, readQuery: null, readSig: "", was: "", asked: null, bounds: null, startedAt: 0, // readQuery, readSig, was: what the changes held were asked for
 
-  filters: emptyFilters(), base: [], baseKey: "", people: new Map(), counts: null, parsed: parseSearch(""),
-  view: [], sort: { key: "when", dir: "desc" }, drawn: PAGE_ROWS, openSeq: null,
+  pipe: createPipeline(),
+  filters: emptyFilters(), shown: [], base: [], rows: [], people: new Map(), counts: null, parsed: { include: [], exclude: [] },
+  sort: { key: "when", dir: "desc" }, drawn: PAGE_ROWS, openSeq: null,
   facetFind: { section: "", kind: "", person: "" }, facetShow: { section: FACET_ROWS, kind: FACET_ROWS, person: FACET_ROWS },
 };
 
@@ -98,13 +95,19 @@ function keepFocus(container, rebuild, { prefer = null, fallback = null } = {}) 
 }
 
 const searchedInMemory = () => !!state.filters.who && state.filters.who.choice !== "by";
-const periodSig = () => `${$("#period").value}|${$("#period").value === "dates" ? `${$("#dateFrom").value}|${$("#dateTo").value}` : ""}`;
+/** What When and Type of change are set to now: a search is for exactly this. */
+const choiceSig = () => `${$("#period").value}|${$("#period").value === "dates" ? `${$("#dateFrom").value}|${$("#dateTo").value}` : ""}|${$("#type").value}`;
+const sameChoice = () => choiceSig() === state.readSig;
+const searchedBefore = () => !!state.ctx && (state.reading || !!state.cov);
+/** True when pressing Enter in the words box must start a new search: nothing was searched yet, or When, Type or Person need one. */
+const needsNewSearch = () => !searchedBefore() || !sameChoice() || !coverageFits(state.cover, state.filters.who);
 
-// ---------- the read ----------
+// ---------- the search ----------
 
 function periodNow() {
   return periodBounds($("#period").value, new Date(), { from: $("#dateFrom").value, to: $("#dateTo").value });
 }
+const periodWords = (b) => ($("#period").value === "dates" ? b.detail : b.label);
 
 function setBusy(on) {
   state.reading = on;
@@ -112,214 +115,231 @@ function setBusy(on) {
   $("#stop").disabled = false;
 }
 
-async function readNow() {
-  const bounds = periodNow();
-  if (!bounds.ok) { showError(bounds.error); return; }
+const oldestHeld = () => {
+  const last = state.entries[state.entries.length - 1];
+  return last && Number.isFinite(last.ms) ? last.ms : timeSpan(state.entries).min;
+};
+
+/**
+ * One search. `keep` (the "Keep searching" button): go on from the oldest second held, with the same period, type and person
+ * the held changes were asked for; the held changes of that second are dropped by Id, so none is lost or doubled.
+ */
+async function runSearch(keep) {
   if (!state.api) return;
-  showError("");
-  showError("", "", "#personError");
-  if (state.control) state.control.cancel = true; // an older read still running is dropped: its pages never mix in
+  let query;
+  let continuation = null;
+  if (keep) {
+    if (state.reading || !state.cov || !state.cov.canMore || !state.readQuery) return;
+    if (!sameChoice() || !coverageFits(state.cover, state.filters.who)) { render(); return; } // never go on with a search that is not the one on screen
+    const start = continuationStart(state.entries);
+    if (!start) return;
+    query = { ...state.readQuery, olderOrEqualMs: start.oldestMs };
+    continuation = { held: state.entries.length, skipIds: start.skipIds, seqStart: state.entries.length };
+  } else {
+    const bounds = periodNow();
+    if (!bounds.ok) { showError(bounds.error); return; }
+    const asked = readFor(state.filters.who);
+    const typeId = $("#type").value;
+    query = { from: bounds.from, to: bounds.to, type: typeId, userId: asked.userId, delegateUser: asked.delegateUser };
+    state.bounds = bounds;
+    state.asked = { period: $("#period").value, type: typeId };
+    state.readQuery = query;
+    state.cover = asked.cover;
+    state.readSig = choiceSig();
+    state.was = choiceName(periodWords(bounds), typeOf(typeId).label);
+    state.startedAt = Date.now();
+    state.entries = [];
+    state.total = null;
+    state.cov = null;
+    state.openSeq = null;
+    state.drawn = PAGE_ROWS;
+    state.ctx = { periodDetail: bounds.detail, typeLabel: typeOf(typeId).label, tz: TZ };
+    state.readDetail = bounds.detail;
+    drawReadLine();
+  }
+  const hadFocus = document.activeElement === $("#keepGoing");
+  if (state.control) state.control.cancel = true; // a search still running is dropped: its pages never mix in
   const token = ++state.run;
   const control = { stop: false, cancel: false };
   state.control = control;
-  state.entries = [];
-  state.total = null;
-  state.cov = null;
-  state.openSeq = null;
-  state.drawn = PAGE_ROWS;
-  state.baseKey = "";
-  state.continuing = false;
-  state.readSig = periodSig();
-  const asked = readFor(state.filters.who);
-  state.cover = asked.cover;
-  state.ctx = { periodDetail: bounds.detail, tz: TZ };
+  showError("");
+  showError("", "", "#personError");
   $("#results").hidden = false;
-  $("#readLine").textContent = `${bounds.detail}. ${asked.cover.kind === "by" ? `Read: entries made by ${personWords(state.filters.who.person)}, and entries that have them as the delegate user.` : "Read: every entry in the period."} Times are in ${TZ}.`;
+  if (keep) state.cov = { ...state.cov, canMore: false };
   setBusy(true);
-  $("#progress").textContent = "Counting the entries...";
+  state.stopPressed = false;
+  if (hadFocus) $("#stop").focus({ preventScroll: true }); // the button is hidden while it searches
+  $("#progress").textContent = progressText({ checked: state.entries.length, total: state.total, keep });
   refilter();
-  const query = { from: bounds.from, to: bounds.to, userId: asked.userId, delegateUser: asked.delegateUser };
-  state.readQuery = query;
   let result;
   try {
     result = await readAuditTrail(state.api, query, {
-      control, max: STEP,
-      onTotal: (t) => { if (token === state.run) { state.total = t; $("#progress").textContent = progressText(0, t); } },
-      onPage: (batch, n) => {
-        if (token !== state.run) return;
-        for (let i = 0; i < batch.length; i++) state.entries.push(batch[i]);
-        $("#progress").textContent = progressText(n, state.total);
-        scheduleRefilter();
-      },
-    });
-  } catch (e) {
-    if (token !== state.run) return;
-    result = { status: "failed", read: state.entries.length, total: state.total, problem: plainProblem(e) };
-  }
-  if (token !== state.run || result.status === "cancelled") return;
-  const hadStop = document.activeElement === $("#stop");
-  setBusy(false);
-  $("#progress").textContent = "";
-  clearTimeout(refreshTimer);
-  refreshTimer = null;
-  state.cov = buildCoverage({ status: result.status, read: state.entries.length, total: result.total, oldestMs: timeSpan(state.entries).min }, LIMITS);
-  if (result.problem) showError(result.problem.message, result.problem.raw);
-  if (result.status === "failed" && state.entries.length === 0) { // nothing was read: only the error shows, and no older list stays on screen
-    state.cov = null;
-    state.cover = null;
-    $("#results").hidden = true;
-    return;
-  }
-  refilter();
-  if (hadStop) focusAfterStop();
-}
-
-/** Stop went away with the keyboard on it: go to the button that reads older entries, else to the status line. */
-function focusAfterStop() {
-  const older = $("#readOlder");
-  (!older.closest("[hidden]") && !$("#older").hidden ? older : $("#status")).focus({ preventScroll: true });
-}
-
-/**
- * "Read older entries": continues the SAME read (the period, person and choice it was asked with, kept in `state.readQuery`)
- * with the same WHERE plus CreatedDate <= the oldest second held. Entries already held from that second are dropped by Id.
- * It is refused when the period shown in the boxes is no longer the one that was read.
- */
-async function readOlder() {
-  if (state.reading || !state.cov || !state.cov.canMore || !state.api || !state.readQuery) return;
-  const room = Math.min(STEP, HELD_MAX - state.entries.length);
-  if (room <= 0) { drawOlder(); return; }
-  if (periodSig() !== state.readSig || !coverageFits(state.cover, state.filters.who)) { drawOlder(); return; } // never continue a read that is not the one on screen
-  const start = continuationStart(state.entries);
-  if (!start) return;
-  showError("");
-  const hadFocus = document.activeElement === $("#readOlder");
-  const token = ++state.run;
-  const control = { stop: false, cancel: false };
-  state.control = control;
-  state.continuing = true;
-  setBusy(true);
-  $("#progress").textContent = olderProgressText(state.entries.length, state.total);
-  refilter();
-  if (hadFocus) $("#stop").focus({ preventScroll: true }); // the button is hidden while it reads
-  let result;
-  try {
-    result = await readAuditTrail(state.api, { ...state.readQuery, olderOrEqualMs: start.oldestMs }, {
-      control, max: room,
-      continuation: { total: state.total, held: state.entries.length, skipIds: start.skipIds, seqStart: state.entries.length },
+      control, continuation,
+      onTotal: (t) => { if (token === state.run) state.total = t; },
       onPage: (batch) => {
         if (token !== state.run) return;
         for (let i = 0; i < batch.length; i++) state.entries.push(batch[i]);
-        $("#progress").textContent = olderProgressText(state.entries.length, state.total);
-        scheduleRefilter();
+        pump();
       },
     });
   } catch (e) {
     if (token !== state.run) return;
-    result = { status: "failed", read: 0, total: state.total, problem: plainProblem(e) };
+    result = { status: "failed", total: state.total, problem: plainProblem(e) };
   }
   if (token !== state.run || result.status === "cancelled") return;
-  const hadStop = document.activeElement === $("#stop");
-  state.continuing = false;
+  const act = document.activeElement;
+  const active = act === $("#stop") ? "stop" : (!act || act === document.body || act === document.documentElement) ? "body" : "other";
+  const stopPressed = state.stopPressed;
+  state.stopPressed = false;
   setBusy(false);
   $("#progress").textContent = "";
-  clearTimeout(refreshTimer);
-  refreshTimer = null;
-  // What was read before stays; the coverage is the whole of it: everything held, back to the oldest entry now held.
-  state.cov = buildCoverage({ status: result.status, read: state.entries.length, total: state.total, oldestMs: timeSpan(state.entries).min }, LIMITS);
+  if (Number.isFinite(result.total)) state.total = result.total;
+  const b = state.bounds;
+  state.cov = buildCoverage({
+    status: result.status, checked: state.entries.length, total: state.total, oldestMs: oldestHeld(),
+    fromMs: b?.from ? b.from.getTime() : null, toMs: b?.to ? b.to.getTime() : state.startedAt, toExclusive: !!b?.to, nowMs: state.startedAt,
+  }, { maxHeld: MAX_HELD });
   if (result.problem) showError(result.problem.message, result.problem.raw);
-  refilter();
-  if (hadStop) focusAfterStop();
+  if (result.status === "failed" && state.entries.length === 0) { // nothing was found: only the error shows, and no older list stays on screen
+    state.cov = null;
+    state.cover = null;
+    $("#results").hidden = true;
+    if (focusAfterSearch({ stopPressed, active, keepShown: false })) $("#read").focus({ preventScroll: true }); // nothing else is left to land on
+    return;
+  }
+  render();
+  const go = focusAfterSearch({ stopPressed, active, keepShown: !$("#keepGoing").hidden && !$("#keepGoing").closest("[hidden]") });
+  if (go) focusAfterStop();
 }
 
-/** The button that reads older entries, or the words that say why not. Shown only for a read that can continue. */
-function drawOlder() {
-  const box = $("#older");
-  const cov = state.cov;
-  const can = !state.reading && !!cov && cov.canMore;
-  const same = periodSig() === state.readSig;
-  box.hidden = !can;
-  $("#readOlder").hidden = !can || !same;
-  $("#olderNote").textContent = can && !same ? OLDER_STALE_TEXT : "";
-  if (can && same) $("#readOlder").textContent = olderLabel(cov);
+/** Stop went away with the keyboard on it: go to the button that keeps searching, else to the status line. */
+function focusAfterStop() {
+  const keepBtn = $("#keepGoing");
+  (!keepBtn.hidden && !keepBtn.closest("[hidden]") ? keepBtn : $("#status")).focus({ preventScroll: true });
 }
 
-let refreshTimer = null;
-let lastRefilterMs = 0;
-function scheduleRefilter() {
-  if (refreshTimer) return;
-  // With many entries a redraw takes longer: wait a few times as long, so typing and clicking stay responsive while entries arrive.
-  refreshTimer = setTimeout(() => { refreshTimer = null; refilter(); }, Math.max(REFRESH_MS, lastRefilterMs * 3));
+// ---------- filtering in slices ----------
+// The filtering goes through the held changes a slice at a time (audit-trail-pipeline.js), so typing is never blocked for long.
+
+let pumpTimer = null;
+let renderTimer = null;
+let lastRender = 0;
+
+function pump() {
+  if (pumpTimer) return;
+  pumpTimer = setTimeout(() => {
+    pumpTimer = null;
+    const idle = state.pipe.step(SLICE_MS);
+    if (!idle) pump();
+    scheduleRender(idle);
+  }, 0);
 }
 
-// ---------- filtering and drawing ----------
+function scheduleRender(idle) {
+  if (renderTimer && !(idle && !state.reading)) return;
+  clearTimeout(renderTimer);
+  const wait = idle && !state.reading ? 0 : Math.max(0, REFRESH_MS - (performance.now() - lastRender));
+  renderTimer = setTimeout(() => { renderTimer = null; render(); }, wait);
+}
 
-const whoKey = (w) => (w ? `${w.choice}|${w.person.id}|${w.person.username || ""}|${w.person.email || ""}|${w.person.name || ""}` : "");
+const whoOf = () => state.filters.who;
 
-/** Run the person, the search and the lists over what was read, sort, and draw. Nothing is asked of the org. */
+/** Start the filtering again after the person, the words or a filter changed (the unfinished pass is dropped), and draw what is there. */
 function refilter() {
-  const who = state.filters.who;
-  const fits = coverageFits(state.cover, who);
+  const fits = coverageFits(state.cover, whoOf());
   $("#stale").hidden = fits;
   $("#stale").textContent = fits ? "" : STALE_TEXT;
   $("#resultBody").hidden = !fits;
   if (!fits) { drawChips(); return; } // never show the old list under a label it does not match
-  const t0 = performance.now();
-  const key = `${state.entries.length}|${whoKey(who)}`;
-  if (state.baseKey !== key) {
-    state.base = personView(state.entries, who);
-    state.baseKey = key;
-    state.people = buildPeople(state.base);
-  }
-  state.parsed = parseSearch(state.filters.search);
-  const res = runFilters(state.base, state.filters);
-  state.counts = res.counts;
-  state.view = state.sort.key === "when" && state.sort.dir === "desc" ? res.shown : sortEntries(res.shown, state.sort.key, state.sort.dir);
-  drawAll();
-  lastRefilterMs = performance.now() - t0;
+  state.pipe.setSource(state.entries);
+  state.pipe.configure(whoOf(), state.filters);
+  pump();
+  scheduleRender(false);
 }
 
-function drawAll() {
+/** Draw everything from what the filtering has so far. Counts and lists are drawn only when the pass has caught up with the changes held. */
+function render() {
+  clearTimeout(renderTimer);
+  renderTimer = null;
+  lastRender = performance.now();
+  const fits = coverageFits(state.cover, whoOf());
+  $("#stale").hidden = fits;
+  $("#resultBody").hidden = !fits;
+  drawEarlier();
+  if (!fits) { drawChips(); return; }
+  const p = state.pipe;
+  const idle = p.idle;
+  state.shown = p.shown;
+  state.base = p.base;
+  state.people = p.people;
+  state.counts = p.counts;
+  state.parsed = p.parsed;
+  state.rows = state.sort.key === "when" && state.sort.dir === "desc" ? state.shown.slice(0, state.drawn) : topEntries(state.shown, state.sort.key, state.sort.dir, state.drawn);
+  drawReadLine();
   drawPartial();
   drawChips();
-  drawFacets();
-  drawStatus();
-  drawTable();
+  if (idle) drawFacets();
+  drawStatus(idle);
+  if (tableIsCurrent()) drawMoreButton(); else drawTable();
+  if (state.reading) $("#progress").textContent = $("#stop").disabled ? STOPPING_TEXT : progressText({ checked: state.entries.length, total: state.total, found: hasFilters(state.filters) ? state.shown.length : null, keep: state.entries.length > 0 && !!state.readQuery?.olderOrEqualMs });
 }
 
-/** The coverage with "more can be read" taken away when the period in the boxes is no longer the one that was read (the button is not offered then). */
-function coverageShown() {
-  const c = state.cov;
-  return c && c.canMore && periodSig() !== state.readSig ? { ...c, canMore: false } : c;
+/** When When or Type of change is not what the changes on screen were searched for, say so (the results stay). */
+function drawEarlier() {
+  const box = $("#earlier");
+  const on = searchedBefore() && !sameChoice();
+  box.hidden = !on;
+  box.textContent = on ? earlierChoiceText(state.was) : "";
+}
+
+/** The line under the results heading: the search, and which changes the person is picked for (it follows the Which changes box). */
+function drawReadLine() {
+  if (!state.ctx) return;
+  $("#readLine").textContent = readLineText({ detail: state.readDetail, typeLabel: state.ctx.typeLabel, who: state.filters.who, tz: TZ });
+}
+
+/** The coverage as it is now: a search still running is "running" (never complete). */
+function coverageNow() {
+  if (state.reading) return { status: "running", checked: state.entries.length, total: state.total, oldestMs: oldestHeld(), canMore: false, maxHeld: MAX_HELD };
+  return state.cov;
 }
 
 function drawPartial() {
-  const mem = $("#memNote");
-  mem.hidden = !searchedInMemory();
-  mem.textContent = searchedInMemory() ? LIMIT_NOTE : "";
-  // While older entries are read the list is still only part of the period: say so with the numbers so far.
-  let cov = state.cov && state.continuing ? { ...state.cov, status: "continuing", read: state.entries.length, total: state.total, oldestMs: timeSpan(state.entries).min } : state.cov;
-  if (cov && cov.canMore && periodSig() !== state.readSig) cov = { ...cov, canMore: false };
-  const note = cov ? partialNote({ ...cov, searched: searchedInMemory() }, TZ, { onPage: true }) : null;
-  const box = $("#partial");
-  box.hidden = !note;
-  box.textContent = note || "";
-  drawOlder();
+  const cov = coverageNow();
+  const can = !state.reading && !!state.cov && state.cov.canMore && sameChoice();
+  const note = cov ? partialNote({ ...cov, searched: searchedInMemory() }, TZ, { onPage: true, keepOk: can }) : null; // never name a button that is hidden
+  $("#partialBox").hidden = !note;
+  $("#partial").textContent = note || "";
+  $("#keepGoing").hidden = !can;
 }
 
-function drawStatus() {
+function drawStatus(idle) {
   const n = state.entries.length;
   const status = $("#status");
   const who = state.filters.who;
   const about = who ? matchCounts(state.base) : null;
-  if (state.reading) status.textContent = readingStatusLine(state.view.length, who ? 0 : n, about);
-  else if (state.cov) status.textContent = statusLine(state.view.length, n, coverageShown(), about, TZ);
+  if (state.reading || !idle) status.textContent = readingStatusLine(state.shown.length, n, about, who?.choice);
+  else if (state.cov) status.textContent = statusLine(state.shown.length, n, state.cov, about, TZ, who?.choice);
   else status.textContent = "";
   $("#clear").hidden = !hasFilters(state.filters);
-  const empty = $("#empty");
-  const none = !state.reading && state.cov && state.view.length === 0;
-  empty.hidden = !none;
-  if (none) empty.textContent = emptyText({ read: n, partial: state.cov.status !== "complete", filtered: hasFilters(state.filters), person: who ? personWords(who.person) : "", baseCount: state.base.length, baseSplit: who ? matchBreakdown(matchCounts(state.base)) : "", cover: coverageWords(coverageShown(), TZ) });
+  $("#clear").textContent = clearLabel(state.filters);
+  const none = idle && !state.reading && !!state.cov && state.shown.length === 0;
+  $("#emptyBox").hidden = !none;
+  $("#searchLonger").hidden = true;
+  $("#searchAllTypes").hidden = true;
+  if (!none) return;
+  const typeId = state.asked?.type || DEFAULT_TYPE;
+  $("#empty").textContent = emptyText({
+    checked: n, partial: state.cov.status !== "complete", filtered: hasFilters(state.filters), person: who ? personWords(who.person) : "", baseCount: state.base.length,
+    baseSplit: who ? matchBreakdown(matchCounts(state.base)) : "", cover: coverageWords(state.cov, TZ),
+    cov: state.cov, tz: TZ, typeLabel: typeId === DEFAULT_TYPE ? null : typeOf(typeId).label, choice: who?.choice, askedFor: state.cover?.kind === "by",
+    hasWords: !!String(state.filters.search || "").trim(),
+  });
+  if (state.cov.status === "complete" && state.asked) {
+    const w = widerSearches({ ...state.asked, oldAll: !!state.cov.oldAll });
+    $("#searchLonger").hidden = !w.longer;
+    $("#searchAllTypes").hidden = !w.allTypes;
+  }
 }
 
 function drawChips() {
@@ -345,7 +365,7 @@ function initFacets() {
   for (const name of FACETS) {
     const box = facetBox(name);
     const body = $(".fbody", box);
-    const find = el("input", { type: "search", placeholder: `Search ${FACET_TITLES[name].toLowerCase()}`, "aria-label": `Search the ${FACET_TITLES[name].toLowerCase()} list`, autocomplete: "off" });
+    const find = el("input", { type: "search", placeholder: `Find in: ${FACET_TITLES[name]}`, "aria-label": `Find in the list: ${FACET_TITLES[name]}`, autocomplete: "off" });
     find.addEventListener("input", () => { state.facetFind[name] = find.value; state.facetShow[name] = FACET_ROWS; drawFacet(name); });
     body.append(find, el("ul", { class: "opts" }), el("div", { class: "foot" }));
     if (name === "person") body.prepend(el("p", { class: "hint", text: PERSON_FACET_HINT }));
@@ -358,7 +378,7 @@ function drawFacets() {
     const n = state.counts ? state.counts[name].size : 0;
     const f = state.filters[name];
     const chosen = f.inc.size + f.exc.size;
-    $(`#fn-${name}`).textContent = state.entries.length ? `${nf(n)} ${n === 1 ? "choice" : "choices"}${chosen ? `, ${chosen} chosen` : ""}` : "";
+    $(`#fn-${name}`).textContent = state.entries.length ? facetCountText(name, n, chosen) : "";
     if (facetBox(name).open) drawFacet(name);
   }
 }
@@ -372,17 +392,17 @@ function drawFacet(name, firstNew = -1) {
   const shown = all.slice(0, state.facetShow[name]);
   const optKey = (o) => `f:${name}:c:${o.key}`;
   const lis = shown.map((o) => {
-    const code = name === "kind" ? o.key : name === "person" ? state.people.get(o.key)?.username || o.key : "";
+    const code = name === "kind" ? o.codes.join(", ") : name === "person" ? state.people.get(o.key)?.username || o.key : "";
     const hidden = o.state === "exclude";
     return el("li", { class: o.state },
       el("label", {},
-        el("input", { type: "checkbox", "data-fk": optKey(o), checked: o.state === "include", "aria-label": `Only show ${o.label}`, onchange: () => { toggleChoice(state.filters, name, "include", o.key); refilter(); } }),
+        el("input", { type: "checkbox", "data-fk": optKey(o), checked: o.state === "include", "aria-label": `Only show ${o.label}`, onchange: () => { toggleChoice(state.filters, name, "include", o.key); state.drawn = PAGE_ROWS; refilter(); } }),
         el("span", { class: "lab", text: o.label }),
         code && code !== o.label ? el("span", { class: "code", text: code }) : null),
       el("span", { class: "cnt", text: nf(o.count) }),
-      el("button", { type: "button", "data-fk": `f:${name}:h:${o.key}`, "aria-label": `${hidden ? "Show again" : "Hide"}: ${o.label}`, text: hidden ? "Show again" : "Hide", onclick: () => { toggleChoice(state.filters, name, "exclude", o.key); refilter(); } }));
+      el("button", { type: "button", "data-fk": `f:${name}:h:${o.key}`, "aria-label": `${hidden ? "Show again" : "Hide"}: ${o.label}`, text: hidden ? "Show again" : "Hide", onclick: () => { toggleChoice(state.filters, name, "exclude", o.key); state.drawn = PAGE_ROWS; refilter(); } }));
   });
-  if (!lis.length) lis.push(el("li", {}, el("span", { class: "none", text: state.entries.length ? "Nothing matches." : "Nothing read yet." })));
+  if (!lis.length) lis.push(el("li", {}, el("span", { class: "none", text: state.entries.length ? "Nothing matches." : "Nothing found yet." })));
   const foot = $(".foot", body);
   const prefer = firstNew >= 0 && all[firstNew] ? optKey(all[firstNew]) : null; // after "Show more", the first option it added
   keepFocus(body, () => {
@@ -401,11 +421,11 @@ function drawHead() {
     const on = state.sort.key === key;
     return el("th", { "aria-sort": on ? (state.sort.dir === "desc" ? "descending" : "ascending") : "none" },
       el("button", {
-        type: "button", class: "sorthead", "data-key": key, title: "Click to sort; click again to reverse",
+        type: "button", class: "sorthead", "data-key": key, title: "Click to sort. Click again to reverse.",
         onclick: () => {
           state.sort = on ? { key, dir: state.sort.dir === "asc" ? "desc" : "asc" } : { key, dir: key === "when" ? "desc" : "asc" };
           drawHead();
-          refilter();
+          render();
           $(`button.sorthead[data-key="${key}"]`)?.focus();
         },
       }, label, on
@@ -416,24 +436,61 @@ function drawHead() {
 
 const personLabel = (e) => (e.userId ? state.people.get(e.userId)?.label || whoLabel(e) : NO_USER);
 
+// Building 200 rows is a few thousand elements: on a slow computer that is one long block. So a table that nobody is
+// using with the keyboard is built in batches, and a table that is already on screen is not built again when nothing in it changed.
+const ROW_BATCH = 40;
+let tableToken = 0;
+/** What the rows on screen were built from: the same changes, words (for the marks), people (for the names) and open row. */
+const tableKey = () => `${state.filters.search}|${state.openSeq}`;
+let drawnTable = null;
+function tableIsCurrent() {
+  const d = drawnTable;
+  const rows = state.rows;
+  if (!d || d.key !== tableKey() || d.people !== state.people || d.rows.length !== rows.length) return false;
+  for (let i = 0; i < rows.length; i++) if (d.rows[i] !== rows[i]) return false;
+  return true;
+}
+
+function drawMoreButton() {
+  const more = $("#more");
+  const left = state.shown.length - state.rows.length;
+  more.hidden = left <= 0;
+  more.textContent = `Show ${PAGE_ROWS} more (${nf(left)} left)`;
+}
+
 function drawTable(firstNew = -1) {
   const table = $("#table");
-  const list = state.view;
+  const list = state.rows;
   table.hidden = list.length === 0;
   const body = $("#rows");
-  const n = Math.min(list.length, state.drawn);
-  const nodes = [];
-  for (let i = 0; i < n; i++) {
-    const e = list[i];
-    nodes.push(entryRow(e));
-    if (e.seq === state.openSeq) nodes.push(detailRow(e));
-  }
+  const token = ++tableToken;
+  drawnTable = { rows: list, key: tableKey(), people: state.people };
+  const build = (from, to) => {
+    const nodes = [];
+    for (let i = from; i < to; i++) {
+      const e = list[i];
+      nodes.push(entryRow(e));
+      if (e.seq === state.openSeq) nodes.push(detailRow(e));
+    }
+    return nodes;
+  };
   const more = $("#more");
   const moreHadFocus = document.activeElement === more;
   const prefer = firstNew >= 0 && list[firstNew] ? `r:${list[firstNew].seq}:when` : null; // after "Show more", the first row it added
-  keepFocus(body, () => body.replaceChildren(...nodes), { prefer, fallback: $("#status") });
-  more.hidden = list.length <= n;
-  more.textContent = `Show ${PAGE_ROWS} more (${nf(list.length - n)} left)`;
+  const inBody = document.activeElement && body.contains(document.activeElement);
+  if (list.length > ROW_BATCH && !inBody && !moreHadFocus && firstNew < 0) {
+    body.replaceChildren(...build(0, ROW_BATCH));
+    const next = (from) => setTimeout(() => {
+      if (token !== tableToken) return; // a newer drawing replaced this one
+      const to = Math.min(list.length, from + ROW_BATCH);
+      body.append(...build(from, to));
+      if (to < list.length) next(to);
+    }, 0);
+    next(ROW_BATCH);
+  } else {
+    keepFocus(body, () => body.replaceChildren(...build(0, list.length)), { prefer, fallback: $("#status") });
+  }
+  drawMoreButton();
   if (moreHadFocus && more.hidden && prefer) $(`#rows [data-fk="${prefer}"]`)?.focus({ preventScroll: true }); // the button went away: go to the first new row
 }
 
@@ -450,14 +507,14 @@ function entryRow(e) {
     el("td", { class: "when", "data-label": "When" }, el("button", { type: "button", class: "link", "data-fk": `r:${e.seq}:when`, "aria-expanded": String(e.seq === state.openSeq), text: formatLocal(e.ms), onclick: (ev) => { ev.stopPropagation(); open(); } })),
     el("td", { "data-label": "Who" },
       hl(personLabel(e)),
-      e.delegate ? el("span", { class: "sub delegate", text: `Delegate user: ${e.delegate}` }) : null,
-      e.viaDelegate ? el("span", { class: "tag-delegate", text: "As delegate (for example through Login-As)" }) : null),
-    el("td", { "data-label": "Section" }, e.section ? hl(e.section) : el("span", { class: "sub", text: NO_SECTION })),
+      e.delegate ? el("span", { class: "sub delegate", text: `Another user recorded: ${e.delegate}` }) : null,
+      e.viaDelegate ? el("span", { class: "tag-delegate", text: ANOTHER_USER_TAG }) : null),
+    el("td", { "data-label": "Area of Setup" }, e.section ? hl(e.section) : el("span", { class: "sub", text: NO_SECTION })),
     what,
     el("td", { class: "kind", "data-label": "Kind of change" },
       el("span", { class: "kname" }, hl(e.kind)),
       e.action ? el("span", { class: "code", text: e.action }) : null,
-      el("button", { type: "button", "data-fk": `r:${e.seq}:hide`, text: "Hide this kind", "aria-label": `Hide this kind: ${e.kind}`, onclick: (ev) => { ev.stopPropagation(); toggleChoice(state.filters, "kind", "exclude", e.action); refilter(); } })));
+      el("button", { type: "button", "data-fk": `r:${e.seq}:hide`, text: "Hide this kind", "aria-label": `Hide this kind: ${e.kind}`, onclick: (ev) => { ev.stopPropagation(); toggleChoice(state.filters, "kind", "exclude", e.kind); state.drawn = PAGE_ROWS; refilter(); } })));
 }
 
 function fact(label, value) {
@@ -473,17 +530,18 @@ function detailRow(e) {
     status.textContent = copied ? "Copied. Paste it into your ticket." : "";
     showFallback(fb, text, !copied);
   };
+  const pick = (mode, facet, key) => () => { toggleChoice(state.filters, facet, mode, key); state.drawn = PAGE_ROWS; refilter(); };
   return el("tr", { class: "detailrow" }, el("td", { colspan: "5", class: "detail" },
     el("dl", { class: "facts" },
       fact("When (your time)", `${formatLocal(e.ms)} (${TZ})`), fact("When (UTC)", formatUtc(e.ms)),
-      fact(e.delegate ? "Recorded maker" : "Who", whoLabel(e)), fact("Maker's username", e.username), fact("Maker's user Id", e.userId),
-      fact("Section", e.section || NO_SECTION), fact("Kind of change", e.kind), fact("Kind code", e.action),
-      fact("What changed", e.display), fact("Delegate user", e.delegate), fact("How it matched", e.how), fact("Source namespace prefix", e.namespace)),
+      fact(e.delegate ? "Recorded as made by" : "Who", whoLabel(e)), fact("Username", e.username), fact("User Id", e.userId),
+      fact("Area of Setup", e.section || NO_SECTION), fact("Kind of change", e.kind), fact("Salesforce's own code", e.action),
+      fact("What changed", e.display), fact("Another user recorded", e.delegate), fact("How it matched", e.how), fact("Managed package (namespace)", e.namespace)),
     el("div", { class: "btns" },
       el("button", { type: "button", "data-fk": `r:${e.seq}:d:copy`, class: "primary", text: "Copy for a ticket", onclick: copy }),
-      e.action ? el("button", { type: "button", "data-fk": `r:${e.seq}:d:only`, text: "Only this kind", onclick: () => { toggleChoice(state.filters, "kind", "only", e.action); refilter(); } }) : null,
-      e.action ? el("button", { type: "button", "data-fk": `r:${e.seq}:d:hide`, text: "Hide this kind", onclick: () => { toggleChoice(state.filters, "kind", "exclude", e.action); refilter(); } }) : null,
-      el("button", { type: "button", "data-fk": `r:${e.seq}:d:person`, text: "Only this person", onclick: () => { toggleChoice(state.filters, "person", "only", e.userId); refilter(); } }),
+      el("button", { type: "button", "data-fk": `r:${e.seq}:d:only`, text: "Only this kind", onclick: pick("only", "kind", e.kind) }),
+      el("button", { type: "button", "data-fk": `r:${e.seq}:d:hide`, text: "Hide this kind", onclick: pick("exclude", "kind", e.kind) }),
+      el("button", { type: "button", "data-fk": `r:${e.seq}:d:person`, text: "Only this person", onclick: pick("only", "person", e.userId) }),
       status),
     fb));
 }
@@ -502,24 +560,26 @@ function showFallback(box, text, on) {
   ta.select();
 }
 
-/** What an export says about how much was read. A read still running is "reading" (partial), never "complete"; no coverage at all and no read running means there is nothing to export. */
-function coverageNow() {
-  if (state.reading) return { status: "reading", read: state.entries.length, total: state.total, oldestMs: timeSpan(state.entries).min, cap: STEP, maxHeld: HELD_MAX };
-  return state.cov;
-}
-
 const context = () => ({ ...state.ctx, who: state.filters.who, filters: state.filters, people: state.people, cov: { ...coverageNow(), searched: searchedInMemory() } });
 
-/** An export is made from what is on screen right now: while entries still arrive the list is brought up to date first, so the file and its counts agree. */
+/**
+ * An export is made from the finished filter: the pass is run to its end first and the page is drawn from it, so the file,
+ * its counts and what is on screen agree. A search still running says so in the file (never "everything was checked").
+ */
 function exportReady() {
   if (!state.ctx || (!state.reading && !state.cov)) return false;
-  if (state.reading) { clearTimeout(refreshTimer); refreshTimer = null; refilter(); }
-  return coverageFits(state.cover, state.filters.who);
+  if (!coverageFits(state.cover, state.filters.who)) return false;
+  state.pipe.setSource(state.entries);
+  state.pipe.configure(whoOf(), state.filters);
+  state.pipe.finish();
+  render();
+  return true;
 }
+const exportList = () => (state.sort.key === "when" && state.sort.dir === "desc" ? state.shown : sortEntries(state.shown, state.sort.key, state.sort.dir));
 
 $("#copyShown").addEventListener("click", async () => {
   if (!exportReady()) return;
-  const text = shownText(state.view, context());
+  const text = shownText(exportList(), context());
   const { copied } = await copyWithFallback(text, navigator.clipboard);
   $("#copied").textContent = copied ? "Copied. Paste it into your ticket." : "";
   showFallback($("#copyFallback"), text, !copied);
@@ -542,26 +602,40 @@ function download(name, text, type) {
 
 $("#csv").addEventListener("click", () => {
   if (!exportReady()) return;
-  download(`setup_audit_trail_${stamp()}.csv`, toCsv(csvRows(state.view, context())), "text/csv");
+  download(`setup_audit_trail_${stamp()}${state.reading || state.cov?.status !== "complete" ? "_not_complete" : ""}.csv`, toCsv(csvRows(exportList(), context())), "text/csv");
 });
 
 // ---------- the boxes ----------
 
 let typing = null;
+function applyWords() {
+  clearTimeout(typing);
+  state.filters.search = $("#search").value;
+  state.drawn = PAGE_ROWS;
+  if (searchedBefore()) refilter();
+}
 $("#search").addEventListener("input", () => {
   clearTimeout(typing);
-  typing = setTimeout(() => { state.filters.search = $("#search").value; state.drawn = PAGE_ROWS; refilter(); }, DEBOUNCE_MS);
+  typing = setTimeout(applyWords, DEBOUNCE_MS);
+});
+$("#search").addEventListener("keydown", (e) => {
+  if (e.key !== "Enter") return;
+  e.preventDefault();
+  applyWords();
+  if (needsNewSearch()) runSearch(false); // otherwise the words already filter what was found
 });
 $("#delegateOnly").addEventListener("change", () => { state.filters.delegateOnly = $("#delegateOnly").checked; state.drawn = PAGE_ROWS; refilter(); });
 $("#packageOnly").addEventListener("change", () => { state.filters.packageOnly = $("#packageOnly").checked; state.drawn = PAGE_ROWS; refilter(); });
 $("#showApi").addEventListener("change", () => $("#results").classList.toggle("showapi", $("#showApi").checked));
-$("#clear").addEventListener("click", () => { clearFilters(state.filters); syncControls(); state.drawn = PAGE_ROWS; refilter(); $("#search").focus({ preventScroll: true }); }); // the button hides itself, so the keyboard goes to the search box
-$("#more").addEventListener("click", () => { const was = Math.min(state.view.length, state.drawn); state.drawn += PAGE_ROWS; drawTable(was); });
+$("#clear").addEventListener("click", () => { clearFilters(state.filters); syncControls(); state.drawn = PAGE_ROWS; refilter(); $("#search").focus({ preventScroll: true }); }); // the button hides itself, so the keyboard goes to the words box
+$("#more").addEventListener("click", () => { const was = state.rows.length; state.drawn += PAGE_ROWS; render(); drawTable(was); });
 $("#status").setAttribute("tabindex", "-1"); // the place the keyboard lands when the control it was on is gone
-$("#read").addEventListener("click", readNow);
-$("#readOlder").addEventListener("click", readOlder);
-for (const id of ["period", "dateFrom", "dateTo"]) $(`#${id}`).addEventListener("change", () => { if (state.cov && !state.reading && coverageFits(state.cover, state.filters.who)) { drawPartial(); drawStatus(); } });
-$("#stop").addEventListener("click", () => { if (state.control) state.control.stop = true; $("#stop").disabled = true; $("#progress").textContent = "Stopping after this page..."; });
+$("#read").addEventListener("click", () => { applyWords(); runSearch(false); });
+$("#keepGoing").addEventListener("click", () => runSearch(true));
+$("#searchLonger").addEventListener("click", () => { $("#period").value = "all"; $("#period").dispatchEvent(new Event("change")); applyWords(); runSearch(false); });
+$("#searchAllTypes").addEventListener("click", () => { $("#type").value = DEFAULT_TYPE; $("#type").dispatchEvent(new Event("change")); applyWords(); runSearch(false); });
+for (const id of ["period", "dateFrom", "dateTo", "type"]) $(`#${id}`).addEventListener("change", () => { if (searchedBefore()) { drawEarlier(); if (!state.reading) { drawPartial(); } } });
+$("#stop").addEventListener("click", () => { if (!state.control || state.control.stop || $("#stop").disabled) return; state.stopPressed = true; state.control.stop = true; $("#stop").disabled = true; $("#progress").textContent = STOPPING_TEXT; });
 
 $("#period").replaceChildren(...PERIODS.map((p) => el("option", { value: p.value, text: p.label })));
 $("#period").value = DEFAULT_PERIOD;
@@ -577,14 +651,21 @@ $("#period").addEventListener("change", () => {
     $("#dateFrom").value = iso(d);
   }
 });
+$("#type").replaceChildren(...CHANGE_TYPES.map((t) => el("option", { value: t.id, text: t.label })));
+$("#type").value = DEFAULT_TYPE;
+$("#type").addEventListener("change", () => {
+  const flows = $("#type").value === "flows";
+  $("#typeTip").hidden = !flows;
+  $("#typeTip").textContent = flows ? FLOWS_TIP : "";
+});
 $("#tzName").textContent = TZ;
-$("#searchHint").textContent = SEARCH_HINT;
+$("#search").setAttribute("title", SEARCH_HINT);
 initFacets();
 drawHead();
 
 // ---------- the person picker ----------
 
-/** Show or hide "What to find", and (when `text`) put the picked person's words back in the box. */
+/** Show or hide "Which changes", and (when `text`) put the picked person's words back in the box. */
 function syncWho(text) {
   const who = state.filters.who;
   $("#choiceBox").hidden = !who;
@@ -592,9 +673,8 @@ function syncWho(text) {
   if (who) {
     state.choice = who.choice;
     $("#choice").value = who.choice;
-    $("#choiceHint").textContent = who.choice === "by"
-      ? "Salesforce looks for them in the whole period. It also finds entries where they are the delegate user (for example an administrator using Login-As), and marks those. An entry counts as a delegate entry when its Delegate User field holds their username."
-      : LIMIT_NOTE;
+    $("#choiceHint").textContent = who.choice === "by" ? BY_HINT : SEARCH_LIMIT_NOTE;
+    drawReadLine();
   }
   if (text) $("#personInput").value = who ? personWords(who.person) : "";
 }
@@ -603,7 +683,7 @@ function setPerson(p) {
   state.filters.who = p ? { person: p, choice: state.choice } : null;
   state.drawn = PAGE_ROWS;
   syncWho(true);
-  if (state.cov || state.reading) refilter();
+  if (searchedBefore()) refilter();
 }
 
 $("#choice").replaceChildren(...CHOICES.map((c) => el("option", { value: c, text: CHOICE_LABELS[c] })));
@@ -612,7 +692,7 @@ $("#choice").addEventListener("change", () => {
   if (state.filters.who) state.filters.who = { person: state.filters.who.person, choice: state.choice };
   state.drawn = PAGE_ROWS;
   syncWho(false);
-  if (state.cov || state.reading) refilter();
+  if (searchedBefore()) refilter();
 });
 
 {
@@ -643,7 +723,7 @@ $("#choice").addEventListener("change", () => {
       const lis = items.map((u, i) => el("li", { role: "option", "aria-selected": String(i === 0), onmousedown: (e) => { e.preventDefault(); choose(u); }, onmousemove: () => mark(i) },
         el("span", { class: "nm", text: u.idOnly ? `Use this Id as the person: ${u.id}` : u.name }),
         u.idOnly || u.isActive ? null : el("span", { class: "tag-inactive", text: "Inactive" }),
-        el("span", { class: "dev plain", text: u.idOnly ? "No user with this Id can be read, but entries can still carry it" : [u.username, u.email && u.email !== u.username ? u.email : ""].filter(Boolean).join(" · ") })));
+        el("span", { class: "dev plain", text: u.idOnly ? "No user with this Id was found, but changes can still carry it" : [u.username, u.email && u.email !== u.username ? u.email : ""].filter(Boolean).join(" · ") })));
       if (!lis.length) lis.push(el("li", { class: "none", text: "No user found. Try a different part of the name, username or email, or paste a user Id." }));
       if (r.more) lis.push(el("li", { class: "none", text: "Showing the first matches. Keep typing to narrow the list." }));
       list.replaceChildren(...lis);
@@ -652,17 +732,17 @@ $("#choice").addEventListener("change", () => {
       if (mine !== seq) return;
       message("The search did not work.");
       const p = plainUserSearchProblem(e);
-      showError(p.message, p.raw, "#personError"); // results already on screen stay as they are
+      showError(p.message, p.raw, "#personError"); // the changes already on screen stay as they are
     }
   }
-  // Typing over the box does not change the picked person until another one is chosen or the box is emptied and left.
-  input.addEventListener("input", () => { clearTimeout(timer); if (!input.value.trim()) { close(); return; } message("Searching..."); timer = setTimeout(search, DEMO ? 0 : 300); });
-  input.addEventListener("blur", () => { close(); if (!input.value.trim() && state.filters.who) setPerson(null); else restore(); });
+  // Typing over the box does not change the picked person until another one is chosen; emptying the box removes the person at once.
+  input.addEventListener("input", () => { clearTimeout(timer); if (!input.value.trim()) { close(); if (personEmptied(input.value, state.filters.who)) setPerson(null); return; } message("Searching..."); timer = setTimeout(search, DEMO ? 0 : 300); });
+  input.addEventListener("blur", () => { close(); restore(); });
   input.addEventListener("keydown", (e) => {
     if (e.key === "ArrowDown" && items.length) { mark(Math.min(active + 1, items.length - 1)); e.preventDefault(); }
     else if (e.key === "ArrowUp" && items.length) { mark(Math.max(active - 1, 0)); e.preventDefault(); }
     else if (e.key === "Enter" && !list.hidden && active >= 0) { choose(items[active]); e.preventDefault(); }
-    else if (e.key === "Enter" && list.hidden) readNow();
+    else if (e.key === "Enter" && list.hidden) runSearch(false);
     else if (e.key === "Escape") { close(); restore(); }
   });
 }
@@ -673,10 +753,12 @@ async function start() {
   if (DEMO) {
     state.demo = await (await fetch("../../samples/audit_trail_demo.json")).json();
     state.orgName = state.demo.org?.name || "Demo org";
-    state.api = demoApi(demoRecords(state.demo, new Date()), { pageSize: 40, delayMs: 150 }); // small pages and a short wait, so Stop can be tried
+    const records = MANY ? demoManyRecords(state.demo, new Date(), MANY) : demoRecords(state.demo, new Date());
+    // Small pages and a short wait, so progress, Stop and Keep searching can be tried. ?fail=1 loses the connection part way (the first search only).
+    state.api = demoApi(records, { pageSize: MANY ? 2000 : 20, delayMs: MANY ? 15 : 700, failAtOffset: params.has("fail") ? (MANY ? 20000 : 200) : null });
     $("#org").replaceChildren(el("span", { class: "badge demo", text: "DEMO" }), " Made-up audit trail, no org connected");
     $("#demoHints").hidden = false;
-    $("#demoHintList").replaceChildren(...state.demo.hints.map((h) => el("li", { text: h })), ...(STEP !== READ_STEP ? [el("li", { text: `This demo reads ${STEP} entries at a time and holds at most ${HELD_MAX} (the address has cap=${STEP}), so you can try "Read older entries".` })] : []));
+    $("#demoHintList").replaceChildren(...state.demo.hints.map((h) => el("li", { text: h })), ...(MANY ? [el("li", { text: `This demo has ${nf(MANY)} made-up changes (the address has many=${MANY}). Search everything Salesforce keeps, then type in the words box.` })] : []));
     return;
   }
   let session;

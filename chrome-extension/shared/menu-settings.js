@@ -7,7 +7,12 @@
 //   `hiddenTools`         the ids of the tools the person turned off.
 //   `toolOrder`           the ids of the tools in the order the person chose.
 //   `showDeveloperTools`  true only if the person turned on the "Developer tools" group (see below).
+//   `allowChanges`        true only if the person turned on "Allow changes to Salesforce" (see below).
 // Nothing else is ever stored (no session id, host, org data or user names).
+// `allowChanges` is the switch for everything that can change a Salesforce org (shared/org-write.js). It is stricter than the
+// others: only exactly `true` is on; nothing but the person's own click on its box turns it on (not "Show developer tools",
+// "Show all tools" or the order reset; no code sets it on install or update); a read that fails, or no browser storage,
+// gives OFF, never the last value read. `readAllowChanges` is what org-write.js calls right before every request.
 // Hidden tools are stored (not shown ones) so a tool added later is on by default. A tool missing from
 // the saved order (added in a later version) goes at the end, in the default list's order. No saved order
 // means the default order (the order of the tool list).
@@ -23,6 +28,7 @@
 export const HIDDEN_KEY = "hiddenTools";
 export const ORDER_KEY = "toolOrder";
 export const SHOW_DEV_KEY = "showDeveloperTools";
+export const ALLOW_KEY = "allowChanges";
 
 export const isDeveloper = (tool) => tool?.group === "developer";
 // "main" or "developer".
@@ -146,6 +152,36 @@ function browserStorage() {
   try { return globalThis.chrome?.storage?.local || null; } catch { return null; }
 }
 
+// Dev server and tests only: a stand-in storage for the switch. Refused inside the real extension (chrome.runtime.id is set
+// there, and when that cannot be read we assume we are in it), so no page address or other input can turn changes on there.
+let devStorage = null;
+export function useDevStorage(fake) {
+  let inExtension = true;
+  try { inExtension = !!globalThis.chrome?.runtime?.id; } catch { /* cannot tell: refuse */ }
+  if (inExtension) throw new Error("A stand-in storage is not allowed inside the extension");
+  devStorage = fake || null;
+}
+
+// The switch, read now. Exactly true is on; every other value, a failed read and no storage are off. Never cached.
+export async function readAllowChanges(storage = devStorage || browserStorage()) {
+  try {
+    if (!storage) return false;
+    const got = await storage.get(ALLOW_KEY);
+    return got?.[ALLOW_KEY] === true;
+  } catch { return false; }
+}
+
+// Tells an open page when the stored switch changes (the browser's storage change event, when it has one). The page must read the
+// switch again with `readAllowChanges` when told; the event's own value is never used. Returns a function that stops listening.
+export function watchAllowChanges(onChange) {
+  let events = null;
+  try { events = globalThis.chrome?.storage?.onChanged || null; } catch { /* no events here */ }
+  if (typeof events?.addListener !== "function") return () => {};
+  const listener = (changes, area) => { if (area === "local" && changes && ALLOW_KEY in changes) { try { onChange(); } catch { /* a page's own listener must not break the others */ } } };
+  events.addListener(listener);
+  return () => { try { events.removeListener(listener); } catch { /* already gone */ } };
+}
+
 // `storage` can be a fake for tests: { get(key | [keys]) -> {key: value}, set({key: value}) }, promise based.
 // Pass null for "no storage". Leave it out to use the browser's.
 export function createSettingsStore(tools, storage = browserStorage()) {
@@ -219,6 +255,19 @@ export function createSettingsStore(tools, storage = browserStorage()) {
       return queued(async () => {
         if (typeof on !== "boolean") throw new TypeError("showDeveloperTools must be true or false");
         return writeDev(on);
+      });
+    },
+    // "Allow changes to Salesforce". Strict: a failed read is OFF (never the last value). Not part of getState.
+    getAllowChanges() { return queued(() => readAllowChanges(storage)); },
+    // Same value, but a read that fails throws (for the Settings page to tell "cannot read" from "off"). Never used to allow anything.
+    getAllowChangesStrict() { return queued(async () => (storage ? (await storage.get(ALLOW_KEY))?.[ALLOW_KEY] === true : false)); },
+    // Only a real boolean is accepted. Throws (and changes nothing) if there is no storage or the browser refuses the save.
+    setAllowChanges(on) {
+      return queued(async () => {
+        if (typeof on !== "boolean") throw new TypeError("allowChanges must be true or false");
+        if (!storage) throw new Error("This page cannot keep the setting");
+        await storage.set({ [ALLOW_KEY]: on });
+        return on;
       });
     },
     getOrder() { return queued(async () => (await readState()).order); },

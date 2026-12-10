@@ -1,17 +1,20 @@
 {
- "note": "Made-up audit trail entries for the demo page. Each entry is dated secondsAgo before the moment the page is opened, so the default period always shows some. All names, addresses and texts are invented.",
+ "note": "Made-up Setup Audit Trail changes for the demo page. Each change is dated secondsAgo before the moment the page is opened, so the default period always shows some. All names, addresses and texts are invented.",
  "org": {
   "name": "Demo org"
  },
  "hints": [
-  "Type My_Set and Region__c in the search box: every change about one permission set and one field, with who and when.",
-  "Open \"Kind of change\" and press Hide on the busiest kind to take the noise out.",
-  "Two people are called Sam Rivera; the Person list tells them apart by username.",
-  "Pick Everything Salesforce keeps, then Stop, to see how a partly read list is announced.",
-  "Pick Riley Quinn (type riley) and choose \"Changes made to them\": the entries that mention them by Id, username, email or name, and how each one matched. The second Riley Quinn is told apart by Id.",
-  "Type zoe, jamie or team.alerts@example.com to see names with accents and an email that two people share.",
-  "Pick Casey Admin and read \"Changes made by them\": the Login-As entries made by Sam Rivera show up marked as delegate entries.",
-  "Paste the user Id 005Dm000003Hd8qIAC (or the first 15 characters) in the person box: nobody can be read for it, but you can use the Id itself."
+  "Press Search with the words box empty to read the last 30 days, then try Stop and Keep searching.",
+  "Pick Flows and type renamed to find one flow name change, then try lead_routing to see a flow renamed without a Renamed line.",
+  "Type My_Set and Region__c to see every change about one permission set and one field.",
+  "Open \"Kind of change\" and press Hide on the busiest kind to cut the noise.",
+  "Two people are called Sam Rivera, and the Person list tells them apart by username.",
+  "Type zzzz and press Search to see what the page offers when nothing is found.",
+  "Pick Riley Quinn (type riley) and choose \"Changes made to them\" to see how each change matched.",
+  "Type zoe, jamie or team.alerts@example.com to see names with accents and an email two people share.",
+  "Pick Casey Admin and choose \"Changes made by them\" to see the Login As changes made by Sam Rivera.",
+  "Paste the user Id 005Dm000003Hd8qIAC in the person box to use an Id that matches no user.",
+  "Add &fail=1 to the address to lose the connection part way, or &many=650000 for a very long list."
  ],
  "users": [
   {
@@ -4893,6 +4896,76 @@
    "section": "Manage Users",
    "display": "Changed default case owner from 005Dm000003Nz4bIAC to 005Dm000003Lm2aIAC",
    "userId": "005000000000002AAA",
+   "delegate": null,
+   "namespace": null
+  },
+  {
+   "id": "0Ym000000009101AAA",
+   "secondsAgo": 176400,
+   "action": "renamedinteractiondefinition",
+   "section": "Flows",
+   "display": "Renamed flow from \"Case Approval\" to \"Case Approval Flow\" for flow with Unique Name \"Case_Approval_Flow\"",
+   "userId": "005000000000002AAA",
+   "delegate": null,
+   "namespace": null
+  },
+  {
+   "id": "0Ym000000009102AAA",
+   "secondsAgo": 176500,
+   "action": "createdinteractiondefversion",
+   "section": "Flows",
+   "display": "Created flow version #22 \"Case Approval Flow\" for flow with Unique Name \"Case_Approval_Flow\"",
+   "userId": "005000000000002AAA",
+   "delegate": null,
+   "namespace": null
+  },
+  {
+   "id": "0Ym000000009103AAA",
+   "secondsAgo": 176300,
+   "action": "activatedinteractiondefversion",
+   "section": "Flows",
+   "display": "Activated flow version #22 \"Case Approval Flow\" for flow with Unique Name \"Case_Approval_Flow\"",
+   "userId": "005000000000002AAA",
+   "delegate": null,
+   "namespace": null
+  },
+  {
+   "id": "0Ym000000009104AAA",
+   "secondsAgo": 1036800,
+   "action": "createdinteractiondefversion",
+   "section": "Flows",
+   "display": "Created flow version #21 \"Case Approval\" for flow with Unique Name \"Case_Approval_Flow\"",
+   "userId": "005000000000002AAA",
+   "delegate": null,
+   "namespace": null
+  },
+  {
+   "id": "0Ym000000009105AAA",
+   "secondsAgo": 1296000,
+   "action": "createdinteractiondefversion",
+   "section": "Flows",
+   "display": "Created flow version #3 \"Lead Routing\" for flow with Unique Name \"Lead_Routing\"",
+   "userId": "005000000000005AAA",
+   "delegate": null,
+   "namespace": null
+  },
+  {
+   "id": "0Ym000000009106AAA",
+   "secondsAgo": 777600,
+   "action": "createdinteractiondefversion",
+   "section": "Flows",
+   "display": "Created flow version #4 \"Lead Routing (new)\" for flow with Unique Name \"Lead_Routing\"",
+   "userId": "005000000000005AAA",
+   "delegate": null,
+   "namespace": null
+  },
+  {
+   "id": "0Ym000000009107AAA",
+   "secondsAgo": 777000,
+   "action": "activatedinteractiondefversion",
+   "section": "Flows",
+   "display": "Activated flow version #4 \"Lead Routing (new)\" for flow with Unique Name \"Lead_Routing\"",
+   "userId": "005000000000005AAA",
    "delegate": null,
    "namespace": null
   }

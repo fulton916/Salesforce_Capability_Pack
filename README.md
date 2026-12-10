@@ -1,6 +1,6 @@
 # Salesforce Capability Pack
 
-Read-only Chrome tools for Salesforce admins (compare permission set groups, check user access, trace errors and more), plus command-line tools for translations and org exports.
+Chrome tools for Salesforce admins (compare permission set groups, check user access, trace errors and more), plus command-line tools for translations and org exports.
 
 ## Get the Chrome extension
 
@@ -20,7 +20,7 @@ To update: download the zip again, unzip it over the same folder, then click the
 
 ### The tools
 
-They use the Salesforce login you already have and never change anything in the org.
+They use the Salesforce login you already have. They are read-only unless you turn on "Allow changes to Salesforce" in Settings (off by default). No tool in the menu can change data yet.
 
 - **Compare permission set groups**: find out how two groups differ.
 - **User access summary and comparison**: see what a user can access, compare two users (or the same person in two orgs).
@@ -71,7 +71,7 @@ The extension has the same two links built in. Describe problems with made-up na
 
 ## Safety
 
-The Chrome extension is read-only. Command-line tools that can write (production metadata, user access, password resets) default to read-only or dry run, and their READMEs say which step writes. Rehearse in a sandbox first; check the "not tested" notes in each README.
+The Chrome extension is read-only unless you turn on "Allow changes to Salesforce" in its Settings (off by default; today no tool in the menu can change data yet). Command-line tools that can write (production metadata, user access, password resets) default to read-only or dry run, and their READMEs say which step writes. Rehearse in a sandbox first; check the "not tested" notes in each README.
 
 ## For contributors
 

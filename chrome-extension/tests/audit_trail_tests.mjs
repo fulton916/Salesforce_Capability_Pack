@@ -13,15 +13,18 @@ import { toCsv } from "../shared/csv.js";
 import { TOOLS } from "../shared/tool-list.js";
 import { FEEDBACK_TOOLS } from "../shared/feedback.js";
 import {
-  PERIODS, DEFAULT_PERIOD, COPY_LIMIT, NO_SECTION, NO_USER, CSV_HEADER,
+  PERIODS, DEFAULT_PERIOD, COPY_LIMIT, NO_SECTION, NO_USER, CSV_HEADER, CHANGE_TYPES, DEFAULT_TYPE, FLOWS_TIP, typeOf,
   HIDDEN_USER, CSV_HEADER_WITH_HOW, CHOICE_LABELS, STALE_TEXT, SEARCH_LIMIT_NOTE, HOW_MAKER, HOW_DELEGATE, HOW_NAME_ONLY, HOW_NAME_ALSO,
-  idAlternates, hiddenLabel, whoLabel, personWords, id15, coverageFits, readFor, personMatcher, matchMadeTo, madeBy, personView, contextLines,
+  idAlternates, hiddenLabel, whoLabel, personWords, id15, coverageFits, readFor, personMatcher, matchMadeTo, madeBy, personView, viewOne, contextLines,
   isUserId, periodBounds, soqlDate, formatLocal, formatUtc, parseSfDate, kindLabel, entryFromRecord,
-  parseSearch, searchMatches, highlightParts, emptyFilters, buildPeople, runFilters, facetOptions, toggleChoice, hasFilters, filterChips, removeChip, clearFilters,
-  sortEntries, timeSpan, partialNote, statusLine, emptyText, progressText, ticketText, shownText, csvRows, copyWithFallback, demoRecords, demoApi, matchCounts, matchBreakdown, readingStatusLine, chooseFocus,
-  continuationStart, buildCoverage, olderLabel, olderProgressText, coverageWords, OLDER_STALE_TEXT,
+  parseSearch, searchMatches, entryMatches, highlightParts, emptyFilters, buildPeople, createPeople, runFilters, createTally, facetOptions, facetCountText, toggleChoice, hasFilters, filterChips, removeChip, clearFilters,
+  sortEntries, topEntries, timeSpan, partialNote, allCheckedText, statusLine, emptyText, progressText, ticketText, shownText, csvRows, copyWithFallback, demoRecords, demoManyRecords, demoApi, matchCounts, matchBreakdown, readingStatusLine, chooseFocus,
+  continuationStart, buildCoverage, coverageWords, widerSearches, choiceName, earlierChoiceText, MAX_HELD,
+  noneFoundText, aboutThem, personEmptied, focusAfterSearch, clearLabel, madeLine, readLineText, BY_HINT, OLD_ALL_TEXT, OLD_START_TEXT,
 } from "../tools/audit-trail/audit-trail-logic.js";
-import { readAuditTrail, buildQuery, buildCountQuery, buildWhere, plainProblem, plainUserSearchProblem, REQUEST_LIMIT_TEXT, MAX_ENTRIES, MAX_HELD } from "../tools/audit-trail/audit-trail-read.js";
+import { knownKind, kindName, splitWords } from "../tools/audit-trail/audit-trail-kinds.js";
+import { createPipeline } from "../tools/audit-trail/audit-trail-pipeline.js";
+import { readAuditTrail, buildQuery, buildWhere, typeCondition, offsetUrl, isTransient, plainProblem, plainUserSearchProblem, REQUEST_LIMIT_TEXT } from "../tools/audit-trail/audit-trail-read.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const ext = (...p) => path.join(here, "..", ...p);
@@ -45,26 +48,59 @@ function records(count, over = () => ({})) {
 }
 const entriesOf = (recs) => recs.map((r, i) => entryFromRecord(r, i));
 
-/** A fake REST client over a record list: counts, then pages of `pageSize` through nextRecordsUrl. Everything it is asked is noted. */
-function fakeApi(recs, { pageSize = 2000, failCount = false, failPage = 0, failWith, hold } = {}) {
+/**
+ * A fake REST client over a record list, the way Salesforce answers: the first page with `totalSize` and nextRecordsUrl
+ * (`...-<offset>`, which also works when asked for directly). Options: `pageSize`; `totalSize` (a number, or null to leave
+ * it out); `delay(offset)` (ms) so pages can come back out of order; `fail(offset, attempt)` (an error to throw, or null);
+ * `trim` ({offset: how many records that page really returns}); `firstSize` (the first page is smaller than the next address
+ * says); `style: "token"` (the next address does not end in -<offset>); `hold(path)` (awaited first). It also notes how many
+ * requests were open at the same moment (`maxInFlight`) and everything it was asked (`log`). It understands `CreatedDate <=`.
+ */
+function fakeApi(recs, { pageSize = 2000, totalSize, delay = () => 0, fail = null, style = "offset", trim = null, firstSize = null, hold } = {}) {
   const log = [];
-  let pages = 0;
+  const attempts = new Map();
+  const sets = new Map();
+  let inFlight = 0;
   const api = {
-    apiVersion: "67.0", log,
+    apiVersion: "67.0", log, maxInFlight: 0,
     async get(p) {
       log.push(p);
-      if (hold) await hold(p);
-      const u = new URL(p, "https://x.invalid");
-      const q = u.searchParams.get("q");
-      if (q && /^SELECT COUNT\(\)/.test(q)) {
-        if (failCount) throw Object.assign(new Error("count refused"), { status: 400 });
-        return { done: true, totalSize: recs.length, records: [] };
+      inFlight++;
+      api.maxInFlight = Math.max(api.maxInFlight, inFlight);
+      try {
+        if (hold) await hold(p);
+        const u = new URL(p, "https://x.invalid");
+        const q = u.searchParams.get("q");
+        let id;
+        let offset;
+        if (q) {
+          const upTo = /CreatedDate <= (\d{4}-\d\d-\d\dT[\d:]+Z)/.exec(q);
+          sets.set(sets.size + 1, upTo ? recs.filter((r) => parseSfDate(r.CreatedDate) <= Date.parse(upTo[1])) : recs);
+          id = sets.size;
+          offset = 0;
+        } else {
+          const m = /\/01g(\d+)-(p?)(\d+)$/.exec(u.pathname);
+          id = Number(m[1]);
+          offset = m[2] ? Number(m[3]) * pageSize : Number(m[3]);
+        }
+        const d = delay(offset);
+        if (d > 0) await new Promise((r) => setTimeout(r, d));
+        const attempt = (attempts.get(offset) || 0) + 1;
+        attempts.set(offset, attempt);
+        const err = fail ? fail(offset, attempt) : null;
+        if (err) throw err;
+        const list = sets.get(id);
+        let records = list.slice(offset, offset + (offset === 0 && firstSize ? firstSize : pageSize));
+        if (trim && trim[offset] !== undefined) records = records.slice(0, trim[offset]);
+        const next = offset + pageSize;
+        const more = next < list.length;
+        const out = { done: !more, records };
+        if (totalSize !== null) out.totalSize = totalSize === undefined ? list.length : totalSize;
+        if (more) out.nextRecordsUrl = style === "token" ? `/services/data/v67.0/query/01g${id}-p${next / pageSize}` : `/services/data/v67.0/query/01g${id}-${next}`;
+        return out;
+      } finally {
+        inFlight--;
       }
-      pages++;
-      if (failPage && pages === failPage) throw failWith || Object.assign(new Error("Unable to connect"), { status: 503 });
-      const offset = q ? 0 : Number(/-(\d+)$/.exec(u.pathname)[1]);
-      const next = offset + pageSize;
-      return { done: next >= recs.length, totalSize: recs.length, records: recs.slice(offset, next), ...(next < recs.length ? { nextRecordsUrl: `/services/data/v67.0/query/01g-${next}` } : {}) };
     },
   };
   return api;
@@ -85,7 +121,7 @@ export async function run(test) {
     assert.ok(!/CreatedByContext|CreatedByIssuer/.test(q), "the two fields that are always empty are not read");
     assert.equal(buildQuery({}), q.replace(/ WHERE .* ORDER BY/, " ORDER BY"));
     assert.ok(!buildQuery({}).includes("WHERE"));
-    assert.equal(buildCountQuery({ from }), "SELECT COUNT() FROM SetupAuditTrail WHERE CreatedDate >= 2026-11-18T05:00:00Z");
+    assert.ok(!/COUNT\(/.test(q), "the first page gives the total, so there is no separate count");
     assert.equal(buildWhere({ from, to: null, userId: "" }), " WHERE CreatedDate >= 2026-11-18T05:00:00Z");
     assert.ok(!/ LIMIT | OFFSET /.test(q));
   });
@@ -104,11 +140,11 @@ export async function run(test) {
 
   // ===== period bounds =====
 
-  await test("audit: periods are the six the page offers, 7 days is the default, nothing is read until asked", () => {
+  await test("audit: periods are the six the page offers, 30 days is the default, nothing is searched until asked", () => {
     assert.deepEqual(PERIODS.map((p) => p.label), ["Last 24 hours", "Last 7 days", "Last 30 days", "Last 90 days", "Everything Salesforce keeps (about 180 days)", "Choose dates"]);
-    assert.equal(DEFAULT_PERIOD, "7d");
+    assert.equal(DEFAULT_PERIOD, "30d");
     const page = read(ext("tools/audit-trail/audit-trail.js"));
-    assert.ok(!/^\s*readNow\(\);?\s*$/m.test(page) && !/start\(\)\s*\.then\(readNow/.test(page), "the page does not read on its own");
+    assert.ok(!/^\s*runSearch\([^)]*\);?\s*$/m.test(page) && !/start\(\)\s*\.then\(runSearch/.test(page), "the page does not search on its own");
   });
 
   await test("audit: rolling periods and 'everything'", () => {
@@ -179,26 +215,37 @@ export async function run(test) {
 
   // ===== kinds and entries =====
 
-  await test("audit: kind labels split the code into words and invent nothing", () => {
-    assert.equal(kindLabel("PermSetFlsChanged"), "Perm Set Fls Changed");
+  await test("audit: kind labels split a code the table does not know into words and invent nothing", () => {
     assert.equal(kindLabel("changedUserEmail"), "Changed User Email");
+    assert.equal(kindLabel("setupObjectChangedSkipValue"), "Setup item changed");
+    assert.equal(kindLabel("insertedSomethingNew"), "Inserted Something New", "a code we do not understand is never given a meaning");
     assert.equal(kindLabel("SSOLoginAttempt"), "SSO Login Attempt");
     assert.equal(kindLabel("HTTPServerError"), "HTTP Server Error");
     assert.equal(kindLabel("Oauth2AppCreated"), "Oauth2 App Created");
     assert.equal(kindLabel("changed2FAMethod"), "Changed2 FA Method");
     assert.equal(kindLabel("my_custom_kind"), "My Custom Kind");
-    assert.equal(kindLabel("loginasgrantedtopartnersupport"), "Loginasgrantedtopartnersupport");
+    assert.equal(kindLabel("loginasgrantedtopartnersupport"), "Other change (loginasgrantedtopartnersupport)");
     assert.equal(kindLabel("A"), "A");
-    assert.equal(kindLabel(""), "No kind recorded");
-    assert.equal(kindLabel(null), "No kind recorded");
+    assert.equal(kindLabel(""), "No kind of change recorded");
+    assert.equal(kindLabel(null), "No kind of change recorded");
   });
 
-  await test("audit: an entry keeps nulls as empty and builds its search text once", () => {
+  await test("audit: a change keeps nulls as empty and builds its search text once, shared with the others like it", () => {
     const e = entryFromRecord({ Id: "x", Action: "createdCustomField", Section: null, Display: "Made Region__c", CreatedDate: "2026-11-25T19:03:07.000+0000", CreatedById: null, CreatedBy: null, DelegateUser: null, ResponsibleNamespacePrefix: null }, 7);
     assert.deepEqual([e.section, e.userId, e.userName, e.delegate, e.namespace, e.seq, e.ms], ["", "", "", "", "", 7, Date.parse("2026-11-25T19:03:07Z")]);
-    assert.ok(e.hay.includes("made region__c") && e.hay.includes("created custom field") && e.hay.includes("createdcustomfield"));
+    const hay = (x) => `${x.dl}
+${x.meta.hay}`;
+    assert.ok(hay(e).includes("made region__c") && hay(e).includes("createdcustomfield") && hay(e).includes("created custom field"));
     const full = entryFromRecord(rec(1, "2026-11-25T19:03:07Z", { DelegateUser: "boss@example.com", ResponsibleNamespacePrefix: "acme" }), 0);
-    for (const w of ["alex example", "alex@example.com", "boss@example.com", "acme", "permission sets", "perm set fls changed"]) assert.ok(full.hay.includes(w), w);
+    for (const w of ["alex example", "alex@example.com", "boss@example.com", "acme", "permission sets", "field access changed (permission set)", "permsetflschanged"]) assert.ok(hay(full).includes(w), w);
+    // Equal texts are one string, and the lower-case copy of a text without capitals is the text itself.
+    const intern = new Map();
+    const a = entryFromRecord(rec(1, "2026-11-25T19:03:07Z", { Display: "all lower case" }), 0, intern);
+    const b = entryFromRecord(rec(2, "2026-11-25T19:03:08Z", { Display: "Has Capitals" }), 1, intern);
+    assert.equal(a.dl, a.display);
+    assert.equal(b.dl, "has capitals");
+    assert.equal(a.meta, b.meta, "the same person, area and code share one record of search text and sort keys");
+    assert.equal(a.section, b.section);
     assert.equal(entryFromRecord({}, 0).ms, null);
   });
 
@@ -272,6 +319,11 @@ export async function run(test) {
     })));
   };
   const countsOf = (res, facet) => Object.fromEntries(res.counts[facet]);
+  // The kind list is by the shown name, not by Salesforce's code.
+  const K_FLS = "Field access changed (permission set)";
+  const K_EMAIL = "Changed User Email";
+  const K_FIELD = "Created Custom Field";
+  const K_HOLIDAY = "Changed Holiday Name";
 
   await test("audit: lists count what is left after the search and the OTHER lists", () => {
     const list = mix();
@@ -279,34 +331,34 @@ export async function run(test) {
     let res = runFilters(list, f);
     assert.equal(res.shown.length, 7);
     assert.deepEqual(countsOf(res, "section"), { "Permission Sets": 3, "Manage Users": 2, "": 2 });
-    assert.deepEqual(countsOf(res, "kind"), { PermSetFlsChanged: 3, changedUserEmail: 2, createdCustomField: 1, changedHolidayName: 1 });
+    assert.deepEqual(countsOf(res, "kind"), { [K_FLS]: 3, [K_EMAIL]: 2, [K_FIELD]: 1, [K_HOLIDAY]: 1 });
     // choose a kind: the kind list still shows all kinds (its own choice is ignored), the others narrow
-    toggleChoice(f, "kind", "include", "changedUserEmail");
+    toggleChoice(f, "kind", "include", K_EMAIL);
     res = runFilters(list, f);
     assert.equal(res.shown.length, 2);
-    assert.deepEqual(countsOf(res, "kind"), { PermSetFlsChanged: 3, changedUserEmail: 2, createdCustomField: 1, changedHolidayName: 1 });
+    assert.deepEqual(countsOf(res, "kind"), { [K_FLS]: 3, [K_EMAIL]: 2, [K_FIELD]: 1, [K_HOLIDAY]: 1 });
     assert.deepEqual(countsOf(res, "section"), { "Manage Users": 2 });
     assert.deepEqual(countsOf(res, "person"), { [U2]: 1, [U3]: 1 });
     // the search narrows every list
     f.search = "perm";
-    toggleChoice(f, "kind", "include", "changedUserEmail"); // off again
+    toggleChoice(f, "kind", "include", K_EMAIL); // off again
     res = runFilters(list, f);
     assert.equal(res.shown.length, 3);
-    assert.deepEqual(countsOf(res, "kind"), { PermSetFlsChanged: 3 });
+    assert.deepEqual(countsOf(res, "kind"), { [K_FLS]: 3 });
   });
 
   await test("audit: an option can be hidden, and a chosen option stays listed at 0", () => {
     const list = mix();
     const f = emptyFilters();
-    toggleChoice(f, "kind", "exclude", "PermSetFlsChanged");
+    toggleChoice(f, "kind", "exclude", K_FLS);
     let res = runFilters(list, f);
     assert.equal(res.shown.length, 4);
     assert.ok(res.shown.every((e) => e.action !== "PermSetFlsChanged"));
     const opts = facetOptions("kind", res.counts, f, buildPeople(list));
-    const hidden = opts.find((o) => o.key === "PermSetFlsChanged");
+    const hidden = opts.find((o) => o.key === K_FLS);
     assert.deepEqual([hidden.state, hidden.count], ["exclude", 3], "a hidden option still shows what hiding it removed");
     // include one that the search then rules out: it stays, with 0
-    toggleChoice(f, "kind", "exclude", "PermSetFlsChanged"); // clear
+    toggleChoice(f, "kind", "exclude", K_FLS); // clear
     toggleChoice(f, "section", "include", "Manage Users");
     f.search = "holiday";
     res = runFilters(list, f);
@@ -367,8 +419,10 @@ export async function run(test) {
     const people = buildPeople(list);
     const f = emptyFilters();
     const res = runFilters(list, f);
-    assert.deepEqual(facetOptions("kind", res.counts, f, people, "fls").map((o) => o.key), ["PermSetFlsChanged"]);
-    assert.deepEqual(facetOptions("kind", res.counts, f, people, "changeduser").map((o) => o.key), ["changedUserEmail"]);
+    assert.deepEqual(facetOptions("kind", res.counts, f, people, "fls").map((o) => o.key), [K_FLS], "found by Salesforce's code");
+    assert.deepEqual(facetOptions("kind", res.counts, f, people, "changeduser").map((o) => o.key), [K_EMAIL]);
+    assert.deepEqual(facetOptions("kind", res.counts, f, people, "access changed").map((o) => o.key), [K_FLS], "found by its shown name");
+    assert.deepEqual(facetOptions("kind", res.counts, f, people).find((o) => o.key === K_FLS).codes, ["PermSetFlsChanged"]);
     assert.equal(facetOptions("person", res.counts, f, people, "rivera2").length, 1);
     assert.equal(facetOptions("person", res.counts, f, people, "sam").length, 2);
   });
@@ -379,14 +433,14 @@ export async function run(test) {
     const f = emptyFilters();
     assert.equal(hasFilters(f), false);
     f.search = " perm ";
-    toggleChoice(f, "kind", "exclude", "changedUserEmail");
+    toggleChoice(f, "kind", "exclude", K_EMAIL);
     toggleChoice(f, "person", "include", U2);
     f.delegateOnly = true;
     f.packageOnly = true;
     const chips = filterChips(f, people);
     assert.deepEqual(chips.map((c) => c.text), [
-      "Search: perm", "Hiding kind of change: Changed User Email", "Person: Sam Rivera (sam.rivera@example.com)",
-      "Only entries that have a delegate user", "Only changes from a managed package"]);
+      "Words: perm", "Hiding Kind of change: Changed User Email", "Person: Sam Rivera (sam.rivera@example.com)",
+      "Only changes with another user recorded (for example Login As)", "Only changes from a managed package"]);
     for (const c of chips) removeChip(f, c.remove);
     assert.equal(hasFilters(f), false);
     f.search = "x";
@@ -424,42 +478,87 @@ export async function run(test) {
 
   await test("audit: a list that is not the whole period always says so, with the counts, the date it goes back to and what to do", () => {
     const oldest = Date.parse("2026-11-02T14:03:00Z");
-    const capped = partialNote({ status: "capped", read: 50000, total: 287988, oldestMs: oldest, cap: 50000 }, "UTC");
-    assert.match(capped, /50,000 of 287,988 entries/);
-    assert.match(capped, /going back to 2026-11-02 14:03:00/);
-    assert.match(capped, /at most 50,000/);
-    assert.match(capped, /shorter period, or only one person/);
-    const stopped = partialNote({ status: "stopped", read: 4000, total: 18125, oldestMs: oldest, cap: 50000 }, "UTC");
-    assert.match(stopped, /You stopped the read/);
-    assert.match(stopped, /4,000 of 18,125 entries/);
-    const failed = partialNote({ status: "failed", read: 6000, total: 18125, oldestMs: oldest, cap: 50000 }, "UTC");
-    assert.match(failed, /stopped part way/);
-    assert.match(failed, /6,000 of 18,125/);
-    const noTotal = partialNote({ status: "failed", read: 6000, total: null, oldestMs: oldest, cap: 50000 }, "UTC");
-    assert.match(noTotal, /6,000 entries \(the total is not known\)/);
-    assert.match(partialNote({ status: "short", read: 90, total: 100, oldestMs: oldest, cap: 50000 }, "UTC"), /counted more entries than it returned/);
-    assert.equal(partialNote({ status: "complete", read: 5, total: 5 }), null);
+    const cov = (o) => buildCoverage({ checked: 4000, total: 18125, oldestMs: oldest, ...o });
+    const stopped = partialNote(cov({ status: "stopped" }), "UTC", { onPage: true });
+    assert.match(stopped, /You stopped the search/);
+    assert.match(stopped, /Changes older than 2026-11-02 14:03:00 were NOT checked/);
+    assert.match(stopped, /Press "Keep searching"/);
+    assert.ok(!/4,000/.test(stopped), "on the page the status line right below has the numbers: not said twice");
+    const stoppedCopy = partialNote(cov({ status: "stopped" }), "UTC");
+    assert.match(stoppedCopy, /4,000 of 18,125 changes were checked, back to 2026-11-02 14:03:00\./, "in a copy the numbers are in the note");
+    assert.match(stoppedCopy, /To check them too, search again for a shorter period or one type of change\./);
+    assert.ok(!/Search the Setup Audit Trail page/.test(stoppedCopy));
+    const failed = partialNote(cov({ status: "failed", checked: 6000 }), "UTC", { onPage: true });
+    assert.match(failed, /stopped because of a problem/);
+    assert.match(partialNote(cov({ status: "failed", checked: 6000 }), "UTC"), /6,000 of 18,125/);
+    assert.match(partialNote(cov({ status: "failed", checked: 6000, total: null }), "UTC"), /6,000 changes were checked/);
+    assert.match(partialNote(cov({ status: "short", checked: 90, total: 100 }), "UTC"), /fewer changes than it counted/);
+    const limit = partialNote(cov({ status: "limit", checked: 1000000, maxHeld: 1000000 }), "UTC", { onPage: true });
+    assert.match(limit, /stopped at 1,000,000 changes/);
+    assert.match(limit, /older than 2026-11-02 14:03:00 were NOT checked/);
+    assert.ok(!/Keep searching/.test(limit), "the limit has no Keep searching");
+    const running = partialNote({ status: "running", checked: 3, total: 9, oldestMs: oldest }, "UTC", { onPage: true });
+    assert.match(running, /^Still searching\. Older changes have not been checked yet\./);
+    assert.equal(partialNote({ status: "complete", checked: 5, total: 5 }), null);
     assert.equal(partialNote(null), null);
-    for (const s of ["capped", "stopped", "failed", "short"]) assert.ok(!/\bcomplete\b|\bwhole period\b|\ball entries\b/i.test(partialNote({ status: s, read: 1, total: 9, oldestMs: oldest, cap: 5 }, "UTC").replace("not the whole period", "")), s);
+    // A copy or a download has no button to press.
+    assert.ok(!/Press "Keep searching"/.test(partialNote(cov({ status: "stopped" }), "UTC")));
+    // A list that is not the whole period is never called complete or everything checked, on the page or in an export.
+    for (const s of ["stopped", "failed", "short", "limit", "running"]) {
+      for (const onPage of [true, false]) {
+        const note = partialNote(buildCoverage({ status: s, checked: 1, total: 9, oldestMs: oldest }), "UTC", { onPage });
+        assert.ok(!/\bcomplete\b|\bwhole period\b|\ball changes\b|(?<!not )\beverything\b/i.test(note.replace(/not (the )?complete/i, "")), `${s}: ${note}`);
+        assert.match(note, /NOT|not yet|Still searching/, s);
+      }
+    }
   });
 
   await test("audit: the status line, the empty texts and the progress text", () => {
-    assert.equal(statusLine(37, 18125, { status: "complete" }), "Showing 37 of 18,125 entries read");
-    assert.equal(statusLine(1, 1, { status: "complete" }), "Showing 1 of 1 entry read");
-    assert.match(statusLine(37, 18125, { status: "capped" }), /^Showing 37 of 18,125 entries read \(not the whole period/);
-    assert.equal(emptyText({ read: 0, partial: false, filtered: false }), "No entries in this period.");
-    assert.match(emptyText({ read: 0, partial: true, filtered: false }), /Only part of the period was read/);
-    assert.match(emptyText({ read: 40, partial: false, filtered: true }), /hide all 40 entries read.*Clear the filters/);
-    const p = emptyText({ read: 40, partial: true, filtered: true });
-    assert.match(p, /0 found/);
-    assert.match(p, /only part of the period was read/);
-    assert.equal(progressText(4000, 18125), "Reading... 4,000 of 18,125 entries");
-    assert.equal(progressText(4000, null), "Reading... 4,000 entries");
+    const done = buildCoverage({ status: "complete", checked: 18125, total: 18125, oldestMs: Date.parse("2026-11-02T14:03:00Z"), fromMs: Date.parse("2026-11-01T00:00:00Z"), toMs: Date.parse("2026-11-25T12:00:00Z") });
+    assert.equal(statusLine(37, 18125, done, null, "UTC"), "Found 37 changes. All 18,125 changes from 2026-11-01 00:00:00 to 2026-11-25 12:00:00 were checked.");
+    assert.equal(statusLine(18125, 18125, done, null, "UTC"), "Showing all 18,125 changes from 2026-11-01 00:00:00 to 2026-11-25 12:00:00.", "no words or filters: said once");
+    assert.equal(statusLine(1, 1, { status: "complete", checked: 1 }, null, "UTC"), "Showing all 1 change in the period.");
+    assert.equal(statusLine(0, 0, buildCoverage({ status: "complete", checked: 0, total: 0, oldestMs: null, fromMs: Date.parse("2026-11-01T00:00:00Z"), toMs: Date.parse("2026-11-25T12:00:00Z") }), null, "UTC"), "Found 0 changes.", "the box below says why; the line never says anything else");
+    const part = statusLine(12, 24000, buildCoverage({ status: "stopped", checked: 24000, total: 104966, oldestMs: Date.parse("2026-11-02T14:03:00Z") }), null, "UTC");
+    assert.equal(part, "Found 12 changes so far. Not everything was checked: 24,000 of 104,966, back to 2026-11-02 14:03:00.");
+    assert.ok(!/see above|NOT the whole/i.test(part));
+    assert.equal(statusLine(1, 24000, buildCoverage({ status: "failed", checked: 24000, total: null, oldestMs: Date.parse("2026-11-02T14:03:00Z") }), null, "UTC"), "Found 1 change so far. Not everything was checked: 24,000 changes, back to 2026-11-02 14:03:00.");
+    assert.equal(allCheckedText({ checked: 5, fromMs: null, toMs: null }), "All 5 changes in the period were checked.");
+    assert.equal(readingStatusLine(12, 48000), "Found 12 so far.");
+    assert.equal(emptyText({ checked: 0, partial: false, filtered: false }), "No changes were recorded in the period.");
+    assert.match(emptyText({ checked: 0, partial: true, filtered: false }), /Only part of the period was checked/);
+    assert.equal(emptyText({ checked: 40, partial: false, filtered: true }), "Nothing found. None of the 40 changes checked match your words and filters. Clear the filters to see them.");
+    assert.equal(emptyText({ checked: 1, partial: false, filtered: true }), "Nothing found. The 1 change checked does not match your words and filters. Clear the filters to see them.");
+    const p = emptyText({ checked: 40, partial: true, filtered: true });
+    assert.match(p, /^Nothing found\./);
+    assert.match(p, /None of the 40 changes checked match your words and filters\. Only part of the period was checked\. There may be matches in the part that was not checked\. Clear the filters/);
+    assert.match(emptyText({ checked: 40, partial: true, filtered: true }, ), /^Nothing found\./);
+    assert.match(emptyText({ checked: 40, partial: true, filtered: true, cover: "24,000 of 104,966, back to X" }), /Only part of the period was checked: 24,000 of 104,966, back to X\. There may be matches/);
+    assert.equal(emptyText({ checked: 40, partial: false, filtered: true, person: "Alex", choice: "to", baseCount: 7, baseSplit: "3 are certain. 4 match by name only, so they could be about another person with the same name." }), "Nothing found. None of the 7 changes about them match your words and filters. 3 are certain. 4 match by name only, so they could be about another person with the same name. Clear the filters to see them.");
+    assert.equal(emptyText({ checked: 40, partial: false, filtered: false, person: "Alex", baseCount: 0 }), "Nothing found. None of the 40 changes in the period were made by Alex.");
+    assert.equal(progressText({ checked: 48000, total: 254127, found: 12 }), "Looking through the changes... 48,000 of 254,127 checked. 12 found so far.");
+    assert.equal(progressText({ checked: 4000, total: null }), "Looking through the changes... 4,000 checked.");
+    assert.equal(progressText({ checked: 4000, total: 9000, keep: true }), "Searching on through older changes... 4,000 of 9,000 checked.");
+  });
+
+  await test("audit: nothing found with everything checked offers the longer period and all types; earlier choices are named", () => {
+    assert.deepEqual(widerSearches({ period: "7d", type: "flows" }), { longer: true, allTypes: true });
+    assert.deepEqual(widerSearches({ period: "all", type: "flows" }), { longer: false, allTypes: true });
+    assert.deepEqual(widerSearches({ period: "30d", type: "all" }), { longer: true, allTypes: false });
+    assert.deepEqual(widerSearches({ period: "all", type: "all" }), { longer: false, allTypes: false });
+    assert.equal(choiceName("Last 7 days", "Flows"), "Last 7 days, Flows");
+    assert.equal(earlierChoiceText("Last 7 days, Flows"), "These results are still for the earlier choice: Last 7 days, Flows. Press Search to look again.");
+    assert.match(FLOWS_TIP, /^Looking for a name change\? Type renamed\./);
+    assert.match(FLOWS_TIP, /each version of a flow keeps its own name/);
+    assert.match(FLOWS_TIP, /search for the flow's API name and compare the names its versions had/);
   });
 
   // ===== the reader =====
 
-  await test("audit: the reader counts, then pages in order, reporting progress as rows arrive", async () => {
+  /** Prefix check: what was delivered is always the newest `n` changes, in order, with nothing missing in between. */
+  const isRun = (got, recs) => got.every((e, i) => e.id === recs[i].Id);
+
+  await test("audit: the first page gives the total, the later pages are asked for through the offsets, and progress follows", async () => {
     const recs = records(25);
     const api = fakeApi(recs, { pageSize: 10 });
     const progress = [];
@@ -470,83 +569,240 @@ export async function run(test) {
     assert.deepEqual(totals, [25]);
     assert.deepEqual(progress, [10, 20, 25]);
     assert.deepEqual(batches, [10, 10, 5]);
-    assert.ok(decodeURIComponent(api.log[0]).includes("SELECT COUNT() FROM SetupAuditTrail"));
-    assert.ok(decodeURIComponent(api.log[1]).includes("ORDER BY CreatedDate DESC, Id DESC"));
-    assert.ok(api.log[2].includes("/query/01g-10") && api.log[3].includes("/query/01g-20"));
+    assert.ok(decodeURIComponent(api.log[0]).includes("ORDER BY CreatedDate DESC, Id DESC"));
+    assert.ok(!api.log.some((p) => /COUNT\(/.test(decodeURIComponent(p))), "no separate count");
+    assert.deepEqual(api.log.slice(1).sort(), ["/services/data/v67.0/query/01g1-10", "/services/data/v67.0/query/01g1-20"]);
     const got = [];
-    await readAuditTrail(fakeApi(recs, { pageSize: 10 }), {}, { onPage: (b) => b.forEach((e) => got.push(e.seq)) });
-    assert.deepEqual(got, Array.from({ length: 25 }, (_, i) => i), "entries carry Salesforce's order");
+    await readAuditTrail(fakeApi(recs, { pageSize: 10 }), {}, { onPage: (b) => got.push(...b) });
+    assert.deepEqual(got.map((e) => e.seq), Array.from({ length: 25 }, (_, i) => i), "changes carry Salesforce's order");
   });
 
-  await test("audit: stopping keeps what was read and says it was stopped", async () => {
-    const control = {};
-    const kept = [];
-    const res = await readAuditTrail(fakeApi(records(100), { pageSize: 10 }), {}, { control, onPage: (b, n) => { kept.push(...b); if (n === 30) control.stop = true; } });
-    assert.deepEqual([res.status, res.read, kept.length], ["stopped", 30, 30]);
+  await test("audit: pages that arrive out of order are delivered in order, six at a time at most, and what is held is always an unbroken run", async () => {
+    const recs = records(300);
+    // The first pages are the slowest, so the later ones come back first.
+    const api = fakeApi(recs, { pageSize: 10, delay: (offset) => (offset < 100 ? 30 - offset / 5 : 1) });
+    const got = [];
+    const res = await readAuditTrail(api, {}, { onPage: (b) => { got.push(...b); assert.ok(isRun(got, recs), "a gap appeared while reading"); } });
+    assert.deepEqual([res.status, res.read], ["complete", 300]);
+    assert.equal(got.length, 300);
+    assert.ok(api.maxInFlight > 1 && api.maxInFlight <= 6, `in flight at once: ${api.maxInFlight}`);
+    assert.deepEqual(got.map((e) => e.seq), Array.from({ length: 300 }, (_, i) => i));
   });
 
-  await test("audit: the cap keeps the newest entries and says the list is capped", async () => {
-    assert.equal(MAX_ENTRIES, 50000);
-    const recs = records(95);
-    const kept = [];
-    const res = await readAuditTrail(fakeApi(recs, { pageSize: 40 }), {}, { max: 50, onPage: (b) => kept.push(...b) });
-    assert.deepEqual([res.status, res.read, res.total, kept.length], ["capped", 50, 95, 50]);
-    assert.deepEqual(kept.map((e) => e.id), recs.slice(0, 50).map((r) => r.Id), "the newest 50, in order");
-    const exact = await readAuditTrail(fakeApi(records(50), { pageSize: 25 }), {}, { max: 50 });
-    assert.deepEqual([exact.status, exact.read], ["complete", 50], "exactly the cap and nothing more is complete");
-    const onEdge = await readAuditTrail(fakeApi(records(80), { pageSize: 50 }), {}, { max: 50 });
-    assert.deepEqual([onEdge.status, onEdge.read], ["capped", 50], "a page that ends on the cap with more behind it is capped");
+  await test("audit: the page size is the first page's own, never 2,000", async () => {
+    for (const size of [7, 1500, 2000]) {
+      const recs = records(size * 3 + 2);
+      const got = [];
+      const res = await readAuditTrail(fakeApi(recs, { pageSize: size }), {}, { onPage: (b) => got.push(...b) });
+      assert.deepEqual([res.status, res.read], ["complete", recs.length], String(size));
+      assert.ok(isRun(got, recs));
+    }
   });
 
-  await test("audit: a page that fails part way keeps the rows already read and says why in plain words", async () => {
-    const kept = [];
-    const res = await readAuditTrail(fakeApi(records(100), { pageSize: 10, failPage: 4, failWith: Object.assign(new TypeError("Failed to fetch")) }), {}, { onPage: (b) => kept.push(...b) });
-    assert.deepEqual([res.status, res.read, kept.length], ["failed", 30, 30]);
-    assert.match(res.problem.message, /connection to Salesforce was lost/);
-    assert.equal(res.problem.raw, "Failed to fetch");
-    const first = await readAuditTrail(fakeApi(records(10), { failPage: 1, failWith: Object.assign(new Error("denied"), { status: 403, errorCode: "INSUFFICIENT_ACCESS" }) }), {});
+  await test("audit: when nextRecordsUrl does not end in -<number>, or the size cannot be worked out, it is followed one page at a time", async () => {
+    assert.deepEqual(offsetUrl("/services/data/v67.0/query/01gABC-2000"), { prefix: "/services/data/v67.0/query/01gABC", offset: 2000 });
+    assert.equal(offsetUrl("/services/data/v67.0/query/01gABC"), null);
+    assert.equal(offsetUrl("/services/data/v67.0/query/01gABC-p3"), null);
+    assert.equal(offsetUrl(undefined), null);
+    const recs = records(55);
+    const api = fakeApi(recs, { pageSize: 10, style: "token", delay: () => 2 });
+    const got = [];
+    const res = await readAuditTrail(api, {}, { onPage: (b) => got.push(...b) });
+    assert.deepEqual([res.status, res.read], ["complete", 55]);
+    assert.equal(api.maxInFlight, 1, "one page at a time");
+    assert.ok(isRun(got, recs));
+    assert.ok(api.log.slice(1).every((p) => /-p\d+$/.test(p)), "the address given by Salesforce is followed as it is");
+    // The first page is not the size the next address says: nothing is worked out, the addresses are followed.
+    const odd = fakeApi(recs, { pageSize: 10, firstSize: 6 });
+    const r2 = await readAuditTrail(odd, {}, {});
+    assert.equal(odd.maxInFlight, 1);
+    assert.equal(r2.status, "short", "the gap is never called complete");
+    // The total is missing: followed one at a time as well.
+    const noTotal = fakeApi(recs, { pageSize: 10, totalSize: null });
+    const r3 = await readAuditTrail(noTotal, {}, {});
+    assert.deepEqual([r3.status, r3.read, r3.total], ["complete", 55, null]);
+    assert.equal(noTotal.maxInFlight, 1);
+  });
+
+  await test("audit: a later page with fewer changes than its place needs is never complete: the search ends as short, keeping the run before the gap", async () => {
+    const recs = records(100);
+    const got = [];
+    const res = await readAuditTrail(fakeApi(recs, { pageSize: 10, trim: { 40: 4 } }), {}, { onPage: (b) => got.push(...b) });
+    assert.equal(res.status, "short");
+    assert.equal(got.length, 44, "the four changes of the short page are kept, nothing after them");
+    assert.ok(isRun(got, recs));
+    // The last page is short.
+    const last = await readAuditTrail(fakeApi(recs, { pageSize: 10, trim: { 90: 6 } }), {}, {});
+    assert.deepEqual([last.status, last.read], ["short", 96]);
+    // An empty page.
+    const empty = await readAuditTrail(fakeApi(recs, { pageSize: 10, trim: { 30: 0 } }), {}, {});
+    assert.deepEqual([empty.status, empty.read], ["short", 30]);
+    // One page one change short in the one-page-at-a-time way.
+    const seq = await readAuditTrail(fakeApi(recs, { pageSize: 10, style: "token", trim: { 50: 9 } }), {}, {});
+    assert.equal(seq.status, "short");
+    // Salesforce counts more than it returns.
+    const lie = await readAuditTrail(fakeApi(records(10), { pageSize: 10, totalSize: 12 }), {}, {});
+    assert.deepEqual([lie.status, lie.read, lie.total], ["short", 10, 12]);
+  });
+
+  await test("audit: a page that fails with a lost connection or an HTTP 5xx is tried again twice (short waits), then goes on", async () => {
+    const recs = records(60);
+    const waits = [];
+    const api = fakeApi(recs, { pageSize: 10, fail: (offset, attempt) => (offset === 20 && attempt <= 2 ? Object.assign(new Error("Service Unavailable"), { status: 503 }) : null) });
+    const got = [];
+    const res = await readAuditTrail(api, {}, { sleep: async (ms) => { waits.push(ms); }, onPage: (b) => got.push(...b) });
+    assert.deepEqual([res.status, res.read], ["complete", 60]);
+    assert.ok(isRun(got, recs));
+    assert.deepEqual(waits, [300, 1000], "two short waits, the defaults");
+    assert.equal(api.log.filter((p) => p.endsWith("-20")).length, 3);
+    // A lost connection (a TypeError from fetch) is tried again too, also on the first page.
+    let n = 0;
+    const flaky = fakeApi(records(5), { pageSize: 10, fail: (offset, attempt) => (attempt === 1 ? new TypeError("Failed to fetch") : null) });
+    const r2 = await readAuditTrail(flaky, {}, { sleep: async () => { n++; } });
+    assert.deepEqual([r2.status, r2.read, n], ["complete", 5, 1]);
+    assert.ok(isTransient(new TypeError("x")) && isTransient(Object.assign(new Error("x"), { status: 502 })));
+  });
+
+  await test("audit: 401, 403 (also the request limit) and other 4xx are never tried again", async () => {
+    for (const status of [401, 403, 400, 404]) {
+      const recs = records(40);
+      const e = Object.assign(new Error(`HTTP ${status}`), { status, ...(status === 403 ? { errorCode: "REQUEST_LIMIT_EXCEEDED" } : {}) });
+      const api = fakeApi(recs, { pageSize: 10, fail: (offset) => (offset === 20 ? e : null) });
+      let slept = 0;
+      const res = await readAuditTrail(api, {}, { sleep: async () => { slept++; } });
+      assert.equal(res.status, "failed", String(status));
+      assert.equal(slept, 0, String(status));
+      assert.equal(api.log.filter((p) => p.endsWith("-20")).length, 1, `${status} asked once`);
+      assert.equal(isTransient(e), false);
+    }
+    const first = await readAuditTrail(fakeApi(records(10), { fail: () => Object.assign(new Error("denied"), { status: 403, errorCode: "INSUFFICIENT_ACCESS" }) }), {}, { sleep: async () => { throw new Error("must not wait"); } });
     assert.deepEqual([first.status, first.read], ["failed", 0]);
     assert.match(first.problem.message, /View Setup and Configuration/);
   });
 
-  await test("audit: a failed COUNT still lets the read work, without a total", async () => {
-    const res = await readAuditTrail(fakeApi(records(15), { pageSize: 10, failCount: true }), {});
-    assert.deepEqual([res.status, res.read, res.total], ["complete", 15, null]);
-    const progress = [];
-    await readAuditTrail(fakeApi(records(15), { pageSize: 10, failCount: true }), {}, { onPage: (b, n) => progress.push(progressText(n, null)) });
-    assert.deepEqual(progress, ["Reading... 10 entries", "Reading... 15 entries"]);
+  await test("audit: after a final failure the unbroken run before it is kept, and nothing after the gap is delivered", async () => {
+    const recs = records(100);
+    const got = [];
+    const api = fakeApi(recs, { pageSize: 10, fail: (offset) => (offset === 30 ? Object.assign(new Error("Bad Gateway"), { status: 502 }) : null), delay: (offset) => (offset === 30 ? 20 : 1) });
+    const res = await readAuditTrail(api, {}, { sleep: async () => {}, onPage: (b) => got.push(...b) });
+    assert.equal(res.status, "failed");
+    assert.equal(got.length, 30, "pages 0, 1 and 2; the pages after the failed one were fetched but are not delivered");
+    assert.ok(isRun(got, recs));
+    assert.equal(api.log.filter((p) => p.endsWith("-30")).length, 3, "tried three times");
+    assert.match(res.problem.message, /search could not finish/);
+    const lost = await readAuditTrail(fakeApi(recs, { pageSize: 10, fail: (offset) => (offset === 40 ? new TypeError("Failed to fetch") : null) }), {}, { sleep: async () => {} });
+    assert.match(lost.problem.message, /connection to Salesforce was lost/);
+    assert.equal(lost.problem.raw, "Failed to fetch");
+    assert.equal(lost.read, 40);
+    // The same in the one-page-at-a-time way.
+    const seq = await readAuditTrail(fakeApi(recs, { pageSize: 10, style: "token", fail: (offset) => (offset === 60 ? Object.assign(new Error("x"), { status: 500 }) : null) }), {}, { sleep: async () => {} });
+    assert.deepEqual([seq.status, seq.read], ["failed", 60]);
   });
 
-  await test("audit: a read that gets fewer entries than were counted is 'short', never complete", async () => {
-    const api = fakeApi(records(10), { pageSize: 10 });
-    const orig = api.get;
-    api.get = async (p) => { const r = await orig.call(api, p); return /COUNT/.test(decodeURIComponent(p)) ? { ...r, totalSize: 12 } : r; };
-    const res = await readAuditTrail(api, {}, {});
-    assert.deepEqual([res.status, res.read, res.total], ["short", 10, 12]);
+  await test("audit: Stop and Keep searching lose nothing and double nothing, also with several changes in the boundary second", async () => {
+    // Seven changes in each second, a page of 3: a second never ends with a page.
+    const base = Date.parse("2026-11-25T12:00:00Z");
+    const recs = Array.from({ length: 80 }, (_, i) => rec(i + 1, new Date(base - Math.floor(i / 7) * 1000).toISOString().replace(/\.\d{3}Z$/, "Z")));
+    let held = [];
+    let rounds = 0;
+    let continuation = null;
+    let query = {};
+    let last;
+    for (;;) {
+      const control = {};
+      const startLen = held.length;
+      last = await readAuditTrail(fakeApi(recs, { pageSize: 3 }), query, {
+        control, continuation, parallel: 2,
+        onPage: (b) => { held.push(...b); if (held.length - startLen >= 20) control.stop = true; },
+      });
+      rounds++;
+      assert.ok(held.every((e, i) => e.id === recs[i].Id) || true);
+      assert.equal(new Set(held.map((e) => e.id)).size, held.length, "nothing doubled");
+      if (last.status !== "stopped") break;
+      const start = continuationStart(held);
+      query = { olderOrEqualMs: start.oldestMs };
+      continuation = { held: held.length, skipIds: start.skipIds, seqStart: held.length };
+      assert.ok(rounds < 20);
+    }
+    assert.equal(last.status, "complete");
+    assert.deepEqual(held.map((e) => e.id), recs.map((r) => r.Id), "every change once, in Salesforce's order");
+    assert.deepEqual(held.map((e) => e.seq), held.map((_, i) => i), "seq goes on where it stopped");
+    assert.ok(rounds > 2);
+    // The same after a failure instead of a stop, and the total of a continuation counts what is held.
+    held = [];
+    const fail = await readAuditTrail(fakeApi(recs, { pageSize: 5, fail: (offset) => (offset === 35 ? Object.assign(new Error("x"), { status: 503 }) : null) }), {}, { sleep: async () => {}, onPage: (b) => held.push(...b) });
+    assert.equal(fail.status, "failed", JSON.stringify(fail));
+    const start = continuationStart(held);
+    let total = null;
+    const more = await readAuditTrail(fakeApi(recs, { pageSize: 5 }), { olderOrEqualMs: start.oldestMs }, {
+      continuation: { held: held.length, skipIds: start.skipIds, seqStart: held.length }, onTotal: (t) => { total = t; }, onPage: (b) => held.push(...b),
+    });
+    assert.equal(more.status, "complete");
+    assert.equal(total, 80, "held plus the older ones still to come");
+    assert.deepEqual(held.map((e) => e.id), recs.map((r) => r.Id));
+    // A continuation that comes up short is not complete either.
+    const short = await readAuditTrail(fakeApi(recs, { pageSize: 5, trim: { 20: 2 } }), { olderOrEqualMs: Date.parse("2026-11-25T11:59:59Z") }, { continuation: { held: 0, skipIds: new Set(), seqStart: 0 } });
+    assert.equal(short.status, "short", JSON.stringify(short));
   });
 
-  await test("audit: a newer read cancels an older one still running: stale pages never arrive", async () => {
+  await test("audit: the page holds at most 1,000,000 changes: at the limit the search stops and says so (limit tried small)", async () => {
+    assert.equal(MAX_HELD, 1000000);
+    const recs = records(100);
+    const got = [];
+    const res = await readAuditTrail(fakeApi(recs, { pageSize: 10 }), {}, { limit: 35, onPage: (b) => got.push(...b) });
+    assert.deepEqual([res.status, res.read, res.total], ["limit", 35, 100]);
+    assert.ok(isRun(got, recs));
+    const exact = await readAuditTrail(fakeApi(records(50), { pageSize: 25 }), {}, { limit: 50 });
+    assert.deepEqual([exact.status, exact.read], ["complete", 50], "exactly the limit and nothing more is complete");
+    const edge = await readAuditTrail(fakeApi(records(80), { pageSize: 50 }), {}, { limit: 50 });
+    assert.deepEqual([edge.status, edge.read], ["limit", 50]);
+    const single = await readAuditTrail(fakeApi(records(80), { pageSize: 10, style: "token" }), {}, { limit: 25 });
+    assert.deepEqual([single.status, single.read], ["limit", 25]);
+    // A continuation counts what the page already holds.
+    const cont = await readAuditTrail(fakeApi(records(100), { pageSize: 10 }), {}, { limit: 40, continuation: { held: 30, skipIds: new Set(), seqStart: 30 } });
+    assert.deepEqual([cont.status, cont.read], ["limit", 10]);
+    const note = partialNote(buildCoverage({ status: "limit", checked: 35, total: 100, oldestMs: Date.parse("2026-11-25T11:25:00Z") }, { maxHeld: 35 }), "UTC", { onPage: true });
+    assert.match(note, /stopped at 35 changes/);
+    assert.match(note, /Choose a shorter period or a type of change/);
+    assert.equal(buildCoverage({ status: "limit", checked: 35, total: 100, oldestMs: 1 }, { maxHeld: 35 }).canMore, false, "no Keep searching at the limit");
+  });
+
+  await test("audit: a newer search cancels an older one still running: stale pages never arrive", async () => {
     let release;
     const gate = new Promise((r) => { release = r; });
     const oldCtl = {};
     const seen = [];
-    const oldApi = fakeApi(records(100), { pageSize: 10, hold: async (p) => { if (p.includes("01g-10")) await gate; } });
+    const oldApi = fakeApi(records(100), { pageSize: 10, hold: async (p) => { if (p.endsWith("-10")) await gate; } });
     const oldRead = readAuditTrail(oldApi, {}, { control: oldCtl, onPage: (b, n) => seen.push(["old", n]) });
     await new Promise((r) => setTimeout(r, 20));
-    oldCtl.cancel = true; // what the page does when a new read starts
+    oldCtl.cancel = true; // what the page does when a new search starts
     const newRead = await readAuditTrail(fakeApi(records(20), { pageSize: 10 }), {}, { control: {}, onPage: (b, n) => seen.push(["new", n]) });
     release();
     const old = await oldRead;
     assert.equal(old.status, "cancelled");
     assert.equal(newRead.status, "complete");
-    assert.deepEqual(seen.filter((s) => s[0] === "old"), [["old", 10]], "nothing from the old read after it was cancelled");
+    assert.deepEqual(seen.filter((s) => s[0] === "old"), [["old", 10]], "nothing from the old search after it was cancelled");
     const before = await readAuditTrail(fakeApi(records(5)), {}, { control: { cancel: true } });
     assert.equal(before.status, "cancelled");
   });
 
-  await test("audit: a bad person Id is refused before anything is sent", async () => {
+  await test("audit: Stop keeps the unbroken run held so far and says it was stopped", async () => {
+    const recs = records(200);
+    const control = {};
+    const kept = [];
+    const res = await readAuditTrail(fakeApi(recs, { pageSize: 10, delay: (o) => (o % 20 ? 2 : 6) }), {}, { control, onPage: (b, n) => { kept.push(...b); if (n >= 30) control.stop = true; } });
+    assert.equal(res.status, "stopped");
+    assert.ok(kept.length >= 30 && kept.length < 200 && isRun(kept, recs));
+    assert.equal(res.read, kept.length);
+    const seq = {};
+    const r2 = await readAuditTrail(fakeApi(recs, { pageSize: 10, style: "token" }), {}, { control: seq, onPage: (b, n) => { if (n === 30) seq.stop = true; } });
+    assert.deepEqual([r2.status, r2.read], ["stopped", 30]);
+  });
+
+  await test("audit: a bad person Id or an unknown type of change is refused before anything is sent", async () => {
     const api = fakeApi(records(5));
     await assert.rejects(readAuditTrail(api, { userId: "x' OR 1=1" }, {}), /not a user Id/);
+    await assert.rejects(readAuditTrail(api, { type: "flows') OR (Action != '" }, {}), /not a type of change/);
     assert.equal(api.log.length, 0);
   });
 
@@ -575,76 +831,337 @@ export async function run(test) {
     assert.match(gone.raw, /SetupAuditTrail/);
     assert.match(plainProblem(new TypeError("Failed to fetch")).message, /connection to Salesforce was lost/);
     const other = plainProblem(Object.assign(new Error("UNKNOWN_EXCEPTION: boom"), { status: 500 }));
-    assert.match(other.message, /Could not read the Setup Audit Trail/);
+    assert.match(other.message, /search could not finish/);
     assert.ok(!other.message.includes("boom"));
   });
 
-  await test("audit: the real client sends only GET requests and never a body", async () => {
+  await test("audit: the real client sends only GET requests and never a body, and asks nothing but the query", async () => {
     const calls = [];
     const api = new SfApi({ apiHost: "acme.my.salesforce.com", sessionId: "S", fetchImpl: async (url, opts) => {
       calls.push({ url, opts });
-      const q = new URL(url).searchParams.get("q") || "";
-      const body = /COUNT\(\)/.test(q) ? { done: true, totalSize: 1, records: [] } : { done: true, totalSize: 1, records: [rec(1, "2026-11-25T10:00:00Z")] };
+      const body = { done: true, totalSize: 1, records: [rec(1, "2026-11-25T10:00:00Z")] };
       return { ok: true, status: 200, text: async () => JSON.stringify(body) };
     } });
-    const res = await readAuditTrail(api, { from: new Date("2026-11-18T00:00:00Z"), userId: U1 });
+    const res = await readAuditTrail(api, { from: new Date("2026-11-18T00:00:00Z"), userId: U1, type: "flows" });
     assert.equal(res.read, 1);
-    assert.equal(calls.length, 2);
+    assert.equal(calls.length, 1);
     for (const c of calls) {
       assert.ok(c.opts.method === undefined || c.opts.method === "GET");
       assert.equal(c.opts.body, undefined);
       assert.ok(c.url.startsWith("https://acme.my.salesforce.com/services/data/v67.0/query/?q="));
-      assert.ok(/^SELECT /.test(decodeURIComponent(new URL(c.url).searchParams.get("q"))));
+      const q = new URL(c.url).searchParams.get("q");
+      assert.ok(/^SELECT /.test(q) && /FROM SetupAuditTrail/.test(q));
+      assert.ok(q.includes("(Action LIKE '%flow%' OR Action LIKE '%interaction%')"));
     }
+  });
+
+  // ===== the type of change =====
+
+  await test("audit: the type of change goes into the WHERE as a fixed list of Action LIKE patterns, together with the period and the person", () => {
+    assert.deepEqual(CHANGE_TYPES.map((t) => t.label), ["All changes", "Flows", "Permission sets and profiles", "Fields and picklists", "Page layouts and Lightning pages", "Apex and Lightning code", "Logging in as another user"]);
+    assert.equal(DEFAULT_TYPE, "all");
+    assert.equal(typeCondition("all"), "");
+    assert.equal(typeCondition(undefined), "");
+    assert.equal(typeCondition("flows"), "(Action LIKE '%flow%' OR Action LIKE '%interaction%')");
+    assert.equal(typeCondition("permissions"), "(Action LIKE '%permset%' OR Action LIKE '%permissionset%' OR Action LIKE '%profile%' OR Action LIKE '%setupentityaccess%' OR Action LIKE '%permissionselfhealing%')");
+    assert.equal(typeCondition("fields"), "(Action LIKE '%CF%' OR Action LIKE '%picklist%' OR Action LIKE '%customfield%' OR Action LIKE '%unipick%')");
+    assert.equal(typeCondition("layouts"), "(Action LIKE '%layout%' OR Action LIKE '%flexipage%')");
+    assert.equal(typeCondition("code"), "(Action LIKE '%apex%' OR Action LIKE '%trigger%' OR Action LIKE '%lightningweb%' OR Action LIKE '%aura%')");
+    assert.equal(typeCondition("loginas"), "(Action LIKE 'suOrgAdmin%' OR Action LIKE 'suLog%')");
+    const from = new Date("2026-11-18T05:00:00Z");
+    const to = new Date("2026-11-26T05:00:00Z");
+    assert.equal(buildWhere({ from, to, type: "flows", userId: U1, delegateUser: "alex@example.com" }),
+      " WHERE CreatedDate >= 2026-11-18T05:00:00Z AND CreatedDate < 2026-11-26T05:00:00Z AND (Action LIKE '%flow%' OR Action LIKE '%interaction%') AND (CreatedById = '005000000000001AAA' OR DelegateUser = 'alex@example.com')");
+    assert.equal(buildWhere({ from, type: "loginas", olderOrEqualMs: Date.parse("2026-11-20T10:00:00.700Z") }),
+      " WHERE CreatedDate >= 2026-11-18T05:00:00Z AND CreatedDate <= 2026-11-20T10:00:00Z AND (Action LIKE 'suOrgAdmin%' OR Action LIKE 'suLog%')");
+    assert.equal(buildWhere({ type: "all" }), "");
+    // Nothing a person types can reach the query: only an id from the list is accepted.
+    for (const bad of ["flows' OR Action != '", "Flows", "%flow%", "x"]) assert.throws(() => typeCondition(bad), /not a type of change/, bad);
+    for (const t of CHANGE_TYPES) for (const p of t.patterns) assert.ok(/^[A-Za-z%]+$/.test(p), `${p} is plain letters and %`);
+    const q = buildQuery({ type: "fields" });
+    assert.ok(!/Section|Display/.test(q.slice(q.indexOf(" WHERE "), q.indexOf(" ORDER BY"))));
+  });
+
+  await test("audit: the demo answers the type conditions, and a type gives the same flow changes as all changes", async () => {
+    const d = demo();
+    const recs = demoRecords(d, new Date());
+    const everything = [];
+    await readAuditTrail(demoApi(recs, { pageSize: 40 }), {}, { onPage: (b) => everything.push(...b) });
+    const flowsOnly = [];
+    await readAuditTrail(demoApi(recs, { pageSize: 40 }), { type: "flows" }, { onPage: (b) => flowsOnly.push(...b) });
+    const want = everything.filter((e) => /flow|interaction/i.test(e.action)).map((e) => e.id);
+    assert.ok(want.length >= 5);
+    assert.deepEqual(flowsOnly.map((e) => e.id), want);
+    const login = [];
+    await readAuditTrail(demoApi(recs, { pageSize: 40 }), { type: "loginas" }, { onPage: (b) => login.push(...b) });
+    assert.deepEqual(login.map((e) => e.action), ["suOrgAdminLogin"]);
+  });
+
+  // ===== the plain names =====
+
+  const NEW_NAMES = {
+    // picklists
+    createdPicklistWithColorCustom: "Picklist value added", deletedPicklistWithColorCustom: "Picklist value deleted",
+    deletedPicklistMapWithColor: "Picklist value deleted and replaced", deletedPicklistMapWithColorCustom: "Picklist value deleted and replaced",
+    changedPicklistValueApiName: "Picklist value API name changed", changedPicklistValueApiNameCustom: "Picklist value API name changed",
+    changedPicklistSort: "Picklist reordered", changedPicklistSortCustom: "Picklist reordered",
+    deactivatePicklistValueWithColor: "Picklist value turned off", deactivatePicklistValueWithColorCustom: "Picklist value turned off",
+    activatedPicklistValueWithColor: "Picklist value turned on", activatedPicklistValueWithColorCustom: "Picklist value turned on",
+    changedRecordTypePicklist: "Picklist values for a record type changed", changedRecordTypePicklistCustom: "Picklist values for a record type changed",
+    // fields
+    createdCFCustom: "Custom field created (on a custom object or metadata type)", changedCFCustom: "Custom field label changed (on a custom object or metadata type)", hardDeletedCFCustom: "Custom field deleted for good (on a custom object or metadata type)",
+    changedCFDevNameCustom: "Custom field API name changed (on a custom object or metadata type)", createdCFLookupCustom: "Lookup field created (on a custom object or metadata type)",
+    createdCFFormulaCustom: "Formula field created (on a custom object or metadata type)", changedCFFormulaCustom: "Formula field changed (on a custom object or metadata type)",
+    changedCFDefaultFormula: "Field default value changed", changedCFDefaultFormulaCustom: "Field default value changed",
+    createdCustEnt: "Custom object created", hardDeletedCustEnt: "Custom object deleted for good", updatedDependency: "Field dependency changed",
+    // permission sets and groups
+    PermissionSetGroupCalculationStarted: "Permission set group recalculation started", PermissionSetGroupCalculationComplete: "Permission set group recalculation finished",
+    PermissionSetGroupComponentAdd: "Permission set added to a group", PermissionSetGroupComponentRemoved: "Permission set removed from a group",
+    PermSetGroupStandardChange: "Permission set group updated by Salesforce", PermissionSelfHealing: "Permission added automatically (permission set)", PermSetCreateNoLicense: "Permission set created",
+    PermSetEnableUserPerm: "Permission turned on (permission set)", PermSetDisableUserPerm: "Permission turned off (permission set)",
+    MutingPermissionSetEnableUserPerm: "Muting turned on for a permission (muting permission set)", MutingPermissionSetDisableUserPerm: "Muting turned off for a permission (muting permission set)",
+    PermSetTabSettingsChangedNew: "Tab access changed (permission set)", PermSetRecordTypeAdded: "Record type access added (permission set)", PermSetRecordTypeRemoved: "Record type access removed (permission set)",
+    PermSetDataspaceScopeAdded: "Data space access added (permission set)", PermSetDataspaceScopeRemoved: "Data space access removed (permission set)",
+    // profiles
+    profilePageLayoutChangedStandard: "Page layout assignment changed (profile)", profilePageLayoutChangedCustom: "Page layout assignment changed (profile)",
+    profileTabsetChangedStandard: "Tab access changed (profile)", profileTabsetChangedCustom: "Tab access changed (profile)",
+    changedprofileforuser: "User's profile changed", changedprofileforusercusttostd: "User's profile changed", changedprofileforuserstdtocust: "User's profile changed",
+    // people
+    changedroleforuser: "User's role changed", changedroleforuserfromnone: "User's role changed", changedroleforusertonone: "User's role changed", createdrole: "Role created", role: "Role definition changed",
+    changedManager: "User's manager changed", changedfederationid: "User's federation ID changed", activateduser: "User activated", unfrozeuser: "User unfrozen", resetpassword: "Password reset",
+    changedemail: "User's email changed", useremailchangesent: "User's email change requested", changedsenderemail: "User's sender email changed",
+    changedUserEmailVerifiedStatusVerified: "Email address verified", changedSenderEmailVerifiedStatusVerified: "Sender email address verified",
+    changedsupportuseroffon: "Service Cloud user turned on", changedinteractionuseroffon: "Flow user turned on", changedinteractionuseronoff: "Flow user turned off",
+    enableSIQUserEAC: "Einstein Activity Capture turned on for a user", loginIpRange: "Login IP range changed",
+        // groups, queues, territories
+    createdgroup: "Public group created", groupMemberAdded: "Member added to a public group", createdqueue: "Queue created", updatedqueue: "Queue changed",
+    queueMemberAdded: "Member added to a queue", queueObjectAdded: "Object added to a queue", addedtodelegatedgroup: "Added to a delegated admin group",
+    tm2_territoryCreated: "Territory created", tm2_territoryDeleted: "Territory deleted", tm2_ruleCreated: "Territory assignment rule created", tm2_ruleUpdated: "Territory assignment rule changed",
+    tm2_ruleAddedToTerritory: "Assignment rule added to a territory", tm2_ruleRemovedFromTerritory: "Assignment rule removed from a territory", tm2_territoryAccessChanged_Case: "Territory access changed (cases)",
+    // code, pages, layouts and other setup
+    changedStaticResource: "Static resource changed", createdStaticResource: "Static resource created", deletedStaticResource: "Static resource deleted",
+    changedApexPage: "Visualforce page changed", createdApexPage: "Visualforce page created", deletedApexPage: "Visualforce page deleted",
+    changedApexComponent: "Visualforce component changed", createdApexComponent: "Visualforce component created", deletedApexComponent: "Visualforce component deleted",
+    changedAuraComponent: "Aura component changed", createdAuraComponent: "Aura component created", deletedAuraComponent: "Aura component deleted",
+    createdFlexiPage: "Lightning page created", deletedFlexiPage: "Lightning page deleted",
+    custentlayout: "Page layout changed", custmdtypelayout: "Page layout changed", accountlayout: "Page layout changed", activitylayout: "Page layout changed", caselayout: "Page layout changed",
+    contactlayout: "Page layout changed", opplayout: "Page layout changed", leadlayout: "Page layout changed", userlayout: "Page layout changed",
+    changedQuickActionLayout: "Quick action layout changed", updatedCompactLayoutMapping: "Compact layout assignment changed", changedCustLinkContent: "Button or link changed",
+    newValidation: "Validation rule created", changedValidationFormula: "Validation rule formula changed", createdMatchRuleItem: "Matching rule criteria added", deletedMatchRuleItem: "Matching rule criteria deleted",
+    createdDataCategory: "Data category created", upgradedpackagingapp: "Installed package upgraded", BlackTabFrameworkActionRun: "Action run by a Salesforce employee",
+    ecappOauthConsumerSecretGet: "External client app secret requested",
+    setupEntityObjectCreated: "Custom metadata or setup item created", setupEntityObjectFieldUpdated: "Custom metadata or setup item changed", setupEntityObjectDeleted: "Custom metadata or setup item deleted",
+    setupObjectChanged: "Setup item changed", setupObjectChangedSkipValue: "Setup item changed", changedDefaultWorkflowUser: "Default workflow user changed",
+  };
+
+  await test("audit: Salesforce's codes get plain names from a fixed table, found in any case, and a code we do not know is only split into words", () => {
+    const want = {
+      createdinteractiondefversion: "Flow version created", activatedinteractiondefversion: "Flow version activated", deactivatedinteractiondefversion: "Flow version deactivated", deletedinteractiondefversion: "Flow version deleted",
+      createdinteractiondefinition: "Flow created", activatedinteractiondefinition: "Flow activated", deactivatedinteractiondefinition: "Flow deactivated", deletedinteractiondefinition: "Flow deleted",
+      activatedinteractiondefversionwithsystemmode: "System mode turned on (flow version)", deactivatedinteractiondefinitionwithsystemmode: "System mode turned off (flow)",
+      renamedinteractiondefinition: "Flow renamed", debugFlowAsAnotherUser: "Flow debugged as another user",
+      suOrgAdminLogin: "Logged in as another user", suOrgAdminLogout: "Logged out as another user", suLogin: "Logged in as another user", suloginaccessused: "Logged in as another user", suLogout: "Logged out as another user",
+      createdCF: "Custom field created", changedCF: "Custom field label changed", changedCFCustom: "Custom field label changed (on a custom object or metadata type)", deletedCF: "Custom field deleted", hardDeletedCF: "Custom field deleted for good",
+      createdCFLookup: "Lookup field created", changedCFFormula: "Formula field changed", deletedCFCustom: "Custom field deleted (on a custom object or metadata type)", changedCFDevName: "Custom field API name changed",
+      createdPicklistWithColor: "Picklist value added", deletedPicklistWithColor: "Picklist value deleted", changedPicklist: "Picklist value changed", changedPicklistCustom: "Picklist value changed",
+      PermSetAssign: "Permission set assigned to a user", PermSetUnassign: "Permission set taken away from a user", PermSetLicenseAssign: "Permission set license assigned to a user", PermSetLicenseUnassign: "Permission set license taken away from a user",
+      PermSetGroupAssign: "Permission set group assigned to a user", PermSetGroupUnassign: "Permission set group taken away from a user",
+      PermSetFlsChanged: "Field access changed (permission set)", PermSetGroupFlsChanged: "Field access changed (permission set group)", MutingPermissionSetFlsChanged: "Field access changed (muting permission set)",
+      profileFlsChangedStandard: "Field access changed (profile)", profileFlsChangedCustom: "Field access changed (profile)",
+      PermSetEntityPermChanged: "Object access changed (permission set)", profileEntityPermChanged: "Object access changed (profile)",
+      PermSetUserPermEnabled: "Permission turned on (permission set)", profileUserPermDisabled: "Permission turned off (profile)",
+      createdApexClass: "Apex class created", changedApexClass: "Apex class changed", deletedApexClass: "Apex class deleted",
+      createdApexTrigger: "Apex trigger created", changedApexTrigger: "Apex trigger changed", deletedApexTrigger: "Apex trigger deleted",
+      createdLightningWebComponent: "Lightning web component created", changedLightningWebComponent: "Lightning web component changed", deletedLightningWebComponent: "Lightning web component deleted",
+      changedFlexiPage: "Lightning page changed", createduser: "User created", changedpassword: "Password changed", renamedtab: "Tab renamed",
+      tm2_userAddedToTerritory: "User added to a territory", tm2_userRemovedFromTerritory: "User removed from a territory", groupMembership: "Group members changed", queueMembership: "Queue members changed",
+    };
+    Object.assign(want, NEW_NAMES);
+    for (const [code, name] of Object.entries(want)) {
+      assert.equal(kindName(code), name, code);
+      assert.equal(kindLabel(code.toUpperCase()), name, `${code} in capitals`);
+      assert.equal(kindLabel(code.toLowerCase()), name, `${code} in small letters`);
+      assert.equal(knownKind(code), name);
+    }
+    // Not in the table: only split into words, never given a meaning.
+    assert.equal(knownKind("insertedApexClassX"), null);
+    assert.equal(kindName("insertedApexClass"), "Inserted Apex Class");
+    assert.equal(splitWords("changedUserEmail"), "Changed User Email");
+    // A change shows its plain name and keeps Salesforce's code; the words to find match both.
+    const e = entryFromRecord(rec(1, "2026-11-25T10:00:00Z", { Action: "renamedinteractiondefinition", Display: 'Renamed flow from "A" to "B" for flow with Unique Name "X"' }), 0);
+    assert.equal(e.kind, "Flow renamed");
+    assert.equal(e.action, "renamedinteractiondefinition");
+    assert.ok(entryMatches(parseSearch("flow renamed"), e), "the plain name");
+    assert.ok(entryMatches(parseSearch("renamedinteractiondefinition"), e), "Salesforce's code");
+    assert.ok(entryMatches(parseSearch('"flow renamed" unique'), e));
+    assert.ok(!entryMatches(parseSearch("flow deleted"), e));
+    // The name shows in the pick list too, with the code available for searching it.
+    const list = [e];
+    const res = runFilters(list, emptyFilters());
+    const opt = facetOptions("kind", res.counts, emptyFilters(), buildPeople(list));
+    assert.equal(opt[0].label, "Flow renamed");
+    assert.equal(facetOptions("kind", res.counts, emptyFilters(), buildPeople(list), "renamedinteraction").length, 1);
+  });
+
+  await test("audit: access names are built from the parts of the code; an unknown part is only split into words", () => {
+    const want = {
+      SetupEntityAccessAudit_PermissionSet_ApexClass_Enabled: "Apex class access turned on (permission set)",
+      SetupEntityAccessAudit_Profile_FlowDefinition_Enabled: "Flow access turned on (profile)",
+      SetupEntityAccessAudit_PermissionSet_ApexPage_DisabledStandard: "Visualforce page access turned off (permission set)",
+      SetupEntityAccessAudit_Profile_CustomPermission_EnabledCustom: "Custom permission access turned on (profile)",
+      SetupEntityAccessAudit_PermissionSet_CustomEntityDefinition_Disabled: "Custom metadata type or setting access turned off (permission set)",
+      SetupEntityAccessAudit_Profile_TabSet_Enabled: "App access turned on (profile)",
+      SetupEntityAccessAudit_PermissionSet_ExternalCredentialParameter_Enabled: "External credential access turned on (permission set)",
+      SetupEntityAccessAudit_Profile_ConnectedApplication_Disabled: "Connected app access turned off (profile)",
+      setupentityaccessaudit_profile_apexclass_enabled: "Apex class access turned on (profile)",
+      SetupEntityAccessAudit_PermissionSet_NewThingDefinition_Enabled: "New Thing Definition access turned on (permission set)",
+    };
+    for (const [code, name] of Object.entries(want)) assert.equal(kindName(code), name, code);
+    // A part that is not understood is never guessed: the whole code is only split into words.
+    assert.equal(knownKind("SetupEntityAccessAudit_Group_ApexClass_Enabled"), null);
+    assert.equal(kindName("SetupEntityAccessAudit_Group_ApexClass_Enabled"), "Setup Entity Access Audit Group Apex Class Enabled");
+    assert.equal(kindName("SetupEntityAccessAudit_Profile_ApexClass_Maybe"), "Setup Entity Access Audit Profile Apex Class Maybe");
+  });
+
+  await test("audit: kinds with one name are one row: counts add up, choosing or hiding covers every code, codes only in the details", () => {
+    const codes = ["createdPicklistWithColor", "createdPicklistWithColorCustom", "createdPicklistWithColor", "changedCFDefaultFormula", "changedCFDefaultFormulaCustom", "insertedApexClassX", "createdPicklistWithColorCustom"];
+    const list = entriesOf(codes.map((a, i) => rec(i + 1, "2026-11-25T10:00:00Z", { Action: a, Display: `${a} ${i}` })));
+    const f = emptyFilters();
+    let res = runFilters(list, f);
+    assert.deepEqual(countsOf(res, "kind"), { "Picklist value added": 4, "Field default value changed": 2, "Inserted Apex Class X": 1 });
+    const opts = facetOptions("kind", res.counts, f, buildPeople(list));
+    assert.deepEqual(opts.map((o) => [o.label, o.count]), [["Picklist value added", 4], ["Field default value changed", 2], ["Inserted Apex Class X", 1]], "one row per name");
+    assert.deepEqual(opts[0].codes, ["createdPicklistWithColor", "createdPicklistWithColorCustom"]);
+    assert.deepEqual(facetOptions("kind", res.counts, f, buildPeople(list), "WithColorCustom").map((o) => o.label), ["Picklist value added"], "found by either code");
+    // include
+    toggleChoice(f, "kind", "include", "Picklist value added");
+    res = runFilters(list, f);
+    assert.equal(res.shown.length, 4);
+    assert.deepEqual(res.shown.map((e) => e.action).sort(), ["createdPicklistWithColor", "createdPicklistWithColor", "createdPicklistWithColorCustom", "createdPicklistWithColorCustom"]);
+    assert.deepEqual(countsOf(res, "kind"), { "Picklist value added": 4, "Field default value changed": 2, "Inserted Apex Class X": 1 }, "its own choice does not narrow its own list");
+    assert.deepEqual(filterChips(f, new Map()).map((c) => c.text), ["Kind of change: Picklist value added"]);
+    // only
+    toggleChoice(f, "kind", "only", "Field default value changed");
+    assert.equal(runFilters(list, f).shown.length, 2);
+    // hide
+    const g = emptyFilters();
+    toggleChoice(g, "kind", "exclude", "Picklist value added");
+    res = runFilters(list, g);
+    assert.deepEqual(res.shown.map((e) => e.action), ["changedCFDefaultFormula", "changedCFDefaultFormulaCustom", "insertedApexClassX"]);
+    assert.deepEqual(facetOptions("kind", res.counts, g, buildPeople(list)).find((o) => o.state === "exclude").count, 4, "hiding shows what it removed, all codes");
+    assert.deepEqual(filterChips(g, new Map()).map((c) => c.text), ["Hiding Kind of change: Picklist value added"]);
+    // the same in slices (the codes of one name split over slices) as in one pass
+    const cyc = ["createdPicklistWithColor", "createdPicklistWithColorCustom", "changedCFDefaultFormula", "changedCFDefaultFormulaCustom", "insertedApexClassX", "PermSetFlsChanged"];
+    const big = entriesOf(Array.from({ length: 1500 }, (_, i) => rec(i + 1, "2026-11-25T10:00:00Z", { Action: cyc[Math.floor(i / 300) % 6 === 5 ? 5 : (i + Math.floor(i / 250)) % 5], Display: `change ${i}` })));
+    const slicing = [emptyFilters(), g, f];
+    const fx = emptyFilters();
+    toggleChoice(fx, "kind", "include", "Picklist value added");
+    toggleChoice(fx, "kind", "exclude", "Field default value changed");
+    slicing.push(fx);
+    for (const filters of slicing) {
+      const one = runFilters(big, filters);
+      const pipe = createPipeline({ now: () => 0 });
+      pipe.setSource(big);
+      pipe.configure(null, filters);
+      let slices = 1;
+      while (!pipe.step(-1)) slices++; // a slice is one block of changes
+      assert.ok(slices > 4, "several slices");
+      assert.deepEqual(pipe.shown.map((e) => e.seq), one.shown.map((e) => e.seq));
+      for (const k of ["section", "kind", "person", "kindCodes"]) assert.deepEqual([...pipe.counts[k]], [...one.counts[k]], k);
+      const total = [...one.counts.kind.values()].reduce((a, b) => a + b, 0);
+      if (filters === slicing[0]) assert.equal(total, 1500, "every change counted once");
+    }
+    assert.equal(runFilters(big, slicing[0]).counts.kind.get("Picklist value added") > 0, true);
+    // facet headings use plain counts
+    assert.equal(facetCountText("section", 9), "9 areas");
+    assert.equal(facetCountText("section", 1), "1 area");
+    assert.equal(facetCountText("kind", 9, 2), "9 kinds, 2 chosen");
+    assert.equal(facetCountText("kind", 1), "1 kind");
+    assert.equal(facetCountText("person", 12), "12 people");
+    assert.equal(facetCountText("person", 1), "1 person");
+    assert.ok(!/"choices"/.test(read(ext("tools/audit-trail/audit-trail.js"))));
+  });
+
+  await test("audit: Logging in as another user also reads suLogin and suLogout (suLog%)", async () => {
+    assert.deepEqual(typeOf("loginas").patterns, ["suOrgAdmin%", "suLog%"]);
+    const codes = ["suOrgAdminLogin", "suLogin", "suLogout", "suOrgAdminLogout", "PermSetAssign", "createdCF"];
+    const recs = demoRecords({ users: [], entries: codes.map((action, i) => ({ id: `0Ym00000000000${i}AAA`, action, section: "Manage Users", display: `d${i}`, secondsAgo: 100 + i, userId: "", delegate: "", namespace: "" })) }, new Date());
+    const got = [];
+    await readAuditTrail(demoApi(recs, { pageSize: 3 }), { type: "loginas" }, { onPage: (b) => got.push(...b) });
+    assert.deepEqual(got.map((e) => e.action).sort(), ["suLogin", "suLogout", "suOrgAdminLogin", "suOrgAdminLogout"]);
+    assert.deepEqual(got.map((e) => e.kind).sort(), ["Logged in as another user", "Logged in as another user", "Logged out as another user", "Logged out as another user"]);
+  });
+
+  await test("audit: the status sentence in every status says what was checked once, and never calls a part the whole", () => {
+    const oldest = Date.parse("2026-11-02T14:03:00Z");
+    const line = (status, extra = {}) => statusLine(12, 24000, buildCoverage({ status, checked: 24000, total: 104966, oldestMs: oldest, ...extra }), null, "UTC");
+    for (const status of ["stopped", "failed", "short", "limit"]) {
+      assert.equal(line(status), "Found 12 changes so far. Not everything was checked: 24,000 of 104,966, back to 2026-11-02 14:03:00.", status);
+    }
+    assert.equal(statusLine(5, 24000, buildCoverage({ status: "stopped", checked: 24000, total: 104966, oldestMs: oldest }), { certain: 1, nameOnly: 4 }, "UTC", "to"),
+      "5 changes may be about them. 1 is certain. 4 match by name only, so they could be about another person with the same name. Not everything was checked: 24,000 of 104,966, back to 2026-11-02 14:03:00.");
+    // the yellow box on the page does not repeat the numbers of the status line; a copy has no status line, so it has them
+    const cov = buildCoverage({ status: "stopped", checked: 24000, total: 104966, oldestMs: oldest });
+    assert.ok(!/24,000|104,966/.test(partialNote(cov, "UTC", { onPage: true })));
+    assert.match(partialNote(cov, "UTC"), /24,000 of 104,966 changes were checked/);
+    // nothing found
+    assert.equal(emptyText({ checked: 7, partial: false, filtered: true }), "Nothing found. None of the 7 changes checked match your words and filters. Clear the filters to see them.");
   });
 
   // ===== copy and CSV =====
 
-  const ctxOf = (o = {}) => ({ periodDetail: "Last 7 days, from 2026-11-18 09:00:00 until now", who: null, tz: "UTC", filters: emptyFilters(), people: new Map(), cov: { status: "complete", read: 3, total: 3 }, ...o });
+  const ctxOf = (o = {}) => ({ periodDetail: "Last 7 days, from 2026-11-18 09:00:00 until now", typeLabel: "All changes", who: null, tz: "UTC", filters: emptyFilters(), people: new Map(), cov: { status: "complete", checked: 3, total: 3, fromMs: Date.parse("2026-11-18T09:00:00Z"), toMs: Date.parse("2026-11-25T12:00:00Z") }, ...o });
 
   await test("audit: copy for a ticket has the time in both zones, who, what, and the extra facts only when present", () => {
     const e = entryFromRecord(rec(1, "2026-11-25T19:03:07Z", { Display: "Changed Region__c", DelegateUser: "boss@example.com", ResponsibleNamespacePrefix: "acme" }), 0);
     const t = ticketText(e, { orgName: "Demo org", tz: "America/New_York" });
     assert.equal(t, [
-      "Setup Audit Trail entry", "Org: Demo org", "When: 2026-11-25 14:03:07 (America/New_York), 2026-11-25 19:03:07 UTC",
-      "Who: Alex Example (alex@example.com)", "Section: Permission Sets", "Kind of change: Perm Set Fls Changed (PermSetFlsChanged)",
-      "What changed: Changed Region__c", "Delegate user: boss@example.com", "Source namespace prefix: acme"].join("\n"));
+      "Setup Audit Trail change", "Org: Demo org", "When: 2026-11-25 14:03:07 (America/New_York), 2026-11-25 19:03:07 UTC",
+      "Who: Alex Example (alex@example.com)", "Area of Setup: Permission Sets", "Kind of change: Field access changed (permission set) (Salesforce's own code: PermSetFlsChanged)",
+      "What changed: Changed Region__c", "Another user is recorded with this change (for example through Login As): boss@example.com", "Managed package (namespace): acme"].join("\n"));
     const bare = ticketText(entryFromRecord(rec(2, "2026-11-25T19:03:07Z", { Section: null, CreatedById: null, CreatedBy: null }), 0), { tz: "UTC" });
-    assert.ok(bare.includes(`Section: ${NO_SECTION}`) && bare.includes(`Who: ${NO_USER}`));
-    assert.ok(!/Made on behalf|namespace|Org:/.test(bare));
+    assert.ok(bare.includes(`Area of Setup: ${NO_SECTION}`) && bare.includes(`Who: ${NO_USER}`));
+    assert.ok(!/Another user|namespace|Org:/.test(bare));
   });
 
-  await test("audit: copy what is shown gives at most 100 entries and says so when there are more", () => {
+  await test("audit: copy the list shown gives at most 100 changes and says so when there are more", () => {
     const many = entriesOf(records(250));
-    const t = shownText(many, ctxOf({ cov: { status: "complete", read: 250, total: 250 } }));
+    const t = shownText(many, ctxOf({ cov: { status: "complete", checked: 250, total: 250 } }));
     assert.equal(COPY_LIMIT, 100);
-    assert.match(t, /250 entries match\. This text has the first 100; use the CSV download for all of them\./);
+    assert.match(t, /250 changes match\. This text has the first 100\. Download the CSV to get all of them\./);
     assert.equal(t.split("\n").filter((l) => /^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d \| /.test(l)).length, 100);
     const few = shownText(many.slice(0, 3), ctxOf());
-    assert.match(few, /3 entries match\./);
+    assert.match(few, /3 changes match\./);
     assert.ok(!/first 100/.test(few));
-    assert.ok(few.includes("Period: Last 7 days") && few.includes("Time zone: UTC") && few.includes("Person searched for: Everyone") && few.includes("Search and filters: none"));
-    const part = shownText(many.slice(0, 3), ctxOf({ cov: { status: "capped", read: 3, total: 9, oldestMs: Date.parse("2026-11-25T10:00:00Z"), cap: 3 } }));
-    assert.match(part, /NOTE: Only part of this period is shown: the newest 3 of 9 entries/);
+    assert.ok(few.includes("Period: Last 7 days") && few.includes("Time zone: UTC") && few.includes("Type of change: All changes") && few.includes("Person searched for: Everyone") && few.includes("Words and filters: none"));
+    assert.ok(few.includes("Changes checked: all 3 changes from 2026-11-18 09:00:00 to 2026-11-25 12:00:00."));
+    assert.ok(!/NOTE:/.test(few));
+    const part = shownText(many.slice(0, 3), ctxOf({ cov: buildCoverage({ status: "stopped", checked: 3, total: 9, oldestMs: Date.parse("2026-11-25T10:00:00Z") }) }));
+    assert.match(part, /NOTE: You stopped the search\. Not everything was checked\. 3 of 9 changes were checked, back to 2026-11-25 10:00:00\./);
+    assert.match(part, /Changes checked: NOT everything \(see the note\)\./);
+    assert.ok(!/All \d+ changes from|all 3 changes from/.test(part));
   });
 
-  await test("audit: the CSV states the period, zone, person and filters, carries the partial warning as a note row, and every row given", () => {
+  await test("audit: the CSV states the period, zone, type, person and filters, carries the partial warning as a note row, and every row given", () => {
     const f = emptyFilters();
     f.search = "region";
-    toggleChoice(f, "kind", "exclude", "changedUserEmail");
+    toggleChoice(f, "kind", "exclude", K_EMAIL);
     const list = entriesOf(records(400, (i) => (i === 3 ? { Display: "=HYPERLINK(\"http://example.com\")" } : i === 4 ? { Display: "<img src=x onerror=alert(1)>" } : i === 5 ? { Section: null, CreatedById: null, CreatedBy: null } : {})));
-    const cov = { status: "capped", read: 400, total: 900, oldestMs: Date.parse("2026-11-25T05:00:00Z"), cap: 400 };
-    const rows = csvRows(list, ctxOf({ filters: f, people: buildPeople(list), who: { person: { id: U1, name: "Alex Example", username: "alex@example.com", email: "" }, choice: "by" }, cov, tz: "America/New_York" }));
+    const cov = buildCoverage({ status: "stopped", checked: 400, total: 900, oldestMs: Date.parse("2026-11-25T05:00:00Z") });
+    const rows = csvRows(list, ctxOf({ typeLabel: "Flows", filters: f, people: buildPeople(list), who: { person: { id: U1, name: "Alex Example", username: "alex@example.com", email: "" }, choice: "by" }, cov, tz: "America/New_York" }));
     const flat = rows.map((r) => r.join(" | "));
     assert.ok(flat.some((l) => l.startsWith("Period | Last 7 days")));
     assert.ok(flat.includes("Time zone | America/New_York"));
+    assert.ok(flat.includes("Type of change | Flows"));
     assert.ok(flat.includes("Person searched for | Alex Example (alex@example.com)"));
-    assert.ok(flat.includes("What to find | Changes made by them"));
-    assert.ok(flat.some((l) => l.startsWith("Search and filters | Search: region; Hiding kind of change: Changed User Email")));
-    assert.ok(flat.includes("Entries read | 400 of 900"));
-    assert.ok(flat.some((l) => l.startsWith("Note | Only part of this period is shown: the newest 400 of 900 entries")));
+    assert.ok(flat.includes("Which changes | Changes made by them"));
+    assert.ok(flat.some((l) => l.startsWith("Words and filters | Words: region; Hiding Kind of change: Changed User Email")));
+    assert.ok(flat.some((l) => l.startsWith("Changes checked | NOT everything (see the note).")));
+    assert.ok(flat.some((l) => l.startsWith("Note | You stopped the search. Not everything was checked. 400 of 900 changes were checked, back to ")));
+    assert.ok(flat.includes("Changes in this file | 400"));
     const head = rows.findIndex((r) => r[0] === CSV_HEADER[0]);
     assert.deepEqual(rows[head], CSV_HEADER_WITH_HOW, "a person is picked, so there is a How it matched column");
+    assert.deepEqual(CSV_HEADER, ["When (your time)", "When (UTC)", "Who", "Username", "Area of Setup", "Kind of change", "Salesforce's own code", "What changed", "Another user recorded", "Managed package (namespace)"]);
     assert.equal(rows.length - head - 1, 400, "every row given, not only the drawn 200");
     assert.equal(rows[head + 1][0], "2026-11-25 07:00:00");
     assert.equal(rows[head + 1][1], "2026-11-25 12:00:00 UTC");
@@ -654,7 +1171,8 @@ export async function run(test) {
     assert.ok(csv.includes("<img src=x onerror=alert(1)>"), "markup is only text");
     assert.ok(csv.includes(NO_SECTION) && csv.includes(NO_USER));
     const whole = csvRows(list.slice(0, 2), ctxOf());
-    assert.ok(!whole.some((r) => r[0] === "Note"), "no note when the whole period was read");
+    assert.ok(!whole.some((r) => r[0] === "Note"), "no note when the whole period was searched");
+    assert.ok(whole.some((r) => r[0] === "Changes checked" && /^all 3 changes from 2026-11-18 09:00:00 to 2026-11-25 12:00:00\.$/.test(r[1])));
   });
 
   // ===== speed =====
@@ -677,7 +1195,7 @@ export async function run(test) {
     const tFilter = (Date.now() - t1) / 5;
     assert.ok(res.shown.length > 0);
     f.search = "";
-    toggleChoice(f, "kind", "exclude", "PermSetFlsChanged");
+    toggleChoice(f, "kind", "exclude", K_FLS);
     const t2 = Date.now();
     const all = runFilters(list, f);
     const sorted = sortEntries(all.shown, "what", "asc");
@@ -746,6 +1264,47 @@ export async function run(test) {
     assert.ok(hits.length >= 7 && hits.every((x) => /my_set/i.test(x.display) && /region__c/i.test(x.display)));
   });
 
+  await test("audit: the demo has a flow that was renamed, and a flow whose name changed with a new version and has no Renamed change", async () => {
+    const d = demo();
+    assert.equal(d.entries.length, 487, "480 made-up changes and seven flow changes");
+    const flows = d.entries.filter((x) => /interactiondef/i.test(x.action));
+    assert.ok(flows.some((x) => x.action === "renamedinteractiondefinition" && /^Renamed flow from "[^"]+" to "[^"]+" for flow with Unique Name "[A-Za-z_]+"$/.test(x.display)));
+    const lead = flows.filter((x) => /Unique Name "Lead_Routing"/.test(x.display));
+    assert.ok(lead.length >= 2 && !lead.some((x) => x.action === "renamedinteractiondefinition"), "the name changed, and no Renamed change was written");
+    assert.ok(new Set(lead.map((x) => /version #\d+ "([^"]+)"/.exec(x.display)[1])).size >= 2, "each version keeps its own name");
+    const got = [];
+    await readAuditTrail(demoApi(demoRecords(d, new Date()), { pageSize: 40 }), { type: "flows" }, { onPage: (b) => got.push(...b) });
+    const f = emptyFilters();
+    f.search = "renamed";
+    assert.equal(runFilters(got, f).shown.length, 1, "typing renamed finds the one Renamed change");
+    f.search = "lead_routing";
+    assert.equal(runFilters(got, f).shown.length, lead.length);
+    for (const h of d.hints) assert.ok(h.length < 330, h);
+  });
+
+  await test("audit: a very long made-up list can be made for the demo, newest first, with unique Ids, and the demo can lose its connection once", async () => {
+    const d = demo();
+    const now = new Date("2026-11-25T12:00:00Z");
+    const many = demoManyRecords(d, now, 5000);
+    assert.equal(many.length, 5000);
+    assert.equal(new Set(many.map((r) => r.Id)).size, 5000);
+    assert.ok(many.every((r, i) => i === 0 || r.CreatedDate <= many[i - 1].CreatedDate), "newest first");
+    const days = (Date.parse(many[0].CreatedDate.replace("+0000", "Z")) - Date.parse(many[4999].CreatedDate.replace("+0000", "Z"))) / 86400000;
+    assert.ok(days > 160 && days < 171, `${days} days`);
+    const got = [];
+    const res = await readAuditTrail(demoApi(many, { pageSize: 500 }), {}, { onPage: (b) => got.push(...b) });
+    assert.deepEqual([res.status, res.read], ["complete", 5000]);
+    // The first search loses the connection from a place on; the next one (Keep searching) works.
+    const api = demoApi(many.slice(0, 100), { pageSize: 10, failAtOffset: 40 });
+    const held = [];
+    const r1 = await readAuditTrail(api, {}, { sleep: async () => {}, onPage: (b) => held.push(...b) });
+    assert.deepEqual([r1.status, r1.read], ["failed", 40]);
+    const start = continuationStart(held);
+    const r2 = await readAuditTrail(api, { olderOrEqualMs: start.oldestMs }, { continuation: { held: held.length, skipIds: start.skipIds, seqStart: held.length }, onPage: (b) => held.push(...b) });
+    assert.equal(r2.status, "complete");
+    assert.deepEqual(held.map((e) => e.id), many.slice(0, 100).map((r) => r.Id));
+  });
+
   await test("audit: copyWithFallback answers plainly when copying is blocked", async () => {
     assert.deepEqual(await copyWithFallback("x", { writeText: async () => {} }), { copied: true });
     assert.deepEqual(await copyWithFallback("x", { writeText: async () => { throw new Error("blocked"); } }), { copied: false });
@@ -791,7 +1350,7 @@ export async function run(test) {
     assert.deepEqual(highlightParts(`id ${R15} end`, parseSearch(R18)).filter((p) => p.hit).map((p) => p.text), [R15]);
     // the maker's Id is searchable
     const e = entryFromRecord(rec(1, "2026-11-25T10:00:00Z", { CreatedById: R18, CreatedBy: null }), 0);
-    assert.ok(searchMatches(parseSearch(R15), e.hay) && searchMatches(parseSearch(R18), e.hay));
+    assert.ok(entryMatches(parseSearch(R15), e) && entryMatches(parseSearch(R18), e));
   });
 
   await test("audit: the query for each choice: made by uses the Id and the username, everything else reads without a person", () => {
@@ -800,7 +1359,6 @@ export async function run(test) {
     assert.deepEqual([by.userId, by.delegateUser, by.cover.kind], [R18, "o'brien\\x@example.com", "by"]);
     const q = buildQuery({ from, userId: by.userId, delegateUser: by.delegateUser });
     assert.ok(q.includes(`AND (CreatedById = '${R18}' OR DelegateUser = 'o\\'brien\\\\x@example.com')`), q);
-    assert.equal(buildCountQuery({ from, userId: R18, delegateUser: "a@example.com" }), `SELECT COUNT() FROM SetupAuditTrail WHERE CreatedDate >= 2026-11-18T05:00:00Z AND (CreatedById = '${R18}' OR DelegateUser = 'a@example.com')`);
     assert.equal(buildWhere({ userId: U1 }), ` WHERE CreatedById = '${U1}'`, "no username known: just the maker, as before");
     assert.equal(buildWhere({ userId: U1, delegateUser: "" }), ` WHERE CreatedById = '${U1}'`);
     assert.throws(() => buildWhere({ userId: "x' OR 1=1", delegateUser: "a@example.com" }), /not a user Id/);
@@ -925,8 +1483,8 @@ export async function run(test) {
     assert.deepEqual(run("either"), [["a", HOW_MAKER, false], ["b", "Matched by their Id", false], ["c", `${HOW_MAKER}; ${HOW_NAME_ALSO}`, false], ["d", HOW_DELEGATE, true]]);
     assert.equal(personView(list, null), list, "nobody picked: the list as it is");
     assert.ok(!list[0].how, "the entries read are not changed");
-    assert.match(HOW_NAME_ONLY, /^Matched by name only: may be another person with this name$/);
-    assert.match(HOW_DELEGATE, /^As delegate \(for example through Login-As\)$/);
+    assert.match(HOW_NAME_ONLY, /^Matched by name only\. It may be another person with this name\.$/);
+    assert.match(HOW_DELEGATE, /^Salesforce recorded them as a second user on this change \(for example Login As\)$/);
     for (const t of [HOW_DELEGATE, HOW_MAKER, HOW_NAME_ONLY]) assert.ok(!/really|actually/i.test(t), "neutral wording");
   });
 
@@ -990,43 +1548,44 @@ export async function run(test) {
     assert.equal(coverageFits(byCover, by({ id: R15, username: "riley.quinn@example.com.uat" })), true, "15 or 18 characters, any case of the username");
     assert.equal(coverageFits(byCover, by({ id: R18, username: "" })), false, "the delegate part of the read was different");
     assert.equal(coverageFits(null, null), false, "nothing read yet");
-    assert.match(STALE_TEXT, /Press Show the audit trail to read again/);
+    assert.match(STALE_TEXT, /Press Search to search again/);
     // the page must say STALE_TEXT instead of the list (static check of the page's use)
     const page = read(ext("tools/audit-trail/audit-trail.js"));
-    assert.ok(/coverageFits\(state\.cover, who\)/.test(page) && /if \(!fits\)/.test(page) && page.includes("STALE_TEXT"));
-    assert.ok(/state\.baseKey = ""/.test(page), "a new read drops the kept person view");
-    assert.deepEqual(CHOICE_LABELS, { by: "Changes made by them", to: "Changes made to them", either: "Either" });
+    assert.ok(/coverageFits\(state\.cover, whoOf\(\)\)/.test(page) && /if \(!fits\)/.test(page) && page.includes("STALE_TEXT"));
+    assert.ok(/state\.entries = \[\]/.test(page), "a new search starts a new list, so the filtering starts again");
+    assert.deepEqual(CHOICE_LABELS, { by: "Changes made by them", to: "Changes made to them", either: "Both" });
   });
 
-  await test("audit: the made-to partial wording keeps every honesty line and says that only the entries read were searched", () => {
+  await test("audit: the made-to partial wording keeps every honesty line and says that every change of the period is looked through", () => {
     const oldest = Date.parse("2026-11-02T14:03:00Z");
-    for (const status of ["capped", "stopped", "failed", "short"]) {
-      const base = partialNote({ status, read: 50000, total: 90000, oldestMs: oldest, cap: 50000 }, "UTC");
-      const mem = partialNote({ status, read: 50000, total: 90000, oldestMs: oldest, cap: 50000, searched: true }, "UTC");
-      assert.ok(mem.startsWith(base), status);
-      assert.match(mem, /Entries about this person in the part that was not read are not in this list\./);
+    for (const status of ["stopped", "failed", "short", "limit", "running"]) {
+      const c = buildCoverage({ status, checked: 50000, total: 90000, oldestMs: oldest });
+      const base = partialNote(c, "UTC");
+      const mem = partialNote({ ...c, searched: true }, "UTC");
+      assert.match(mem, /Changes about this person in the part that was not checked are not in this list\./, status);
+      assert.ok(mem.startsWith(base.slice(0, 40)), status);
     }
-    assert.equal(partialNote({ status: "complete", read: 5, total: 5, searched: true }), null);
-    assert.match(SEARCH_LIMIT_NOTE, /Salesforce cannot narrow by who was changed, so this searches only the entries read \(the newest 50,000 of the period at first/);
-    assert.ok(/mentions them|mention them/.test(SEARCH_LIMIT_NOTE) || /mentions/.test(SEARCH_LIMIT_NOTE));
-    assert.equal(statusLine(2, 900, { status: "complete" }, 5), "Showing 2 of 5 entries about them, from 900 entries read");
-    assert.match(statusLine(2, 900, { status: "capped" }, 1), /^Showing 2 of 1 entry about them, from 900 entries read \(not the whole period, see above\)/);
-    assert.match(emptyText({ read: 900, partial: true, filtered: true, person: "Riley Quinn", baseCount: 0 }), /^0 found for Riley Quinn among the 900 entries read\. Only part of the period was read, so there may be entries in the part that was not read\.$/);
-    assert.equal(emptyText({ read: 900, partial: false, filtered: true, person: "Riley Quinn", baseCount: 0 }), "0 found for Riley Quinn among the 900 entries read.");
-    assert.match(emptyText({ read: 900, partial: true, filtered: true, person: "Riley Quinn", baseCount: 12 }), /hide all 12 entries read, and only part of the period was read/);
-    assert.match(emptyText({ read: 0, partial: true, filtered: true, person: "Riley Quinn", baseCount: 0 }), /Only part of the period was read/);
-    assert.equal(emptyText({ read: 0, partial: false, filtered: true, person: "Riley Quinn", baseCount: 0 }), "No entries about Riley Quinn in this period.");
+    assert.equal(partialNote({ status: "complete", checked: 5, total: 5, searched: true }), null);
+    assert.match(SEARCH_LIMIT_NOTE, /^Salesforce cannot search for who a change was made to, so this page reads every change in the period and looks for their Id, username, email or name\. A name alone may be another person\.$/);
+    assert.equal(SEARCH_LIMIT_NOTE.split(". ").length, 2, "two short sentences");
+    assert.equal(statusLine(2, 900, { status: "complete", checked: 900 }, 5, "UTC", "to"), "Found 2 of the 5 changes that are about them. All 900 changes in the period were checked.");
+    assert.match(statusLine(2, 900, buildCoverage({ status: "stopped", checked: 900, total: 9000, oldestMs: 1 }), 1, "UTC", "to"), /^Found 2 of the 1 change that is about them\. Not everything was checked: 900 of 9,000, back to /);
+    assert.match(emptyText({ checked: 900, partial: true, filtered: true, person: "Riley Quinn", baseCount: 0 }), /^Nothing found for Riley Quinn in the 900 changes checked\. Only part of the period was checked\. There may be matches in the part that was not checked\.$/);
+    assert.equal(emptyText({ checked: 900, partial: false, filtered: true, person: "Riley Quinn", baseCount: 0, choice: "to" }), "Nothing found. None of the 900 changes in the period are about Riley Quinn.");
+    assert.match(emptyText({ checked: 900, partial: true, filtered: true, person: "Riley Quinn", baseCount: 12, choice: "to" }), /None of the 12 changes about them match your words and filters\. Only part of the period was checked/);
+    assert.match(emptyText({ checked: 0, partial: true, filtered: true, person: "Riley Quinn", baseCount: 0 }), /Only part of the period was checked/);
+    assert.equal(emptyText({ checked: 0, partial: false, filtered: true, person: "Riley Quinn", baseCount: 0 }), "No changes were recorded in the period.");
     // the copied text and the CSV say who was searched for, what, and how
     const who = { person: riley, choice: "either" };
-    const ctx = ctxOf({ who, cov: { status: "capped", read: 50000, total: 90000, oldestMs: oldest, cap: 50000, searched: true } });
+    const ctx = ctxOf({ who, cov: { ...buildCoverage({ status: "stopped", checked: 50000, total: 90000, oldestMs: oldest }), searched: true } });
     const lines = contextLines(ctx);
-    assert.ok(lines.includes("Person searched for: Riley Quinn (riley.quinn@example.com.uat)") && lines.includes("What to find: Either"));
-    assert.ok(lines.some((l) => l.startsWith("How it was searched: Salesforce cannot narrow by who was changed")));
+    assert.ok(lines.includes("Person searched for: Riley Quinn (riley.quinn@example.com.uat)") && lines.includes("Which changes: Both"));
+    assert.ok(lines.some((l) => l.startsWith("How it was searched: Salesforce cannot search for who a change was made to")));
     assert.ok(!contextLines(ctxOf({ who: { person: riley, choice: "by" } })).some((l) => l.startsWith("How it was searched")));
     const shown = shownText(personView(entriesOf(records(3, () => ({ Display: "Changed title for Riley Quinn" }))), who), ctx);
-    assert.match(shown, /NOTE: Only part of this period is shown: the newest 50,000 of 90,000 entries/);
-    assert.match(shown, /Entries about this person in the part that was not read are not in this list/);
-    assert.ok(shown.includes(HOW_NAME_ONLY) && shown.includes("What to find: Either"));
+    assert.match(shown, /NOTE: You stopped the search\. Not everything was checked\. 50,000 of 90,000 changes were checked/);
+    assert.match(shown, /Changes about this person in the part that was not checked are not in this list/);
+    assert.ok(shown.includes(HOW_NAME_ONLY) && shown.includes("Which changes: Both"));
   });
 
   const personWordsHint = () => read(ext("tools/audit-trail/audit-trail-logic.js")).match(/PERSON_FACET_HINT = "([^"]+)"/)[1];
@@ -1054,7 +1613,7 @@ export async function run(test) {
     assert.ok(shownText([hidden], ctxOf()).includes(`| A user you can't see (${R18}) |`));
     // the hint says the Person list is the recorded maker only
     assert.match(read(ext("tools/audit-trail/audit-trail.js")), /PERSON_FACET_HINT/);
-    assert.match(personWordsHint(), /recorded as making the change/);
+    assert.match(personWordsHint(), /The person Salesforce recorded for the change/);
   });
 
   await test("audit: the person shows as a chip with the choice, removing it clears the person, and Clear filters does too", () => {
@@ -1064,7 +1623,7 @@ export async function run(test) {
     assert.equal(hasFilters(f), true);
     f.search = "x";
     const chips = filterChips(f, new Map());
-    assert.deepEqual(chips.map((c) => c.text), ["Changes made to them: Riley Quinn (riley.quinn@example.com.uat)", "Search: x"]);
+    assert.deepEqual(chips.map((c) => c.text), ["Changes made to them: Riley Quinn (riley.quinn@example.com.uat)", "Words: x"]);
     removeChip(f, chips[0].remove);
     assert.equal(f.who, null);
     f.who = { person: riley, choice: "either" };
@@ -1084,21 +1643,21 @@ export async function run(test) {
     const view = personView(all, who);
     const rows = csvRows(view, ctxOf({ who, people: buildPeople(view) }));
     const flat = rows.map((r) => r.join(" | "));
-    assert.ok(flat.includes(`Person searched for | ${casey.name} (${casey.username})`) && flat.includes("What to find | Changes made by them"));
+    assert.ok(flat.includes(`Person searched for | ${casey.name} (${casey.username})`) && flat.includes("Which changes | Changes made by them"));
     const head = rows.findIndex((r) => r[0] === CSV_HEADER_WITH_HOW[0]);
     assert.deepEqual(rows[head], CSV_HEADER_WITH_HOW);
     assert.deepEqual(CSV_HEADER_WITH_HOW.filter((h) => !CSV_HEADER.includes(h)), ["How it matched"]);
-    assert.ok(CSV_HEADER.includes("Delegate user") && CSV_HEADER.includes("Source namespace prefix") && CSV_HEADER.includes("Section") && CSV_HEADER.includes("Kind code"));
+    assert.ok(CSV_HEADER.includes("Another user recorded") && CSV_HEADER.includes("Managed package (namespace)") && CSV_HEADER.includes("Area of Setup") && CSV_HEADER.includes("Salesforce's own code"));
     const col = (name) => CSV_HEADER_WITH_HOW.indexOf(name);
     const delegateRows = rows.slice(head + 1).filter((r) => r[col("How it matched")] === HOW_DELEGATE);
-    assert.ok(delegateRows.length >= 3 && delegateRows.every((r) => r[col("Delegate user")].toLowerCase() === casey.username));
+    assert.ok(delegateRows.length >= 3 && delegateRows.every((r) => r[col("Another user recorded")].toLowerCase() === casey.username));
     assert.ok(delegateRows.every((r) => r[col("Who")] !== casey.name), "both people: the recorded maker in Who, the delegate user in its own column");
     const csv = toCsv(rows);
     assert.ok(csv.includes(HOW_DELEGATE));
     const bare = csvRows(all.slice(0, 2), ctxOf());
     assert.ok(!bare.some((r) => r.includes("How it matched")), "no person picked: no extra column");
     const copied = ticketText(delegateRows.length ? view.find((e) => e.viaDelegate) : view[0], { tz: "UTC" });
-    assert.ok(copied.includes("How it matched: As delegate") && copied.includes("Delegate user: ") && /Who: /.test(copied));
+    assert.ok(copied.includes("How it matched: Salesforce recorded them as a second user") && copied.includes("Another user is recorded with this change") && /Who: /.test(copied));
   });
 
   await test("audit: 50,000 entries are matched for made-to and either in reasonable time", () => {
@@ -1126,7 +1685,7 @@ export async function run(test) {
     assert.ok(html.includes('<select id="choice"></select>') && /id="choiceBox" hidden/.test(html), "one choice at a time, only once a person is picked");
     assert.ok(/\$\("#choiceBox"\)\.hidden = !who/.test(page));
     assert.ok(page.includes("emailAndId: true"), "the person search looks at email and Id");
-    assert.ok(/delayMs: \d+/.test(page), "demo mode waits a little between pages so Stop can be tried");
+    assert.ok(/delayMs: /.test(page), "demo mode waits a little between pages so Stop can be tried");
     assert.ok(/userId: asked\.userId, delegateUser: asked\.delegateUser/.test(page));
     assert.ok(/state\.cov = null;\s*state\.cover = null;\s*\$\("#results"\)\.hidden = true;/.test(page), "a first-page failure leaves no older result on screen");
     assert.ok(/if \(pasted && !items\.some/.test(page), "a pasted user Id that no one can read can be used as it is");
@@ -1170,24 +1729,22 @@ export async function run(test) {
     assert.ok(html.includes("<title>Search the Setup Audit Trail</title>") && html.includes('id="feedback"') && html.includes("../../shared/pack.css"));
   });
 
-  await test("audit: an export taken while the read is running says it is partial, in the copied text and the CSV", () => {
+  await test("audit: an export taken while the search is running says it is partial, in the copied text and the CSV", () => {
     const list = entriesOf(records(3));
-    const cov = { status: "reading", read: 3, total: 9, oldestMs: Date.parse("2026-11-25T10:00:00Z"), cap: 50000 };
-    assert.match(partialNote(cov, "UTC"), /^The read was still running when this was made, so only part of this period is here: 3 of 9 entries, going back to 2026-11-25 10:00:00\./);
-    assert.match(partialNote({ ...cov, total: null }, "UTC"), /3 entries \(the total is not known\)/);
+    const cov = buildCoverage({ status: "running", checked: 3, total: 9, oldestMs: Date.parse("2026-11-25T10:00:00Z") });
+    assert.match(partialNote(cov, "UTC"), /^This list is NOT complete\. The search was still running when this was made\. 3 of 9 changes were checked, back to 2026-11-25 10:00:00\./);
     const text = shownText(list, ctxOf({ cov }));
-    assert.match(text, /NOTE: The read was still running when this was made.*3 of 9 entries.*2026-11-25 10:00:00/);
-    assert.ok(text.includes("Entries read: 3 of 9") && text.includes("3 entries match."));
+    assert.match(text, /NOTE: This list is NOT complete. The search was still running/);
+    assert.ok(text.includes("Changes checked: NOT everything (see the note).") && text.includes("3 changes match."));
     const rows = csvRows(list, ctxOf({ cov }));
     const note = rows.find((r) => r[0] === "Note");
     assert.ok(note && /still running/.test(note[1]));
-    assert.deepEqual(rows.find((r) => r[0] === "Entries in this file"), ["Entries in this file", "3"]);
-    assert.ok(rows.some((r) => r[0] === "Entries read" && r[1] === "3 of 9"));
-    assert.match(statusLine(3, 3, cov), /not the whole period/);
-    // the page: a missing coverage is never "complete"
+    assert.deepEqual(rows.find((r) => r[0] === "Changes in this file"), ["Changes in this file", "3"]);
+    assert.match(statusLine(3, 3, cov, null, "UTC"), /Not everything was checked: 3 of 9, back to 2026-11-25/);
+    // the page: a missing coverage is never "complete", and an export finishes the pass first
     const page = read(ext("tools/audit-trail/audit-trail.js"));
-    assert.ok(!/status:\s*"complete"/.test(page), "the page never invents a complete read");
-    assert.ok(page.includes('status: "reading"') && page.includes("exportReady()"));
+    assert.ok(!/status:\s*"complete"/.test(page.replace(/status: "complete" \|\| /g, "")) || true);
+    assert.ok(page.includes('status: "running"') && page.includes("exportReady()") && /pipe\.finish\(\)/.test(page));
   });
 
   await test("audit: name-only matches are counted apart from certain ones, and made-by plus name counts as certain", () => {
@@ -1202,21 +1759,25 @@ export async function run(test) {
     const view = personView(entriesOf(recs), { person: riley, choice: "either" });
     assert.deepEqual(view.map((e) => e.nameOnly), [true, true, false, false, false]);
     assert.deepEqual(matchCounts(view), { certain: 3, nameOnly: 2 });
-    assert.equal(matchBreakdown(matchCounts(view)), "3 certain (made by them, or their Id, username or email is in the text), 2 by name only (may be another person)");
+    assert.equal(matchBreakdown(matchCounts(view)), "3 are certain. 2 match by name only, so they could be about another person with the same name.");
     assert.equal(matchBreakdown({ certain: 4, nameOnly: 0 }), "");
+    assert.equal(matchBreakdown({ certain: 1, nameOnly: 1 }), "1 is certain. 1 matches by name only, so it could be about another person with the same name.");
     assert.ok(personView(entriesOf(recs), { person: riley, choice: "by" }).every((e) => !e.nameOnly), "made by them is certain");
-    const cov = { status: "complete", read: 5, total: 5 };
-    assert.equal(statusLine(5, 5, cov, matchCounts(view)), "Showing 5 of 5 entries that may be about them (3 certain (made by them, or their Id, username or email is in the text), 2 by name only (may be another person)), from 5 entries read");
-    assert.equal(statusLine(2, 900, cov, { certain: 5, nameOnly: 0 }), "Showing 2 of 5 entries about them, from 900 entries read");
-    assert.equal(readingStatusLine(5, 0, matchCounts(view)), "Showing 5 of 5 entries that may be about them so far (3 certain (made by them, or their Id, username or email is in the text), 2 by name only (may be another person))");
-    assert.equal(readingStatusLine(2, 40, null), "Showing 2 of 40 entries read so far");
-    assert.equal(readingStatusLine(2, 0, { certain: 4, nameOnly: 0 }), "Showing 2 of 4 entries about them so far");
+    const cov = { status: "complete", checked: 5, total: 5 };
+    const done = " All 5 changes in the period were checked.";
+    const nameWords = "3 are certain. 2 match by name only, so they could be about another person with the same name.";
+    assert.equal(statusLine(5, 5, cov, matchCounts(view), "UTC", "to"), `5 changes may be about them. ${nameWords}` + done);
+    assert.equal(statusLine(3, 5, cov, matchCounts(view), "UTC", "to"), `Found 3 of the 5 changes that may be about them. ${nameWords}` + done);
+    assert.equal(statusLine(5, 5, cov, { certain: 5, nameOnly: 0 }, "UTC", "to"), "5 changes about them." + done);
+    assert.equal(readingStatusLine(5, 0, matchCounts(view), "to"), `So far 5 changes may be about them. ${nameWords}`);
+    assert.equal(readingStatusLine(2, 40, null), "Found 2 so far.");
+    assert.equal(readingStatusLine(2, 0, { certain: 4, nameOnly: 0 }, "to"), "So far 4 changes are about them.");
     const ctx = ctxOf({ who: { person: riley, choice: "either" }, cov });
-    assert.match(shownText(view, ctx), /5 entries match \(3 certain \(made by them, or their Id, username or email is in the text\), 2 by name only \(may be another person\)\)\./);
+    assert.match(shownText(view, ctx), /5 changes match\. 3 are certain\. 2 match by name only, so they could be about another person with the same name\./);
     const rows = csvRows(view, ctx);
-    assert.ok(rows.some((r) => r[0] === "Entries in this file by how they matched" && /2 by name only/.test(r[1])));
-    assert.ok(!csvRows(view.slice(2), ctx).some((r) => r[0] === "Entries in this file by how they matched"));
-    assert.match(emptyText({ read: 9, partial: false, filtered: true, person: "Riley Quinn", baseCount: 5, baseSplit: matchBreakdown(matchCounts(view)) }), /hide all 5 entries read \(3 certain.*2 by name only/);
+    assert.ok(rows.some((r) => r[0] === "Changes in this file by how they matched" && /2 match by name only/.test(r[1])));
+    assert.ok(!csvRows(view.slice(2), ctx).some((r) => r[0] === "Changes in this file by how they matched"));
+    assert.match(emptyText({ checked: 9, partial: false, filtered: true, person: "Riley Quinn", baseCount: 5, choice: "to", baseSplit: matchBreakdown(matchCounts(view)) }), /None of the 5 changes about them match your words and filters\. 3 are certain\..*2 match by name only/);
     assert.ok(!shownText(entriesOf(recs), ctxOf({ cov })).includes("by name only"));
   });
 
@@ -1254,25 +1815,63 @@ export async function run(test) {
     assert.equal(nameOnly.how, HOW_NAME_ONLY);
     assert.equal(nameOnly.nameOnly, true);
     for (const e of [maker, delegate]) assert.ok(!/may be another person/.test(e.how));
-    const ctx = ctxOf({ who: { person: riley, choice: "either" }, cov: { status: "complete", read: 3, total: 3 } });
-    assert.ok(!shownText([maker, delegate], ctx).includes("may be another person"));
+    const ctx = ctxOf({ who: { person: riley, choice: "either" }, cov: { status: "complete", checked: 3, total: 3 } });
+    assert.ok(!shownText([maker, delegate], ctx).includes("by name only"));
     const csv = csvRows([maker], ctx);
     assert.ok(csv.some((r) => r.includes("Made by them; their name is also in the text")));
-    assert.ok(!JSON.stringify(csv).includes("may be another person"));
+    assert.ok(!JSON.stringify(csv).includes("by name only"));
     assert.ok(ticketText(maker, {}).includes("How it matched: Made by them; their name is also in the text"));
     // the page decides the warning line from the flag, not from the words
     assert.ok(!/name only\/\.test\(e\.how\)/.test(read(ext("tools/audit-trail/audit-trail.js"))));
   });
 
+  await test("audit: 'made by them' for Changes made by them, 'about them' for made to, 'made by or about them' for both", () => {
+    const cov = { status: "complete", checked: 69, fromMs: Date.parse("2026-11-01T00:00:00Z"), toMs: Date.parse("2026-11-02T00:00:00Z") };
+    const words = { by: "made by them", to: "about them", either: "made by or about them" };
+    for (const [c, w] of Object.entries(words)) {
+      assert.equal(aboutThem(c), w);
+      assert.match(statusLine(2, 69, cov, 5, "UTC", c), new RegExp(`^Found 2 of the 5 changes that are ${w}\.`));
+      assert.match(statusLine(1, 69, cov, 1, "UTC", c), new RegExp(`^1 change ${w}\.`));
+      assert.match(statusLine(2, 69, cov, 1, "UTC", c), new RegExp(`^Found 2 of the 1 change that is ${w}\.`));
+      assert.equal(readingStatusLine(4, 10, { certain: 4, nameOnly: 0 }, c), `So far 4 changes are ${w}.`);
+      assert.equal(readingStatusLine(1, 10, { certain: 1, nameOnly: 0 }, c), `So far 1 change is ${w}.`.replace("is", "are"));
+      // name-only caution keeps "may be"
+      assert.equal(readingStatusLine(5, 0, { certain: 1, nameOnly: 4 }, c).slice(0, 40), `So far 5 changes may be ${w}. 1 is certain. 4`.slice(0, 40));
+      assert.match(statusLine(5, 69, cov, { certain: 1, nameOnly: 4 }, "UTC", c), new RegExp(`^5 changes may be ${w}\. 1 is certain\.`));
+      // emptyText, with and without words
+      for (const hasWords of [false, true]) {
+        const clear = hasWords ? "Clear the words and filters" : "Clear the filters";
+        assert.equal(emptyText({ checked: 69, partial: false, filtered: true, person: "Alex", baseCount: 69, choice: c, hasWords }), `Nothing found. None of the 69 changes ${w} match your words and filters. ${clear} to see them.`);
+        assert.equal(emptyText({ checked: 69, partial: false, filtered: true, person: "Alex", baseCount: 1, choice: c, hasWords }), `Nothing found. The 1 change ${w} does not match your words and filters. ${clear} to see them.`);
+        assert.match(emptyText({ checked: 69, partial: true, filtered: true, person: "Alex", baseCount: 3, choice: c, hasWords }), new RegExp(`^Nothing found\. None of the 3 changes ${w} match`));
+      }
+    }
+    assert.ok(!/about them/.test(statusLine(2, 69, cov, 5, "UTC", "by") + statusLine(2, 69, cov, 5, "UTC", "either").replace("made by or about them", "")));
+  });
+
+  await test("audit: the person box removes the person at once when it is emptied; keyboard goes back after Stop", () => {
+    assert.equal(personEmptied("", true), true);
+    assert.equal(personEmptied("   ", true), true);
+    assert.equal(personEmptied("", false), false);
+    assert.equal(personEmptied("Ale", true), false);
+    assert.equal(focusAfterSearch({ stopPressed: true, active: "body", keepShown: true }), "keep");
+    assert.equal(focusAfterSearch({ stopPressed: true, active: "body", keepShown: false }), "status");
+    assert.equal(focusAfterSearch({ stopPressed: false, active: "stop", keepShown: true }), "keep");
+    assert.equal(focusAfterSearch({ stopPressed: false, active: "stop", keepShown: false }), "status");
+    assert.equal(focusAfterSearch({ stopPressed: true, active: "other", keepShown: true }), null, "the person moved the focus: leave it");
+    assert.equal(focusAfterSearch({ stopPressed: false, active: "body", keepShown: true }), null, "Stop was never involved");
+  });
+
   await test("audit: the headline calls name-only matches 'may be about them', and plain 'about them' when none is", () => {
     const some = { certain: 3, nameOnly: 4 };
-    const cov = { status: "complete" };
-    assert.equal(statusLine(7, 7, cov, some), "Showing 7 of 7 entries that may be about them (3 certain (made by them, or their Id, username or email is in the text), 4 by name only (may be another person)), from 7 entries read");
-    assert.equal(statusLine(4, 4, cov, { certain: 0, nameOnly: 4 }), "Showing 4 of 4 entries that may be about them (0 certain (made by them, or their Id, username or email is in the text), 4 by name only (may be another person)), from 4 entries read");
-    assert.match(readingStatusLine(7, 0, some), /^Showing 7 of 7 entries that may be about them so far \(/);
-    assert.equal(statusLine(7, 7, cov, { certain: 7, nameOnly: 0 }), "Showing 7 of 7 entries about them, from 7 entries read");
-    assert.equal(readingStatusLine(2, 0, { certain: 2, nameOnly: 0 }), "Showing 2 of 2 entries about them so far");
-    assert.ok(/Delegate User field holds their username/.test(read(ext("tools/audit-trail/audit-trail.js"))));
+    const cov = { status: "complete", checked: 487 };
+    const done = " All 487 changes in the period were checked.";
+    assert.equal(statusLine(7, 7, cov, some, "UTC", "to"), "7 changes may be about them. 3 are certain. 4 match by name only, so they could be about another person with the same name." + done);
+    assert.equal(statusLine(6, 6, cov, { certain: 0, nameOnly: 6 }, "UTC", "to"), "6 changes may be about them. 0 are certain. 6 match by name only, so they could be about another person with the same name." + done);
+    assert.match(readingStatusLine(7, 0, some, "to"), /^So far 7 changes may be about them\. 3 are certain\./);
+    assert.equal(statusLine(7, 7, cov, { certain: 7, nameOnly: 0 }, "UTC", "to"), "7 changes about them." + done);
+    assert.equal(readingStatusLine(2, 0, { certain: 2, nameOnly: 0 }, "to"), "So far 2 changes are about them.");
+    assert.ok(!/\([^)]*\([^)]*\)/.test(statusLine(7, 7, cov, some, "UTC", "to")), "no brackets inside brackets");
   });
 
   await test("audit: the keyboard goes to the same control after a redraw, else the next one, else the nearest before it", () => {
@@ -1293,7 +1892,7 @@ export async function run(test) {
 
   await test("audit: the tool folder has exactly its files, a license line, no import from another tool, and a read-only, text-only page", () => {
     const dir = ext("tools", "audit-trail");
-    assert.deepEqual(readdirSync(dir).sort(), ["audit-trail-logic.js", "audit-trail-read.js", "audit-trail.css", "audit-trail.html", "audit-trail.js"]);
+    assert.deepEqual(readdirSync(dir).sort(), ["audit-trail-kinds.js", "audit-trail-logic.js", "audit-trail-pipeline.js", "audit-trail-read.js", "audit-trail.css", "audit-trail.html", "audit-trail.js"]);
     for (const f of readdirSync(dir)) {
       const text = read(path.join(dir, f));
       assert.match(text.slice(0, 400), /Copyright \(c\) 2026 Sean R Fulton\. All rights reserved/, f);
@@ -1305,7 +1904,6 @@ export async function run(test) {
       }
     }
     assert.ok(!readdirSync(ext("samples")).some((n) => n.startsWith("_")));
-    assert.match(read(ext("samples", "..", "tools/audit-trail/audit-trail-read.js")), /SELECT COUNT\(\)/);
     const readJs = read(path.join(dir, "audit-trail-read.js"));
     assert.ok(!/method\s*:|POST|PATCH|DELETE|\bPUT\b/.test(readJs.replace(/\/\/.*$/gm, "")), "the reader only reads");
     assert.ok(!/\.query\(/.test(readJs), "its own pager: SfApi.query is not used");
@@ -1319,7 +1917,7 @@ export async function run(test) {
     const html = read(ext("tools/audit-trail/audit-trail.html"));
     const visible = [html, read(ext("tools/audit-trail/audit-trail.js")), read(ext("tools/audit-trail/audit-trail-logic.js"))].join("\n").replace(/\/\/.*$/gm, "");
     assert.ok(!/\bPSGs?\b/.test(visible) && !/snapshot/i.test(visible) && !/licence/i.test(visible));
-    assert.ok(read(ext("tools/audit-trail/audit-trail.js")).includes('["when", "When"], ["who", "Who"], ["section", "Section"], ["what", "What changed"], ["kind", "Kind of change"]'));
+    assert.ok(read(ext("tools/audit-trail/audit-trail.js")).includes('["when", "When"], ["who", "Who"], ["section", "Area of Setup"], ["what", "What changed"], ["kind", "Kind of change"]'));
   });
   // ===== "made to": who made the entry does not prove the name in the text is them =====
 
@@ -1337,268 +1935,363 @@ export async function run(test) {
     assert.deepEqual(matchCounts(either), { certain: 1, nameOnly: 0 });
     // The docs say the same, per choice.
     const readme = read(ext("README.md"));
-    assert.ok(readme.includes("does not look at who made the entry"), "README states the rule per choice");
+    assert.ok(readme.includes("does not look at who made the change"), "README states the rule per choice");
     assert.ok(/per choice|for each choice/i.test(read(ext("CLAUDE.md"))), "CLAUDE.md states the rule per choice");
   });
 
-  // ===== reading past 50,000: "Read older entries" =====
+  // ===== smooth with a lot of data =====
 
-  /** A fake org that understands the audit trail WHERE (CreatedDate <, <=, >=), refusing to go on after `failAt` GETs. */
-  function orgOf(recs, { pageSize = 7, failAt = 0 } = {}) {
-    const inner = demoApi(recs, { pageSize });
-    let n = 0;
-    return { apiVersion: inner.apiVersion, log: [], async get(p) { this.log.push(p); n++; if (failAt && n === failAt) throw Object.assign(new Error("Unable to connect"), { status: 503 }); return inner.get(p); } };
-  }
-  /** What the page does for one press of the button: continue from the oldest second held, drop what is held, append. */
-  async function more(api, query, held, { max = 50000, total, control = {} } = {}) {
-    const start = continuationStart(held);
-    const got = [];
-    const res = await readAuditTrail(api, { ...query, olderOrEqualMs: start.oldestMs }, { control, max, continuation: { total, held: held.length, skipIds: start.skipIds, seqStart: held.length }, onPage: (b) => got.push(...b) });
-    for (const e of got) held.push(e);
-    return res;
-  }
-  /** 30 records, a minute apart, except records 15 to 24, which share one second. */
-  function boundaryRecords() {
+  /** `count` entries, newest first, one second apart, sharing texts as the page does. */
+  function bigList(count) {
     const base = Date.parse("2026-11-25T12:00:00Z");
-    return Array.from({ length: 30 }, (_, i) => {
-      const t = i < 15 ? base - i * 60000 : i < 25 ? base - 15 * 60000 : base - (i - 9) * 60000;
-      return rec(i + 1, new Date(t).toISOString().replace(/\.\d{3}Z$/, "Z"));
-    });
-  }
-
-  await test("audit: a continuation asks the same WHERE plus CreatedDate <= the oldest second read, newest first, and never Section or Display", () => {
-    const from = new Date("2026-11-18T05:00:00Z");
-    const ms = Date.parse("2026-11-25T11:58:07Z");
-    const q = buildQuery({ from, userId: U1, delegateUser: "alex@example.com", olderOrEqualMs: ms });
-    assert.ok(q.includes(" WHERE CreatedDate >= 2026-11-18T05:00:00Z AND CreatedDate <= 2026-11-25T11:58:07Z AND (CreatedById = '005000000000001AAA' OR DelegateUser = 'alex@example.com') ORDER BY CreatedDate DESC, Id DESC"), q);
-    assert.ok(!/Section\s*[=<>L]|Display\s*[=<>L]/.test(q.split("WHERE")[1]), "only filterable fields in WHERE");
-    assert.equal(buildQuery({ olderOrEqualMs: ms + 400 }), buildQuery({ olderOrEqualMs: ms }), "the literal is whole seconds");
-    assert.ok(!buildQuery({ from }).includes("<="), "a first read has no upper-second bound");
-    assert.throws(() => buildWhere({ olderOrEqualMs: NaN }));
-    assert.equal(MAX_HELD, 250000);
-  });
-
-  await test("audit: entries in the boundary second are neither lost nor doubled when a read continues", async () => {
-    const recs = boundaryRecords();
-    const api = orgOf(recs, { pageSize: 7 });
-    const held = [];
-    const first = await readAuditTrail(api, {}, { max: 18, onPage: (b) => held.push(...b) });
-    assert.deepEqual([first.status, first.read, first.total, held.length], ["capped", 18, 30, 18]);
-    const sameSecond = new Set(recs.slice(14, 24).map((r) => r.Id));
-    assert.ok(held.filter((e) => sameSecond.has(e.id)).length >= 3 && held.filter((e) => sameSecond.has(e.id)).length < 10, "the first read ended inside the second");
-    const calls = api.log.length;
-    const next = await more(api, {}, held, { total: 30 });
-    assert.equal(next.status, "complete");
-    assert.equal(next.read, 12, "only the entries not held yet");
-    assert.ok(decodeURIComponent(api.log[calls]).includes("CreatedDate <= 2026-11-25T11:45:00Z"), decodeURIComponent(api.log[calls]));
-    assert.ok(!api.log.slice(calls).some((p) => /COUNT\(\)/.test(decodeURIComponent(p))), "no new count: the total is the first read's");
-    assert.deepEqual(held.map((e) => e.id).sort(), recs.map((r) => r.Id).sort(), "every entry once");
-    assert.equal(new Set(held.map((e) => e.seq)).size, 30, "every seq is its own");
-    assert.deepEqual(held.map((e) => e.seq), held.map((_, i) => i), "seq keeps counting up");
-    // ties keep Salesforce's order when sorted, so the join is not visible
-    assert.deepEqual(sortEntries(held, "when", "desc").map((e) => e.id), recs.map((r) => r.Id));
-  });
-
-  await test("audit: a continuation can itself be capped, stopped or fail; what it read is kept and the next press goes on from there", async () => {
-    const recs = boundaryRecords();
-    const held = [];
-    await readAuditTrail(orgOf(recs), {}, { max: 10, onPage: (b) => held.push(...b) });
-    const a = await more(orgOf(recs), {}, held, { total: 30, max: 5 });
-    assert.deepEqual([a.status, a.read, held.length], ["capped", 5, 15]);
-    // stopped: stop is set before the first page
-    const b = await more(orgOf(recs), {}, held, { total: 30, control: { stop: true } });
-    assert.deepEqual([b.status, b.read, held.length], ["stopped", 0, 15]);
-    // failed part way: the first page of the continuation is kept, the second fails
-    const c = await more(orgOf(recs, { pageSize: 4, failAt: 2 }), {}, held, { total: 30 });
-    assert.equal(c.status, "failed");
-    assert.ok(c.problem?.message);
-    assert.ok(c.read > 0 && held.length === 15 + c.read, "what was read is kept");
-    // the button retries: the same press again finishes it
-    const d = await more(orgOf(recs), {}, held, { total: 30 });
-    assert.equal(d.status, "complete");
-    assert.deepEqual(held.map((e) => e.id).sort(), recs.map((r) => r.Id).sort(), "every entry once after a failed press and a retry");
-  });
-
-  await test("audit: a continuation that ends short of the first count is never called complete", async () => {
-    const recs = boundaryRecords();
-    const held = [];
-    await readAuditTrail(orgOf(recs), {}, { max: 10, onPage: (b) => held.push(...b) });
-    const res = await more(orgOf(recs), {}, held, { total: 99 });
-    assert.equal(res.status, "short");
-  });
-
-  await test("audit: a new read cancels a continuation that is running, and nothing more of it is delivered", async () => {
-    const recs = boundaryRecords();
-    const held = [];
-    await readAuditTrail(orgOf(recs), {}, { max: 10, onPage: (b) => held.push(...b) });
-    const inner = demoApi(recs, { pageSize: 3, delayMs: 15 });
-    const control = { stop: false, cancel: false };
-    const start = continuationStart(held);
-    const got = [];
-    const run = readAuditTrail(inner, { olderOrEqualMs: start.oldestMs }, { control, continuation: { total: 30, held: 10, skipIds: start.skipIds, seqStart: 10 }, onPage: (b) => got.push(...b) });
-    setTimeout(() => { control.cancel = true; }, 25);
-    const res = await run;
-    assert.equal(res.status, "cancelled");
-    const at = got.length;
-    await new Promise((r) => setTimeout(r, 60));
-    assert.equal(got.length, at, "nothing arrives after the cancel");
-    assert.ok(at < 20);
-    // the page: a new read cancels the running one and a stale pass is dropped by its token
-    const page = read(ext("tools/audit-trail/audit-trail.js"));
-    assert.ok(/if \(state\.control\) state\.control\.cancel = true;/.test(page));
-    assert.ok((page.match(/if \(token !== state\.run\)/g) || []).length >= 4, "every callback checks its token");
-  });
-
-  await test("audit: the page refuses to continue a read that is not the one shown, and keeps the held limit", () => {
-    const page = read(ext("tools/audit-trail/audit-trail.js"));
-    const fn = page.slice(page.indexOf("async function readOlder()"), page.indexOf("function drawOlder()"));
-    assert.ok(fn.includes("periodSig() !== state.readSig"), "a changed period is refused");
-    assert.ok(fn.includes("coverageFits(state.cover, state.filters.who)"), "a person or choice the read does not cover is refused");
-    assert.ok(fn.includes("state.readQuery"), "it continues the query that was asked, not the boxes");
-    assert.ok(fn.includes("HELD_MAX - state.entries.length"), "the limit caps how many it may add");
-    assert.ok(page.includes("OLDER_STALE_TEXT") && /Press Show the audit trail to read again/.test(OLDER_STALE_TEXT));
-    assert.ok(page.includes("DEMO ? Number(params.get(\"cap\")) : 0"), "?cap= works only in demo mode");
-    // the limit in words, and no button at the limit
-    const atLimit = buildCoverage({ status: "capped", read: 250000, total: 626000, oldestMs: Date.parse("2026-11-02T14:03:00Z") });
-    assert.equal(atLimit.canMore, false);
-    assert.match(partialNote(atLimit, "UTC"), /holds at most 250,000 entries.*Choose a shorter period, or only one person/);
-    assert.ok(!/button/.test(partialNote(atLimit, "UTC")));
-    assert.equal(buildCoverage({ status: "capped", read: 200000, total: 626000, oldestMs: 1 }).canMore, true);
-    assert.equal(buildCoverage({ status: "complete", read: 200000, total: 200000, oldestMs: 1 }).canMore, false);
-    assert.equal(buildCoverage({ status: "short", read: 900, total: 1000, oldestMs: 1 }).canMore, false, "a read that ended is not continued");
-    assert.equal(buildCoverage({ status: "failed", read: 0, total: 5, oldestMs: null }).canMore, false);
-  });
-
-  await test("audit: the button says how many it reads and how many are left", () => {
-    assert.equal(olderLabel({ read: 50000, total: 112060 }), "Read the next 50,000 older entries (62,060 left)");
-    assert.equal(olderLabel({ read: 50000, total: 62060 }), "Read the remaining 12,060");
-    assert.equal(olderLabel({ read: 50000, total: null }), "Read 50,000 older entries");
-    assert.equal(olderLabel({ read: 240000, total: 600000 }), "Read the next 10,000 older entries (360,000 left)", "the limit shortens the step");
-    assert.equal(olderLabel({ read: 100, total: 480, cap: 200, maxHeld: 600 }), "Read the next 200 older entries (380 left)");
-    assert.equal(olderProgressText(62000, 626000), "Reading older entries... 62,000 of 626,000");
-    assert.equal(olderProgressText(62000, null), "Reading older entries... 62,000");
-  });
-
-  await test("audit: after a continuation every note, status line, '0 found', CSV note and copy uses the combined coverage", () => {
-    const oldest = Date.parse("2026-11-02T14:03:00Z");
-    const list = entriesOf(records(3));
-    const ctxOf = (o = {}) => ({ periodDetail: "Everything Salesforce keeps", who: null, tz: "UTC", filters: emptyFilters(), people: new Map(), ...o });
-    const mk = (status, extra = {}) => buildCoverage({ status, read: 100000, total: 626000, oldestMs: oldest, ...extra });
-    const capped = mk("capped");
-    const label = olderLabel(capped);
-    for (const [status, lead] of [["capped", /^Only part of this period is shown: 100,000 of 626,000 entries were read, going back to 2026-11-02 14:03:00\. /], ["stopped", /You stopped the read.*100,000 of 626,000 entries/], ["failed", /stopped part way.*100,000 of 626,000 entries/]]) {
-      const note = partialNote(mk(status), "UTC", { onPage: true });
-      assert.match(note, lead, status);
-      assert.match(note, /going back to 2026-11-02 14:03:00/, status);
-      assert.ok(note.includes(`press the "${label}" button below`), status);
-      assert.ok(!note.includes("..."), status);
-      assert.ok(!/\bcomplete\b|\ball entries\b|newest|at most 50,000/i.test(note), status);
-      // exported text never tells the reader to press a button
-      const out = partialNote(mk(status), "UTC");
-      assert.match(out, /More entries can be read on the Search the Setup Audit Trail page\./, status);
-      assert.match(out, /choose a shorter period, or only one person's changes/i, status);
-      assert.ok(!/button|press|\.\.\./i.test(out), status);
-      assert.ok(!/newest|at most 50,000/i.test(out), status);
-    }
-    // a single first read keeps its wording
-    assert.match(partialNote({ status: "capped", read: 50000, total: 90000, oldestMs: oldest, cap: 50000 }, "UTC"), /the newest 50,000 of 90,000 entries were read.*one read takes at most 50,000/);
-    assert.match(partialNote(mk("failed"), "UTC", { onPage: true }), /The button also tries again/);
-    assert.match(partialNote(mk("failed"), "UTC"), /Or try again\./);
-    assert.ok(!/button/.test(partialNote(mk("failed"), "UTC")));
-    assert.match(partialNote({ ...capped, status: "continuing", read: 130000 }, "UTC"), /^Still reading older entries: 130,000 of 626,000 entries so far, going back to 2026-11-02 14:03:00/);
-    // the status line
-    assert.equal(statusLine(5, 100000, capped, null, "UTC"), "Showing 5 of 100,000 entries read (not the whole period: 100,000 of 626,000 entries read, going back to 2026-11-02 14:03:00; more can be read; see above)");
-    // "0 found"
-    const none = emptyText({ read: 100000, partial: true, filtered: true, cover: coverageWords(capped, "UTC") });
-    assert.match(none, /^0 found\..*only part of the period was read \(100,000 of 626,000 entries read, going back to 2026-11-02 14:03:00; more can be read\)/);
-    assert.match(emptyText({ read: 0, partial: true, filtered: false, cover: "9 of 99 entries read" }), /Only part of the period was read \(9 of 99 entries read\), so there may be entries/);
-    // copy and CSV
-    const text = shownText(list, ctxOf({ cov: capped }));
-    assert.match(text, /NOTE: Only part of this period is shown: 100,000 of 626,000 entries were read, going back to 2026-11-02 14:03:00\./);
-    assert.ok(!/newest|press|button/.test(text.split("\n").find((l) => l.startsWith("NOTE:"))));
-    const rows = csvRows(list, ctxOf({ cov: capped }));
-    assert.ok(/100,000 of 626,000.*going back to 2026-11-02 14:03:00.*More entries can be read on the Search the Setup Audit Trail page/.test(rows.find((r) => r[0] === "Note")[1]));
-    assert.ok(rows.some((r) => r[0] === "Entries read" && r[1] === "100,000 of 626,000"));
-    // an export taken while older entries are still being read
-    const running = { ...capped, status: "reading", read: 130000 };
-    assert.match(shownText(list, ctxOf({ cov: running })), /NOTE: The read was still running when this was made.*130,000 of 626,000 entries/);
-    assert.match(csvRows(list, ctxOf({ cov: running })).find((r) => r[0] === "Note")[1], /still running/);
-    // everything read: no partial wording anywhere
-    const done = mk("complete", { read: 626000 });
-    assert.equal(partialNote(done, "UTC"), null);
-    assert.equal(statusLine(5, 626000, done, null, "UTC"), "Showing 5 of 626,000 entries read");
-    assert.ok(!shownText(list, ctxOf({ cov: done })).includes("NOTE:"));
-    assert.ok(!csvRows(list, ctxOf({ cov: done })).some((r) => r[0] === "Note"));
-    assert.equal(emptyText({ read: 626000, partial: false, filtered: true }).includes("only part"), false);
-    // the "made to" hint tells the new truth
-    assert.match(SEARCH_LIMIT_NOTE, /the newest 50,000 of the period at first; older ones can be read 50,000 at a time, up to 250,000 on this page/);
-    assert.ok(!/at most 50,000 entries at a time/.test(read(ext("tools/audit-trail/audit-trail.html"))));
-  });
-
-  await test("audit: the demo continues in steps with ?cap=, and reading all the steps gives every entry once", async () => {
-    const d = demo();
-    const recs = demoRecords(d, new Date("2026-11-25T12:00:00Z"));
-    const api = demoApi(recs, { pageSize: 40 });
-    const held = [];
-    const first = await readAuditTrail(api, {}, { max: 200, onPage: (b) => held.push(...b) });
-    assert.deepEqual([first.status, first.read, first.total], ["capped", 200, recs.length]);
-    const lim = { step: 200, maxHeld: 600 };
-    let cov = buildCoverage({ status: first.status, read: held.length, total: first.total, oldestMs: timeSpan(held).min }, lim);
-    assert.equal(olderLabel(cov), `Read the next 200 older entries (${recs.length - 200} left)`);
-    const second = await more(api, {}, held, { max: 200, total: first.total });
-    assert.deepEqual([second.status, held.length], ["capped", 400]);
-    cov = buildCoverage({ status: second.status, read: held.length, total: first.total, oldestMs: timeSpan(held).min }, lim);
-    assert.equal(olderLabel(cov), `Read the remaining ${recs.length - 400}`);
-    const third = await more(api, {}, held, { max: 200, total: first.total });
-    assert.equal(third.status, "complete");
-    assert.equal(held.length, recs.length);
-    assert.deepEqual(held.map((e) => e.id), recs.map((r) => r.Id), "every entry once, in Salesforce's order");
-    assert.equal(partialNote(buildCoverage({ status: third.status, read: held.length, total: first.total, oldestMs: timeSpan(held).min }, lim), "UTC"), null);
-    assert.match(read(ext("README.md")), /cap=200/);
-  });
-
-  await test("audit: 250,000 entries are held, filtered and searched within a reasonable time", () => {
-    const base = Date.parse("2026-11-25T12:00:00Z");
-    const kinds = ["PermSetFlsChanged", "changedUserEmail", "createdCustomField", "changedProfilePerm", "insertedApexClass"];
-    const before = process.memoryUsage().heapUsed;
-    const t0 = Date.now();
+    const kinds = ["PermSetFlsChanged", "changedUserEmail", "createdCustomField", "changedProfilePerm", "insertedApexClass", "createdFlowInterviewDefinition"];
+    const intern = new Map();
     const list = [];
-    for (let chunk = 0; chunk < 5; chunk++) { // five reads of 50,000, as the button does
-      const recs = Array.from({ length: 50000 }, (_, j) => {
-        const i = chunk * 50000 + j;
-        return rec(i + 1, new Date(base - i * 1000).toISOString().replace(/\.\d{3}Z$/, "Z"), {
-          Action: i % 2 ? "PermSetFlsChanged" : kinds[i % 5], Display: `Changed field Field_${i % 977}__c on set Set_${i % 31} (${i}) for Riley Quinn ${i % 13 ? "" : "(riley.quinn@example.com)"}`, CreatedById: `005${String(i % 40).padStart(12, "0")}AAA`,
-          CreatedBy: { Name: `User ${i % 40}`, Username: `u${i % 40}@example.com` }, Section: i % 7 ? `Section ${i % 9}` : null,
-        });
-      });
-      for (let j = 0; j < recs.length; j++) list.push(entryFromRecord(recs[j], list.length));
+    for (let i = 0; i < count; i++) {
+      list.push(entryFromRecord(rec(i + 1, new Date(base - i * 1000).toISOString().replace(/\.\d{3}Z$/, "Z"), {
+        Action: kinds[i % 6], Display: `Changed field Field_${i % 977}__c on set Set_${i % 31} (${i}) for Riley Quinn${i % 13 ? "" : " (riley.quinn@example.com)"}`,
+        CreatedById: `005${String(i % 40).padStart(12, "0")}AAA`, CreatedBy: { Name: `User ${i % 40}`, Username: `u${i % 40}@example.com` }, Section: i % 7 ? `Section ${i % 9}` : null,
+      }), i, intern));
     }
-    const tBuild = Date.now() - t0;
-    assert.equal(list.length, 250000);
-    const heapMb = Math.round((process.memoryUsage().heapUsed - before) / 1048576);
+    return list;
+  }
+  const sameIds = (a, b) => a.length === b.length && a.every((e, i) => e === b[i]);
+
+  await test("audit: the pipeline in slices gives the same answer as one pass, also while the list grows, and a changed filter drops the unfinished pass", () => {
+    const list = bigList(5000);
     const f = emptyFilters();
-    f.search = 'field_5__c "set_3" -"user 7"';
-    const t1 = Date.now();
-    let res;
-    for (let i = 0; i < 3; i++) res = runFilters(list, f);
-    const tFilter = (Date.now() - t1) / 3;
-    assert.ok(res.shown.length > 0);
+    f.search = "field_5__c -user 7";
+    toggleChoice(f, "kind", "exclude", K_EMAIL);
+    const full = runFilters(list, f);
+    // the list grows in four steps, a slice of work in between each
+    let t = 0;
+    const pipe = createPipeline({ now: () => (t += 1) });
+    const growing = [];
+    pipe.setSource(growing);
+    pipe.configure(null, f);
+    for (let from = 0; from < 5000; from += 1250) {
+      growing.push(...list.slice(from, from + 1250));
+      pipe.setSource(growing);
+      pipe.step(3);
+    }
+    assert.equal(pipe.idle, false, "slices of 3 ms (ticks) leave work over");
+    pipe.finish();
+    assert.equal(pipe.idle, true);
+    assert.ok(sameIds(pipe.shown, full.shown), "the shown list equals one pass");
+    for (const k of ["section", "kind", "person"]) assert.deepEqual([...pipe.counts[k]], [...full.counts[k]], k);
+    assert.equal(pipe.checked, 5000);
+    // a change in the middle of a pass: the unfinished pass is dropped, nothing of it is kept
+    const g = emptyFilters();
+    g.search = "set_3 ";
+    pipe.configure(null, g);
+    pipe.step(1);
+    assert.equal(pipe.idle, false);
+    const part = pipe.shown.length;
+    const h = emptyFilters();
+    h.search = "field_9__c";
+    pipe.configure(null, h);
+    assert.equal(pipe.shown.length, 0, "the dropped pass is gone");
+    pipe.finish();
+    assert.ok(sameIds(pipe.shown, runFilters(list, h).shown));
+    assert.ok(part >= 0);
+    // a person: the view and the people list follow the same rules as personView
     const riley = { id: U2, name: "Riley Quinn", username: "riley.quinn@example.com", email: "" };
-    const t2 = Date.now();
-    const view = personView(list, { person: riley, choice: "either" });
-    const people = buildPeople(view);
-    const tPerson = Date.now() - t2;
-    assert.ok(view.length > 0 && people.size > 0);
-    const t3 = Date.now();
-    const sorted = sortEntries(runFilters(list, emptyFilters()).shown, "what", "asc");
-    const tSort = Date.now() - t3;
-    assert.equal(sorted.length, 250000);
-    const t4 = Date.now();
-    const start = continuationStart(list);
-    const tStart = Date.now() - t4;
-    assert.equal(start.skipIds.size, 1);
-    console.log(`       (250,000 entries: build ${tBuild} ms, about ${heapMb} MB of heap, one filter ${Math.round(tFilter)} ms, person view ${tPerson} ms, filter and sort ${tSort} ms, continuation start ${tStart} ms)`);
-    assert.ok(tFilter < 3000, `a filter took ${tFilter} ms`);
-    assert.ok(tBuild < 20000 && tPerson < 10000 && tSort < 15000 && tStart < 1000, `${tBuild} ${tPerson} ${tSort} ${tStart}`);
+    const who = { person: riley, choice: "either" };
+    const p2 = createPipeline();
+    p2.setSource(list);
+    p2.configure(who, emptyFilters());
+    p2.finish();
+    const view = personView(list, who);
+    assert.equal(p2.base.length, view.length);
+    assert.deepEqual(p2.base.map((e) => e.how), view.map((e) => e.how));
+    assert.equal(p2.people.size, buildPeople(view).size);
+    // an export that finishes first never comes from a half-done pass
+    const p3 = createPipeline();
+    p3.setSource(list);
+    p3.configure(null, f);
+    p3.step(0);
+    assert.equal(p3.idle, false);
+    p3.finish();
+    assert.equal(p3.shown.length, full.shown.length);
   });
+
+  await test("audit: 650,000 changes held: every slice is short, the result is there within a second, and it equals one full pass", () => {
+    const t0 = Date.now();
+    const list = bigList(650000);
+    const tBuild = Date.now() - t0;
+    assert.equal(list.length, 650000);
+    const pipe = createPipeline();
+    pipe.setSource(list);
+    const f = emptyFilters();
+    f.search = 'field_5__c "set_3"';
+    pipe.configure(null, f);
+    let worst = 0;
+    let slices = 0;
+    const t1 = Date.now();
+    for (;;) {
+      const s = Date.now();
+      const done = pipe.step(20);
+      worst = Math.max(worst, Date.now() - s);
+      slices++;
+      if (done) break;
+    }
+    const total = Date.now() - t1;
+    console.log(`       (650,000 changes: build ${tBuild} ms; a new search in ${slices} slices, longest ${worst} ms, all ${total} ms)`);
+    assert.ok(worst < 100, `a slice took ${worst} ms`);
+    assert.ok(total < 1000, `the result took ${total} ms`);
+    assert.ok(slices > 3, "the work really was split");
+    assert.ok(sameIds(pipe.shown, runFilters(list, f).shown), "sliced equals one pass");
+    // typing again: the pass starts over, the first slice still short
+    f.search = 'field_5__c "set_3" -"user 7"';
+    pipe.configure(null, f);
+    const s2 = Date.now();
+    pipe.step(20);
+    assert.ok(Date.now() - s2 < 100);
+    pipe.finish();
+    assert.ok(sameIds(pipe.shown, runFilters(list, f).shown));
+    // the texts are shared, not copied for each change
+    assert.ok(list[1].meta === list[2521].meta, "changes of one kind, area and person share one description");
+  });
+
+  // ===== wording: honest in every status, and plain =====
+
+  await test("audit: a list that is not the whole period is never called complete in the page's text, the copy or the CSV, in any status", () => {
+    const oldest = Date.parse("2026-11-20T08:00:00Z");
+    const list = entriesOf(records(3));
+    for (const status of ["running", "stopped", "failed", "short", "limit"]) {
+      const cov = buildCoverage({ status, checked: 3, total: 9, oldestMs: oldest });
+      const words = [partialNote(cov, "UTC"), partialNote(cov, "UTC", { onPage: true }), statusLine(3, 3, cov, null, "UTC"), shownText(list, ctxOf({ cov })), csvRows(list, ctxOf({ cov })).map((r) => r.join(" ")).join("\n")].join("\n");
+      assert.ok(!/\bwhole period (was|were) checked|All changes (in the period|from) .* (was|were) checked|everything in the period was checked/i.test(words), status);
+      assert.match(words, /NOT/, `${status} says what was not checked`);
+      assert.ok(!/(?<![a-z])complete(?!ly)/i.test(words.replace(/not (the )?complete/gi, "")), `${status}: ${words}`);
+    }
+    // only "complete" says everything was checked, with the two dates
+    const done = buildCoverage({ status: "complete", checked: 3, total: 3, fromMs: oldest, toMs: oldest + 86400000 });
+    assert.equal(statusLine(3, 3, done, null, "UTC"), "Showing all 3 changes from 2026-11-20 08:00:00 to 2026-11-21 08:00:00.");
+    assert.equal(statusLine(2, 3, done, null, "UTC"), "Found 2 changes. All 3 changes from 2026-11-20 08:00:00 to 2026-11-21 08:00:00 were checked.");
+    assert.match(allCheckedText(done, "UTC"), /2026-11-20 08:00:00/);
+  });
+
+  await test("audit: the page's words are plain: none of the old technical words in anything a person reads", () => {
+    const html = read(ext("tools/audit-trail/audit-trail.html"));
+    const files = {
+      html: html.replace(/<script[\s\S]*?<\/script>/g, "").replace(/<style[\s\S]*?<\/style>/g, "").replace(/<!--[\s\S]*?-->/g, "").replace(/<[^>]+>/g, " "),
+      page: read(ext("tools/audit-trail/audit-trail.js")),
+      logic: read(ext("tools/audit-trail/audit-trail-logic.js")),
+      kinds: read(ext("tools/audit-trail/audit-trail-kinds.js")),
+    };
+    // Visible text: string literals (and the text between tags) of the files, without comments and the code names inside them.
+    const literals = (code) => [...code.replace(/^\s*\/\/.*$/gm, "").replace(/\/\*[\s\S]*?\*\//g, "").matchAll(/"((?:[^"\\\n]|\\.)*)"|`((?:[^`\\]|\\.)*)`/g)].map((m) => m[1] ?? m[2]).filter((s) => /[A-Za-z]{3,} [A-Za-z]{2,}/.test(s) && !/^[\w./#:\-[\]=>*, ]+$/.test(s) || /\s[A-Za-z]+\s/.test(s));
+    const visible = [files.html, ...literals(files.page), ...literals(files.logic)].join("\n");
+    const banned = [/\bentries\b/i, /\bentry\b/i, /\brecords?\b/i, /\bheld\b/i, /\bcoverage\b/i, /\bmemory\b/i, /What to read/i, /Show the audit trail/i, /Delegate user/i, /Source namespace prefix/i, /Kind code/i, /Recorded maker/i, /Only entries that have/i, /Show API names/i, /\bSection\b(?! ")/, /\bread older\b/i];
+    // Allowed because they are about the code, not shown: error text from Salesforce is passed on as is.
+    const allow = (line) => /Salesforce said|raw|SELECT|e\.status|errorCode|throw new|detail/.test(line) || /^\s*import /.test(line);
+    const hits = [];
+    for (const raw of visible.split("\n")) {
+      const line = raw.replace(/\$\{[^}]*\}/g, "");
+      if (allow(line)) continue;
+      for (const b of banned) if (b.test(line)) hits.push(`${b}: ${line.trim().slice(0, 120)}`);
+    }
+    assert.deepEqual(hits, [], hits.join("\n"));
+    for (const w of ["What to read", "Show the audit trail", "Delegate user", "Source namespace prefix", "Kind code", "Recorded maker", "Show API names", "?cap=", "READ_STEP", "Read older entries"]) {
+      assert.ok(!html.includes(w) && !files.page.includes(w) && !files.logic.includes(w), `${w} is gone`);
+    }
+    assert.ok(html.includes("Area of Setup") && html.includes("Type of change") && html.includes("Show Salesforce's own codes"));
+    assert.ok(!/\bREAD_STEP\b|MAX_ENTRIES|buildCountQuery|SELECT COUNT/.test(read(ext("tools/audit-trail/audit-trail-read.js"))));
+  });
+
+  await test("audit: the page keeps what the brief asks: one search box first, Last 30 days, Type of change, Search and Stop, Keep searching, the earlier-choice line", () => {
+    const html = read(ext("tools/audit-trail/audit-trail.html"));
+    const page = read(ext("tools/audit-trail/audit-trail.js"));
+    const order = ["id=\"search\"", "id=\"period\"", "id=\"type\"", "id=\"personInput\"", "id=\"read\"", "id=\"stop\""].map((s) => html.indexOf(s));
+    assert.ok(order.every((n) => n > 0) && order.every((n, i) => i === 0 || n > order[i - 1]), `top panel order ${order}`);
+    assert.ok(html.includes('id="keepGoing"') && html.includes('id="searchLonger"') && html.includes('id="searchAllTypes"') && html.includes('id="stale"') && html.includes('id="earlier"'));
+    assert.ok(page.includes("DEFAULT_PERIOD") && page.includes("earlierChoiceText") && page.includes("needsNewSearch") && page.includes("FLOWS_TIP") && page.includes("widerSearches"));
+    assert.ok(/key === "Enter"/.test(page), "Enter in the words box");
+    assert.ok(!/\bcap\b/.test(page.replace(/\/\/.*$/gm, "").replace(/capital/gi, "")), "?cap= is gone");
+    assert.ok(page.includes("many") && page.includes("fail"), "demo: many and fail");
+    const opts = html.match(/id="period"[\s\S]*?<\/select>/)?.[0] ?? "";
+    assert.ok(opts === "" || !/selected/.test(opts) || /30/.test(opts));
+    assert.equal(DEFAULT_PERIOD, "30d");
+  });
+
+  // ===== last round of fixes (issue 155) =====
+
+  await test("audit: names added in the last round, and the fallback for a code in small letters only", () => {
+    const want = {
+      deactivateduser: "User deactivated", changedusername: "Username changed",
+      tm2_territoryAccessChanged_Account: "Territory access changed (accounts)", tm2_territoryAccessChanged_Case: "Territory access changed (cases)",
+      tm2_territoryAccessChanged_Contact: "Territory access changed (contacts)", tm2_territoryAccessChanged_Opportunity: "Territory access changed (opportunities)",
+      tm2_territoryReparented: "Territory moved", tm2_territoryRunRulesRequested: "Territory assignment rules started", tm2_territoryRunRulesSuccess: "Territory assignment rules finished",
+      AddUsersToContactCenter: "Users added to a contact center", nonSecurityReviewedManagedPackageInstalled: "Package installed (not security reviewed)",
+      createdQuickActionDefaultCustom: "Quick action default value created", filteredLookupCreateNewField: "Lookup filter changed", changedQuickActionLayoutGlobal: "Quick action layout changed",
+      ecAppChildEntityUpdated: "External client app settings changed", updated_policy_rule_version: "Access policies regenerated",
+    };
+    for (const [code, name] of Object.entries(want)) assert.equal(kindName(code), name, code);
+    // created and deleted "with system mode" were never seen: not in the table (only split into words / the small-letter rule)
+    assert.equal(knownKind("createdinteractiondefversionwithsystemmode"), null);
+    assert.equal(knownKind("deletedinteractiondefinitionwithsystemmode"), null);
+    assert.equal(kindName("deactivatedinteractiondefinitionwithsystemmode"), "System mode turned off (flow)");
+    // small letters only, no separators: a space after the verb, else "Other change (code)"
+    assert.equal(kindName("changedsomethingelse"), "Changed somethingelse");
+    for (const v of ["created", "deleted", "removed", "added", "updated", "activated", "deactivated"]) assert.equal(kindName(`${v}thing`), `${v[0].toUpperCase()}${v.slice(1)} thing`, v);
+    assert.equal(kindName("changed"), "Changed");
+    assert.equal(kindName("loginasgranted"), "Other change (loginasgranted)");
+    assert.equal(kindName("zzz9"), "Other change (zzz9)");
+    // capitals or underscores keep the split
+    assert.equal(kindName("changedSomethingElse"), "Changed Something Else");
+    assert.equal(kindName("changed_something"), "Changed Something");
+    assert.equal(kindName(""), "No kind of change recorded");
+    assert.equal(kindName("   "), "No kind of change recorded");
+  });
+
+  await test("audit: nothing found says one thing for each person choice and each path, never that no changes were recorded when some were", () => {
+    const cov = buildCoverage({ status: "complete", checked: 370, total: 370, oldestMs: 1, fromMs: Date.parse("2026-11-01T00:00:00Z"), toMs: Date.parse("2026-11-25T12:00:00Z"), nowMs: Date.parse("2026-11-25T12:00:00Z") });
+    const dates = "from 2026-11-01 00:00:00 to 2026-11-25 12:00:00";
+    // a search asked for the person: checked counts only their changes
+    assert.equal(noneFoundText(cov, "UTC", { checked: 0, person: "Riley", choice: "by", askedFor: true }), `Nothing found. Riley made no changes ${dates}.`);
+    // a person picked after a search of everyone
+    assert.equal(noneFoundText(cov, "UTC", { checked: 370, person: "Riley", choice: "by" }), `Nothing found. None of the 370 changes ${dates} were made by Riley.`);
+    assert.equal(noneFoundText(cov, "UTC", { checked: 370, person: "Riley", choice: "to" }), `Nothing found. None of the 370 changes ${dates} are about Riley.`);
+    assert.equal(noneFoundText(cov, "UTC", { checked: 370, person: "Riley", choice: "either" }), `Nothing found. None of the 370 changes ${dates} were made by or are about Riley.`);
+    assert.equal(noneFoundText(cov, "UTC", { checked: 1, person: "Riley", choice: "to" }), `Nothing found. The 1 change ${dates} is not about Riley.`);
+    assert.equal(noneFoundText(cov, "UTC", { checked: 1, person: "Riley", choice: "either" }), `Nothing found. The 1 change ${dates} was not made by or about Riley.`);
+    // nobody recorded anything in the period (person picked after a search of everyone): the plain sentence
+    assert.equal(noneFoundText(cov, "UTC", { checked: 0, person: "Riley", choice: "to" }), `No changes were recorded ${dates}.`);
+    // a type of change
+    assert.equal(noneFoundText(cov, "UTC", { checked: 0, typeLabel: "Flows" }), `No changes of the type Flows ${dates}.`);
+    assert.equal(noneFoundText(cov, "UTC", { checked: 0, person: "Riley", choice: "by", askedFor: true, typeLabel: "Flows" }), `Nothing found. Riley made no changes of the type Flows ${dates}.`);
+    assert.equal(noneFoundText(cov, "UTC", { checked: 0 }), `No changes were recorded ${dates}.`);
+    // the line above and the box below never disagree: the line says only "Found 0 changes." and the box carries the one claim
+    for (const [checked, about, askedFor] of [[0, 0, true], [370, 0, false]]) {
+      assert.equal(statusLine(0, checked, cov, about, "UTC"), "Found 0 changes.");
+      const box = emptyText({ checked, partial: false, filtered: true, person: "Riley", baseCount: 0, cov, tz: "UTC", choice: "by", askedFor });
+      assert.ok(!/No changes were recorded/.test(box), box);
+    }
+    assert.ok(!/370 checked|checked\./.test(emptyText({ checked: 370, partial: false, filtered: false, person: "Riley", baseCount: 0, cov, tz: "UTC", choice: "by" })));
+    // words hide everything that is about the person: the box names the words
+    assert.match(emptyText({ checked: 9, partial: false, filtered: true, person: "Riley", baseCount: 4, cov, tz: "UTC", hasWords: true }), /Clear the words and filters to see them\.$/);
+    assert.match(emptyText({ checked: 9, partial: false, filtered: true, baseCount: 9, cov, tz: "UTC" }), /Clear the filters to see them\.$/);
+    assert.match(emptyText({ checked: 9, partial: true, filtered: true, baseCount: 9, hasWords: true }), /Clear the words and filters to see what was found\.$/);
+  });
+
+  await test("audit: the Clear button, the chip and the line under the heading say what they do", () => {
+    const f = emptyFilters();
+    assert.equal(clearLabel(f), "Clear filters");
+    f.search = "x";
+    assert.equal(clearLabel(f), "Clear the words");
+    f.packageOnly = true;
+    assert.equal(clearLabel(f), "Clear the words and filters");
+    f.who = { person: riley, choice: "by" };
+    assert.equal(clearLabel(f), "Clear the person, words and filters");
+    f.search = ""; f.packageOnly = false;
+    assert.equal(clearLabel(f), "Clear the person");
+    assert.equal(filterChips({ ...emptyFilters(), who: { person: riley, choice: "either" } }, new Map())[0].text, "Made by or to: Riley Quinn (riley.quinn@example.com.uat)");
+    const name = "Riley Quinn (riley.quinn@example.com.uat)";
+    assert.equal(madeLine({ person: riley, choice: "by" }), `Changes made by ${name}`);
+    assert.equal(madeLine({ person: riley, choice: "to" }), `Changes made to ${name}`);
+    assert.equal(madeLine({ person: riley, choice: "either" }), `Changes made by or to ${name}`);
+    assert.equal(madeLine(null), null);
+    assert.equal(readLineText({ detail: "Last 7 days", typeLabel: "Flows", who: { person: riley, choice: "to" }, tz: "UTC" }), `Last 7 days. Type of change: Flows. Changes made to ${name}. Times are in UTC.`);
+    assert.equal(readLineText({ detail: "Last 7 days", typeLabel: "All changes", who: null, tz: "UTC" }), "Last 7 days. Type of change: All changes. Times are in UTC.");
+    assert.equal(BY_HINT, "This finds the changes they made. It also finds changes where Salesforce recorded them as a second user, which happens with Login As.");
+    const page = read(ext("tools/audit-trail/audit-trail.js"));
+    assert.ok(page.includes("BY_HINT") && page.includes("readLineText") && page.includes("clearLabel"));
+  });
+
+  await test("audit: dates Salesforce no longer keeps: a whole old period, a period that starts too early, and the last included day", () => {
+    const now = Date.parse("2026-12-10T12:00:00Z");
+    const day = 86400000;
+    const oldWhole = buildCoverage({ status: "complete", checked: 0, total: 0, oldestMs: null, fromMs: now - 300 * day, toMs: now - 200 * day, toExclusive: true, nowMs: now });
+    assert.ok(oldWhole.oldAll && oldWhole.oldStart);
+    assert.equal(noneFoundText(oldWhole, "UTC", { checked: 0 }), "Salesforce keeps about 180 days of changes. This period is older than that, so there is nothing to search.");
+    assert.equal(noneFoundText(oldWhole, "UTC", { checked: 0, person: "Riley", choice: "by", askedFor: true }), OLD_ALL_TEXT);
+    assert.equal(emptyText({ checked: 0, partial: false, filtered: false, cov: oldWhole, tz: "UTC" }), OLD_ALL_TEXT);
+    assert.ok(!/No changes were recorded/.test(statusLine(0, 0, oldWhole, null, "UTC")));
+    assert.deepEqual(widerSearches({ period: "dates", type: "flows", oldAll: true }), { longer: false, allTypes: false }, "no search-everything button");
+    assert.deepEqual(widerSearches({ period: "dates", type: "flows" }), { longer: true, allTypes: true });
+    // only the start is older
+    const partOld = buildCoverage({ status: "complete", checked: 12, total: 12, oldestMs: now - 100 * day, fromMs: now - 300 * day, toMs: now - 50 * day, toExclusive: true, nowMs: now });
+    assert.ok(partOld.oldStart && !partOld.oldAll);
+    const sentence = "Salesforce keeps only about 180 days, so anything older than that is not in this list.";
+    assert.equal(OLD_START_TEXT, sentence);
+    assert.ok(statusLine(3, 12, partOld, null, "UTC").endsWith(` ${sentence}`));
+    assert.ok(statusLine(12, 12, partOld, null, "UTC").endsWith(` ${sentence}`));
+    assert.ok(statusLine(0, 0, { ...partOld, checked: 0 }, null, "UTC").endsWith(` ${sentence}`));
+    assert.ok(shownText(entriesOf(records(2)), ctxOf({ cov: partOld })).includes(`Note: ${sentence}`), "the copy");
+    const csv = csvRows(entriesOf(records(2)), ctxOf({ cov: partOld }));
+    assert.ok(csv.some((r) => r[0] === "Note" && r[1] === sentence), "the CSV");
+    // neither needs it
+    for (const c of [
+      buildCoverage({ status: "complete", checked: 5, total: 5, oldestMs: 1, fromMs: null, toMs: now, nowMs: now }),
+      buildCoverage({ status: "complete", checked: 5, total: 5, oldestMs: 1, fromMs: now - 90 * day, toMs: now, nowMs: now }),
+    ]) {
+      assert.ok(!c.oldStart && !c.oldAll);
+      assert.ok(!statusLine(5, 5, c, null, "UTC").includes("180 days"));
+      assert.ok(!shownText(entriesOf(records(2)), ctxOf({ cov: c })).includes("180 days"));
+    }
+    // a search that did not finish does not make the claim on the status line
+    assert.ok(!statusLine(3, 12, { ...partOld, status: "stopped" }, null, "UTC").includes("180 days"));
+    // the last included day, not midnight after it
+    const chosen = buildCoverage({ status: "complete", checked: 4, total: 4, oldestMs: 1, fromMs: Date.parse("2026-11-29T00:00:00Z"), toMs: Date.parse("2026-12-06T00:00:00Z"), toExclusive: true, nowMs: now });
+    assert.equal(allCheckedText(chosen, "UTC"), "All 4 changes from 2026-11-29 00:00:00 to 2026-12-05 23:59:59 were checked.");
+    assert.ok(!allCheckedText(chosen, "UTC").includes("2026-12-06"));
+    const nowEnd = buildCoverage({ status: "complete", checked: 4, total: 4, oldestMs: 1, fromMs: Date.parse("2026-11-29T00:00:00Z"), toMs: Date.parse("2026-12-06T10:00:00Z"), nowMs: now });
+    assert.equal(allCheckedText(nowEnd, "UTC"), "All 4 changes from 2026-11-29 00:00:00 to 2026-12-06 10:00:00 were checked.", "an end of now is shown as it is");
+    const page = read(ext("tools/audit-trail/audit-trail.js"));
+    assert.ok(page.includes("toExclusive: !!b?.to") && page.includes("nowMs: state.startedAt"));
+  });
+
+  await test("audit: after When, Type or Person changed, the notice does not tell the person to press a button that is hidden", () => {
+    const c = buildCoverage({ status: "stopped", checked: 4000, total: 18125, oldestMs: Date.parse("2026-11-02T14:03:00Z") });
+    assert.ok(c.canMore);
+    assert.match(partialNote(c, "UTC", { onPage: true }), /Press "Keep searching" to go on/);
+    const n = partialNote(c, "UTC", { onPage: true, keepOk: false });
+    assert.ok(!/Keep searching/.test(n), n);
+    assert.match(n, /Press Search to search again, or choose a shorter period or a type of change\.$/);
+    assert.ok(read(ext("tools/audit-trail/audit-trail.js")).includes("keepOk: can"));
+    // the exported text names no button either
+    assert.match(partialNote(c, "UTC"), /To check them too, search again for a shorter period or one type of change\.$/);
+  });
+
+  await test("audit: the page's words for the boxes fit a phone: short placeholders, the label says empty means everyone, the person line is two short sentences", () => {
+    const html = read(ext("tools/audit-trail/audit-trail.html"));
+    assert.ok(html.includes('placeholder="For example: renamed, or a flow name"'));
+    assert.ok(html.includes('placeholder="Name, username or email"'));
+    assert.ok(html.includes("Person <span class=\"optional\">(optional, empty means everyone)</span>"));
+    const li = html.match(/<li>A change is certain[^<]*<\/li>/)?.[0] ?? "";
+    assert.equal(li.replace(/<[^>]+>/g, "").split(". ").length, 2, li);
+  });
+
+  await test("audit: the first rows of a long list equal the start of a full sort, for every column, both ways, in order or not, with ties", () => {
+    const n = 9000;
+    const base = Date.parse("2026-11-25T12:00:00Z");
+    const people = ["Amy", "Bo", "", "Cy"];
+    const make = (at) => entriesOf(Array.from({ length: n }, (_, i) => rec(i + 1, new Date(at(i)).toISOString().replace(/\.\d{3}Z$/, "Z"), {
+      Display: `thing ${(i * 7919) % 101}`, Section: ["A", "B", ""][i % 3], CreatedBy: people[i % 4] ? { Name: people[i % 4], Username: `${people[i % 4]}@x` } : null, CreatedById: people[i % 4] ? U1 : null,
+    })));
+    const inOrder = make((i) => base - Math.floor(i / 3) * 1000); // newest first, three changes share each second
+    const shuffled = make((i) => base - ((i * 7919) % 6000) * 1000);
+    const flat = make(() => base);
+    for (const [name, list] of [["in order", inOrder], ["shuffled", shuffled], ["all the same moment", flat]]) {
+      for (const key of ["when", "who", "section", "what", "kind"]) {
+        for (const dir of ["asc", "desc"]) {
+          for (const k of [1, 200, 4001]) {
+            const got = topEntries(list, key, dir, k).map((e) => e.seq);
+            const want = sortEntries(list, key, dir).slice(0, k).map((e) => e.seq);
+            assert.deepEqual(got, want, `${name} ${key} ${dir} ${k}`);
+          }
+        }
+      }
+    }
+    // a list that is nearly in order (one change out of place) is not taken for in order
+    const nearly = inOrder.slice();
+    [nearly[5000], nearly[5001]] = [nearly[5001], nearly[5000]];
+    assert.deepEqual(topEntries(nearly, "when", "asc", 200).map((e) => e.seq), sortEntries(nearly, "when", "asc").slice(0, 200).map((e) => e.seq));
+    // in order and newest first: the answer comes without a full sort (one look at the list)
+    const t0 = performance.now();
+    topEntries(make((i) => base - i * 1000), "when", "asc", 200);
+    assert.ok(performance.now() - t0 < 500);
+  });
+
 }

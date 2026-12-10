@@ -1,12 +1,15 @@
 // Copyright (c) 2026 Sean R Fulton. All rights reserved. No permission is granted to use, copy, modify,
 // or distribute this software without written permission.
 
-// Search the Setup Audit Trail: pure logic (no browser, no network). The period bounds, the entries, the search
-// words, the three pick lists with their counts, sorting, the honest "this is only part of it" wording, the copy
-// text, the CSV rows and a fake org for demo mode. Every loop is a plain loop: 50,000 entries must stay quick.
+// Search the Setup Audit Trail: pure logic (no browser, no network). The period bounds, the types of change, the changes
+// as the page keeps them, the search words, the three pick lists with their counts, sorting, the honest "this is only
+// part of it" wording, the copy text, the CSV rows and a fake org for demo mode. Every loop is a plain loop: 650,000
+// changes must stay quick. The step-by-step filtering that keeps typing smooth is in audit-trail-pipeline.js.
 
 import { isSalesforceId } from "../../shared/users-logic.js";
+import { NO_KIND, kindName } from "./audit-trail-kinds.js";
 
+export { NO_KIND };
 export const PERIODS = [
   { value: "24h", label: "Last 24 hours" },
   { value: "7d", label: "Last 7 days" },
@@ -15,16 +18,32 @@ export const PERIODS = [
   { value: "all", label: "Everything Salesforce keeps (about 180 days)" },
   { value: "dates", label: "Choose dates" },
 ];
-export const DEFAULT_PERIOD = "7d";
-export const NO_SECTION = "No section recorded";
-export const NO_KIND = "No kind recorded";
+export const DEFAULT_PERIOD = "30d";
+export const NO_SECTION = "No area of Setup recorded";
 export const NO_USER = "No user recorded";
 export const HIDDEN_USER = "A user you can't see";
 export const PAGE_ROWS = 200;
 export const COPY_LIMIT = 100;
-export const READ_STEP = 50000; // one read keeps at most this many entries (the newest); "Read older entries" reads the next ones
-export const MAX_HELD = 250000; // the most entries the page holds in memory, all reads together
-export const SEARCH_HINT = 'Type words in any order. Use "quotes" for an exact phrase and a minus sign to leave something out, for example -login.';
+export const MAX_HELD = 1000000; // the most changes the page holds in memory; at this number the search stops and says so
+export const SEARCH_HINT = 'Type words in any order. Use "quotes" for an exact phrase. Put a minus sign before a word to leave it out, for example -login.';
+
+/**
+ * The types of change in the "Type of change" box. Salesforce applies the type itself, with `Action LIKE` for each
+ * pattern (see typeCondition in audit-trail-read.js), so a narrow search is quick. The patterns are fixed here; nothing a
+ * person types ever goes into a query. All were tried against real orgs. LIKE is not case sensitive.
+ */
+export const CHANGE_TYPES = [
+  { id: "all", label: "All changes", patterns: [] },
+  { id: "flows", label: "Flows", patterns: ["%flow%", "%interaction%"] },
+  { id: "permissions", label: "Permission sets and profiles", patterns: ["%permset%", "%permissionset%", "%profile%", "%setupentityaccess%", "%permissionselfhealing%"] },
+  { id: "fields", label: "Fields and picklists", patterns: ["%CF%", "%picklist%", "%customfield%", "%unipick%"] },
+  { id: "layouts", label: "Page layouts and Lightning pages", patterns: ["%layout%", "%flexipage%"] },
+  { id: "code", label: "Apex and Lightning code", patterns: ["%apex%", "%trigger%", "%lightningweb%", "%aura%"] },
+  { id: "loginas", label: "Logging in as another user", patterns: ["suOrgAdmin%", "suLog%"] },
+];
+export const DEFAULT_TYPE = "all";
+export const typeOf = (id) => CHANGE_TYPES.find((t) => t.id === id) || null;
+export const FLOWS_TIP = "Looking for a name change? Type renamed. Salesforce does not write a \"Renamed\" line for every name change: each version of a flow keeps its own name. If you find nothing, search for the flow's API name and compare the names its versions had.";
 
 const pad = (n, w = 2) => String(n).padStart(w, "0");
 const nf = (n) => Number(n).toLocaleString("en-US");
@@ -102,35 +121,42 @@ export function periodBounds(period, now, range = {}) {
 
 // ---------- kinds ----------
 
-/** "PermSetFlsChanged" -> "Perm Set Fls Changed". Only splits and capitalises; it explains nothing. */
-export function kindLabel(code) {
-  const s = String(code ?? "").trim();
-  if (!s) return NO_KIND;
-  return s
-    .replace(/_+/g, " ")
-    .replace(/([a-z0-9])([A-Z])/g, "$1 $2") // changedUser -> changed User, Oauth2App -> Oauth2 App
-    .replace(/([A-Z]+)([A-Z][a-z])/g, "$1 $2") // SSOLogin -> SSO Login
-    .replace(/\s+/g, " ")
-    .trim()
-    .replace(/(^| )([a-z])/g, (m, sp, c) => sp + c.toUpperCase());
-}
+/** The plain name for Salesforce's code ("createdinteractiondefversion" -> "Flow version created"); a code the table does not know is only split into words. */
+export const kindLabel = kindName;
 
-// ---------- entries ----------
+// ---------- changes as the page keeps them ----------
 
-/** One SetupAuditTrail record as the page keeps it. `seq` is its place in Salesforce's own order (newest first). */
-export function entryFromRecord(r, seq) {
-  const userId = r.CreatedById || "";
-  const userName = r.CreatedBy?.Name || "";
-  const username = r.CreatedBy?.Username || "";
-  const action = r.Action || "";
-  const section = r.Section || "";
+/**
+ * One SetupAuditTrail record as the page keeps it. `seq` is its place in Salesforce's own order (newest first).
+ * `intern` (a Map, optional) makes equal texts one string, and `meta` (shared by every change with the same person, area,
+ * code and so on) holds the lower-case search text and the sort keys once instead of once per change. `dl` is the
+ * lower-case text of the change itself; when the text has no capitals it is the same string, so no copy is kept.
+ */
+export function entryFromRecord(r, seq, intern = null) {
+  const sh = intern ? (v) => { if (!v) return ""; const k = intern.get(v); if (k !== undefined) return k; intern.set(v, v); return v; } : (v) => v || "";
+  const userId = sh(r.CreatedById);
+  const userName = sh(r.CreatedBy?.Name);
+  const username = sh(r.CreatedBy?.Username);
+  const action = sh(r.Action);
+  const section = sh(r.Section);
+  const delegate = sh(r.DelegateUser);
+  const namespace = sh(r.ResponsibleNamespacePrefix);
   const display = r.Display || "";
-  const delegate = r.DelegateUser || "";
-  const namespace = r.ResponsibleNamespacePrefix || "";
-  const kind = kindLabel(action);
+  const key = `${userId}|${userName}|${username}|${action}|${section}|${delegate}|${namespace}`;
+  let meta = intern ? intern.get(`\u0000${key}`) : undefined;
+  if (!meta) {
+    const kind = kindLabel(action);
+    meta = {
+      kind,
+      hay: [section, action, kind, userName, username, userId, delegate, namespace].join("\n").toLowerCase(),
+      who: (userName || username || "").toLowerCase(), sectionKey: section.toLowerCase(), kindKey: kind.toLowerCase(),
+    };
+    if (intern) intern.set(`\u0000${key}`, meta);
+  }
+  const lower = display.toLowerCase();
   return {
-    seq, id: r.Id || "", action, kind, section, display, ms: parseSfDate(r.CreatedDate), userId, userName, username, delegate, namespace,
-    hay: [display, section, action, kind, userName, username, userId, delegate, namespace].join("\n").toLowerCase(),
+    seq, id: r.Id || "", action, kind: meta.kind, section, display, ms: parseSfDate(r.CreatedDate), userId, userName, username, delegate, namespace,
+    dl: lower === display ? display : lower, meta,
   };
 }
 
@@ -184,6 +210,15 @@ export function searchMatches(parsed, hay) {
   return true;
 }
 
+/** The same for one change: the words may be in its text or in what is recorded about it (person, area of Setup, plain name and Salesforce's code). */
+export function entryMatches(parsed, e) {
+  const inc = parsed.include;
+  const exc = parsed.exclude;
+  for (let i = 0; i < inc.length; i++) if (!termIn(parsed, inc[i], e.dl) && !termIn(parsed, inc[i], e.meta.hay)) return false;
+  for (let i = 0; i < exc.length; i++) if (termIn(parsed, exc[i], e.dl) || termIn(parsed, exc[i], e.meta.hay)) return false;
+  return true;
+}
+
 /** Cut `text` into [{text, hit}] so the page can mark what was searched for (it builds nodes; never HTML). */
 export function highlightParts(text, parsed) {
   const s = String(text ?? "");
@@ -221,7 +256,14 @@ export function highlightParts(text, parsed) {
 // ---------- the three pick lists ----------
 
 export const FACETS = ["section", "kind", "person"];
-export const FACET_TITLES = { section: "Section", kind: "Kind of change", person: "Person" };
+export const FACET_TITLES = { section: "Area of Setup", kind: "Kind of change", person: "Person" };
+const FACET_UNITS = { section: ["area", "areas"], kind: ["kind", "kinds"], person: ["person", "people"] };
+
+/** "9 areas", "1 kind", "12 people", and ", 2 chosen" when some are chosen: the short line on a pick list's heading. */
+export function facetCountText(facet, n, chosen = 0) {
+  const [one, many] = FACET_UNITS[facet];
+  return `${nf(n)} ${n === 1 ? one : many}${chosen ? `, ${chosen} chosen` : ""}`;
+}
 
 export function emptyFilters() {
   const facet = () => ({ inc: new Set(), exc: new Set() });
@@ -234,62 +276,91 @@ export const hiddenLabel = (id) => `${HIDDEN_USER} (${id})`;
 /** Who made the entry, as recorded: the name, else the Id with plain words, else "No user recorded" (only when there is no Id at all). */
 export const whoLabel = (e) => e.userName || (e.userId ? hiddenLabel(e.userId) : NO_USER);
 
-/** The people in these entries by Id: {id -> {id, name, username, label}}. Two people with one name are told apart by username. */
-export function buildPeople(entries) {
+/** The people in these changes, built one change at a time: `add(e)` for each, `build()` for {id -> {id, name, username, label}}. Two people with one name are told apart by username. */
+export function createPeople() {
   const people = new Map();
   const byName = new Map();
-  for (let i = 0; i < entries.length; i++) {
-    const e = entries[i];
-    if (people.has(e.userId)) continue;
-    people.set(e.userId, { id: e.userId, name: e.userName, username: e.username, label: "" });
-    const n = (e.userName || "").toLowerCase();
-    byName.set(n, (byName.get(n) || 0) + 1);
-  }
-  for (const p of people.values()) {
-    if (!p.id) p.label = NO_USER;
-    else if (!p.name) p.label = hiddenLabel(p.id);
-    else p.label = byName.get(p.name.toLowerCase()) > 1 && p.username ? `${p.name} (${p.username})` : p.name;
-  }
-  return people;
+  return {
+    add(e) {
+      if (people.has(e.userId)) return;
+      people.set(e.userId, { id: e.userId, name: e.userName, username: e.username, label: "" });
+      const n = (e.userName || "").toLowerCase();
+      byName.set(n, (byName.get(n) || 0) + 1);
+    },
+    build() {
+      const out = new Map();
+      for (const [id, p] of people) {
+        const q = { ...p };
+        if (!q.id) q.label = NO_USER;
+        else if (!q.name) q.label = hiddenLabel(q.id);
+        else q.label = byName.get(q.name.toLowerCase()) > 1 && q.username ? `${q.name} (${q.username})` : q.name;
+        out.set(id, q);
+      }
+      return out;
+    },
+  };
 }
 
-const keyOf = { section: (e) => e.section, kind: (e) => e.action, person: (e) => e.userId };
+/** The people in these changes by Id. */
+export function buildPeople(entries) {
+  const c = createPeople();
+  for (let i = 0; i < entries.length; i++) c.add(entries[i]);
+  return c.build();
+}
+
+// The kind list is by the shown NAME: several of Salesforce's codes may share one name, and they are one row.
+const keyOf = { section: (e) => e.section, kind: (e) => e.kind, person: (e) => e.userId };
 export const facetKey = (facet, e) => keyOf[facet](e);
 
 /** The label of one pick-list option. */
 export function optionLabel(facet, key, people) {
   if (facet === "section") return key || NO_SECTION;
-  if (facet === "kind") return kindLabel(key);
+  if (facet === "kind") return key || NO_KIND; // the key is already the shown name
   return people?.get(key)?.label || (key ? hiddenLabel(key) : NO_USER);
 }
 
 const passes = (f, key) => (f.inc.size === 0 || f.inc.has(key)) && !f.exc.has(key);
 
 /**
- * Apply the search, the three lists and the two ticks. Returns {shown, counts}. `shown` keeps the order of `entries`.
- * `counts[facet]` is a Map key -> number of entries that pass everything EXCEPT that list, so each list shows what
- * choosing one of its options would give.
+ * Applies the words, the three lists and the two ticks one change at a time: `add(e)` for each change (in order), then
+ * `shown` and `counts`. `counts[facet]` is a Map key -> number of changes that pass everything EXCEPT that list, so each
+ * list shows what choosing one of its options would give. The page feeds it a slice at a time; `runFilters` feeds it all.
  */
-export function runFilters(entries, filters) {
+export function createTally(filters) {
   const parsed = parseSearch(filters.search);
   const { section, kind, person } = filters;
-  const counts = { section: new Map(), kind: new Map(), person: new Map() };
+  const counts = { section: new Map(), kind: new Map(), person: new Map(), kindCodes: new Map() }; // kindCodes: shown name -> the codes seen under it
   const shown = [];
   const bump = (m, k) => m.set(k, (m.get(k) || 0) + 1);
-  for (let i = 0; i < entries.length; i++) {
-    const e = entries[i];
-    if (!searchMatches(parsed, e.hay)) continue;
-    if (filters.delegateOnly && !e.delegate) continue;
-    if (filters.packageOnly && !e.namespace) continue;
-    const a = passes(section, e.section);
-    const b = passes(kind, e.action);
-    const c = passes(person, e.userId);
-    if (b && c) bump(counts.section, e.section);
-    if (a && c) bump(counts.kind, e.action);
-    if (a && b) bump(counts.person, e.userId);
-    if (a && b && c) shown.push(e);
-  }
-  return { shown, counts };
+  const hasWords = parsed.include.length > 0 || parsed.exclude.length > 0;
+  const { delegateOnly, packageOnly } = filters;
+  return {
+    shown, counts, parsed,
+    add(e) {
+      if (hasWords && !entryMatches(parsed, e)) return;
+      if (delegateOnly && !e.delegate) return;
+      if (packageOnly && !e.namespace) return;
+      const a = passes(section, e.section);
+      const b = passes(kind, e.kind);
+      const c = passes(person, e.userId);
+      if (b && c) bump(counts.section, e.section);
+      if (a && c) {
+        bump(counts.kind, e.kind);
+        let cs = counts.kindCodes.get(e.kind);
+        if (!cs) counts.kindCodes.set(e.kind, (cs = new Set()));
+        cs.add(e.action);
+      }
+      if (a && b) bump(counts.person, e.userId);
+      if (a && b && c) shown.push(e);
+    },
+  };
+}
+
+/** Apply the words, the three lists and the two ticks in one pass. Returns {shown, counts}; `shown` keeps the order of `entries`. */
+export function runFilters(entries, filters) {
+  const t = createTally(filters);
+  for (let i = 0; i < entries.length; i++) t.add(entries[i]);
+  return { shown: t.shown, counts: t.counts };
 }
 
 /**
@@ -305,11 +376,11 @@ export function facetOptions(facet, counts, filters, people, find = "") {
   for (const key of keys) {
     const label = optionLabel(facet, key, people);
     if (words.length) {
-      const extra = facet === "kind" ? key : facet === "person" ? `${people?.get(key)?.username || ""} ${key}` : "";
+      const extra = facet === "kind" ? [...(counts.kindCodes?.get(key) || [])].join(" ") : facet === "person" ? `${people?.get(key)?.username || ""} ${key}` : "";
       const hay = `${label} ${extra}`.toLowerCase();
       if (!words.every((w) => hay.includes(w))) continue;
     }
-    out.push({ key, label, count: counts[facet].get(key) || 0, state: filters[facet].inc.has(key) ? "include" : filters[facet].exc.has(key) ? "exclude" : "" });
+    out.push({ key, label, codes: facet === "kind" ? [...(counts.kindCodes?.get(key) || [])].filter(Boolean).sort() : undefined, count: counts[facet].get(key) || 0, state: filters[facet].inc.has(key) ? "include" : filters[facet].exc.has(key) ? "exclude" : "" });
   }
   out.sort((x, y) => y.count - x.count || (x.label < y.label ? -1 : x.label > y.label ? 1 : 0));
   return out;
@@ -333,13 +404,13 @@ export function hasFilters(filters) {
 /** The filters in use as short pieces for removable chips: [{text, remove: {type, facet?, mode?, key?}}]. */
 export function filterChips(filters, people) {
   const chips = [];
-  if (filters.who) chips.push({ text: `${CHOICE_LABELS[filters.who.choice]}: ${personWords(filters.who.person)}`, remove: { type: "who" } });
-  if (String(filters.search || "").trim()) chips.push({ text: `Search: ${filters.search.trim()}`, remove: { type: "search" } });
+  if (filters.who) chips.push({ text: `${CHIP_LABELS[filters.who.choice] || CHOICE_LABELS[filters.who.choice]}: ${personWords(filters.who.person)}`, remove: { type: "who" } });
+  if (String(filters.search || "").trim()) chips.push({ text: `Words: ${filters.search.trim()}`, remove: { type: "search" } });
   for (const facet of FACETS) {
     for (const key of filters[facet].inc) chips.push({ text: `${FACET_TITLES[facet]}: ${optionLabel(facet, key, people)}`, remove: { type: "choice", facet, mode: "include", key } });
-    for (const key of filters[facet].exc) chips.push({ text: `Hiding ${FACET_TITLES[facet].toLowerCase()}: ${optionLabel(facet, key, people)}`, remove: { type: "choice", facet, mode: "exclude", key } });
+    for (const key of filters[facet].exc) chips.push({ text: `Hiding ${FACET_TITLES[facet]}: ${optionLabel(facet, key, people)}`, remove: { type: "choice", facet, mode: "exclude", key } });
   }
-  if (filters.delegateOnly) chips.push({ text: "Only entries that have a delegate user", remove: { type: "delegate" } });
+  if (filters.delegateOnly) chips.push({ text: ANOTHER_USER_ONLY, remove: { type: "delegate" } });
   if (filters.packageOnly) chips.push({ text: "Only changes from a managed package", remove: { type: "package" } });
   return chips;
 }
@@ -357,20 +428,48 @@ export function clearFilters(filters) {
   for (const k of Object.keys(fresh)) filters[k] = fresh[k];
 }
 
+/** The Clear button says what it clears: "Clear the person, words and filters". */
+export function clearLabel(filters) {
+  const parts = [];
+  if (filters.who) parts.push("person");
+  if (String(filters.search || "").trim()) parts.push("words");
+  if (filters.delegateOnly || filters.packageOnly || FACETS.some((x) => filters[x].inc.size || filters[x].exc.size)) parts.push("filters");
+  if (!parts.length) return "Clear filters";
+  const last = parts.pop();
+  return `Clear the ${parts.length ? `${parts.join(", ")} and ` : ""}${last}`;
+}
+
 // ---------- the person: made by them, made to them ----------
 
 export const CHOICES = ["by", "to", "either"];
-export const CHOICE_LABELS = { by: "Changes made by them", to: "Changes made to them", either: "Either" };
+export const CHOICE_LABELS = { by: "Changes made by them", to: "Changes made to them", either: "Both" };
+const CHIP_LABELS = { either: "Made by or to" }; // "Both" alone says little on a chip
+export const ANOTHER_USER_ONLY = "Only changes with another user recorded (for example Login As)";
+export const ANOTHER_USER_TAG = "Another user is recorded (for example Login As)";
 export const HOW_MAKER = "Made by them";
-export const HOW_DELEGATE = "As delegate (for example through Login-As)";
-export const HOW_NAME_ONLY = "Matched by name only: may be another person with this name";
+export const HOW_DELEGATE = "Salesforce recorded them as a second user on this change (for example Login As)";
+/** The hint under "Changes made by them". It claims no more than is known: the exact meaning of the second user is not proven. */
+export const BY_HINT = "This finds the changes they made. It also finds changes where Salesforce recorded them as a second user, which happens with Login As.";
+export const HOW_NAME_ONLY = "Matched by name only. It may be another person with this name.";
 export const HOW_NAME_ALSO = "their name is also in the text";
 const HOW_TO = { id: "Matched by their Id", username: "Matched by their username", email: "Matched by their email", name: HOW_NAME_ONLY };
-export const STALE_TEXT = "The entries read do not answer this choice. Press Show the audit trail to read again.";
-/** Words for "Changes made to them" / "Either": only the entries read are searched, and how many that can be. */
-export const searchLimitNote = (step = READ_STEP, maxHeld = MAX_HELD) => `Salesforce cannot narrow by who was changed, so this searches only the entries read (the newest ${nf(step)} of the period at first; older ones can be read ${nf(step)} at a time, up to ${nf(maxHeld)} on this page). It finds entries whose text mentions them by Id, username, email or full name.`;
-export const SEARCH_LIMIT_NOTE = searchLimitNote();
-export const PERSON_FACET_HINT = "This is the person Salesforce recorded as making the change. A delegate user is shown on the entry, not here.";
+export const STALE_TEXT = "The list below is not for this choice of person. Press Search to search again.";
+/** For "Changes made to them" and "Both": Salesforce cannot search for who a change was made to, so every change of the period is looked through. */
+export const SEARCH_LIMIT_NOTE = "Salesforce cannot search for who a change was made to, so this page reads every change in the period and looks for their Id, username, email or name. A name alone may be another person.";
+export const PERSON_FACET_HINT = "The person Salesforce recorded for the change. If a second user is recorded too, it is shown on the change.";
+
+/** "Changes made by X", "Changes made to X" or "Changes made by or to X" (null with nobody picked). */
+export function madeLine(who) {
+  if (!who) return null;
+  const how = { by: "by", to: "to", either: "by or to" }[who.choice] || "by";
+  return `Changes made ${how} ${personWords(who.person)}`;
+}
+
+/** The line under the results heading: the period, the type of change, which changes (with a person) and the time zone. */
+export function readLineText({ detail, typeLabel, who, tz }) {
+  const made = madeLine(who);
+  return `${detail}. Type of change: ${typeLabel}.${made ? ` ${made}.` : ""} Times are in ${tz || timeZoneName()}.`;
+}
 
 /** The person as one line: "Name (username)", the name alone, or the Id when nothing else is known. */
 export function personWords(p) {
@@ -496,32 +595,37 @@ export function madeBy(e, m) {
 }
 
 /**
- * The entries that are about `who` ({person, choice}), each as a copy with `how` (plain words: why it is here) and
- * `viaDelegate`. With nobody picked the entries are returned as they are. Pure; one pass.
+ * One change as seen for `who` ({person, choice}): a copy with `how` (plain words: why it is here) and `viaDelegate`, or
+ * null when it is not about them. `m` is `personMatcher(who.person)`.
  */
+export function viewOne(e, who, m) {
+  const parts = [];
+  let via = false;
+  let sure = false; // made by them (only for "by" and "either"), or found by Id, username or email: certain
+  if (who.choice !== "to") { // "Changes made to them" never looks at the maker: being the maker does not prove the name in the text is them
+    const b = madeBy(e, m);
+    if (b === "maker") { parts.push(HOW_MAKER); sure = true; }
+    else if (b === "delegate") { parts.push(HOW_DELEGATE); via = true; sure = true; }
+  }
+  if (who.choice !== "by") {
+    const t = matchMadeTo(e.display, m);
+    if (t) {
+      // A name in the text of a change already certain (made by them) is a plain extra fact, with no warning.
+      parts.push(t.how === "name" && sure ? HOW_NAME_ALSO : HOW_TO[t.how]);
+      if (t.how !== "name") sure = true;
+    }
+  }
+  return parts.length ? { ...e, how: parts.join("; "), viaDelegate: via, nameOnly: !sure } : null;
+}
+
+/** The changes that are about `who`, each through `viewOne`. With nobody picked the changes are returned as they are. Pure; one pass. */
 export function personView(entries, who) {
   if (!who) return entries;
   const m = personMatcher(who.person);
   const out = [];
   for (let i = 0; i < entries.length; i++) {
-    const e = entries[i];
-    const parts = [];
-    let via = false;
-    let sure = false; // made by them (only for "by" and "either"), or found by Id, username or email: certain
-    if (who.choice !== "to") { // "Changes made to them" never looks at the maker: being the maker does not prove the name in the text is them
-      const b = madeBy(e, m);
-      if (b === "maker") { parts.push(HOW_MAKER); sure = true; }
-      else if (b === "delegate") { parts.push(HOW_DELEGATE); via = true; sure = true; }
-    }
-    if (who.choice !== "by") {
-      const t = matchMadeTo(e.display, m);
-      if (t) {
-        // A name in the text of an entry already certain (made by them) is a plain extra fact, with no warning.
-        parts.push(t.how === "name" && sure ? HOW_NAME_ALSO : HOW_TO[t.how]);
-        if (t.how !== "name") sure = true;
-      }
-    }
-    if (parts.length) out.push({ ...e, how: parts.join("; "), viaDelegate: via, nameOnly: !sure });
+    const v = viewOne(entries[i], who, m);
+    if (v) out.push(v);
   }
   return out;
 }
@@ -530,23 +634,43 @@ export function personView(entries, who) {
 
 export const SORT_COLUMNS = ["when", "who", "section", "what", "kind"];
 
-/** A sorted copy. Ties keep Salesforce's own order (`seq`), whichever way the column goes. Default: newest first. */
-export function sortEntries(list, key = "when", dir = "desc") {
+const sortKey = {
+  when: (e) => e.ms ?? 0,
+  who: (e) => e.meta.who,
+  section: (e) => e.meta.sectionKey,
+  what: (e) => e.dl,
+  kind: (e) => e.meta.kindKey,
+};
+
+/** Compare two changes for a column and direction. Nothing recorded sorts last, whichever way the column goes; ties keep Salesforce's own order (`seq`). */
+export function sortCompare(key = "when", dir = "desc") {
   const sign = dir === "asc" ? 1 : -1;
+  const get = sortKey[key] || sortKey.when;
+  return (x, y) => {
+    const a = get(x);
+    const b = get(y);
+    if (a !== b) {
+      if (a === "") return 1;
+      if (b === "") return -1;
+      return (a < b ? -1 : 1) * sign;
+    }
+    return x.seq - y.seq;
+  };
+}
+
+/** A sorted copy. Default: newest first. */
+export function sortEntries(list, key = "when", dir = "desc") {
   const n = list.length;
+  const get = sortKey[key] || sortKey.when;
   const keys = new Array(n);
   const idx = new Array(n);
-  for (let i = 0; i < n; i++) {
-    const e = list[i];
-    idx[i] = i;
-    keys[i] = key === "when" ? (e.ms ?? 0) : key === "who" ? (e.userName || e.username || "").toLowerCase() : key === "section" ? e.section.toLowerCase()
-      : key === "what" ? e.display.toLowerCase() : e.kind.toLowerCase();
-  }
+  for (let i = 0; i < n; i++) { idx[i] = i; keys[i] = get(list[i]); }
+  const sign = dir === "asc" ? 1 : -1;
   idx.sort((x, y) => {
     const a = keys[x];
     const b = keys[y];
     if (a !== b) {
-      if (a === "") return 1; // nothing recorded sorts last, whichever way the column goes
+      if (a === "") return 1;
       if (b === "") return -1;
       return (a < b ? -1 : 1) * sign;
     }
@@ -557,7 +681,50 @@ export function sortEntries(list, key = "when", dir = "desc") {
   return out;
 }
 
-/** The oldest and newest moment among the entries (loops, no spread). */
+/**
+ * The first `k` changes of the sorted order, without sorting the whole list (one pass, a short sorted list kept on the
+ * side). Equal to `sortEntries(list, key, dir).slice(0, k)`; the page uses it so a long list stays quick to draw.
+ */
+export function topEntries(list, key, dir, k) {
+  if (k >= list.length || list.length <= 4000) return sortEntries(list, key, dir).slice(0, k);
+  if (key === "when") {
+    // Salesforce sends the changes newest first, so the list is usually already in When order: then the answer is the start
+    // or the end of the list, found by one cheap look instead of 650,000 comparisons.
+    let inOrder = true;
+    for (let i = 1; i < list.length; i++) {
+      const a = list[i - 1];
+      const b = list[i];
+      if ((b.ms ?? 0) > (a.ms ?? 0) || b.seq < a.seq) { inOrder = false; break; }
+    }
+    if (inOrder) {
+      if (dir !== "asc") return list.slice(0, k); // newest first; equal moments keep Salesforce's order, which is the list's order
+      let cut = list.length - k; // oldest first: the last k, widened to the start of the group with the same moment
+      while (cut > 0 && (list[cut - 1].ms ?? 0) === (list[cut].ms ?? 0)) cut--;
+      return sortEntries(list.slice(cut), key, dir).slice(0, k);
+    }
+  }
+  const cmp = sortCompare(key, dir);
+  const get = sortKey[key] || sortKey.when;
+  const best = [];
+  let worst = null; // the last of the k best so far, once there are k
+  let worstKey;
+  for (let i = 0; i < list.length; i++) {
+    const e = list[i];
+    if (worst !== null) {
+      const kk = get(e);
+      if (kk === worstKey ? e.seq > worst.seq : !(cmp(e, worst) < 0)) continue; // cannot be among the first k
+    }
+    let lo = 0;
+    let hi = best.length;
+    while (lo < hi) { const mid = (lo + hi) >> 1; if (cmp(best[mid], e) <= 0) lo = mid + 1; else hi = mid; }
+    best.splice(lo, 0, e);
+    if (best.length > k) best.pop();
+    if (best.length >= k) { worst = best[best.length - 1]; worstKey = get(worst); }
+  }
+  return best;
+}
+
+/** The oldest and newest moment among the changes (loops, no spread). */
 export function timeSpan(entries) {
   let min = null;
   let max = null;
@@ -571,8 +738,8 @@ export function timeSpan(entries) {
 }
 
 /**
- * Where "Read older entries" continues from: the oldest second held, and the Ids held from that second (the continuation
- * reads that second again, so those entries are dropped, and none is lost or doubled). null when no entry has a time.
+ * Where "Keep searching" continues from: the oldest second held, and the Ids held from that second (the next search asks for
+ * that second again, so those changes are dropped, and none is lost or doubled). null when no change has a time.
  */
 export function continuationStart(entries) {
   const { min } = timeSpan(entries);
@@ -604,189 +771,276 @@ export function chooseFocus(before, after, key, prefer = null) {
 
 // ---------- honest wording ----------
 
+const changes = (n) => `${nf(n)} ${n === 1 ? "change" : "changes"}`;
+
+/** How the changes of a picked person are described for the choice: "made by them", "about them" or "made by or about them". */
+export const aboutThem = (choice) => (choice === "to" ? "about them" : choice === "either" ? "made by or about them" : "made by them");
+
+/** The person box: true when the picked person must go now, because the box was emptied (typing, cut, select all and delete). */
+export const personEmptied = (value, hasPerson) => !!hasPerson && !String(value ?? "").trim();
+
 /**
- * `cov`: {status: "complete"|"capped"|"stopped"|"failed"|"short", read, total (number or null), oldestMs, cap}.
- * Returns the sentence that stays above the results whenever the list is not the whole period, or null when it is.
+ * Where the keyboard goes when a search ends. `stopHadFocus`: the keyboard was on Stop (or Stop was pressed and the browser
+ * dropped the focus to the page body); `active`: "stop", "body" or "other" (the person moved it somewhere else: never steal it).
+ * Returns "keep" (the Keep searching button, when shown), "status" (the status line), or null (leave the focus alone).
  */
-export function partialNote(cov, tz, { onPage = false } = {}) {
-  const note = partialNoteBase(cov, tz, onPage);
-  return note && cov.searched ? `${note} Entries about this person in the part that was not read are not in this list.` : note;
+export function focusAfterSearch({ stopPressed = false, active = "other", keepShown = false } = {}) {
+  const had = active === "stop" || (stopPressed && active === "body");
+  if (!had) return null;
+  return keepShown ? "keep" : "status";
 }
 
-// `onPage`: the note sits above the real button, so it can name it. In exported text (CSV, copy) there is no button to press.
-function partialNoteBase(cov, tz, onPage) {
+/** "24,000 of 104,966, back to 2026-..." (the total is left out when it is not known): how far a search got. */
+export const coverageWords = (cov, tz) => {
+  if (!cov || !Number.isFinite(cov.checked)) return "";
+  return `${Number.isFinite(cov.total) ? `${nf(cov.checked)} of ${nf(cov.total)}` : changes(cov.checked)}${backText(cov, tz)}`;
+};
+const backText = (cov, tz) => (Number.isFinite(cov.oldestMs) ? `, back to ${formatLocal(cov.oldestMs, tz)}` : "");
+
+/** Where the search can go on: the "Keep searching" button, or (in exported text, which has no button) the page. */
+const goOnText = (cov, onPage, keepOk = true) => (cov.canMore
+  ? (onPage
+    ? (keepOk ? 'Press "Keep searching" to go on, or choose a shorter period or a type of change.' : "Press Search to search again, or choose a shorter period or a type of change.")
+    : "To check them too, search again for a shorter period or one type of change.")
+  : "Choose a shorter period or a type of change to see them.");
+
+/**
+ * `cov`: {status: "complete"|"stopped"|"failed"|"short"|"limit"|"running", checked, total (number or null), oldestMs, maxHeld, canMore}.
+ * Returns the sentence that stays above the results whenever the list is not the whole period, or null when it is.
+ * `onPage`: the sentence sits above the real button, so it can name it, and the status line right below it has the numbers, so
+ * they are not said twice. In exported text (copy, CSV) there is no button and no status line, so the numbers are here.
+ */
+export function partialNote(cov, tz, { onPage = false, keepOk = true } = {}) {
   if (!cov || cov.status === "complete") return null;
-  const have = Number.isFinite(cov.total) ? `${nf(cov.read)} of ${nf(cov.total)} entries` : `${nf(cov.read)} entries (the total is not known)`;
-  const back = Number.isFinite(cov.oldestMs) ? `, going back to ${formatLocal(cov.oldestMs, tz)}` : "";
-  const atLimit = Number.isFinite(cov.maxHeld) && cov.read >= cov.maxHeld;
-  // What can be done about the rest: read older entries with the button, or (page full, or no button) choose less.
-  const fix = cov.canMore
-    ? `Entries older than that are not in this list yet. ${onPage ? `More can be read: press the "${olderLabel(cov)}" button below.` : "More entries can be read on the Search the Setup Audit Trail page."} Or choose a shorter period, or only one person's changes.`
-    : atLimit
-      ? `Entries older than that are not in this list. ${OLDER_LIMIT_WORDS(cov.maxHeld)}`
-      : "Entries older than that are not in this list. Choose a shorter period, or only one person's changes, to see them all.";
-  const step = Number.isFinite(cov.cap) ? cov.cap : READ_STEP;
-  if (cov.status === "reading") return `The read was still running when this was made, so only part of this period is here: ${have}${back}. Entries older than that are not in this list. Wait until the read has finished and make this again to get them all.`;
-  if (cov.status === "continuing") return `Still reading older entries: ${have} so far${back}. Entries older than that are not in this list yet.`;
-  if (cov.status === "capped") {
-    // After "Read older entries" more than one read's worth is held: no "newest" and no per-read limit beside the bigger number.
-    return cov.read > step
-      ? `Only part of this period is shown: ${have} were read${back}. ${fix}`
-      : `Only part of this period is shown: the newest ${have} were read${back} (one read takes at most ${nf(step)}). ${fix}`;
+  const date = Number.isFinite(cov.oldestMs) ? formatLocal(cov.oldestMs, tz) : null;
+  const searched = cov.searched ? " Changes about this person in the part that was not checked are not in this list." : "";
+  const older = `${date ? `Changes older than ${date}` : "Older changes"} were NOT checked.${searched}`;
+  const numbers = onPage ? "" : ` ${Number.isFinite(cov.total) ? `${nf(cov.checked)} of ${nf(cov.total)} changes` : changes(cov.checked)} ${cov.checked === 1 ? "was" : "were"} checked${backText(cov, tz)}.`;
+  if (cov.status === "running") {
+    return onPage
+      ? `Still searching. Older changes have not been checked yet.${searched}`
+      : `This list is NOT complete. The search was still running when this was made.${numbers} ${older} Wait until the search is done, then make this again.`;
   }
-  if (cov.status === "stopped") return `You stopped the read. Only part of this period is shown: ${have}${back}. ${fix}`;
-  if (cov.status === "short") return `Only part of this period is shown: Salesforce counted more entries than it returned (${have}${back}). Read it again, or choose a shorter period.`;
-  return `The read stopped part way, so only part of this period is shown: ${have}${back}. ${fix}${cov.canMore && onPage ? " The button also tries again." : " Or try again."}`;
+  if (cov.status === "limit") {
+    const at = Number.isFinite(cov.maxHeld) ? nf(cov.maxHeld) : nf(MAX_HELD);
+    return `The search stopped at ${at} changes, which is the most this page can hold. ${older} Choose a shorter period or a type of change, then search again.`;
+  }
+  const reason = cov.status === "stopped" ? "You stopped the search."
+    : cov.status === "short" ? "Salesforce sent fewer changes than it counted."
+    : "The search stopped because of a problem.";
+  return `${reason} Not everything was checked.${numbers} ${older} ${goOnText(cov, onPage, keepOk)}`;
 }
 
-/** How many of these entries are certain (made by them, or found by Id, username or email) and how many only match their name. */
+/** "from 2026-... to 2026-..." for a finished search that looked at the whole period ("in the period" when the dates are not known). */
+function datesOf(cov, tz) {
+  const from = Number.isFinite(cov.fromMs) ? formatLocal(cov.fromMs, tz) : Number.isFinite(cov.oldestMs) ? formatLocal(cov.oldestMs, tz) : null;
+  // Chosen dates end at the first moment NOT included (midnight after the last day): show the last second that is included.
+  const to = Number.isFinite(cov.toMs) ? formatLocal(cov.toExclusive ? cov.toMs - 1000 : cov.toMs, tz) : null;
+  return from && to ? `from ${from} to ${to}` : "in the period";
+}
+/** "25,431 changes from 2026-... to 2026-...". */
+const checkedRange = (cov, tz) => `${changes(cov.checked)} ${datesOf(cov, tz)}`;
+
+/** The sentence for a finished search that looked at the whole period: "All 25,431 changes from ... to ... were checked." */
+export const allCheckedText = (cov, tz) => `All ${checkedRange(cov, tz)} ${cov.checked === 1 ? "was" : "were"} checked.`;
+
+/** How many of these changes are certain (made by them, or found by Id, username or email) and how many only match their name. */
 export function matchCounts(entries) {
   let nameOnly = 0;
   for (let i = 0; i < entries.length; i++) if (entries[i].nameOnly) nameOnly++;
   return { certain: entries.length - nameOnly, nameOnly };
 }
 
-/** "7 certain (made by them, or their Id, username or email is in the text), 11 by name only (may be another person)"; "" when none is name-only. */
+/** "0 are certain. 6 match by name only, so they could be about another person with the same name."; "" when none is name-only. */
 export function matchBreakdown(c) {
   if (!c || !c.nameOnly) return "";
-  return `${nf(c.certain)} certain (made by them, or their Id, username or email is in the text), ${nf(c.nameOnly)} by name only (may be another person)`;
+  const one = c.nameOnly === 1;
+  return `${nf(c.certain)} ${c.certain === 1 ? "is" : "are"} certain. ${nf(c.nameOnly)} ${one ? "matches" : "match"} by name only, so ${one ? "it" : "they"} could be about another person with the same name.`;
 }
 
-/** "Showing 37 of 18,125 entries read". With a person picked, `about` is how many of the entries read are about them: a number, or {certain, nameOnly}. */
-export function statusLine(shown, read, cov, about = null, tz) {
-  const total = about !== null && typeof about === "object" ? about.certain + about.nameOnly : about;
-  const split = about !== null && typeof about === "object" ? matchBreakdown(about) : "";
-  const s = about === null
-    ? `Showing ${nf(shown)} of ${nf(read)} ${read === 1 ? "entry" : "entries"} read`
-    : `Showing ${nf(shown)} of ${nf(total)} ${total === 1 ? "entry" : "entries"} ${split ? "that may be " : ""}about them${split ? ` (${split})` : ""}, from ${nf(read)} ${read === 1 ? "entry" : "entries"} read`;
-  if (!cov || cov.status === "complete") return s;
-  const words = coverageWords(cov, tz);
-  return words ? `${s} (not the whole period: ${words}; see above)` : `${s} (not the whole period, see above)`;
-}
-
-/** The "so far" line while entries still arrive. */
-export function readingStatusLine(shown, read, about = null) {
-  if (about === null) return `Showing ${nf(shown)} of ${nf(read)} entries read so far`;
-  const split = matchBreakdown(about);
-  return `Showing ${nf(shown)} of ${nf(about.certain + about.nameOnly)} entries ${split ? "that may be " : ""}about them so far${split ? ` (${split})` : ""}`;
-}
-
-/** What to say when nothing is shown. `baseCount` (with a person picked) is how many entries were about them before the search and lists. */
-export function emptyText({ read, partial, filtered, person = "", baseCount = null, baseSplit = "", cover = "" }) {
-  const hid = `${nf(baseCount ?? read)} entries read${baseSplit ? ` (${baseSplit})` : ""}`;
-  const c = cover ? ` (${cover})` : ""; // the combined coverage: how much was read, back to when, whether more can be read
-  if (read === 0) return partial ? `0 found. Only part of the period was read${c}, so there may be entries in the part that was not read.` : (person ? `No entries about ${person} in this period.` : "No entries in this period.");
-  if (person && baseCount === 0) return partial
-    ? `0 found for ${person} among the ${nf(read)} entries read. Only part of the period was read${c}, so there may be entries in the part that was not read.`
-    : `0 found for ${person} among the ${nf(read)} entries read.`;
-  if (filtered) return partial
-    ? `0 found. The search and filters hide all ${hid}, and only part of the period was read${c}, so there may be matches in the part that was not read. Clear the filters to see what was read.`
-    : `0 found. The search and filters hide all ${hid}. Clear the filters to see them.`;
-  return "No entries.";
-}
-
-export const progressText = (read, total) => `Reading... ${nf(read)}${Number.isFinite(total) ? ` of ${nf(total)}` : ""} entries`;
-/** While older entries are read: `held` is everything held so far, counted against the whole period's total. */
-export const olderProgressText = (held, total) => `Reading older entries... ${nf(held)}${Number.isFinite(total) ? ` of ${nf(total)}` : ""}`;
-export const OLDER_STALE_TEXT = "The period was changed after this was read, so older entries of this read are not offered. Press Show the audit trail to read again.";
-export const OLDER_LIMIT_WORDS = (maxHeld) => `This page holds at most ${nf(maxHeld)} entries, so no more can be read here. Choose a shorter period, or only one person's changes, to see them all.`;
+export const KEEP_DAYS = 180;
+export const OLD_ALL_TEXT = "Salesforce keeps about 180 days of changes. This period is older than that, so there is nothing to search.";
+export const OLD_START_TEXT = "Salesforce keeps only about 180 days, so anything older than that is not in this list.";
 
 /**
- * The coverage the page keeps after a read (first read or continuation): what was held, going back to when, and whether
- * "Read older entries" can still continue it. Only a capped, stopped or failed read with entries can continue, and only
- * while the page holds fewer than `maxHeld`.
+ * The one sentence for a finished search that has nothing about the person or type asked for. `checked` is how many changes were
+ * held. When Salesforce was asked for the person (`askedFor`), `checked` counts only that person's changes, so zero means
+ * they made none; after a search of everyone it is every change of the period, so the sentence says none of those were theirs.
+ * Never says that no changes were recorded when changes were recorded.
  */
-export function buildCoverage({ status, read, total, oldestMs }, { step = READ_STEP, maxHeld = MAX_HELD } = {}) {
-  const canMore = (status === "capped" || status === "stopped" || status === "failed") && read > 0 && read < maxHeld && Number.isFinite(oldestMs);
-  return { status, read, total, oldestMs, cap: step, maxHeld, canMore };
+export function noneFoundText(cov, tz, { checked = 0, typeLabel = null, person = "", choice = "by", askedFor = false } = {}) {
+  if (cov?.oldAll && checked === 0) return OLD_ALL_TEXT;
+  const dates = datesOf(cov || {}, tz);
+  const type = typeLabel ? ` of the type ${typeLabel}` : "";
+  if (!person || checked === 0) {
+    if (person && askedFor) return `Nothing found. ${person} made no changes${type} ${dates}.`;
+    return typeLabel ? `No changes${type} ${dates}.` : `No changes were recorded ${dates}.`;
+  }
+  const one = checked === 1;
+  const all = one ? "The 1 change" : `None of the ${nf(checked)} changes`;
+  const rest = { by: [`was not made by ${person}.`, `were made by ${person}.`], to: [`is not about ${person}.`, `are about ${person}.`], either: [`was not made by or about ${person}.`, `were made by or are about ${person}.`] }[choice] || [`is not about ${person}.`, `are about ${person}.`];
+  return `Nothing found. ${all}${type} ${dates} ${one ? rest[0] : rest[1]}`;
 }
 
-/** The label of the button that reads older entries: how many, and how many are left when the total is known. */
-export function olderLabel({ read, total, cap = READ_STEP, maxHeld = MAX_HELD }) {
-  const room = Math.max(0, Math.min(cap, maxHeld - read));
-  const left = Number.isFinite(total) ? total - read : null;
-  if (left !== null && left > 0 && left <= room) return `Read the remaining ${nf(left)}`;
-  if (left !== null && left > 0) return `Read the next ${nf(room)} older entries (${nf(left)} left)`;
-  return `Read ${nf(room)} older entries`;
+/**
+ * The line above the table. Without a person: "Found 12 changes. All 25,431 changes from ... to ... were checked.", or with no
+ * words or filters "Showing all 25,431 changes from ... to ... ." With a person picked, `about` is how many of the changes
+ * checked are about them: a number, or {certain, nameOnly}. When nothing at all was found for what was asked, this line only
+ * says "Found 0 changes." and the box below it says why (`noneFoundText`), so the two never say different things.
+ */
+export function statusLine(shown, checked, cov, about = null, tz, choice = "by") {
+  const done = !!cov && cov.status === "complete";
+  const total = about !== null && typeof about === "object" ? about.certain + about.nameOnly : about;
+  const split = about !== null && typeof about === "object" ? matchBreakdown(about) : "";
+  const range = done ? checkedRange(cov, tz) : "";
+  const older = done && cov.oldStart && !cov.oldAll ? ` ${OLD_START_TEXT}` : "";
+  const checkedSentence = done ? allCheckedText(cov, tz) : cov ? `Not everything was checked: ${coverageWords(cov, tz)}.` : "";
+  let s;
+  if (done && (about === null ? checked === 0 : total === 0)) return `Found 0 changes.${older}`;
+  if (about === null) {
+    if (done && shown === checked) return `Showing all ${range}.${older}`;
+    s = `Found ${changes(shown)}${done ? "" : " so far"}.`;
+  } else {
+    const how = aboutThem(choice);
+    const lead = split ? `may be ${how}` : how;
+    s = shown === total
+      ? `${changes(total)} ${lead}.`
+      : `Found ${nf(shown)} of the ${changes(total)} that ${split ? "may be" : total === 1 ? "is" : "are"} ${how}.`;
+    if (split) s += ` ${split}`;
+  }
+  return `${checkedSentence ? `${s} ${checkedSentence}` : s}${older}`;
 }
 
-/** "62,000 of 626,000 entries read, going back to 2026-...; more can be read": the combined coverage in one phrase. */
-export function coverageWords(cov, tz) {
-  if (!cov || !Number.isFinite(cov.read)) return "";
-  const have = Number.isFinite(cov.total) ? `${nf(cov.read)} of ${nf(cov.total)} entries read` : `${nf(cov.read)} entries read, the total is not known`;
-  const back = Number.isFinite(cov.oldestMs) ? `, going back to ${formatLocal(cov.oldestMs, tz)}` : "";
-  const atLimit = Number.isFinite(cov.maxHeld) && cov.read >= cov.maxHeld;
-  return `${have}${back}${cov.canMore ? "; more can be read" : atLimit ? "; the page cannot hold more" : ""}`;
+/** The line while the search runs: how many were found so far. */
+export function readingStatusLine(shown, checked, about = null, choice = "by") {
+  if (about === null) return `Found ${nf(shown)} so far.`;
+  const split = matchBreakdown(about);
+  const n = about.certain + about.nameOnly;
+  return `So far ${changes(n)} ${split ? "may be" : "are"} ${aboutThem(choice)}.${split ? ` ${split}` : ""}`;
 }
+
+/**
+ * What to say when nothing is shown. `baseCount` (with a person picked) is how many changes were about them before the words and lists.
+ * `cov` (the finished coverage), `typeLabel` (null for all types), `choice` and `askedFor` (Salesforce was asked for the person)
+ * let it say exactly what was and was not found; `hasWords` names the words box when it is part of what hides the changes.
+ */
+export function emptyText({ checked, partial, filtered, person = "", baseCount = null, baseSplit = "", cover = "", cov = null, tz, typeLabel = null, choice = "by", askedFor = false, hasWords = false }) {
+  const n = baseCount ?? checked;
+  const what = person ? aboutThem(choice) : "checked";
+  const hid = n === 1 ? `The 1 change ${what} does not match your words and filters.` : `None of the ${nf(n)} changes ${what} match your words and filters.`;
+  const gap = `Only part of the period was checked${cover ? `: ${cover}` : ""}. There may be matches in the part that was not checked.`;
+  const clear = hasWords ? "Clear the words and filters" : "Clear the filters";
+  const none = () => noneFoundText(cov, tz, { checked, typeLabel, person, choice, askedFor });
+  if (checked === 0) return partial ? `Nothing found yet. ${gap}` : none();
+  if (person && baseCount === 0) return partial
+    ? `Nothing found for ${person} in the ${changes(checked)} checked. ${gap}`
+    : none();
+  if (filtered) return partial
+    ? `Nothing found. ${hid}${baseSplit ? ` ${baseSplit}` : ""} ${gap} ${clear} to see what was found.`
+    : `Nothing found. ${hid}${baseSplit ? ` ${baseSplit}` : ""} ${clear} to see them.`;
+  return "No changes.";
+}
+
+/** "Looking through the changes... 48,000 of 254,127 checked. 12 found so far." (the last part only when words or filters narrow the list). */
+export function progressText({ checked, total, found = null, keep = false }) {
+  const done = Number.isFinite(total) ? `${nf(checked)} of ${nf(total)} checked` : `${nf(checked)} checked`;
+  return `${keep ? "Searching on through older changes" : "Looking through the changes"}... ${done}.${found === null ? "" : ` ${nf(found)} found so far.`}`;
+}
+export const STOPPING_TEXT = "Stopping...";
+
+/**
+ * The coverage the page keeps after a search: what was checked, going back to when, and whether "Keep searching" can go on.
+ * Only a stopped, failed or short search with changes held can go on (not at the limit, not when it is complete).
+ */
+export function buildCoverage({ status, checked, total, oldestMs, fromMs = null, toMs = null, toExclusive = false, nowMs = null }, { maxHeld = MAX_HELD } = {}) {
+  const canMore = (status === "stopped" || status === "failed" || status === "short") && checked > 0 && checked < maxHeld && Number.isFinite(oldestMs);
+  // Salesforce keeps about 180 days: a whole period older than that has nothing to find; a period that only starts earlier has a gap.
+  const edge = Number.isFinite(nowMs) ? nowMs - KEEP_DAYS * 86400000 : null;
+  const oldAll = edge !== null && Number.isFinite(toMs) && toMs <= edge;
+  const oldStart = edge !== null && Number.isFinite(fromMs) && fromMs < edge;
+  return { status, checked, total, oldestMs, fromMs, toMs, toExclusive, nowMs, oldAll, oldStart, maxHeld, canMore };
+}
+
+/** The two bigger searches to offer when nothing was found and everything was checked: a longer period, all types of change. */
+export function widerSearches({ period, type, oldAll = false }) {
+  if (oldAll) return { longer: false, allTypes: false }; // nothing is kept that far back: a wider search would find nothing either
+  return { longer: period !== "all", allTypes: type !== DEFAULT_TYPE };
+}
+
+/** What the earlier search was for, in words: "Last 7 days, All changes". */
+export const choiceName = (periodLabel, typeLabel) => `${periodLabel}, ${typeLabel}`;
+export const earlierChoiceText = (was) => `These results are still for the earlier choice: ${was}. Press Search to look again.`;
 
 // ---------- copy and download ----------
 
 const whoText = (e) => (e.userName ? (e.username ? `${e.userName} (${e.username})` : e.userName) : whoLabel(e));
 
-/** One entry as plain text for a ticket. */
+/** One change as plain text for a ticket. */
 export function ticketText(e, { orgName = "", tz } = {}) {
-  const lines = ["Setup Audit Trail entry"];
+  const lines = ["Setup Audit Trail change"];
   if (orgName) lines.push(`Org: ${orgName}`);
   lines.push(
     `When: ${formatLocal(e.ms, tz)} (${tz || timeZoneName()}), ${formatUtc(e.ms)}`,
     `Who: ${whoText(e)}`,
-    `Section: ${e.section || NO_SECTION}`,
-    `Kind of change: ${e.kind} (${e.action || "no code"})`,
+    `Area of Setup: ${e.section || NO_SECTION}`,
+    `Kind of change: ${e.kind} (Salesforce's own code: ${e.action || "none"})`,
     `What changed: ${e.display}`);
-  if (e.delegate) lines.push(`Delegate user: ${e.delegate}`);
+  if (e.delegate) lines.push(`Another user is recorded with this change (for example through Login As): ${e.delegate}`);
   if (e.how) lines.push(`How it matched: ${e.how}`);
-  if (e.namespace) lines.push(`Source namespace prefix: ${e.namespace}`);
+  if (e.namespace) lines.push(`Managed package (namespace): ${e.namespace}`);
   return lines.join("\n");
 }
 
-/** Lines that say what the list is: period, person, filters, how much was read. Used by the copy text and the CSV. */
-export function contextLines({ periodDetail, who, filters, people, cov, tz }) {
-  const lines = [`Period: ${periodDetail}`, `Time zone: ${tz || timeZoneName()}`, `Person searched for: ${personWords(who?.person)}`];
+/** Lines that say what the list is: period, type, person, filters, how much was checked. Used by the copy text and the CSV. */
+export function contextLines({ periodDetail, typeLabel = typeOf(DEFAULT_TYPE).label, who, filters, people, cov, tz }) {
+  const lines = [`Period: ${periodDetail}`, `Time zone: ${tz || timeZoneName()}`, `Type of change: ${typeLabel}`, `Person searched for: ${personWords(who?.person)}`];
   if (who) {
-    lines.push(`What to find: ${CHOICE_LABELS[who.choice]}`);
-    if (who.choice !== "by") lines.push(`How it was searched: ${searchLimitNote(cov?.cap, cov?.maxHeld)}`);
+    lines.push(`Which changes: ${CHOICE_LABELS[who.choice]}`);
+    if (who.choice !== "by") lines.push(`How it was searched: ${SEARCH_LIMIT_NOTE}`);
   }
   const chips = filters ? filterChips(filters, people).map((c) => c.text) : [];
-  lines.push(`Search and filters: ${chips.length ? chips.join("; ") : "none"}`);
-  if (cov) lines.push(`Entries read: ${nf(cov.read)}${Number.isFinite(cov.total) ? ` of ${nf(cov.total)}` : " (total not known)"}`);
+  lines.push(`Words and filters: ${chips.length ? chips.join("; ") : "none"}`);
+  if (cov) lines.push(`Changes checked: ${cov.status === "complete" ? `all ${checkedRange(cov, tz)}.` : "NOT everything (see the note)."}`);
+  if (cov?.oldAll) lines.push(`Note: ${OLD_ALL_TEXT}`);
+  else if (cov?.oldStart) lines.push(`Note: ${OLD_START_TEXT}`);
   return lines;
 }
 
-/** " (7 certain (...), 11 by name only (may be another person))" for these entries, or "" . */
+/** " 7 are certain. 11 match by name only, so ..." for these changes, or "". */
 function splitOf(entries, ctx) {
   const b = ctx.who ? matchBreakdown(matchCounts(entries)) : "";
-  return b ? ` (${b})` : "";
+  return b ? ` ${b}` : "";
 }
 
-/** "Copy what is shown": at most COPY_LIMIT entries, and it says so when there are more. */
+/** "Copy the list shown": at most COPY_LIMIT changes, and it says so when there are more. */
 export function shownText(entries, ctx) {
   const tz = ctx.tz;
   const lines = ["Setup Audit Trail", ...contextLines(ctx)];
   const note = partialNote(ctx.cov, tz);
   if (note) lines.push(`NOTE: ${note}`);
   lines.push("", entries.length > COPY_LIMIT
-    ? `${nf(entries.length)} entries match${splitOf(entries, ctx)}. This text has the first ${COPY_LIMIT}; use the CSV download for all of them.`
-    : `${nf(entries.length)} ${entries.length === 1 ? "entry matches" : "entries match"}${splitOf(entries, ctx)}.`, "");
+    ? `${changes(entries.length)} match.${splitOf(entries, ctx)} This text has the first ${COPY_LIMIT}. Download the CSV to get all of them.`
+    : `${changes(entries.length)} ${entries.length === 1 ? "matches" : "match"}.${splitOf(entries, ctx)}`, "");
   const n = Math.min(entries.length, COPY_LIMIT);
   for (let i = 0; i < n; i++) {
     const e = entries[i];
-    const extra = [e.delegate ? `delegate user ${e.delegate}` : "", e.how ? e.how : "", e.namespace ? `package ${e.namespace}` : ""].filter(Boolean).join(", ");
+    const extra = [e.delegate ? `another user recorded: ${e.delegate}` : "", e.how ? e.how : "", e.namespace ? `managed package ${e.namespace}` : ""].filter(Boolean).join(", ");
     lines.push(`${formatLocal(e.ms, tz)} | ${whoText(e)} | ${e.section || NO_SECTION} | ${e.kind} | ${e.display}${extra ? ` (${extra})` : ""}`);
   }
   return lines.join("\n");
 }
 
-export const CSV_HEADER = ["When (your time)", "When (UTC)", "Who", "Username", "Section", "Kind of change", "Kind code", "What changed", "Delegate user", "Source namespace prefix"];
+export const CSV_HEADER = ["When (your time)", "When (UTC)", "Who", "Username", "Area of Setup", "Kind of change", "Salesforce's own code", "What changed", "Another user recorded", "Managed package (namespace)"];
 export const CSV_HEADER_WITH_HOW = [...CSV_HEADER.slice(0, 8), "How it matched", ...CSV_HEADER.slice(8)];
 
-/** Rows for toCsv: the notes first (period, time zone, person, filters, and the partial warning), then every entry given. */
+/** Rows for toCsv: the notes first (period, time zone, type, person, filters, and the warning when not everything was checked), then every change given. */
 export function csvRows(entries, ctx) {
   const tz = ctx.tz;
   const rows = [["Setup Audit Trail export"]];
   for (const l of contextLines(ctx)) { const i = l.indexOf(": "); rows.push([l.slice(0, i), l.slice(i + 2)]); }
-  rows.push(["Entries in this file", String(entries.length)]);
+  rows.push(["Changes in this file", String(entries.length)]);
   const split = ctx.who ? matchBreakdown(matchCounts(entries)) : "";
-  if (split) rows.push(["Entries in this file by how they matched", split]);
+  if (split) rows.push(["Changes in this file by how they matched", split]);
   const note = partialNote(ctx.cov, tz);
   if (note) rows.push(["Note", note]);
   rows.push([]);
@@ -814,7 +1068,7 @@ export async function copyWithFallback(text, clipboard) {
 
 // ---------- demo: a made-up org served through the same reads ----------
 
-/** The demo file's entries as API records, dated `secondsAgo` before `now` (a Date). */
+/** The demo file's changes as API records, dated `secondsAgo` before `now` (a Date). */
 export function demoRecords(demo, now) {
   const users = new Map(demo.users.map((u) => [u.id, u]));
   const base = Math.floor(now.getTime() / 1000) * 1000;
@@ -832,10 +1086,34 @@ export function demoRecords(demo, now) {
 }
 
 /**
- * A fake `api` (just `get`) that answers this tool's two queries from `records` (newest first), a few at a time,
- * the way Salesforce does with nextRecordsUrl. Only for demo mode and tests; it understands only the queries made here.
+ * Demo only: `count` made-up records (newest first, spread over about 170 days), made by repeating the demo file's changes
+ * with a number added to each text, so a very long list can be tried (for example ?demo=1&many=650000).
  */
-export function demoApi(records, { pageSize = 200, delayMs = 0 } = {}) {
+export function demoManyRecords(demo, now, count) {
+  const users = new Map(demo.users.map((u) => [u.id, u]));
+  const base = Math.floor(now.getTime() / 1000);
+  const span = 170 * 86400;
+  const out = new Array(count);
+  for (let i = 0; i < count; i++) {
+    const t = demo.entries[i % demo.entries.length];
+    const u = t.userId ? users.get(t.userId) : null;
+    out[i] = {
+      Id: `0Ym${String(i + 1).padStart(12, "0")}AAA`, Action: t.action, Section: t.section, Display: `${t.display} (${i + 1})`,
+      CreatedDate: new Date((base - Math.floor((i * span) / count)) * 1000).toISOString().replace("Z", "+0000"),
+      CreatedById: t.userId, CreatedBy: u ? { Name: u.name, Username: u.username } : null,
+      DelegateUser: t.delegate, ResponsibleNamespacePrefix: t.namespace,
+    };
+  }
+  return out;
+}
+
+/**
+ * A fake `api` (just `get`) that answers this tool's query from `records` (newest first), a few at a time, the way
+ * Salesforce does with nextRecordsUrl (the `-<offset>` at the end of the address works too). Only for demo mode and
+ * tests; it understands only the queries made here. `failAtOffset`: the first search fails (HTTP 503, every time) from
+ * that place on, so "Keep searching" can be tried; later searches work.
+ */
+export function demoApi(records, { pageSize = 200, delayMs = 0, failAtOffset = null } = {}) {
   const lit = (q, op) => { const m = new RegExp(`CreatedDate ${op} (\\d{4}-\\d{2}-\\d{2}T[\\d:]+Z)`).exec(q); return m ? Date.parse(m[1]) : null; };
   const pick = (q) => {
     const from = lit(q, ">="); const to = lit(q, "<"); const upTo = lit(q, "<=");
@@ -844,9 +1122,11 @@ export function demoApi(records, { pageSize = 200, delayMs = 0 } = {}) {
     const one = /CreatedById = '((?:[^'\\]|\\.)*)'/.exec(q);
     const who = both ? unq(both[1]) : one ? unq(one[1]) : "";
     const delegate = both ? unq(both[2]).toLowerCase() : "";
+    const likes = [...q.matchAll(/Action LIKE '([^']*)'/g)].map((m) => new RegExp(`^${m[1].replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/%/g, ".*")}$`, "i"));
     return records.filter((r) => {
       const t = Date.parse(r.CreatedDate.replace(/([+-])(\d{2})(\d{2})$/, "$1$2:$3"));
       if ((from !== null && t < from) || (to !== null && t >= to) || (upTo !== null && t > upTo)) return false;
+      if (likes.length && !likes.some((re) => re.test(r.Action || ""))) return false;
       if (!who) return true;
       return (r.CreatedById || "").slice(0, 15) === who.slice(0, 15) || (!!delegate && (r.DelegateUser || "").toLowerCase() === delegate);
     });
@@ -867,14 +1147,13 @@ export function demoApi(records, { pageSize = 200, delayMs = 0 } = {}) {
       const q = u.searchParams.get("q");
       if (q) {
         if (!/FROM SetupAuditTrail/.test(q)) throw new Error("The demo only knows the audit trail query.");
-        const list = pick(q);
-        if (/^SELECT COUNT\(\)/.test(q)) return { done: true, totalSize: list.length, records: [] };
         const id = `demo${sets.size + 1}`;
-        sets.set(id, list);
+        sets.set(id, pick(q));
         return page(id, 0);
       }
       const m = /\/query\/(demo\d+)-(\d+)$/.exec(u.pathname);
       if (!m || !sets.has(m[1])) throw new Error("Unknown demo page.");
+      if (failAtOffset !== null && m[1] === "demo1" && Number(m[2]) >= failAtOffset) throw Object.assign(new Error("The demo connection was lost."), { status: 503 });
       return page(m[1], Number(m[2]));
     },
   };

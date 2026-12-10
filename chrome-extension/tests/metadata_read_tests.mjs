@@ -199,8 +199,11 @@ export async function run(test) {
       const lines = code.split("\n");
       lines.forEach((l, i) => { if (verbs.test(l)) hits.push(`${path.relative(ext(), f).replace(/\\/g, "/")}:${i + 1}: ${l.trim()}`); });
     }
-    assert.equal(hits.length, 1, `expected one hit, found:\n${hits.join("\n")}`);
+    // exactly one in metadata-read.js, and exactly the two (PATCH and POST) in shared/org-write.js (see tests/org_write_tests.mjs)
+    assert.equal(hits.length, 3, `expected three hits, found:\n${hits.join("\n")}`);
     assert.match(hits[0], /^shared\/metadata-read\.js:\d+: method: "POST",$/);
+    assert.equal(hits.filter((h) => h.startsWith("shared/org-write.js:")).length, 2);
+    assert.ok(hits.find((h) => h.startsWith("shared/org-write.js:") && h.includes('method: "PATCH"')) && hits.find((h) => h.startsWith("shared/org-write.js:") && h.includes('method: "POST"')));
     // and that hit sits inside the function readMetadata
     const src = readFileSync(ext("shared", "metadata-read.js"), "utf-8");
     const start = src.indexOf("export async function readMetadata");

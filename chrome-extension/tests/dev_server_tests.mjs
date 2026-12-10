@@ -251,4 +251,30 @@ export async function run(test) {
     assert.equal(r2.stdout.trim().replace(/\r/g, ""), "('SharingRules', 'AssignmentRules', 'EscalationRules')\n('AssignmentRules', ['Case'])\nNone");
     assert.ok(!existsSync(path.join(ext, "dev", "__pycache__")), "dev/__pycache__ was created");
   });
+
+  await test("dev server --allow-changes: only PATCH and POST to the composite address pass, with the fixed checks; refused without the flag, for a non-developer org, with --no-org and for the second org", () => {
+    const py = findPython();
+    assert.ok(py, "No working Python found.");
+    const r = spawnSync(py, [path.join(here, "dev_server_write_check.py")], { encoding: "utf-8", env: { ...process.env, PYTHONDONTWRITEBYTECODE: "1", PYTHONIOENCODING: "utf-8" } });
+    const fails = r.stdout.split(/\r?\n/).filter((l) => l.startsWith("FAIL"));
+    assert.deepEqual(fails, [], r.stdout.slice(-1500) + r.stderr.slice(-1500));
+    assert.equal(r.status, 0, r.stderr.slice(-1500));
+    assert.ok(r.stdout.includes("DONE") && (r.stdout.match(/^OK /gm) || []).length >= 60, "the checks ran");
+    assert.ok(!existsSync(path.join(ext, "dev", "__pycache__")), "dev/__pycache__ was created");
+  });
+
+  await test("dev server --allow-changes: the real program refuses to start with --no-org, and a plain start still refuses PATCH and POST", async () => {
+    const py = findPython();
+    const r = spawnSync(py, [path.join(ext, "dev", "dev_server.py"), "--allow-changes", "--no-org", "--port", String(await freePort())], { encoding: "utf-8", env: { ...process.env, PYTHONDONTWRITEBYTECODE: "1" }, timeout: 15000 });
+    assert.notEqual(r.status, 0);
+    assert.match(r.stderr, /--allow-changes needs an org/);
+    const port = await freePort();
+    const child = spawn(py, [path.join(ext, "dev", "dev_server.py"), "--no-org", "--port", String(port)], { stdio: "ignore", env: { ...process.env, PYTHONDONTWRITEBYTECODE: "1" } });
+    try {
+      await waitUntilUp(port, child);
+      for (const m of ["PATCH", "POST", "PUT", "DELETE"]) assert.equal(await send(port, "/sf/services/data/v67.0/composite/sobjects", m), 405, m);
+    } finally {
+      child.kill();
+    }
+  });
 }
