@@ -1,0 +1,41 @@
+<!doctype html>
+<!-- Copyright (c) 2026 Sean R Fulton. All rights reserved. No permission is granted to use, copy, modify,
+     or distribute this software without written permission. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Change panel (development page)</title>
+<link rel="stylesheet" href="../shared/pack.css">
+<link rel="stylesheet" href="../shared/change-panel.css">
+<style>
+  .row { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; margin: 8px 0; }
+  textarea { width: 100%; min-height: 110px; font: 13px var(--mono); color: inherit; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 8px; }
+  .modes a { margin-right: 12px; }
+</style>
+</head>
+<body>
+<header class="top"><h1>Change panel (development page)</h1><div class="org" id="where"></div></header>
+<main>
+  <p class="hint modes">Not part of the released extension. <a href="?demo=1" id="m-demo">Demo (a fake org in memory)</a> <a href="?live=1" id="m-live">Live (a dev server started with --allow-changes)</a></p>
+  <section class="panel" id="controls">
+    <label class="check"><input type="checkbox" id="switch" checked> Pretend "Allow changes to Salesforce" is on (this page has no browser storage; the real extension cannot be switched on this way)</label>
+    <div id="demo-controls" class="row">
+      <label for="scenario">Scenario</label>
+      <select id="scenario"></select>
+      <button type="button" id="make" class="primary">Make the preview</button>
+    </div>
+    <div id="live-controls" hidden>
+      <div class="row"><label for="kind">What</label><select id="kind"><option value="update">Update records</option><option value="create">Create records</option></select>
+        <label for="object">Object</label><input type="text" id="object" value="Account"></div>
+      <label for="json">Update: a list of {"id": "...", "values": {"Field": "value"}}. Create: a list of {"Field": "value"}.</label>
+      <textarea id="json" spellcheck="false">[]</textarea>
+      <div class="row"><button type="button" id="live-make" class="primary">Make the preview</button><span id="live-status" role="status"></span></div>
+    </div>
+    <p id="error" class="error" hidden></p>
+  </section>
+  <div id="panel"></div>
+</main>
+<script type="module" src="change-panel.js"></script>
+</body>
+</html>

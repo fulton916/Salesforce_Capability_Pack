@@ -10,7 +10,7 @@ Two jobs, both for development only:
    Open http://127.0.0.1:8765/tools/compare-groups/compare-groups.html?dev=1 . The page sends its API calls to /sf/...,
    and this server forwards them to the org with the login the Salesforce CLI already holds
    (`sf org display`). The access token stays in this process; the page never sees it.
-   Only GET requests are forwarded, so the page can read the org but cannot change it.
+   Only GET requests are forwarded, so the page can read the org but cannot change it (unless --allow-changes, below).
 
 2. Live reload. /__version changes whenever a file of the extension changes (tests/ and dev/ do not count). The page polls it
    and reloads itself, both here and in an unpacked copy of the extension loaded in Chrome
@@ -33,6 +33,14 @@ GET /sfmeta/read?type=EscalationRules&names=Case
 nothing). The page never sends that POST: this server checks the type against its own allow-list (META_TYPES) and each name
 against a plain API-name pattern (at most 10), builds the request itself with its own token, and returns the answer. Nothing
 else can be sent through it.
+
+One more switch, for testing the pack's change panel (shared/org-write.js) against a throwaway org: --allow-changes.
+Without it everything except GET is refused. With it, and only then, PATCH and POST to exactly
+/sf/services/data/vNN.N/composite/sobjects are forwarded (updating or creating records, at most 200 per request,
+allOrNone false, the header Sforce-Auto-Assign: FALSE required, a JSON body of at most 1 MB, no query string, same-origin and
+Host checks as for GET, and record types that are custom objects (ending in __c) or on the ordinary standard list read from shared/org-write.js). Nothing else is forwarded: no DELETE, no PUT, no other path, never the second org (/sf2/). The flag is
+refused at start unless the org's OrganizationType, read from the org, is "Developer Edition" (so never production or a
+sandbox), and it cannot be combined with --no-org. /__changes tells a page whether the flag is on.
 
 Requests to /sf/, /sf2/, /sfmeta/read and /sf2meta/read are refused with 403 when they come from another site: a
 Sec-Fetch-Site header that is not same-origin, or an Origin header that is not this server's own address. (Requests
@@ -96,6 +104,70 @@ def meta_envelope(token: str, type_: str, names: list) -> bytes:
         f"<env:Body><readMetadata><type>{esc(type_)}</type>{full}</readMetadata></env:Body>"
         "</env:Envelope>"
     ).encode("utf-8")
+
+# The one write the dev server can make (only with --allow-changes): see Handler.write and the module doc above.
+WRITE_PATH = re.compile(r"/sf/services/data/v\d{2}\.\d/composite/sobjects")
+WRITE_MAX_BODY = 1_000_000
+WRITE_MAX_RECORDS = 200
+WRITE_NAME = re.compile(r"^[A-Za-z][A-Za-z0-9_]*$")
+WRITE_ID = re.compile(r"^[a-zA-Z0-9]{15}(?:[a-zA-Z0-9]{3})?$")
+
+
+def standard_objects() -> frozenset:
+    """The ordinary standard objects the page may change, read from shared/org-write.js (CHANGEABLE_STANDARD) so the list is written once.
+    An empty answer (the list cannot be read) leaves only custom objects (names ending in __c): fail-closed."""
+    try:
+        text = (EXT / "shared" / "org-write.js").read_text(encoding="utf-8")
+        m = re.search(r"CHANGEABLE_STANDARD\s*=\s*Object\.freeze\(\[(.*?)\]\)", text, re.S)
+        return frozenset(re.findall(r'"([A-Za-z][A-Za-z0-9_]*)"', m.group(1))) if m else frozenset()
+    except OSError:
+        return frozenset()
+
+
+WRITE_STANDARD = standard_objects()
+
+
+def write_body_ok(method: str, raw: bytes):
+    """True when `raw` is a body the dev server may forward for this method; otherwise a short reason. Fail-closed."""
+    try:
+        body = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return "the body is not JSON"
+    if not isinstance(body, dict) or set(body) != {"allOrNone", "records"}:
+        return "the body must hold exactly allOrNone and records"
+    if body["allOrNone"] is not False:
+        return "allOrNone must be false"
+    recs = body["records"]
+    if not isinstance(recs, list) or not 1 <= len(recs) <= WRITE_MAX_RECORDS:
+        return f"between 1 and {WRITE_MAX_RECORDS} records are allowed"
+    for r in recs:
+        if not isinstance(r, dict) or not isinstance(r.get("attributes"), dict) or set(r["attributes"]) != {"type"}:
+            return "each record needs attributes with a type only"
+        t = r["attributes"]["type"]
+        if not isinstance(t, str) or len(t) > 80 or not WRITE_NAME.fullmatch(t):
+            return "a record type is not a plain API name"
+        if not t.endswith("__c") and t not in WRITE_STANDARD:
+            return "a record type is not an ordinary business object or a custom object"
+        if any(not isinstance(k, str) or (k not in ("attributes", "id") and not WRITE_NAME.fullmatch(k)) for k in r):
+            return "a field name is not a plain API name"
+        has_id = "id" in r
+        if method == "PATCH" and not (has_id and isinstance(r["id"], str) and WRITE_ID.fullmatch(r["id"])):
+            return "an update needs the Id of each record"
+        if method == "POST" and has_id:
+            return "a create must not carry an Id"
+    return True
+
+
+def require_developer_org(login) -> None:
+    """Exit unless the org says it is a Developer Edition org (read from the org, never guessed from the name)."""
+    try:
+        edition = login.organization_type()
+    except Exception as e:  # noqa: BLE001 - any failure means "cannot tell": refuse
+        sys.exit(f"--allow-changes was refused: the org's edition could not be read ({type(e).__name__}).")
+    if edition != "Developer Edition":
+        sys.exit(f"--allow-changes was refused: this org is a {edition or 'unknown kind of'} org, and changes are allowed only in a Developer Edition org.")
+
+
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
 
 
@@ -134,6 +206,13 @@ class OrgLogin:
             self.token = token
             self.instance = info["instanceUrl"].rstrip("/")
         print(f"Org: {info.get('username')} at {self.instance}")
+
+    def organization_type(self) -> str:
+        """OrganizationType of the org (for example "Developer Edition"), read with a GET."""
+        req = urllib.request.Request(f"{self.instance}/services/data/v{META_VERSION}/query?q=SELECT+OrganizationType+FROM+Organization",
+                                     headers={"Authorization": f"Bearer {self.token}", "Accept": "application/json"})
+        with urllib.request.urlopen(req, timeout=60) as res:
+            return json.loads(res.read())["records"][0]["OrganizationType"]
 
 
 def tree_version() -> str:
@@ -196,7 +275,7 @@ def cross_site(headers, port: int) -> bool:
     return any(v.strip() not in own for v in headers.get_all("Origin") or [])
 
 
-def make_handler(login: OrgLogin | None, port: int, login2: OrgLogin | None = None):
+def make_handler(login: OrgLogin | None, port: int, login2: OrgLogin | None = None, allow_changes: bool = False):
     allowed_hosts = {f"127.0.0.1:{port}", f"localhost:{port}"}
 
     class Handler(BaseHTTPRequestHandler):
@@ -227,6 +306,8 @@ def make_handler(login: OrgLogin | None, port: int, login2: OrgLogin | None = No
             # Block other web pages from reading the org through this server (/__version and static pages stay open).
             if (path in ("/sfmeta/read", "/sf2meta/read") or path.startswith(("/sf/", "/sf2/"))) and cross_site(self.headers, port):
                 return self.refuse(403, "Cross-site request refused")
+            if path == "/__changes":
+                return self.send(200, json.dumps({"allowChanges": allow_changes}).encode(), "application/json")
             if path == "/__version":
                 return self.send(200, json.dumps({"v": tree_version()}).encode(), "application/json",
                                  {"Access-Control-Allow-Origin": "*"})
@@ -240,10 +321,60 @@ def make_handler(login: OrgLogin | None, port: int, login2: OrgLogin | None = No
                 return self.proxy(self.path[4:], login2, "Dev server started without --second-org")
             return self.static(path)
 
-        def do_POST(self):
+        def refuse_write(self):
             self.refuse(405, "Read-only dev server: only GET is forwarded")
 
-        do_PUT = do_PATCH = do_DELETE = do_POST
+        do_PUT = do_DELETE = refuse_write
+
+        def do_PATCH(self):
+            self.write("PATCH")
+
+        def do_POST(self):
+            self.write("POST")
+
+        def write(self, method: str):
+            """The one write (PATCH or POST to the composite sobjects address), only with --allow-changes. Fail-closed."""
+            def deny(code: int, msg: str):
+                # A refused body is read (up to the limit) before the answer, so the connection is not reset under the 403 (Windows does that).
+                try:
+                    n = int(self.headers.get("Content-Length") or 0)
+                    if 0 < n:
+                        self.rfile.read(min(n, WRITE_MAX_BODY))
+                except (ValueError, OSError):
+                    pass
+                self.close_connection = True
+                return self.refuse(code, msg)
+
+            if not allow_changes or login is None or not WRITE_PATH.fullmatch(self.path):
+                return deny(405, "Read-only dev server: only GET is forwarded")
+            if self.headers.get("Host") not in allowed_hosts or cross_site(self.headers, port):
+                return deny(403, "Cross-site request refused")
+            if self.headers.get_all("Transfer-Encoding") or len(self.headers.get_all("Content-Length") or []) != 1:
+                return self.refuse(411, "A single Content-Length is required")
+            ctype = (self.headers.get("Content-Type") or "").split(";")[0].strip().lower()
+            if ctype != "application/json" or self.headers.get_all("Sforce-Auto-Assign") != ["FALSE"]:
+                return deny(403, "Content-Type application/json and Sforce-Auto-Assign: FALSE are required")
+            try:
+                n = int(self.headers["Content-Length"])
+            except ValueError:
+                return self.refuse(400, "Bad Content-Length")
+            if not 1 <= n <= WRITE_MAX_BODY:
+                return deny(413, "The body is empty or too large")
+            raw = self.rfile.read(n)
+            ok = write_body_ok(method, raw)
+            if ok is not True:
+                return self.refuse(403, f"Refused: {ok}")
+            sys.stderr.write(f"  {method} {self.path[3:]} ({n} bytes)\n")
+            req = urllib.request.Request(login.instance + self.path[3:], data=raw, method=method, headers={
+                "Authorization": f"Bearer {login.token}", "Content-Type": "application/json", "Accept": "application/json",
+                "Sforce-Auto-Assign": "FALSE"})
+            try:  # one try, never repeated: the answer of a save must not be guessed at
+                with urllib.request.urlopen(req, timeout=120) as res:
+                    return self.send(res.status, res.read(), res.headers.get("Content-Type", "application/json"))
+            except urllib.error.HTTPError as e:
+                return self.send(e.code, e.read(), e.headers.get("Content-Type", "application/json"))
+            except urllib.error.URLError as e:
+                return self.refuse(502, f"Could not reach the org: {e.reason}")
 
         def static(self, path: str):
             rel = path.lstrip("/") or "tools/compare-groups/compare-groups.html"
@@ -305,13 +436,18 @@ def main():
     ap.add_argument("--second-org", help="a second sf org alias, forwarded read-only under /sf2/ (for comparing one person across two orgs)")
     ap.add_argument("--port", type=int, default=8765)
     ap.add_argument("--no-org", action="store_true", help="serve pages only; no org connection")
+    ap.add_argument("--allow-changes", action="store_true", help="also forward record updates and creates (PATCH and POST to composite/sobjects) to the org; only for a Developer Edition org")
     a = ap.parse_args()
+    if a.allow_changes and a.no_org:
+        sys.exit("--allow-changes needs an org: drop --no-org. (The demo of the change panel needs no server flag.)")
 
     if a.no_org and a.second_org:
         sys.exit("--second-org needs an org: drop --no-org.")
     login = None if a.no_org else OrgLogin(a.target_org)
     login2 = OrgLogin(a.second_org) if a.second_org else None
-    srv = ThreadingHTTPServer(("127.0.0.1", a.port), make_handler(login, a.port, login2))
+    if a.allow_changes:
+        require_developer_org(login)
+    srv = ThreadingHTTPServer(("127.0.0.1", a.port), make_handler(login, a.port, login2, a.allow_changes))
     print(f"Live org:  http://127.0.0.1:{a.port}/tools/compare-groups/compare-groups.html?dev=1")
     print(f"Demo:      http://127.0.0.1:{a.port}/tools/compare-groups/compare-groups.html?demo=1")
     print(f"Hierarchy: http://127.0.0.1:{a.port}/tools/hierarchy/hierarchy.html?demo=1")
@@ -319,7 +455,11 @@ def main():
     print(f"Case routing: http://127.0.0.1:{a.port}/tools/case-routing/case-routing.html?demo=1   (live org: ...?dev=1)")
     print(f"Others:    http://127.0.0.1:{a.port}/tools/<user-access|record-access|page-details>/<same name>.html?demo=1")
     print(f"Settings:  http://127.0.0.1:{a.port}/settings.html   (changes are not kept outside the extension)")
-    print("Read-only: only GET requests are accepted from the page (plus the fixed sharing-rule, assignment-rule and escalation-rule read). Ctrl+C to stop.")
+    if a.allow_changes:
+        print(f"Change panel: http://127.0.0.1:{a.port}/dev/change-panel.html?live=1   (changes ARE forwarded to this Developer Edition org)")
+        print("Writes allowed: PATCH and POST to composite/sobjects only. Ctrl+C to stop.")
+    else:
+        print("Read-only: only GET requests are accepted from the page (plus the fixed sharing-rule, assignment-rule and escalation-rule read). Ctrl+C to stop.")
     try:
         srv.serve_forever()
     except KeyboardInterrupt:

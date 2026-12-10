@@ -1,0 +1,30 @@
+/* Copyright (c) 2026 Sean R Fulton. All rights reserved. No permission is granted to use, copy, modify,
+   or distribute this software without written permission. */
+/* The shared panel for previewing and saving a change (shared/change-panel.js). Uses the variables of pack.css. */
+.change-panel { background: var(--panel); border: 1px solid var(--line); border-left: 3px solid var(--warn); border-radius: var(--radius); padding: 16px 20px; margin: 16px 0; }
+.change-panel h2 { font-size: 17px; margin-bottom: 8px; }
+.change-panel h2:focus { outline: none; }
+.change-panel .cp-off { margin: 0; font-weight: 500; }
+.change-panel .cp-org { margin: 4px 0; }
+.change-panel .cp-counts { margin: 4px 0 12px; }
+.change-panel .cp-automation { color: var(--warn); border-left: 3px solid var(--warn); padding-left: 12px; margin: 12px 0; font-size: 14px; }
+.change-panel .cp-wrap { overflow-x: auto; margin: 8px 0; border: 1px solid var(--line); border-radius: var(--radius); }
+.change-panel .cp-wrap table { min-width: 0; }
+.change-panel th { white-space: normal; }
+/* break between words where possible (never in the middle of a word, as "anywhere" would on a narrow screen); a long unbroken value makes the table scroll in its own box */
+.change-panel td { overflow-wrap: break-word; word-break: normal; max-width: 320px; }
+.change-panel .cp-skipped { margin: 12px 0; }
+.change-panel .cp-skipped summary { cursor: pointer; color: var(--link); }
+.change-panel .cp-confirm { border: 1px solid var(--line); border-radius: var(--radius); margin: 16px 0 0; padding: 12px 16px; }
+.change-panel .cp-confirm legend { font-weight: 600; padding: 0 4px; }
+.change-panel .cp-field { display: grid; gap: 4px; margin: 8px 0; }
+.change-panel .cp-field input { max-width: 360px; width: 100%; }
+.change-panel .cp-progress { margin-top: 12px; }
+.change-panel progress { width: 100%; height: 12px; accent-color: var(--accent); }
+.change-panel .cp-progress-text { font: 500 13px var(--mono); margin: 8px 0; }
+.change-panel .cp-progress-text:focus { outline: none; }
+.change-panel button[aria-disabled="true"] { opacity: .45; cursor: default; }
+.change-panel .cp-off:focus { outline: none; }
+.change-panel .cp-results { margin-top: 16px; }
+.change-panel .cp-results:empty { margin: 0; }
+@media (max-width: 480px) { .change-panel { padding: 12px; } }

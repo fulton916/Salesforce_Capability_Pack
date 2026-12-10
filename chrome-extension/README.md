@@ -2,13 +2,13 @@
 
 (Formerly the `sf-psg-compare` folder. Saved group files still use the schema ids `sf-psg-snapshot/1`, `/2` and `/3`.)
 
-A Chrome extension with read-only tools: **Compare permission set groups**, **User access summary and
+A Chrome extension with tools that only read your org by default: **Compare permission set groups**, **User access summary and
 comparison**, **What broke since yesterday?**, **Einstein Activity Capture (email and calendar)**, **Territory & role hierarchy**, **Why can a user see this record?**, **All fields of this record**, **Where is it used?**,
 **Page details for a ticket**, **Error Tracer: read a debug log**, **Where does a user get this permission?**, **Who has this permission?**, **Why can't this user log in?** and
 **Search the Setup Audit Trail** and **Why does this case have this owner?**. A developer tool, **Run a query (SOQL)**, is off until you turn on "Show developer tools in the menu" in Settings.
 
 It works in any org you can log in to. It uses the Salesforce login you already have in the
-browser, so there is nothing to set up in the org. It only reads; it never changes anything.
+browser, so there is nothing to set up in the org. It only reads, unless you turn on **Allow changes to Salesforce** in Settings (off by default, see below). Today no tool in the menu can change data yet.
 
 ## What each tool answers
 
@@ -1040,6 +1040,19 @@ or off. Tools you have turned off still show in Settings, so you can move them a
 - If Chrome cannot read the choice, every tool shows. When the page is opened from the dev server instead of the
   extension (`http://127.0.0.1:8765/settings.html`), changes are not kept.
 
+## Allow changes to Salesforce
+
+Settings has a switch, **Allow changes to Salesforce**. It is off. While it is off, every tool only reads your org. Today no tool in the menu can change data yet; the first ones to use it are on their way (editing a record, importing records, unfreezing a user, adding people to Einstein Activity Capture). Each tool's own section still says whether it reads only.
+
+- **It counts everywhere.** The switch is for every Salesforce org you open in this browser, production too. Turn it off when you do not need it.
+- **It stays as you set it.** An update of the extension does not turn it on or off.
+- **Every change goes through the same steps.** First a preview: each record, the field, the old value and the new value. Then you type the number of records. Outside a sandbox you also type the org's name. You can download the old values before and after saving.
+- **What protects you.** A record that was changed by someone else since the preview is not saved over. The save stops after three groups of 200 records in a row with problems. At most 2,000 records in one run. Nothing is sent twice, and a save that gets no answer is reported as unknown, never repeated.
+- **Which records.** Ordinary business records (accounts, contacts, cases, opportunities and similar) and custom objects. Never users, permissions, sharing or settings. Nothing is ever deleted.
+- **Saves count as yours.** Changes are made as the user you are signed in as. Your org's flows, triggers and emails run as if you had typed the change in.
+- **Putting old values back** with the downloaded file does not undo what the automation did.
+- **Owners do not change by themselves.** Assignment rules are not run when saving, so saving a lead, case or account does not hand it to a new owner by rule. Flows and triggers in your org still run and can change an owner.
+
 ## Report a bug or suggest an improvement
 
 The popup ends with a small footer line, "Report a bug · Suggest an improvement · Settings · v0.16.0", and every tool page has the same two links at the top right. They open a new tab on GitHub with a short form already started: which
@@ -1094,7 +1107,8 @@ Open <http://127.0.0.1:8765/tools/compare-groups/compare-groups.html?dev=1> or `
 - **A second org** (the user access page, "The same person in another org"): add `--second-org <alias>`. Its calls go
   under `/sf2/` and are forwarded the same read-only way; the page then offers that org by its real org name. Without
   it the page says there is no second org. In `?demo=1` a made-up second org (`samples/user_access_other_org.json`) is offered.
-- **Read-only.** Only GET requests to `/services/data/` are forwarded; anything else gets 405. One narrow extra route, `GET /sfmeta/read?type=SharingRules&names=Account,Case` (`/sf2meta/` for the second org), makes the fixed sharing-rule read for the page: the server checks the type against its own list and the names against a plain-name pattern (at most 10), builds the request itself and returns the answer. The four forwarding routes also refuse (403) a request that comes from another site (a `Sec-Fetch-Site` other than same-origin, or a foreign `Origin`) and any Tooling API path that runs code (`executeAnonymous`, `runTests`...).
+- **Read-only.** Only GET requests to `/services/data/` are forwarded; anything else gets 405 (except the change panel's saves, and only when the server was started with `--allow-changes`, below). One narrow extra route, `GET /sfmeta/read?type=SharingRules&names=Account,Case` (`/sf2meta/` for the second org), makes the fixed sharing-rule read for the page: the server checks the type against its own list and the names against a plain-name pattern (at most 10), builds the request itself and returns the answer. The four forwarding routes also refuse (403) a request that comes from another site (a `Sec-Fetch-Site` other than same-origin, or a foreign `Origin`) and any Tooling API path that runs code (`executeAnonymous`, `runTests`...).
+- **Changes (`--allow-changes`).** Only to test the change panel against a throwaway org. The flag also forwards `PATCH` and `POST` to `/sf/services/data/vNN.N/composite/sobjects` and nothing else, with fixed checks on the body and headers (the record type must be a custom object, ending in `__c`, or one of the ordinary standard objects listed in `shared/org-write.js`). It refuses to start with `--no-org`, and when the org is not a Developer Edition org. It does not apply to `--second-org`. `GET /__changes` tells a page whether it is on. Without the flag, every method except GET is refused.
 - **The token stays in the server.** The page never sees it. The server listens on 127.0.0.1 only
   and refuses requests addressed to any other host name.
 - **Live reload.** Pages reload by themselves within about two seconds of a file change in the
@@ -1174,6 +1188,8 @@ Each tool has its own folder under `tools/`: `<tool>.html/.js/.css` is the page,
 | `tools/audit-trail/audit-trail-read.js` | The query text and the reader (the whole period, six pages at a time handed over in order, retries, Stop and Keep searching, the limit, plain errors). GET only |
 | `shared/urlcontext.js` | Turns a Salesforce page address into an object and field. Pure |
 | `shared/sfread.js` | `readOrg`: the org name and edition shown in each page's header |
+| `shared/org-write.js` | The only code that sends a change to an org: previews, the typed confirmation, the two fixed requests (update and create), the object allow list. Used by no tool yet |
+| `shared/change-panel.js`, `shared/change-panel.css` | The panel every tool uses to show a planned change and save it: preview, confirmation boxes, progress, results, two downloads. Draws one sentence and no button while the switch is off |
 | `shared/csv.js` | `toCsv`: CSV with a BOM, formula-guarded (a plain negative number is not guarded); `csvGuards`: the rule. Pure |
 | `shared/pack.css` | The stylesheet every page loads first |
 | `shared/sfconn.js` | Session lookup and REST client (query with paging, describe, and `getText` for a plain-text GET such as a log body) |
@@ -1190,7 +1206,7 @@ Each tool has its own folder under `tools/`: `<tool>.html/.js/.css` is the page,
 | `shared/livereload.js` | Reloads the page on file changes while the dev server runs (unpacked copies only; the release zip gets a no-op version) |
 | `dev/dev_server.py` | Local dev server: pages, read-only org proxy through the `sf` CLI login, live reload |
 | `samples/` | Two synthetic snapshots, two synthetic users, a synthetic record with two users for the record demo, and a synthetic territory model set and role list, each with made-up users (example.com addresses), plus a synthetic set of flows (`flow_usage.json`), five made-up debug logs (`error_tracer_demo.json`) and a made-up org for the permission lookup (`who_grants_demo.json`), for the demos and the tests (the hierarchy and flow samples are written by hand, not by `make_samples.py`) |
-| `tests/` | Offline tests and the sample generator |
+| `tests/` | Offline tests and the sample generator. `org_write_tests.mjs` and `org_write_hardening_tests.mjs` test the switch, `shared/org-write.js` and the downloads, and scan every source file for a way to send; `dev_server_tests.mjs` runs `dev_server_write_check.py` (the dev server's `--allow-changes`) |
 
 ## License
 

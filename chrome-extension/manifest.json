@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Salesforce Capability Pack",
   "version": "0.16.0",
-  "description": "Compare groups; user, record, flow and permission lookups; territory trees; ticket details; debug logs; Setup audit trail. Read-only",
+  "description": "Compare groups; user, record, flow, permission lookups; territory trees; page details; debug logs; audit trail. Read-only by default",
   "permissions": ["cookies", "tabs", "storage"],
   "options_ui": {
     "page": "settings.html",

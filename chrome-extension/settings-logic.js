@@ -12,6 +12,35 @@
 
 export const SAVE_ERROR = "Could not save this change. Try again.";
 
+// The "Allow changes to Salesforce" switch. `ui` is { show(on), say(text, bad) }. After every try the box is set from what is
+// really stored (read again, strictly: a failed read shows OFF), so a save that failed never leaves the box looking on.
+export const ALLOW_SAVE_ERROR = "Could not save this setting. Changes to Salesforce stay as they were; the box shows what is stored now.";
+export const ALLOW_UNREADABLE = "Could not read this setting, so changes to Salesforce are treated as off.";
+// `canRead` (optional): an async function that throws when the stored switch cannot be read; the store itself answers "off" for that
+// and cannot tell it from a real off. When it throws, the page opens with the box off and says ALLOW_UNREADABLE.
+export function createAllowSwitch(store, ui, canRead) {
+  let latest = 0;
+  const readNow = async () => { try { return await store.getAllowChanges(); } catch { return false; } };
+  return {
+    async load() {
+      let readable = true;
+      try { await canRead?.(); } catch { readable = false; }
+      ui.show(readable ? await readNow() : false);
+      if (!readable) ui.say(ALLOW_UNREADABLE, true);
+    },
+    async set(on) {
+      const mine = ++latest;
+      let saved = true;
+      try { await store.setAllowChanges(on === true); } catch { saved = false; }
+      const real = await readNow();
+      if (mine !== latest) return; // clicked again meanwhile; the later click says its own status
+      ui.show(real);
+      if (!saved || real !== (on === true)) ui.say(ALLOW_SAVE_ERROR, true);
+      else ui.say(real ? "Saved. Changes to Salesforce are on." : "Saved. Changes to Salesforce are off.");
+    },
+  };
+}
+
 export function createSettingsPage(store, ui) {
   let inFlight = 0;   // saves started and not finished
   let failed = false; // a save failed since the last status was said
