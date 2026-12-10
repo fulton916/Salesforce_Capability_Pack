@@ -556,7 +556,7 @@ export async function run(test) {
     await store.placeTool("audit-trail", 0);
     assert.equal(st.calls.set.length, n);
     await store.placeTool("compare-groups", 99);
-    assert.equal(st.data.toolOrder.at(-1), "compare-groups");
+    assert.equal(st.data.toolOrder.filter((id) => MAIN.includes(id)).at(-1), "compare-groups"); // the end of its own group
   });
 
   await test("order store: the three most used to the top, one rarely used to the bottom, then back to the default", async () => {
@@ -568,7 +568,7 @@ export async function run(test) {
     await store.placeTool("hierarchy", 99);
     const state = await store.getState();
     assert.deepEqual(state.order.slice(0, 3), ["audit-trail", "who-grants", "record-access"]);
-    assert.equal(state.order.at(-1), "hierarchy");
+    assert.equal(state.order.filter((id) => MAIN.includes(id)).at(-1), "hierarchy"); // the end of its own group
     assert.deepEqual(names(visibleTools(TOOLS, state.hidden, state.order)).slice(0, 3), ["audit-trail", "who-grants", "record-access"]);
     await store.setToolOn("compare-groups", false);
     await store.resetOrder();
