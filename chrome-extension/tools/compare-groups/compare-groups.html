@@ -7,6 +7,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Compare permission set groups</title>
 <link rel="stylesheet" href="../../shared/pack.css">
+<link rel="stylesheet" href="compare-groups.css">
 </head>
 <body>
 <header class="top">
@@ -64,14 +65,30 @@
       </div>
       <p class="verdict" id="verdict"></p>
       <p class="verdict-note" id="verdictNote"></p>
+      <div class="hero-actions">
+        <details class="menu report-menu">
+          <summary class="button primary">Export report ▾</summary>
+          <div class="menu-items">
+            <button id="reportPrint">Print or save as PDF</button>
+            <button id="reportHtml">Web page file, to send or keep (.html)</button>
+            <button id="csvDiff">All differences (CSV for Excel)</button>
+            <button id="csvAll">Everything (CSV for Excel)</button>
+            <p class="menu-note">Covers all differences, whatever filters are on below.</p>
+          </div>
+        </details>
+      </div>
+      <p class="hint" id="reportNote" role="status" hidden></p>
     </div>
 
-    <p class="cards-title">Where the groups differ</p>
-    <div class="cards" id="cards"></div>
+    <div class="panel" id="extraPanel">
+      <h2>What each group has extra</h2>
+      <p class="hint">What one group gives that the other does not. Click a box to see the list.</p>
+      <div id="extraTable"></div>
+    </div>
 
-    <div class="panel" id="riskPanel" hidden>
-      <h2>Worth a closer look</h2>
-      <p class="hint">Broad access that only one of the groups has. Check these first.</p>
+    <div class="panel" id="riskPanel">
+      <h2>Powerful access that only one group has</h2>
+      <p class="hint">This access lets people see or change a lot of data, or change how the org works. If the people in the group need it, there is nothing to do. If they don't, take it out of the group's permission sets, or mute it.</p>
       <div id="riskGroups"></div>
     </div>
 
@@ -79,24 +96,22 @@
       <nav class="tabs" id="tabs" role="tablist"></nav>
       <p class="help" id="help"></p>
       <div class="toolbar">
-        <input type="search" id="search" placeholder="Search…" aria-label="Search this list">
-        <div class="seg" role="group" aria-label="Rows to show">
-          <button id="showDiff" aria-pressed="true">Only differences</button>
-          <button id="showAll" aria-pressed="false">Everything</button>
-        </div>
+        <input type="search" id="search" placeholder="Search all lists…" aria-label="Search all lists">
+        <label class="field" id="showWrap">Show <select id="showSel"></select></label>
+        <label class="field" id="narrowWrap" hidden><span id="narrowLabel">Right</span> <select id="narrowSel"></select></label>
+        <label class="check" id="powerWrap" hidden><input type="checkbox" id="powerOnly"> Powerful only</label>
         <label class="check"><input type="checkbox" id="showApi"> Show API names</label>
         <details class="menu">
           <summary class="button">Download ▾</summary>
           <div class="menu-items">
             <button id="csvTab">This list, as shown (CSV for Excel)</button>
-            <button id="csvDiff">All differences (CSV for Excel)</button>
-            <button id="csvAll">Everything (CSV for Excel)</button>
             <hr>
             <button id="saveA">Save first group to a file</button>
             <button id="saveB">Save second group to a file</button>
           </div>
         </details>
       </div>
+      <p class="filterline" id="filterLine" role="status"><span id="showing"></span> <button class="link" id="clearFilters" hidden>Clear filters</button></p>
       <div class="listtools" id="listTools" hidden>
         <button class="link" id="expandAll">Expand all</button>
         <button class="link" id="collapseAll">Collapse all</button>
@@ -113,6 +128,7 @@
 
   <p class="footer">Read-only: this page only reads from your org and never changes anything.</p>
 </main>
+<div id="reportHost" aria-hidden="true"></div>
 <script type="module" src="compare-groups.js"></script>
 </body>
 </html>
