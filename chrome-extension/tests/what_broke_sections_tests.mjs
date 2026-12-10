@@ -218,7 +218,7 @@ export async function run(test) {
   await test("sign-ins: no failure at all, and the permission case", async () => {
     const r = buildLoginResult([browser(5, 1, "Success")], NAMES, { tz: "UTC" });
     assert.equal(r.things, 0);
-    assert.equal(r.headline, "No sign-in problem found: 0 of 1 sign-ins failed.");
+    assert.equal(r.headline, "No sign-in problem found: 0 of 1 sign-in failed.");
     const denied = fakeApi([[() => true, err(403, "INSUFFICIENT_ACCESS")]]);
     await assert.rejects(() => loginsSection.read(denied, BOUNDS), (e) => e.status === 403);
     const p = plainProblem(err(403, "INSUFFICIENT_ACCESS"), { what: loginsSection.what, needs: loginsSection.needs });
@@ -307,7 +307,9 @@ export async function run(test) {
     const r = buildLimitsResult({ FileStorageMB: lim(100, -20), SingleEmail: lim(15, 40), PrivateConnectOutboundCalloutHourlyLimitMB: lim(0, 0), DailyApiRequests: lim(15000, 15000) });
     const over = r.groups.find((g) => g.limit.raw === "FileStorageMB");
     assert.match(over.lines[0][1], /^Over the limit: 120 of 100 MB$/);
-    assert.equal(over.lines[1][1], "0 MB");
+    assert.equal(over.lines[1][1], "0 MB, 20 MB over the limit", "Left is 0 and says by how much; the file has 0 in Left and the overrun in State");
+    assert.equal(r.csvRows.find((x) => x[1] === "FileStorageMB")[3], 0);
+    assert.equal(r.csvRows.find((x) => x[1] === "FileStorageMB")[7], "Over the limit by 20 MB");
     assert.equal(r.groups.length, 1, "more left than the maximum is not a problem and not a negative use");
     assert.equal(r.csvRows.length, 3, "a Max of 0 is not in the file");
     assert.ok(!r.csvRows.some((x) => x[1] === "PrivateConnectOutboundCalloutHourlyLimitMB"));
@@ -338,8 +340,8 @@ export async function run(test) {
     const r = buildLimitsResult({ ConcurrentSyncReportRuns: lim(20, 0), StreamingApiConcurrentClients: lim(20, 0), DailyApiRequests: lim(100, 100) });
     assert.equal(r.things, 0);
     assert.equal(r.groups.length, 0);
-    assert.match(r.caveats[0], /^2 limits that count what is running at one moment .* are not judged/);
-    assert.match(r.headline, /^No limit is 80% used\. 1 limits were checked\.$/);
+    assert.match(r.caveats[0], /^2 limits count what is running at one moment .* are not judged/);
+    assert.equal(r.headline, "No limit is 80% used. 1 limit was checked.");
     assert.throws(() => buildLimitsResult({}), /held no limits/);
     assert.throws(() => buildLimitsResult([]));
     assert.throws(() => buildLimitsResult(null));
@@ -783,7 +785,8 @@ export async function run(test) {
     assert.match(top, /We could not check other people's sign-ins\.$/);
     assert.ok(!/^Nothing failed/.test(top));
     const copy = summaryText(SECTIONS, st, BOUNDS, { tz: "UTC" });
-    assert.ok(copy.includes("Could not check: other people's sign-ins") && copy.includes("Not complete: Only your own sign-ins may have been visible."));
+    assert.ok(copy.includes("Failed sign-ins: No failure found, but other people's sign-ins could not be checked.") && copy.includes("Not complete: Only your own sign-ins may have been visible."));
+    assert.ok(!copy.includes("Could not check: other people's sign-ins"), "the headline says it: the copy does not say it again");
     assert.match(csvFileName(loginsSection, st.get("logins"), "x"), /-not-complete\.csv$/);
     assert.ok(sectionCsv(loginsSection, st.get("logins")).some((x) => /^Note: Only your own sign-ins may have been visible/.test(x[0])));
     // with the permission it is clean as before
@@ -981,16 +984,16 @@ export async function run(test) {
     const r = buildLoadResult([loadDetail(), loadDetail({ id: "750000000000002", state: "JobComplete" })], NAMES, { tz: "UTC" });
     assert.equal(r.things, 0);
     assert.equal(r.stopped, 1);
-    assert.match(r.headline, /^No data load failed\. 2 loads were checked\. 1 load was stopped before it finished \(often on purpose, so not counted as failed; listed below\)\.$/);
-    assert.match(r.caveats[0], /^1 data load was stopped before it finished\. This is often on purpose, so it is not counted as failed: Insert Account \(2026-12-09 /);
-    assert.equal(r.groups.length, 0);
+    assert.equal(r.headline, "No data load failed. 2 loads were checked. 1 load was stopped before it finished, not counted as failed.");
+    assert.deepEqual(r.caveats, [], "said once, in the headline: no second note");
+    assert.equal(r.groups.length, 1, "it has its own entry in the list");
     assert.equal(r.csvRows.length, 1, "it is in the file with its own state");
-    assert.match(r.csvRows[0][6], /^Stopped before it finished \(not counted as failed\)$/);
+    assert.equal(r.csvRows[0][6], "Stopped before it finished, often on purpose (not counted as failed)");
     const failing = buildLoadResult([loadDetail({ numberRecordsFailed: 2 })], NAMES, { tz: "UTC" });
     assert.equal(failing.things, 1);
     assert.equal(failing.stopped, 0);
     const lines = failing.groups[0].lines;
-    assert.equal(lines.find((l) => l[0] === "State")[1], "Stopped before it finished");
+    assert.equal(lines.find((l) => l[0] === "State")[1], "Stopped before it finished", "a stopped load with refused rows is a failed one, with the plain state");
   });
 
   await test("jobs: a stopped Apex job (Aborted, no errors) is shown on its own line and never counted; failing to read them is said", async () => {
@@ -999,10 +1002,10 @@ export async function run(test) {
     const r = buildJobResult([], [], { abortedRows: stopped });
     assert.equal(r.things, 0);
     assert.equal(r.stopped, 2);
-    assert.match(r.headline, /^No background job failed\. 2 Apex jobs were stopped before they finished \(often on purpose, so not counted as failed; listed below\)\.$/);
-    assert.match(r.caveats[0], /^2 Apex jobs were stopped before they finished \(class: NightlyCleanupBatch x2\)\. This is often on purpose, so they are not counted as failed\.$/);
+    assert.equal(r.headline, "No background job failed. 2 Apex jobs were stopped before they finished, not counted as failed.");
+    assert.deepEqual(r.caveats, [], "said once, in the headline: no second note");
     const one = buildJobResult([], [], { abortedRows: [stopped[0]] });
-    assert.match(one.caveats[0], /^1 Apex job was stopped before it finished/);
+    assert.equal(one.headline, "No background job failed. 1 Apex job was stopped before it finished, not counted as failed.");
     // a stopped job with errors is a failed one, not a stopped one
     const withErrors = buildJobResult([{ ...stopped[0], NumberOfErrors: 3, Status: "Aborted", TotalJobItems: 5 }], [], { abortedRows: [{ ...stopped[0], NumberOfErrors: 3 }] });
     assert.equal(withErrors.things, 1);
@@ -1195,7 +1198,7 @@ export async function run(test) {
 
   await test("page: it draws the badge words and the group's own words; nothing about a section is named in it", () => {
     const page = read("tools/what-broke/what-broke.js");
-    assert.ok(page.includes("toneLabel(section, tone)") && page.includes("groupWhen(g, TZ)"));
+    assert.ok(page.includes("toneLabel(section, tone, st)") && page.includes("groupWhen(g, TZ)"));
     assert.ok(page.includes("section.kind"));
     assert.equal(groupWhen({ whenText: "", times: 3 }, "UTC"), "");
     assert.equal(groupWhen({ times: 1, first: NOW, last: NOW }, "UTC"), "at 2026-12-09 3:30 PM");

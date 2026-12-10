@@ -71,7 +71,7 @@ export function buildFlowResult(rows, labels, { capped = false, namesFailed = fa
   const info = [
     fromRun === 0 ? "Flow names come from the flows themselves."
       : fromFlow === 0 ? "Flow names come from the label saved with each run, which a flow builder can change."
-        : `Flow names come from the flows themselves for ${nf(fromFlow)} runs and from the label saved with the run for ${nf(fromRun)}; a flow builder can change that label.`,
+        : `Flow names come from the flows themselves for ${countOf(fromFlow, ["run", "runs"])} and from the label saved with the run for ${countOf(fromRun, ["run", "runs"])}; a flow builder can change that label.`,
     "\"Run recorded under\" is the user Salesforce saved with the run. For a flow that starts by itself, such as a scheduled flow, that is not necessarily the person who caused it.",
   ];
   const caveats = [];

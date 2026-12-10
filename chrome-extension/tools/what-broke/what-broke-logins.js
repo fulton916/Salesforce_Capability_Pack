@@ -146,8 +146,9 @@ export function buildLoginResult(rows, names, { capped = false, tz, viewer = nul
     things,
     coverage: capped ? `the newest ${nf(MAX_ROWS)} sign-ins of this period` : "",
     headline: things
-      ? `${joinWords(parts)}. ${nf(failedRows)} of ${nf(rowsRead)} sign-ins failed.${recoveredWords ? ` ${recoveredWords}` : ""}`
-      : `No sign-in problem found: ${nf(failedRows)} of ${nf(rowsRead)} sign-ins failed${recovered.length ? `, and ${recoveredWho} failed and then got in` : ""}.`,
+      ? `${joinWords(parts)}. ${nf(failedRows)} of ${countOf(rowsRead, ["sign-in", "sign-ins"])} failed.${recoveredWords ? ` ${recoveredWords}` : ""}`
+      : !rowsRead ? "No sign-ins were recorded in this period."
+        : `No sign-in problem found: ${nf(failedRows)} of ${countOf(rowsRead, ["sign-in", "sign-ins"])} failed${recovered.length ? `, and ${recoveredWho} failed and then got in` : ""}.`,
     groups,
     info: [
       "A person who failed and then signed in again is not counted. A lockout, a person who has not signed in since, and a program whose newest sign-in failed are counted.",

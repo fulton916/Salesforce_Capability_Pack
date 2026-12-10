@@ -8,7 +8,7 @@ import { startLiveReload } from "../../shared/livereload.js";
 import { issueUrl, FEEDBACK_TOOLS, versionText } from "../../shared/feedback.js";
 import {
   PERIODS, DEFAULT_PERIOD, MAX_GROUPS_SHOWN, timeZoneName, periodBounds, formatClock, topSentence, sectionHeadline, sectionTone, toneLabel, groupWhen,
-  summaryText, sectionCsv, sectionNotes, csvFileName, csvButtonNote, versionInfo, readAtText, nf,
+  summaryText, sectionCsv, sectionNotes, pageNotes, csvFileName, csvButtonNote, versionInfo, readAtText, nf,
 } from "./what-broke-logic.js";
 import { runSections } from "./what-broke-read.js";
 import { createConnector } from "./what-broke-connect.js";
@@ -101,7 +101,7 @@ function drawSection(section) {
   const body = [];
   body.push(el("div", { class: "wb-head" },
     el("h2", { id: `h-${section.id}`, text: section.title }),
-    el("span", { class: "tone", text: toneLabel(section, tone) }),
+    el("span", { class: "tone", text: toneLabel(section, tone, st) }),
     r ? el("span", { class: "count", text: `${nf(r.things)} ${r.things === 1 ? section.noun[0] : section.noun[1]}` }) : null));
   body.push(el("p", { class: "wb-headline", text: sectionHeadline(section, st, vi) }));
   if (st.status === "unreadable" || st.status === "login") {
@@ -109,7 +109,7 @@ function drawSection(section) {
     body.push(el("div", { class: "wb-problem" }, st.problem?.raw ? el("details", { class: "tech" }, el("summary", { text: "Technical details" }), el("div", { text: st.problem.raw })) : null));
   }
   if (r) {
-    for (const c of sectionNotes(st)) body.push(el("p", { class: "cap", text: c }));
+    for (const c of pageNotes(st)) body.push(el("p", { class: "cap", text: c }));
     for (const c of r.caveats || []) body.push(el("p", { class: "hint", text: c }));
     if (!r.groups.length && tone !== "partial") body.push(el("p", { class: "wb-checked", text: section.checked }));
     if (r.groups.length) {

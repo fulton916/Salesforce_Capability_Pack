@@ -190,7 +190,9 @@ export function buildQuietResult(found, names, { from, tz, baselineCut = false, 
     gaps: notes.gaps,
     headline: !viewer || viewer.logins === "yes" ? (quiet.length
       ? `${countOf(quiet.length, ["integration that signed in regularly has", "integrations that signed in regularly have"])} not signed in since ${formatClock(from, tz)}. ${nf(judged)} regular ${judged === 1 ? "integration was" : "integrations were"} checked.`
-      : `No regular integration has gone quiet. ${nf(judged)} regular ${judged === 1 ? "integration was" : "integrations were"} checked.`) : "Not checked.",
+      : judged
+        ? `No regular integration has gone quiet. ${nf(judged)} regular ${judged === 1 ? "integration was" : "integrations were"} checked.`
+        : `No integration has gone quiet: none signed in on at least ${MIN_DAYS} different days of the ${BASELINE_DAYS} days before this period, so none was regular enough to judge.`) : "Not checked.",
     groups,
     info: [
       "A server-to-server sign-in (JWT, client credentials, SAML bearer, username-password, SOAP and other API logins) is judged for each user and app. An app that people sign in to (refresh token, device) is judged as a whole: if anyone signed in with it since the period began it is working, so one person who stopped is not flagged.",

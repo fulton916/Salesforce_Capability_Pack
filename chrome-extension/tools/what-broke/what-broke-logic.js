@@ -26,6 +26,13 @@
 //     things,                       // how many THINGS failed (2 flows), not how many times (for an "attention" section: how many need attention)
 //     phrase,                       // (optional, "attention" sections) what the top sentence says instead of "<things> <noun>":
 //                                   // "the data storage limit is 86% used"
+//     phrases: [string],            // (optional, "attention" sections) the same as a list, one piece per thing. The top sentence joins
+//                                   // ALL pieces of ALL sections in one flat list ("a, b and c"), so a piece never holds its own "and".
+//                                   // Used instead of `phrase` when there is one.
+//     stoppedText,                  // (optional) the one sentence about the stopped things ("1 load was stopped before it finished, not counted
+//                                   // as failed."): the frame adds it to the headline it writes itself for a cut-short answer
+//     stopped,                      // (optional) how many things were stopped before they finished (not counted in `things`): the
+//                                   // badge of a section with nothing failed then says "Nothing failed, 1 stopped" (see toneLabel)
 //     headline,                     // one plain sentence for the section ("2 flows failed, 5 times in all.")
 //     groups: [{ title, times, first, last, lines: [[label, text]], whenText }],   // first/last in ms; `whenText` (optional) replaces
 //                                   // "3 times: first ..., last ..." ("" says nothing: a limit has no time)
@@ -316,6 +323,13 @@ export function plainProblem(e, { what = "this", needs = "" } = {}) {
   if (status === 400 && /INVALID_TYPE|INVALID_FIELD|No such column|sObject type/i.test(`${code} ${raw}`)) {
     return { message: `Salesforce did not offer ${what} to this page: a field or list it needs is not available to this login or in this version of the Salesforce API.${needs ? ` One possible reason is a missing permission (${needs}).` : ""}`, raw, login: false };
   }
+  // The page's own question was refused, or took longer than Salesforce allows: more than "no usable answer", and not the same advice.
+  if (/QUERY_TIMEOUT/i.test(`${code} ${raw}`)) {
+    return { message: `Salesforce took too long to answer the question about ${what}. A shorter period, or trying again with Refresh, can help; if it keeps happening, open Technical details and share them.`, raw, login: false };
+  }
+  if (/MALFORMED_QUERY/i.test(`${code} ${raw}`)) {
+    return { message: `Salesforce did not give an answer this page could use: it did not accept the question this page asked about ${what}. Trying again will probably not help; open Technical details and share them.`, raw, login: false };
+  }
   if (status === 404 || (status === 400 && /not supported/i.test(`${code} ${raw}`))) {
     return { message: `This org does not offer ${what} to this page.${needs ? ` It needs ${needs}.` : ""}`, raw, login: false };
   }
@@ -383,7 +397,7 @@ export function tally(sections, states) {
       if (r.caps?.length) out.capped = true;
       if (kind === "attention") {
         out.attentionTotal += r.things;
-        out.attention.push({ section: s, things: r.things, phrase: r.phrase || countOf(r.things, s.noun) });
+        out.attention.push({ section: s, things: r.things, phrase: r.phrase || countOf(r.things, s.noun), phrases: r.phrases?.length ? r.phrases : [r.phrase || countOf(r.things, s.noun)] });
       } else {
         out.total += r.things;
         out.failing.push({ section: s, things: r.things });
@@ -408,7 +422,7 @@ export function topSentence(sections, states, bounds, vi = { gap: false }) {
   const capTexts = t.partial.map((p) => p.text).filter(Boolean);
   const things = t.total === 1 ? "1 thing" : `${nf(t.total)} things`;
   const failed = t.failing.length ? `${things} failed ${since}: ${joinWords(t.failing.map((f) => countOf(f.things, f.section.noun)))}.` : "";
-  const attn = t.attention.length ? `${t.attentionTotal === 1 ? "1 thing needs" : `${nf(t.attentionTotal)} things need`} attention now: ${joinWords(t.attention.map((f) => f.phrase))}.` : "";
+  const attn = t.attention.length ? `${t.attentionTotal === 1 ? "1 thing needs" : `${nf(t.attentionTotal)} things need`} attention now: ${joinWords(t.attention.flatMap((f) => f.phrases))}.` : "";
   const expired = t.loginShorts.length ? `Your Salesforce session expired, so we could not check ${joinWords(t.loginShorts)}. Reload the Salesforce tab, then press Refresh.` : "";
   const bits = [];
   if (t.pending) {
@@ -465,6 +479,16 @@ export function sectionNotes(st, extra = []) {
   ];
 }
 
+/** True when the headline of a section with no failure already says which parts could not be checked ("..., but X could not be
+ * checked."): the note "We could not check X." and the copy's "Could not check: X" would only say it again. */
+const headlineSaysNotChecked = (st) => isPartial(st) && !st.result.coverage && !(st.result.caps?.length);
+
+/** The notes the page shows under a section's heading: `sectionNotes` without what the headline already says. (The CSV keeps all.) */
+export function pageNotes(st, extra = []) {
+  const said = headlineSaysNotChecked(st) ? new Set((st.result.notChecked || []).map((c) => `We could not check ${c}.`)) : new Set();
+  return sectionNotes(st, extra).filter((n) => !said.has(n));
+}
+
 /** True when the CSV of this section is the whole story. */
 export const csvComplete = (st, extra = []) => sectionNotes(st, extra).length === 0;
 
@@ -493,14 +517,15 @@ export function sectionHeadline(section, st, vi = { gap: false }) {
   if (st.status === "unreadable") return `We could not check ${section.short}. ${st.problem?.message || ""}`.trim();
   const attention = kindOf(section) === "attention";
   const none = attention ? "Nothing found that needs attention" : "No failure found";
+  const stoppedTail = st.result?.stoppedText ? ` ${st.result.stoppedText}` : ""; // said once, here, whatever else the headline says
   if (isPartial(st)) {
     const r = st.result;
-    if (r.coverage) return `${none} in ${r.coverage}.`;
-    if (r.caps?.length) return `${none} in what was read, but the list was cut short.`;
-    return `${none}, but ${joinWords(r.notChecked)} could not be checked.`;
+    if (r.coverage) return `${none} in ${r.coverage}.${stoppedTail}`;
+    if (r.caps?.length) return `${none} in what was read, but the list was cut short.${stoppedTail}`;
+    return `${none}, but ${joinWords(r.notChecked)} could not be checked.${stoppedTail}`;
   }
   const newer = attention ? NEWER_FEATURES_ATTENTION_TEXT : NEWER_FEATURES_TEXT;
-  if (vi.gap && st.status === "ok" && !(st.result.things > 0)) return `${none}, but ${newer.charAt(0).toLowerCase()}${newer.slice(1)}`;
+  if (vi.gap && st.status === "ok" && !(st.result.things > 0)) return `${none}, but ${newer.charAt(0).toLowerCase()}${newer.slice(1)}${stoppedTail}`;
   return st.result.headline;
 }
 
@@ -516,8 +541,13 @@ export function sectionTone(st, vi = { gap: false }) {
 export const TONE_LABEL = { pending: "Checking", failed: "Failed", clean: "Nothing failed", partial: "Not fully checked", unreadable: "Could not check" };
 /** The words for a state section: a limit at 85% has not "Failed". */
 export const TONE_LABEL_ATTENTION = { ...TONE_LABEL, failed: "Needs attention", clean: "Nothing needs attention" };
-/** The badge words for this section in this tone. */
-export const toneLabel = (section, tone) => (kindOf(section) === "attention" ? TONE_LABEL_ATTENTION : TONE_LABEL)[tone];
+/** The badge words for this section in this tone. `st` (optional) is the section's state: a clean section that set something
+ * aside as "stopped" says so in the badge ("Nothing failed, 1 stopped"), so it is not read as "nothing to see". */
+export function toneLabel(section, tone, st) {
+  const label = (kindOf(section) === "attention" ? TONE_LABEL_ATTENTION : TONE_LABEL)[tone];
+  const stopped = tone === "clean" && st?.status === "ok" ? Number(st.result?.stopped) || 0 : 0;
+  return stopped > 0 ? `${label}, ${nf(stopped)} stopped` : label;
+}
 
 // ---------- copy and CSV ----------
 
@@ -542,7 +572,7 @@ export function summaryText(sections, states, bounds, { org = "", readAt = null,
       for (const [label, value] of g.summaryLines || g.lines) lines.push(`      ${label}: ${value}`);
     }
     for (const c of r.caps || []) lines.push(`  Cut short: ${c}`);
-    for (const c of r.notChecked || []) lines.push(`  Could not check: ${c}`);
+    if (!headlineSaysNotChecked(st)) for (const c of r.notChecked || []) lines.push(`  Could not check: ${c}`);
     for (const c of r.gaps || []) lines.push(`  Not complete: ${c}`);
     for (const c of r.caveats || []) lines.push(`  Note: ${c}`);
   }

@@ -268,7 +268,7 @@ export async function run(test) {
     assert.match(label.info[0], /label saved with each run, which a flow builder can change/);
     assert.ok(label.info.some((t) => /could not be read/.test(t)));
     const mixed = buildFlowResult([flowRow(1), flowRow(2, { FlowVersionViewId: "301000000000009" })], new Map([["301000000000001", "A"]]));
-    assert.match(mixed.info[0], /for 1 runs and from the label saved with the run for 1/);
+    assert.match(mixed.info[0], /for 1 run and from the label saved with the run for 1 run;/);
     assert.equal(stripRunStamp("My Flow 12/9/2026, 7:45 PM"), "My Flow");
     assert.equal(stripRunStamp("My Flow"), "My Flow");
     assert.equal(buildFlowResult([flowRow(1, { InterviewLabel: "", FlowVersionViewId: null })], new Map()).groups[0].title, "(a flow with no name)");
@@ -356,7 +356,9 @@ export async function run(test) {
     assert.equal(q.first, NOW - 3 * 60000);
     assert.equal(q.last, NOW - 60000);
     assert.equal(q.lines[0][1], "Queueable");
-    assert.equal(q.lines[1][1], "ZZ made-up failure, Other message");
+    assert.equal(q.lines[1][0], "State");
+    assert.equal(q.lines[1][1], "Failed");
+    assert.equal(q.lines[2][1], "ZZ made-up failure, Other message");
     const b = r.groups.find((g) => g.title === "ZZ_Batch");
     assert.deepEqual(b.lines.find((l) => l[0] === "Items with errors"), ["Items with errors", "2 of 10"]);
     assert.ok(r.groups.some((g) => g.title === "A future method"));
@@ -670,7 +672,8 @@ export async function run(test) {
     assert.ok(r.groups[0].lines.some((l) => l[0] === "Component problem"));
     const bad = r.groups[1].lines.find((l) => l[0] === "What went wrong");
     assert.equal(bad[1], "The reason could not be read (Salesforce no longer has it). Open the deployment in Setup for the details.");
-    assert.match(r.headline, /The reason could not be read for 1 of them\./);
+    assert.ok(!/could not be read/.test(r.headline), "said once, in the notes, not also in the headline");
+    assert.ok(r.gaps.some((g) => /The reason could not be read for 1 deployment;/.test(g)));
     assert.match(r.csvRows[1][deploysSection.csvHeader.indexOf("Reason")], /^could not be read/);
     const denied = await deploysSection.read(reasonApi(() => err(403, "INSUFFICIENT_ACCESS"), rows), BOUNDS);
     assert.match(denied.groups[0].lines.find((l) => l[0] === "What went wrong")[1], /Salesforce did not let you read it/);
@@ -687,7 +690,8 @@ export async function run(test) {
     assert.equal(api.urls.filter((u) => /deployRequest/.test(u)).length, MAX_REASONS);
     assert.equal(MAX_REASONS, 20);
     assert.ok(api.maxInFlight <= REASONS_AT_A_TIME, `saw ${api.maxInFlight} at a time`);
-    assert.match(r.headline, /Reasons were read for the newest 20 only/);
+    assert.ok(!/Reasons were read/.test(r.headline), "said once, in the notes, not also in the headline");
+    assert.ok(r.gaps.some((g) => /Reasons were read for the newest 20 deployments only/.test(g)));
     assert.ok(!r.groups[24].lines.some((l) => l[0] === "Component problem"), "the 21st shows counts only");
     assert.equal(DEPLOY_ID.test("0Af000000000001"), true);
     assert.equal(DEPLOY_ID.test("0Af000000000001AAA"), true);
@@ -1094,7 +1098,8 @@ export async function run(test) {
     assert.deepEqual(rows[rows.length - 1], ["Note: We could not check scheduled jobs."]);
     assert.match(csvFileName(jobsSection, st, "x"), /-not-complete\.csv$/);
     const text = summaryText([jobsSection], new Map([["jobs", st]]), BOUNDS, { tz: "UTC" });
-    assert.match(text, /Could not check: scheduled jobs/);
+    assert.match(text, /Background jobs: No failure found, but scheduled jobs could not be checked\./);
+    assert.ok(!/Could not check: scheduled jobs/.test(text), "the headline says it: the copy does not say it again");
     // and the real demo
     const states = new Map();
     await runSections(demoApi("failures", new Date(NOW), { delayMs: 0 }), SECTIONS, BOUNDS, { onUpdate: (id, s) => states.set(id, s) });
