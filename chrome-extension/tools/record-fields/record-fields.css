@@ -1,0 +1,55 @@
+/* Copyright (c) 2026 Sean R Fulton. All rights reserved. No permission is granted to use, copy, modify,
+   or distribute this software without written permission. */
+/* Additions for the "All fields of this record" page. pack.css (shared) comes first. */
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.inputrow { display: flex; gap: 8px; flex-wrap: wrap; }
+.inputrow input { flex: 1 1 280px; min-width: 0; font-family: var(--mono); font-size: 14px; }
+.demo-hints { margin: 8px 0 0; padding-left: 0; list-style: none; font-size: 14px; }
+.demo-hints li { margin: 6px 0; display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
+.demo-hints code { font: 12px var(--mono); overflow-wrap: anywhere; }
+.demo-hints span { flex: 1 1 220px; min-width: 0; overflow-wrap: anywhere; }
+.panel h2 { margin-bottom: 4px; }
+.actions.tight { margin-top: 8px; }
+.copied { color: var(--good); font-size: 14px; }
+.linknote { background: var(--warn-bg); border: 1px solid var(--line); border-left: 3px solid var(--warn); border-radius: var(--radius); padding: 8px 12px; margin: 12px 0 0; overflow-wrap: anywhere; }
+
+.facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 16px; margin: 8px 0 0; }
+.facts dt { color: var(--muted); font-size: 14px; }
+.facts dd { margin: 0; overflow-wrap: anywhere; display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
+.facts .id { font: 14px var(--mono); }
+@media (max-width: 480px) { .facts { grid-template-columns: minmax(0, 1fr); gap: 0; } .facts dd { margin-bottom: 8px; } }
+
+.controls { display: flex; gap: 8px 16px; align-items: center; flex-wrap: wrap; margin-top: 8px; }
+.controls input[type="search"] { flex: 1 1 260px; min-width: 0; }
+.check { display: inline-flex; gap: 6px; align-items: center; }
+.count { margin: 8px 0 0; font-weight: 600; font-size: 14px; }
+#copyFallback { margin-top: 12px; }
+#copyFallback textarea { width: 100%; font: 13px var(--mono); }
+
+button.mini { padding: 2px 10px; font-size: 13px; }
+.fields { list-style: none; margin: 12px 0 0; padding: 0; border-top: 1px solid var(--line); }
+.frow { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr) auto; gap: 4px 16px; padding: 10px 4px; border-bottom: 1px solid var(--line); align-items: start; }
+.fname { min-width: 0; }
+.flabel { font-weight: 600; overflow-wrap: anywhere; }
+.fapi { display: block; font: 12px var(--mono); color: var(--muted); overflow-wrap: anywhere; }
+.ftype { display: block; font-size: 12px; color: var(--muted); }
+.fval { min-width: 0; }
+.vtext { white-space: pre-wrap; overflow-wrap: anywhere; }
+.vtext.empty, .vtext.unread { color: var(--muted); font-style: italic; }
+.vtext.empty { padding: 0; text-align: left; } /* pack.css's .empty is a big centred "nothing here" block */
+.vtext.unread { color: var(--warn); }
+.vtext.long:not(.open) { display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
+.fstored { font-size: 12px; color: var(--muted); margin-top: 2px; display: flex; gap: 6px; align-items: baseline; flex-wrap: wrap; }
+.fstored code { font: 12px var(--mono); overflow-wrap: anywhere; min-width: 0; }
+.fnote { font-size: 12px; color: var(--warn); margin-top: 2px; }
+.fcopy { display: flex; gap: 4px; }
+@media (max-width: 640px) {
+  .frow { grid-template-columns: minmax(0, 1fr) auto; }
+  .fname { grid-column: 1 / -1; }
+  .frow { gap: 2px 12px; padding: 8px 4px; }
+  .fval .vtext, .fval .fstored, .fval .fnote { margin-top: 0; }
+  .fcopy { align-self: start; }
+}
+#tech { font: 12px var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; margin-top: 4px; }
+#demoHints { margin-top: 12px; font-size: 14px; }
+#demoHints summary { cursor: pointer; color: var(--link); }

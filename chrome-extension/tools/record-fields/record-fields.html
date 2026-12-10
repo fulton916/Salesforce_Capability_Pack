@@ -1,0 +1,83 @@
+<!doctype html>
+<!-- Copyright (c) 2026 Sean R Fulton. All rights reserved. No permission is granted to use, copy, modify,
+     or distribute this software without written permission. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>All fields of this record</title>
+<link rel="stylesheet" href="../../shared/pack.css">
+<link rel="stylesheet" href="record-fields.css">
+</head>
+<body>
+<header class="top">
+  <h1>All fields of this record</h1>
+  <div class="org" id="org">Not connected</div>
+  <div class="feedback-links" id="feedback" aria-label="Feedback"></div>
+</header>
+
+<main>
+  <section class="panel" id="panelRecord">
+    <h2 class="step">The record</h2>
+    <div class="org-only">
+      <label class="pick-label" for="recordInput">Record Id or record address</label>
+      <div class="inputrow">
+        <input type="text" id="recordInput" class="psg-input" autocomplete="off" spellcheck="false" placeholder="Paste a record Id (15 or 18 characters) or the address of a record page">
+        <button id="show" class="primary">Show all fields</button>
+      </div>
+      <p class="hint">Started from a record page, this is filled in for you. Paste a different Id or address to look at another record.</p>
+    </div>
+    <details id="demoHints" open hidden>
+      <summary>Things to try in this demo (made-up data, nothing is read from an org)</summary>
+      <ul class="demo-hints" id="demoHintList"></ul>
+    </details>
+    <div class="actions"><span id="progress" role="status"></span></div>
+    <div id="error" class="error" hidden role="alert"></div>
+  </section>
+
+  <section id="results" hidden>
+    <div class="panel">
+      <h2 id="aboutHead">About this record</h2>
+      <dl id="facts" class="facts"></dl>
+      <div class="actions">
+        <button id="refresh">Refresh</button>
+        <span id="readAt" class="hint"></span>
+        <span id="copiedId" role="status" class="copied"></span>
+      </div>
+      <p class="hint" id="hiddenNote"></p>
+      <p class="linknote" id="linkProblem" hidden role="status"></p>
+    </div>
+
+    <div class="panel">
+      <h2 id="fieldsHead">Fields</h2>
+      <div class="controls">
+        <label class="sr" for="search">Search the fields</label>
+        <input type="search" id="search" autocomplete="off" placeholder="Search by label, API name or value">
+        <label class="check"><input type="checkbox" id="hideEmpty"> Hide empty fields</label>
+      </div>
+      <p class="count" id="count" role="status" aria-live="polite"></p>
+      <div class="actions tight">
+        <button id="copyAll">Copy the shown fields</button>
+        <button id="csv">Download for Excel</button>
+        <span id="copied" role="status" class="copied"></span>
+      </div>
+      <p class="hint" id="guardNote" role="status"></p>
+      <div id="copyFallback" hidden>
+        <p class="hint">Your browser did not allow copying. Select all and copy it yourself.</p>
+        <textarea id="copyText" rows="8" readonly spellcheck="false" aria-label="Text to copy"></textarea>
+      </div>
+      <ul id="rows" class="fields"></ul>
+      <p class="hint" id="noMatch" hidden>No field matches. Clear the search or untick "Hide empty fields".</p>
+    </div>
+
+    <details class="panel notes" id="notesPanel" hidden>
+      <summary>Technical details</summary>
+      <div id="tech"></div>
+    </details>
+  </section>
+
+  <p class="footer">Read-only: this page only reads from your org and never changes anything. Nothing about the record is saved.</p>
+</main>
+<script type="module" src="record-fields.js"></script>
+</body>
+</html>

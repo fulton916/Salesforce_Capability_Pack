@@ -43,6 +43,15 @@ export const TOOLS = [
     noRecordDescription: "Open a record first, then explain who can see it and why",
   },
   {
+    id: "record-fields",
+    page: "tools/record-fields/record-fields.html",
+    title: "All fields of this record",
+    description: "See every field of the record open in this tab, including those not on the page layout, with labels, values and API names",
+    // Starts from the record open in this tab: its Id goes in the address of the page (an Id or address can also be pasted there).
+    needsRecord: true,
+    noRecordDescription: "Open a record first, or paste a record Id on the page, to see all its fields",
+  },
+  {
     id: "flow-usage",
     page: "tools/flow-usage/flow-usage.html",
     title: "Where is it used?",
