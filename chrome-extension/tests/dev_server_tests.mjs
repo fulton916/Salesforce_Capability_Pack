@@ -121,6 +121,28 @@ export async function run(test) {
     assert.ok(!existsSync(path.join(ext, "dev", "__pycache__")), "dev/__pycache__ was created");
   });
 
+  await test("the dev server adds the dev script for the changes switch to tool pages only with --no-org and changes=1 (never to anything else)", async () => {
+    const py = findPython();
+    assert.ok(py, "No working Python found.");
+    const port = await freePort();
+    const child = spawn(py, [path.join(ext, "dev", "dev_server.py"), "--no-org", "--port", String(port)], { stdio: "ignore", env: { ...process.env, PYTHONDONTWRITEBYTECODE: "1" } });
+    const body = (p) => new Promise((resolve, reject) => {
+      http.get({ host: "127.0.0.1", port, path: p, headers: { Host: `127.0.0.1:${port}` } }, (res) => { let t = ""; res.setEncoding("utf8"); res.on("data", (c) => (t += c)); res.on("end", () => resolve(t)); }).on("error", reject);
+    });
+    try {
+      await waitUntilUp(port, child);
+      const page = "/tools/record-fields/record-fields.html";
+      assert.ok((await body(`${page}?demo=1&changes=1`)).includes('<script type="module" src="/dev/dev-changes.js"></script>'));
+      assert.ok(!(await body(`${page}?demo=1`)).includes("dev-changes"), "no parameter, no script");
+      assert.ok(!(await body(`${page}?demo=1&changes=2`)).includes("dev-changes"));
+      assert.ok(!(await body("/settings.html?changes=1")).includes("dev-changes"), "not Settings");
+      assert.ok(!(await body("/tools/record-fields/record-fields.js?changes=1")).includes("dev-changes"), "not a script");
+      assert.ok((await body("/dev/dev-changes.js")).includes("useDevStorage"), "the script itself is served");
+    } finally {
+      child.kill();
+    }
+  });
+
   await test("the dev server refuses Tooling API paths that run code, and cross-site requests on all four forwarding routes", async () => {
     const py = findPython();
     assert.ok(py, "No working Python found.");

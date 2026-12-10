@@ -108,9 +108,21 @@ function offNote() {
   return el("p", { class: "cp-off", role: "status", tabindex: "-1" }, OFF_TEXT.slice(0, at), link, OFF_TEXT.slice(at + mark.length));
 }
 
+/** What the preview table shows for one value: the stored value from the plan, always, with what a person recognises in front of it
+ *  when the tool gives that (a picklist's label, a lookup's name). The tool's text never replaces the stored value. */
+export function valueShown(describeValue, f, side) {
+  const raw = side === "old" ? f.oldText : f.newText;
+  let said;
+  try { said = describeValue?.(f, side); } catch { said = undefined; }
+  if (typeof said === "string" && said && said !== raw) return raw ? `${said} (${raw})` : said;
+  return raw || "(empty)";
+}
+
 /** Draws the panel for `plan` (from planUpdate / planCreate) inside `container`. Resolves to { destroy() } once drawn.
- *  options: onDone(result) after a save ends. */
-export async function mountChangePanel(container, plan, { onDone } = {}) {
+ *  options: onDone(result) after a save ends; onStart() when the save begins (after the switch was read again), then either onDone or
+ *  onAbort() (the save could not be started after all);
+ *  describeValue(field, "old" | "new") -> text a person recognises, shown in front of the stored value. */
+export async function mountChangePanel(container, plan, { onDone, onStart, onAbort, describeValue } = {}) {
   container.replaceChildren();
   container.classList.add("change-panel");
   if (!(await readAllowChanges())) {
@@ -133,7 +145,7 @@ export async function mountChangePanel(container, plan, { onDone } = {}) {
   const counts = el("p", { class: "cp-counts", text: [`${plural(plan.counts.toSave, "record", "records")} will be ${verb}`, plan.counts.unchanged ? `${plural(plan.counts.unchanged, "record", "records")} already have these values` : "", skipped.length ? `${plural(skipped.length, "record", "records")} cannot be ${verb}` : ""].filter(Boolean).join(". ") + "." });
 
   const shown = changing.slice(0, SHOWN_RECORDS);
-  const previewRows = shown.flatMap((r) => r.fields.map((f, i) => [i === 0 ? r.name : "", f.label, ...(create ? [] : [clip(f.oldText || "(empty)")]), clip(f.newText || "(empty)")]));
+  const previewRows = shown.flatMap((r) => r.fields.map((f, i) => [i === 0 ? r.name : "", f.label, ...(create ? [] : [clip(valueShown(describeValue, f, "old"))]), clip(valueShown(describeValue, f, "new"))]));
   const preview = changing.length
     ? el("div", {}, table(["Record", "Field", ...(create ? [] : ["Old value"]), "New value"], previewRows),
         changing.length > SHOWN_RECORDS ? el("p", { class: "hint", text: `Showing the first ${SHOWN_RECORDS} of ${changing.length.toLocaleString("en-US")} records. The download has all of them.` }) : null)
@@ -182,6 +194,7 @@ export async function mountChangePanel(container, plan, { onDone } = {}) {
     started = true;
     dropSecondClick();
     if (!(await readAllowChanges())) { showOff(); return; } // the switch is read again now, not remembered from the preview
+    try { onStart?.(); } catch { /* the tool's listener must not break the panel */ }
     saveBtn.disabled = false; saveBtn.setAttribute("aria-disabled", "true"); countBox.disabled = true; nameBox.disabled = true;
     error.hidden = true;
     progressBox.hidden = false; stopBtn.hidden = false;
@@ -203,6 +216,7 @@ export async function mountChangePanel(container, plan, { onDone } = {}) {
       progressBox.hidden = true;
       error.textContent = e instanceof WriteError ? e.plain : "The save could not be started.";
       error.hidden = false;
+      try { onAbort?.(); } catch { /* the tool's listener must not break the panel */ }
       if (e instanceof WriteError && (e.code === "NOT_CONFIRMED" || e.code === "RUN_ACTIVE")) { started = false; saveBtn.removeAttribute("aria-disabled"); countBox.disabled = false; nameBox.disabled = false; refresh(); countBox.focus(); }
       else saveBtn.hidden = true;
       return;

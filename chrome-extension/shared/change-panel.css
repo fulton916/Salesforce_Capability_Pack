@@ -26,4 +26,4 @@
 .change-panel .cp-off:focus { outline: none; }
 .change-panel .cp-results { margin-top: 16px; }
 .change-panel .cp-results:empty { margin: 0; }
-@media (max-width: 480px) { .change-panel { padding: 12px; } }
+@media (max-width: 480px) { .change-panel { padding: 12px; } .change-panel .cp-wrap table { min-width: 460px; } } /* a narrow screen scrolls the table inside its box instead of squeezing the words */

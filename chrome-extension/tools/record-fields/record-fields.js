@@ -7,7 +7,8 @@ import { toCsv } from "../../shared/csv.js";
 import { startLiveReload } from "../../shared/livereload.js";
 import { issueUrl, FEEDBACK_TOOLS, versionText } from "../../shared/feedback.js";
 import { readRecord } from "./record-fields-read.js";
-import { DEMO_HINTS, IDS, demoFetch } from "./record-fields-demo.js";
+import { DEMO_HINTS, IDS, makeDemoFetch } from "./record-fields-demo.js";
+import { createEditor } from "./record-fields-edit.js";
 import { buildRows, filterRows, countText, topFacts, copyText, csvRows, guardedCount, guardNote, parseInput, createRunTracker, runLookup, recordHeading, errorWords, linkProblemText, notReturnedText, versionNoteText, EMPTY_WORD, HIDDEN_NOTE } from "./record-fields-logic.js";
 
 const params = new URLSearchParams(location.search);
@@ -39,6 +40,12 @@ try { manifestVersion = chrome.runtime.getManifest().version; } catch { /* dev s
 // Kept in memory for this page only.
 const state = { api: null, orgName: "", facts: null, rows: [], items: new Map(), shown: [], id: "" };
 const tracker = createRunTracker();
+// Changing values (only with "Allow changes to Salesforce" on): everything about it is in record-fields-edit.js. With the switch off it draws nothing.
+const editor = createEditor({
+  el, $, getState: () => state, locale: LOCALE,
+  rerender: async () => { if (state.facts) { await editor.prepare(state.facts); render(); } },
+  reload: (id) => load(id, { keepSearch: true }),
+});
 
 function showError(msg, raw) {
   const box = $("#error");
@@ -99,10 +106,12 @@ function rowItem(r) {
   }
   if (r.note) valueBox.append(el("div", { class: "fnote", text: r.note }));
   const canCopy = r.state === "value" && !r.file; // a file field holds no value to copy
-  return el("li", { class: "frow" },
+  const li = el("li", { class: "frow" },
     el("div", { class: "fname" }, el("span", { class: "flabel", text: r.label }), el("code", { class: "fapi", text: r.name }), el("span", { class: "ftype", text: r.typeText })),
     valueBox,
     el("div", { class: "fcopy" }, canCopy ? el("button", { class: "mini", type: "button", "aria-label": `Copy the value of ${r.label}`, text: "Copy", onclick: () => copy(r.shown, r.label, val) }) : null));
+  editor.decorate(r, li, valueBox);
+  return li;
 }
 
 function applyFilter() {
@@ -140,6 +149,7 @@ function render() {
   $("#copyFallback").hidden = true;
   $("#results").hidden = false;
   applyFilter();
+  editor.afterRender();
 }
 
 // ---------- reading ----------
@@ -170,15 +180,20 @@ function load(text, { keepSearch = false } = {}) {
       showError("");
     },
     onProgress: setProgress,
-    onResult(facts) { state.facts = facts; state.id = facts.id; render(); },
+    async onResult(facts) {
+      state.facts = facts; state.id = facts.id;
+      await editor.prepare(facts); // may this object be changed, and are the pending changes for this record?
+      if (state.facts === facts) render(); // not when another record was asked for meanwhile
+    },
     onError(e) { const w = errorWords(e); showError(w.message, w.raw); },
     onDone() { setProgress(""); $("#refresh").disabled = false; },
   });
 }
 
-$("#show").addEventListener("click", () => load($("#recordInput").value));
-$("#recordInput").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); load($("#recordInput").value); } });
-$("#refresh").addEventListener("click", () => { if (state.id) load(state.id, { keepSearch: true }); });
+// Asking for another record, or Refresh, first asks about changes that are not saved (editor.guard).
+$("#show").addEventListener("click", () => editor.guard(() => load($("#recordInput").value)));
+$("#recordInput").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); editor.guard(() => load($("#recordInput").value)); } });
+$("#refresh").addEventListener("click", () => { if (state.id) editor.guard(() => load(state.id, { keepSearch: true })); });
 let timer;
 $("#search").addEventListener("input", () => { clearTimeout(timer); timer = setTimeout(applyFilter, 120); });
 $("#hideEmpty").addEventListener("change", applyFilter);
@@ -233,10 +248,11 @@ function showOrg(o, host, via) {
 
 async function connect() {
   if (DEMO) {
-    state.api = new SfApi({ apiHost: "demo.invalid", sessionId: "demo", fetchImpl: demoFetch });
+    // base: the dev server's own address, the only address outside the extension that a change may be sent to (the made-up org answers it in memory)
+    state.api = new SfApi({ apiHost: "demo.invalid", sessionId: "demo", base: `${location.origin}/sf`, fetchImpl: makeDemoFetch() });
     $("#org").replaceChildren(el("span", { class: "badge demo", text: "DEMO" }), " Made-up org and records, no org connected");
     $("#demoHints").hidden = false;
-    $("#demoHintList").replaceChildren(...DEMO_HINTS.map(([id, text]) => el("li", {}, el("button", { class: "mini", type: "button", text: "Show", onclick: () => load(id) }), el("code", { text: id }), el("span", { text }))));
+    $("#demoHintList").replaceChildren(...DEMO_HINTS.map(([id, text]) => el("li", {}, el("button", { class: "mini", type: "button", text: "Show", onclick: () => editor.guard(() => load(id)) }), el("code", { text: id }), el("span", { text }))));
     return true;
   }
   try {
@@ -267,6 +283,7 @@ async function connect() {
 }
 
 async function start() {
+  await editor.init(); // reads the switch before the first record is drawn
   if (!(await connect())) return;
   const given = params.get("record") || (DEMO ? IDS.account : "");
   if (given) load(given); else $("#recordInput").focus();

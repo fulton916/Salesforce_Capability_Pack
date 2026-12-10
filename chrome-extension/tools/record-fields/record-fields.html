@@ -7,6 +7,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>All fields of this record</title>
 <link rel="stylesheet" href="../../shared/pack.css">
+<link rel="stylesheet" href="../../shared/change-panel.css">
 <link rel="stylesheet" href="record-fields.css">
 </head>
 <body>
@@ -50,6 +51,17 @@
 
     <div class="panel">
       <h2 id="fieldsHead">Fields</h2>
+      <p class="hint" id="editNote" hidden></p>
+      <span id="editLive" class="sr" role="status" aria-live="polite"></span>
+      <div id="guardBox" class="guard" role="alertdialog" aria-labelledby="guardText" hidden></div>
+      <div id="editStatus" class="editstatus" role="status" tabindex="-1" hidden></div>
+      <section id="pendingBox" class="pending" aria-labelledby="pendingHead" hidden>
+        <h3 id="pendingHead" tabindex="-1">0 changes waiting</h3>
+        <ul id="pendingList"></ul>
+        <ul id="pendingWarn" class="pwarn" role="status"></ul>
+        <div class="actions"><button id="review" class="primary" type="button">Review and save</button></div>
+      </section>
+      <div id="changePanel"></div>
       <div class="controls">
         <label class="sr" for="search">Search the fields</label>
         <input type="search" id="search" autocomplete="off" placeholder="Search by label, API name or value">
@@ -76,7 +88,7 @@
     </details>
   </section>
 
-  <p class="footer">Read-only: this page only reads from your org and never changes anything. Nothing about the record is saved.</p>
+  <p class="footer" id="footer">Read-only: this page only reads from your org and never changes anything. Nothing about the record is saved. Changing values can be turned on in the extension's Settings.</p>
 </main>
 <script type="module" src="record-fields.js"></script>
 </body>

@@ -1,0 +1,336 @@
+// Copyright (c) 2026 Sean R Fulton. All rights reserved. No permission is granted to use, copy, modify,
+// or distribute this software without written permission.
+
+// "All fields of this record", changing a value. The only file of this tool that sends anything (through planUpdate and the shared panel,
+// both in shared/): everything else here is the page. Works only while "Allow changes to Salesforce" is on and the object may be changed
+// (canChangeObject); with the switch off nothing here draws anything. The rules are in record-fields-edit-logic.js, the reads in -edit-read.js.
+// Org text goes onto the page with textContent only. Nothing is stored: pending changes live in this page until saved, undone or closed.
+import { readAllowChanges, watchAllowChanges } from "../../shared/menu-settings.js";
+import { canChangeObject, planUpdate, sameValue, WriteError } from "../../shared/org-write.js";
+import { mountChangePanel } from "../../shared/change-panel.js";
+import { formatValue, EMPTY_WORD } from "./record-fields-logic.js";
+import {
+  whyNotEditable, compoundParents, inputKind, readInput, initialInput, numberHint, picklistChoices, recordTypeFor, dependentWarnings, pendingLine, changedSinceRead, changedSinceText,
+  afterSave, refusalWords, wallToInstant, zoneLabel, browserZone, DESCRIBE_NOTE, SWITCHED_OFF_NOTE,
+} from "./record-fields-edit-logic.js";
+import { readPicklistUi, readLookup } from "./record-fields-edit-read.js";
+
+export const HELP = "To change a value, press Change on its row, then add it to your changes. Nothing is sent until you review the changes and confirm.";
+const FOOTER_ON = "Changing values is turned on in Settings. This page only changes a value after you review it and confirm; nothing about the record is kept here.";
+
+/** `deps`: { el, $, getState() -> {api, facts, rows}, rerender(), reload(id) -> promise (reads the record again without asking), locale, timeZone }. */
+export function createEditor({ el, $, getState, rerender, reload, locale, timeZone = browserZone() }) {
+  let allowed = false, objectCheck = { ok: false }, fields = [], byName = new Map(), parents = new Set();
+  const pending = new Map(); // field API name -> {name, label, type, value, display, stored, input}
+  let pendingId = "", refused = new Map(), general = [], saving = false, mounted = null, open = null, after = null, status = [], warnToken = 0;
+  const rowUi = new Map(); // field API name -> {r, btn, pend, refuse}
+  const picklists = new Map();
+  const say = (t) => { $("#editLive").textContent = ""; setTimeout(() => { $("#editLive").textContent = t; }, 30); };
+  const active = () => allowed && objectCheck.ok;
+
+  // ---------- the switch and the object ----------
+  async function readSwitch() { allowed = await readAllowChanges(); }
+  let footerOff = "";
+  async function init() {
+    footerOff = $("#footer").textContent;
+    await readSwitch();
+    watchAllowChanges(async () => {
+      const was = allowed;
+      await readSwitch();
+      if (was && !allowed) { closeEditor(); pending.clear(); refused.clear(); general = []; status = [SWITCHED_OFF_NOTE]; }
+      if (!was && allowed) status = [];
+      if (was !== allowed) { rerender(); if (!allowed) $("#editStatus").focus(); }
+    });
+    addEventListener("beforeunload", (e) => { if (pending.size) { e.preventDefault(); e.returnValue = ""; } });
+    $("#review").addEventListener("click", review);
+  }
+  /** Before a record is drawn: may this object be changed, and are the pending changes for this record? */
+  async function prepare(facts) {
+    fields = facts.fields; byName = new Map(fields.map((f) => [f.name, f])); parents = compoundParents(fields);
+    if (pendingId !== facts.id) { pending.clear(); refused.clear(); general = []; after = after?.id === facts.id ? after : null; mounted?.destroy(); mounted = null; pendingId = facts.id; picklists.clear(); }
+    objectCheck = { ok: false };
+    if (!allowed) return;
+    try { objectCheck = canChangeObject(facts.object.name, await getState().api.describe(facts.object.name)); } catch { objectCheck = { ok: false, why: "This object could not be judged, so it cannot be changed with this tool." }; }
+  }
+
+  // ---------- the rows ----------
+  function decorate(r, li, valueBox) {
+    if (!active()) return;
+    const why = whyNotEditable(r.field, { isParent: parents.has(r.name), returned: r.state !== "notReturned" });
+    if (why) { valueBox.append(el("div", { class: "fnochange", text: `Cannot be changed here: ${why}` })); return; }
+    const btn = el("button", { class: "mini", type: "button", text: "Change", "aria-label": `Change ${r.label}` });
+    btn.addEventListener("click", () => openEditor(r.name));
+    li.querySelector(".fcopy").append(btn);
+    const ui = { r, li, btn, pend: el("div", { class: "fpending", hidden: true }), refuse: el("div", { class: "frefused", role: "alert", hidden: true }) };
+    valueBox.append(ui.pend, ui.refuse);
+    rowUi.set(r.name, ui);
+    paintRow(r.name);
+  }
+  function paintRow(name) {
+    const ui = rowUi.get(name);
+    if (!ui) return;
+    const p = pending.get(name), why = refused.get(name), mark = after?.result?.typed.get(name), auto = after?.result?.automation.includes(name);
+    ui.btn.textContent = p ? "Change again" : "Change";
+    ui.btn.disabled = saving;
+    ui.li.classList.toggle("has-pending", !!p);
+    ui.li.classList.toggle("was-saved", !p && !!(mark || auto));
+    const strong = (t) => el("strong", { text: t });
+    const line = p ? [strong("Will change to: "), p.display === "" ? EMPTY_WORD : p.display, p.stored ? el("span", { class: "fstored-inline", text: ` (${p.stored})` }) : null]
+      : mark === "same" ? [strong("Saved. "), "Salesforce now has this value."]
+      : mark === "different" ? [strong("Saved, but Salesforce kept a different value. "), "The value above is what it has now."]
+      : auto ? [strong("Changed by Salesforce or your org's automation "), "when the record was saved."] : null;
+    ui.pend.hidden = !line;
+    ui.pend.replaceChildren(...(line || []).filter(Boolean));
+    ui.refuse.hidden = !why;
+    ui.refuse.replaceChildren(...(why || []).map((t) => el("div", { text: t })));
+  }
+  const lock = (on) => { saving = on; for (const n of rowUi.keys()) paintRow(n); renderPending(); };
+
+  // ---------- reading values for the inputs ----------
+  function picklistUi(name) {
+    const { api, facts } = getState(), rt = recordTypeFor(facts.record), key = `${rt}|${name}`;
+    if (!picklists.has(key)) picklists.set(key, readPicklistUi(api, facts.object.name, rt, name));
+    return picklists.get(key);
+  }
+  const controllerValue = (f) => (!f.controllerName ? null : pending.has(f.controllerName) ? pending.get(f.controllerName).value : getState().facts.record[f.controllerName]);
+  async function choicesFor(f) {
+    const ui = await picklistUi(f.name);
+    return { ...picklistChoices(f, { ui, fieldsByName: byName, controllerValue: controllerValue(f) }), readable: !!ui };
+  }
+
+  // ---------- the editor of one field ----------
+  function closeEditor(focus) {
+    if (!open) return;
+    open.node.remove();
+    const n = open.name;
+    open = null;
+    if (focus) rowUi.get(n)?.btn.focus();
+  }
+  async function openEditor(name) {
+    if (saving || !active()) return;
+    closeEditor();
+    const ui = rowUi.get(name), { r } = ui, f = r.field, kind = inputKind(f), { facts } = getState(), record = facts.record;
+    const id = `ed-${name}`, p = pending.get(name);
+    const err = el("p", { class: "error", role: "alert", hidden: true });
+    const hint = el("p", { class: "hint" });
+    const node = el("div", { class: "fedit", role: "group", "aria-label": `Change ${r.label}` });
+    open = { name, node };
+    ui.li.append(node);
+    let ctx = { timeZone, locale, current: record[name], many: (f.referenceTo || []).length > 1, choices: [] };
+    let get, focusEl, ready = true, checked = p?.input && kind === "lookup" ? p.input : null;
+    const label = el("label", { for: id, text: `New value of ${r.label}` });
+    const start = p ? p.input : initialInput(f, record[name], ctx);
+    const addBtn = el("button", { class: "primary", type: "button", text: "Add to changes" });
+    const body = [label];
+    if (kind === "picklist" || kind === "multipicklist") {
+      node.append(el("p", { class: "hint", text: "Reading the allowed values…" }));
+      const info = await choicesFor(f);
+      if (open?.node !== node) return; // closed or replaced meanwhile
+      node.firstChild.remove();
+      const held = new Set(String(record[name] ?? "").split(";").filter(Boolean));
+      const choices = info.choices;
+      ctx = { ...ctx, choices };
+      hint.textContent = [info.readable ? "" : DESCRIBE_NOTE, info.needs ? `Choose a value for ${info.needs} first: this field depends on it.` : "", kind === "multipicklist" ? "Tick every value the record should have." : ""].filter(Boolean).join(" ");
+      if (kind === "picklist") {
+        const sel = el("select", { id });
+        if (!record[name] || !choices.some((c) => c.value === record[name])) sel.append(el("option", { value: record[name] || "", text: record[name] ? `${r.shown} (current value, not in the list)` : "Choose a value", disabled: !record[name] }));
+        for (const c of choices) sel.append(el("option", { value: c.value, text: c.label === c.value ? c.value : `${c.label} (${c.value})` }));
+        sel.value = start || record[name] || "";
+        get = () => sel.value; focusEl = sel; body.push(sel);
+      } else {
+        const group = el("div", { class: "checks", role: "group", "aria-labelledby": `${id}-l` });
+        label.id = `${id}-l`; label.removeAttribute("for");
+        const boxes = [...new Set([...choices.map((c) => c.value), ...held])].map((v, i) => {
+          const c = choices.find((x) => x.value === v), box = el("input", { type: "checkbox", id: `${id}-${i}`, value: v });
+          box.checked = start.includes(v);
+          group.append(el("label", { class: "check", for: box.id }, box, c ? (c.label === c.value ? c.value : `${c.label} (${c.value})`) : `${picklistLabelOf(f, v)} (current value, not in the list)`));
+          return box;
+        });
+        get = () => boxes.filter((b) => b.checked).map((b) => b.value); focusEl = boxes[0] || addBtn; body.push(group);
+      }
+      if (info.needs || !choices.length && !held.size) { ready = false; hint.textContent += choices.length ? "" : " No value fits this record right now."; }
+    } else if (kind === "lookup") {
+      const input = el("input", { type: "text", id, autocomplete: "off", spellcheck: "false", placeholder: "Paste a record Id or the address of a record page" });
+      input.value = checked ? checked.id : "";
+      const found = el("p", { class: "hint", role: "status" });
+      const check = el("button", { type: "button", text: "Check the record" });
+      const showFound = () => { found.textContent = checked ? `Found: ${checked.name} (${checked.objectLabel}), ${checked.id}` : ""; addBtn.disabled = !checked; };
+      const run = async () => {
+        err.hidden = true; checked = null; showFound(); found.textContent = "Checking…";
+        try { const res = await readLookup(getState().api, f, input.value); if (open?.node !== node) return; if (res.ok) checked = res; else { err.textContent = res.why; err.hidden = false; found.textContent = ""; } } catch { err.textContent = "Salesforce could not be reached. Reload the Salesforce tab if you have been away a while, then try again."; err.hidden = false; found.textContent = ""; }
+        showFound();
+        if (checked) addBtn.focus(); // the checked record is shown: the next step is Add
+      };
+      check.addEventListener("click", run);
+      input.addEventListener("input", () => { checked = null; err.hidden = true; showFound(); });
+      input.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); if (checked) addBtn.click(); else run(); } });
+      hint.textContent = `Points to: ${(f.referenceTo || []).join(" or ")}. The record is read first and its name shown before you can use it.`;
+      get = () => checked; focusEl = input; body.push(el("div", { class: "inputrow" }, input, check), found);
+    } else if (kind === "boolean") {
+      const sel = el("select", { id }, el("option", { value: "true", text: "Yes" }), el("option", { value: "false", text: "No" }));
+      sel.value = start; get = () => sel.value; focusEl = sel; body.push(sel);
+    } else if (kind === "longtext") {
+      const ta = el("textarea", { id, rows: "5" });
+      ta.value = start;
+      const count = el("span", { class: "hint" });
+      const upd = () => { count.textContent = f.length > 0 ? `${ta.value.trim().length.toLocaleString("en-US")} of ${f.length.toLocaleString("en-US")} characters` : ""; count.classList.toggle("over", f.length > 0 && ta.value.trim().length > f.length); };
+      ta.addEventListener("input", upd); upd(); get = () => ta.value; focusEl = ta; body.push(ta, count);
+    } else {
+      const types = { datetime: "datetime-local", date: "date", time: "time", email: "email", phone: "tel", url: "url" };
+      const input = el("input", { id, type: types[kind] || "text", autocomplete: "off", spellcheck: "false", inputmode: kind === "number" ? "decimal" : null, step: kind === "datetime" || kind === "time" ? "1" : null, min: kind === "date" ? "1700-01-01" : null, max: kind === "date" ? "4000-12-31" : null });
+      input.value = start;
+      get = () => input.value; focusEl = input; body.push(input);
+      if (kind === "number") hint.textContent = `${numberHint(f)}${f.type === "currency" && typeof record.CurrencyIsoCode === "string" ? ` Currency: ${record.CurrencyIsoCode}.` : ""}`;
+      else if (f.length > 0 && kind === "text") { const upd = () => { hint.textContent = `${input.value.trim().length.toLocaleString("en-US")} of ${f.length.toLocaleString("en-US")} characters`; hint.classList.toggle("over", input.value.trim().length > f.length); }; input.addEventListener("input", upd); upd(); }
+      else if (kind === "time") hint.textContent = "A time of day, kept as typed (it has no time zone).";
+      else if (kind === "datetime") {
+        const upd = () => { const w = wallToInstant(input.value, timeZone); hint.textContent = `Time zone: ${w.ms !== undefined ? zoneLabel(w.ms, timeZone) : timeZone}. Salesforce stores the exact moment.${w.twice ? " This time happens twice that day (the clocks go back); the first one is used." : ""}${w.gap ? " That time does not exist on that day: the clocks skip it." : ""}`; };
+        input.addEventListener("input", upd); upd();
+      }
+    }
+    const emptyBtn = f.nillable === false || kind === "boolean" ? null : el("button", { type: "button", text: "Make empty" });
+    const cancel = el("button", { type: "button", text: "Cancel" });
+    node.append(...body, hint, err, el("div", { class: "actions" }, addBtn, emptyBtn, cancel));
+    if (kind === "lookup") addBtn.disabled = !checked;
+    addBtn.disabled = addBtn.disabled || !ready;
+    const put = (res, input) => {
+      if (!res.ok) { err.textContent = res.why; err.hidden = false; focusEl?.focus(); return; }
+      if (sameValue(f.type, record[name], Array.isArray(res.value) ? res.value.join(";") : res.value)) { err.textContent = `${r.label} already has that value.`; err.hidden = false; focusEl?.focus(); return; }
+      pending.set(name, { name, label: r.label, type: f.type, value: res.value, display: res.display, stored: res.stored, input });
+      done(`${r.label} will change to ${res.display}.`);
+    };
+    const done = (msg) => { closeEditor(true); paintRow(name); renderPending(); say(msg); updateWarnings(); };
+    addBtn.addEventListener("click", () => { const raw = get(); put(readInput(f, raw, ctx), kind === "lookup" ? raw : raw); });
+    emptyBtn?.addEventListener("click", () => {
+      if (r.state === "empty") { err.textContent = `${r.label} is already empty.`; err.hidden = false; return; }
+      pending.set(name, { name, label: r.label, type: f.type, value: null, display: "", stored: "", input: kind === "multipicklist" ? [] : kind === "lookup" ? null : "" });
+      done(`${r.label} will be made empty.`);
+    });
+    cancel.addEventListener("click", () => closeEditor(true));
+    node.addEventListener("keydown", (e) => { if (e.key === "Escape") { e.preventDefault(); closeEditor(true); } else if (e.key === "Enter" && kind !== "longtext" && kind !== "lookup" && e.target.tagName === "INPUT" && e.target.type !== "checkbox") { e.preventDefault(); addBtn.click(); } });
+    focusEl?.focus();
+    node.scrollIntoView({ block: "nearest" });
+  }
+  const picklistLabelOf = (f, v) => (f.picklistValues || []).find((p) => p.value === v)?.label || v;
+
+  // ---------- the list of pending changes ----------
+  function renderPending() {
+    const on = active() && pending.size > 0;
+    $("#pendingBox").hidden = !on;
+    $("#pendingHead").textContent = `${pending.size} change${pending.size === 1 ? "" : "s"} waiting`;
+    $("#review").disabled = saving || !on;
+    $("#pendingList").replaceChildren(...[...pending.values()].map((p) => {
+      const old = rowUi.get(p.name)?.r;
+      const undo = el("button", { class: "mini", type: "button", text: "Undo", "aria-label": `Undo the change to ${p.label}`, disabled: saving });
+      undo.addEventListener("click", () => {
+        const names = [...pending.keys()], i = names.indexOf(p.name);
+        pending.delete(p.name); refused.delete(p.name); paintRow(p.name); renderPending(); updateWarnings(); say(`The change to ${p.label} was undone.`);
+        const next = names[i + 1] || names[i - 1];
+        (next ? $("#pendingList").querySelector(`[data-field="${next}"] button`) : $("#pendingHead"))?.focus();
+      });
+      return el("li", { "data-field": p.name }, el("span", { text: pendingLine(p, old ? (old.state === "empty" ? EMPTY_WORD : old.shown) : "") }), undo);
+    }));
+  }
+  async function updateWarnings() {
+    const token = ++warnToken, { facts } = getState();
+    if (!facts) return;
+    const deps = fields.filter((d) => d.controllerName && pending.has(d.controllerName));
+    const uis = new Map(await Promise.all(deps.map(async (d) => [d.name, await picklistUi(d.name)])));
+    if (token !== warnToken) return;
+    const lines = dependentWarnings({ pending, fields, record: facts.record, choicesFor: (d, c) => picklistChoices(d, { ui: uis.get(d.name), fieldsByName: byName, controllerValue: c }).choices });
+    $("#pendingWarn").replaceChildren(...lines.map((t) => el("li", { text: t })));
+  }
+
+  // ---------- review and save ----------
+  const showStatus = () => {
+    const box = $("#editStatus");
+    box.hidden = !status.length;
+    box.replaceChildren(...status.map((t) => el("p", { text: t })));
+  };
+  function describeValue(x, side) {
+    const ui = rowUi.get(x.field), { facts } = getState();
+    if (!ui || !["picklist", "multipicklist", "reference", "datetime"].includes(ui.r.field.type)) return undefined;
+    if (side === "new") return pending.get(x.field)?.display;
+    const v = formatValue(ui.r.field, x.old, { locale, timeZone, record: facts.record, link: facts.links?.[x.old] });
+    return v.empty ? undefined : v.shown;
+  }
+  async function review() {
+    const { api, facts } = getState();
+    if (saving || !facts || !pending.size || pendingId !== facts.id || !active()) return;
+    closeEditor();
+    refused.clear(); general = []; status = []; showStatus();
+    for (const n of rowUi.keys()) paintRow(n);
+    $("#review").disabled = true;
+    let plan;
+    try { plan = await planUpdate(api, { object: facts.object.name, changes: [{ id: facts.id, values: Object.fromEntries([...pending].map(([n, p]) => [n, p.value])) }] }); }
+    catch (e) { status = [e instanceof WriteError ? e.plain : `The preview could not be made: ${e?.message || e}. If you have been away a while, reload the Salesforce tab and try again.`]; showStatus(); renderPending(); return; }
+    if (getState().facts !== facts) return; // another record was loaded while the preview was made
+    renderPending();
+    const row = plan.rows[0], warn = changedSinceText(changedSinceRead(plan, facts.record));
+    status = [warn, row.status === "blocked" ? `Nothing can be saved: ${row.reason}` : row.status === "unchanged" ? "Salesforce already has these values, so there is nothing to save." : ""].filter(Boolean);
+    showStatus();
+    mounted?.destroy();
+    mounted = await mountChangePanel($("#changePanel"), plan, { describeValue, onStart: () => lock(true), onAbort: () => lock(false), onDone: (result) => { finished(facts, result).catch(() => {}); } });
+  }
+  async function finished(facts, result) {
+    lock(false);
+    const row = result.rows[0], w = refusalWords(row);
+    if (row.status === "saved") {
+      after = { id: facts.id, sent: [...pending.values()].map((p) => ({ name: p.name, type: p.type, value: p.value, label: p.label })), before: facts.record };
+      pending.clear(); pendingId = facts.id;
+      await reload(facts.id);
+      return;
+    }
+    general = w.general; refused = new Map([...w.byField].filter(([n]) => rowUi.has(n)));
+    const loose = [...w.byField].filter(([n]) => !rowUi.has(n)).flatMap(([n, t]) => t.map((x) => `${x} (field ${n})`));
+    status = [row.status === "changed" || row.status === "unknown" ? `${row.reason} The record was read again; your changes are kept below.` : "Not saved. Your changes are kept below: correct them and review again.", ...general, ...loose];
+    showStatus();
+    for (const n of rowUi.keys()) paintRow(n);
+    renderPending();
+    if (row.status === "changed" || row.status === "unknown") await reload(facts.id);
+  }
+
+  /** After the record was drawn again: the status lines for a save, the marks on the rows, the pending list. */
+  function afterRender() {
+    const { facts } = getState();
+    const note = $("#editNote");
+    $("#footer").textContent = allowed ? FOOTER_ON : footerOff;
+    note.hidden = !allowed;
+    note.textContent = !allowed ? "" : objectCheck.ok ? HELP : `${objectCheck.why} Nothing on this page can be changed.`;
+    if (after && after.id === facts.id && !after.result) {
+      after.result = afterSave(after.sent, after.before, facts.record, fields);
+      const diff = after.sent.filter((s) => after.result.typed.get(s.name) === "different").map((s) => `${s.label}: you sent ${Array.isArray(s.value) ? s.value.join(";") : s.value === null ? "(empty)" : s.value}, Salesforce now has ${rowText(s.name)}. Your org's automation probably changed it.`);
+      const other = after.result.automation.map((n) => byName.get(n)?.label || n);
+      status = [`Saved ${after.sent.length} field${after.sent.length === 1 ? "" : "s"}. The record was read again and shows what Salesforce has now.`, ...diff, other.length ? `Also changed by Salesforce or your org's automation: ${other.join(", ")}.` : ""].filter(Boolean);
+      for (const n of rowUi.keys()) paintRow(n);
+      showStatus();
+      $("#editStatus").focus();
+    }
+    showStatus();
+    for (const n of rowUi.keys()) paintRow(n);
+    renderPending();
+    updateWarnings();
+  }
+  const rowText = (name) => { const r = getState().rows.find((x) => x.name === name); return r ? (r.state === "empty" ? EMPTY_WORD : r.shown) : ""; };
+
+  // ---------- leaving ----------
+  /** Runs `go` unless the person has unsaved changes and does not want to lose them. Resolves to what `go` gave, or false. */
+  function guard(go) {
+    const box = $("#guardBox");
+    if (!box.hidden) return Promise.resolve(false);
+    if (!saving && !pending.size) { after = null; return Promise.resolve(go()); }
+    return new Promise((resolve) => {
+      const keep = el("button", { type: "button", class: "primary", text: saving ? "OK" : "Keep my changes" });
+      const drop = el("button", { type: "button", text: "Discard them and go on" });
+      const asked = document.activeElement;
+      const finish = (v) => { box.hidden = true; box.replaceChildren(); resolve(v); };
+      keep.addEventListener("click", () => { finish(false); (asked?.isConnected ? asked : $("#pendingHead")).focus?.(); });
+      drop.addEventListener("click", () => { pending.clear(); refused.clear(); general = []; status = []; after = null; mounted?.destroy(); mounted = null; box.hidden = true; box.replaceChildren(); resolve(go()); });
+      box.replaceChildren(el("p", { id: "guardText", text: saving ? "A save is running. Wait until it has finished." : `You have ${pending.size} change${pending.size === 1 ? "" : "s"} that ${pending.size === 1 ? "is" : "are"} not saved. If you go on, ${pending.size === 1 ? "it is" : "they are"} lost.` }), el("div", { class: "actions" }, keep, saving ? null : drop));
+      box.hidden = false;
+      keep.focus();
+    });
+  }
+
+  return { init, prepare, decorate, afterRender, guard, isActive: active, pendingCount: () => pending.size };
+}

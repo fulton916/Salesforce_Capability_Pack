@@ -220,6 +220,20 @@ sys.argv = ["dev_server.py", "--allow-changes", "--no-org"]
 out = exits(ds.main)
 check(out is not None and "needs an org" in out, "--allow-changes with --no-org refused")
 
+# 5. the development script that stands in for the changes switch is added only where it is meant to be
+page = "tools/record-fields/record-fields.html"
+check(ds.wants_dev_changes(page, "demo=1&changes=1", False, True), "dev script: --no-org with changes=1 gets it")
+check(not ds.wants_dev_changes(page, "demo=1", False, True), "dev script: --no-org without changes=1 does not")
+check(not ds.wants_dev_changes(page, "demo=1&changes=0", False, True) and not ds.wants_dev_changes(page, "changes=1&changes=2", False, True) and not ds.wants_dev_changes(page, "changes=11", False, True), "dev script: only changes=1 exactly")
+check(ds.wants_dev_changes(page, "dev=1", True, False), "dev script: --allow-changes gets it")
+check(not ds.wants_dev_changes(page, "dev=1&changes=1", False, False), "dev script: a read-only dev server with an org never gets it, whatever the address says")
+check(not ds.wants_dev_changes("settings.html", "changes=1", True, True) and not ds.wants_dev_changes("menu.html", "changes=1", True, True), "dev script: only tool pages")
+check(not ds.wants_dev_changes("tools/record-fields/record-fields.js", "changes=1", True, True) and not ds.wants_dev_changes("shared/pack.css", "changes=1", True, True), "dev script: only html")
+doc = b"<html><head><title>x</title></head><body><script src=a.js></script></body></html>"
+out = ds.with_dev_changes(doc)
+check(out.index(b"dev-changes.js") < out.index(b"</head>") and out.count(b"dev-changes.js") == 1 and out.replace(ds.DEV_CHANGES_TAG, b"") == doc, "dev script: put just before </head>, once, nothing else changed")
+check(ds.with_dev_changes(b"<p>no head</p>") == b"<p>no head</p>", "dev script: a page with no head is left alone")
+
 org.shutdown()
 print("DONE" if not failures else f"{len(failures)} FAILED")
 sys.exit(1 if failures else 0)

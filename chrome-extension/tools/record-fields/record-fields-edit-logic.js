@@ -1,0 +1,261 @@
+// Copyright (c) 2026 Sean R Fulton. All rights reserved. No permission is granted to use, copy, modify,
+// or distribute this software without written permission.
+
+// "All fields of this record", changing a value (only with "Allow changes to Salesforce" on): the pure rules. No browser, no network.
+// Which field may be changed and why not, what a person types for each kind of field and how it is checked and turned into the
+// value that goes to planUpdate, the allowed picklist values, time zones, what changed since the page read, what a save did,
+// and what Salesforce refused. Nothing here sends anything.
+import { sameValue } from "../../shared/org-write.js";
+import { formatDateTime, MASTER_RECORD_TYPE_ID } from "./record-fields-logic.js";
+
+export const EDIT_OFF_NOTE = "Editing can be turned on in the extension's Settings (\"Allow changes to Salesforce\").";
+export const SWITCHED_OFF_NOTE = "Changes to Salesforce were turned off in Settings, so editing was closed and nothing was sent.";
+export const RT_NOT_CONSIDERED = "The record type could not be considered";
+const SYSTEM = /^(CreatedById|CreatedDate|LastModifiedById|LastModifiedDate|SystemModstamp|IsDeleted|LastViewedDate|LastReferencedDate|LastActivityDate|MasterRecordId)$/;
+const AUTOMATION_SKIP = /^(LastModifiedById|LastModifiedDate|SystemModstamp|LastViewedDate|LastReferencedDate|LastActivityDate)$/;
+const CAN = new Set(["boolean", "string", "textarea", "email", "phone", "url", "int", "long", "double", "currency", "percent", "date", "datetime", "time", "picklist", "multipicklist", "reference", "combobox"]);
+const NUMBERS = new Set(["int", "long", "double", "currency", "percent"]);
+const MIN_DAY = "1700-01-01", MAX_DAY = "4000-12-31";
+
+/** The names of fields that are the whole of other fields (an address, a name, a geolocation): their parts are changed, not them. */
+export const compoundParents = (fields) => new Set(fields.map((f) => f.compoundFieldName).filter((n, i) => n && n !== fields[i].name));
+
+/** Plain words for why a field cannot be changed here, or null when it may be. `isParent`: other fields are its parts. `returned`: Salesforce gave its value. */
+export function whyNotEditable(f, { isParent = false, returned = true } = {}) {
+  if (f.type === "base64") return "Files cannot be changed on this page.";
+  if (f.type === "id") return "The record Id cannot be changed.";
+  if (f.name === "RecordTypeId") return "The record type cannot be changed on this page.";
+  if (f.type === "encryptedstring") return "Encrypted text cannot be changed on this page.";
+  if (f.type === "textarea" && (f.htmlFormatted || f.extraTypeInfo === "richtextarea")) return "Rich text (HTML) cannot be changed on this page.";
+  if (isParent || f.type === "address" || f.type === "location") return "Made of several parts: change the parts.";
+  if (f.autoNumber) return "Filled in by Salesforce (auto number).";
+  if (f.calculated) return f.calculatedFormula ? "A formula: Salesforce works out the value." : "Salesforce works out this value.";
+  if (SYSTEM.test(f.name)) return "Filled in by Salesforce.";
+  if (f.updateable !== true) return "You do not have permission to change it, or Salesforce does not allow it.";
+  if (!CAN.has(f.type)) return "This page does not change this kind of field.";
+  if (!returned) return "Salesforce did not return its value, so it is not known.";
+  return null;
+}
+
+/** Which input a field gets. */
+export function inputKind(f) {
+  const t = f.type;
+  if (["boolean", "date", "datetime", "time", "picklist", "multipicklist", "email", "phone", "url"].includes(t)) return t;
+  if (NUMBERS.has(t)) return "number";
+  return t === "reference" ? "lookup" : t === "textarea" ? "longtext" : "text";
+}
+
+// ---------- time zones ----------
+export const browserZone = () => new Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+const pad = (n, w = 2) => String(n).padStart(w, "0");
+function wallParts(ms, timeZone) {
+  const o = {};
+  for (const p of new Intl.DateTimeFormat("en-US", { timeZone, hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit" }).formatToParts(ms)) o[p.type] = p.value;
+  return o;
+}
+/** How many ms the zone is ahead of UTC at this moment. */
+export function offsetAt(ms, timeZone) {
+  const o = wallParts(ms, timeZone);
+  return Date.UTC(+o.year, +o.month - 1, +o.day, +o.hour % 24, +o.minute, +o.second) - Math.floor(ms / 1000) * 1000;
+}
+/** The wall clock text ("2026-03-29T12:00:00") a moment has in the zone. */
+export function instantToWall(ms, timeZone) {
+  const o = wallParts(ms, timeZone);
+  return `${o.year}-${o.month}-${o.day}T${pad(+o.hour % 24)}:${o.minute}:${o.second}`;
+}
+/** The moment a wall clock text ("2026-03-29T12:00" or with seconds) means in the zone.
+ *  {ms} or {ms, twice: true} (the clock shows it twice when it goes back: the first one is used) or {gap: true} (the clock skips it). */
+export function wallToInstant(text, timeZone) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?$/.exec(String(text).trim());
+  if (!m || +m[2] < 1 || +m[2] > 12 || +m[3] < 1 || +m[4] > 23 || +m[5] > 59 || +(m[6] || 0) > 59) return { bad: true };
+  const wall = Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +(m[6] || 0));
+  if (new Date(wall).getUTCDate() !== +m[3]) return { bad: true }; // 31 February
+  const cands = [...new Set([wall - offsetAt(wall - 864e5, timeZone), wall - offsetAt(wall + 864e5, timeZone)])].filter((c) => wall - c === offsetAt(c, timeZone));
+  if (!cands.length) return { gap: true };
+  return cands.length > 1 ? { ms: Math.min(...cands), twice: true } : { ms: cands[0] };
+}
+/** "Europe/Berlin, CET, UTC+01:00" for a moment. */
+export function zoneLabel(ms, timeZone) {
+  const short = new Intl.DateTimeFormat("en-US", { timeZone, timeZoneName: "short" }).formatToParts(ms).find((p) => p.type === "timeZoneName")?.value || "";
+  const off = offsetAt(ms, timeZone) / 60000, a = Math.abs(off);
+  return [timeZone, short, `UTC${off < 0 ? "-" : "+"}${pad(Math.floor(a / 60))}:${pad(a % 60)}`].filter(Boolean).join(", ");
+}
+
+// ---------- picklists ----------
+const bit = (b64, i) => { try { const s = atob(b64 || ""); return i >= 0 && (i >> 3) < s.length && (s.charCodeAt(i >> 3) & (0x80 >> (i & 7))) !== 0; } catch { return false; } };
+const ctlText = (v) => (v === null || v === undefined || v === "" ? "" : String(v));
+
+/** The record type to ask the UI API about: the record's own, or the master one when it has none. */
+export const recordTypeFor = (record) => (typeof record?.RecordTypeId === "string" && record.RecordTypeId ? record.RecordTypeId : MASTER_RECORD_TYPE_ID);
+
+/** The values a picklist may take now. `ui`: the UI API's answer for the record type ({values, controllerValues}) or null when it could not be read.
+ *  `controllerValue`: the controlling field's value as it will be after this change. Returns {choices: [{value, label}], source, needs}
+ *  (`needs`: the label of the controlling field when a dependent picklist has no controlling value yet). */
+export function picklistChoices(f, { ui = null, fieldsByName = new Map(), controllerValue = null } = {}) {
+  const dependent = !!f.controllerName, ctl = dependent ? fieldsByName.get(f.controllerName) : null, c = ctlText(controllerValue);
+  const pick = (list, source) => ({ choices: list.map((v) => ({ value: v.value, label: v.label || v.value })), source });
+  if (dependent && c === "") return { choices: [], source: ui ? "ui" : "describe", needs: ctl?.label || f.controllerName };
+  if (ui && Array.isArray(ui.values)) {
+    if (!dependent) return pick(ui.values, "ui");
+    const idx = ui.controllerValues?.[c];
+    return pick(Number.isInteger(idx) ? ui.values.filter((v) => Array.isArray(v.validFor) && v.validFor.includes(idx)) : [], "ui");
+  }
+  const active = (f.picklistValues || []).filter((v) => v.active !== false);
+  if (!dependent) return pick(active, "describe");
+  const idx = !ctl ? -1 : ctl.type === "boolean" ? (c === "true" ? 1 : 0) : (ctl.picklistValues || []).findIndex((v) => v.value === c);
+  return pick(active.filter((v) => bit(v.validFor, idx)), "describe");
+}
+export const DESCRIBE_NOTE = `${RT_NOT_CONSIDERED}: Salesforce did not say which values this record's record type allows, so every active value of the field is shown (for a dependent picklist, only those that fit its controlling field).`;
+
+/** The labels for a stored picklist or multi-select value ("A;B"): label (or the value itself when the list does not know it). */
+export function picklistLabels(f, value) {
+  const label = (v) => (f.picklistValues || []).find((p) => p.value === v)?.label || v;
+  return String(value ?? "").split(";").filter(Boolean).map(label);
+}
+
+/** The dependent fields whose value no longer fits once the pending controlling fields change.
+ *  `choicesFor(dependentField, controllerValue)` gives the allowed [{value}] (or null when unknown). Returns plain sentences. */
+export function dependentWarnings({ pending, fields, record, choicesFor }) {
+  const out = [];
+  for (const d of fields) {
+    if (!d.controllerName || !pending.has(d.controllerName)) continue;
+    const ctlNew = pending.get(d.controllerName).value;
+    const mine = pending.has(d.name) ? pending.get(d.name).value : record[d.name];
+    const held = Array.isArray(mine) ? mine : ctlText(mine).split(";").filter(Boolean);
+    if (!held.length) continue;
+    const allowed = choicesFor(d, ctlNew);
+    if (!allowed) continue;
+    const misfit = held.filter((v) => !allowed.some((a) => a.value === v));
+    const ctl = fields.find((x) => x.name === d.controllerName);
+    if (misfit.length) out.push(`${d.label} holds "${misfit.join('", "')}", which does not fit ${ctl?.label || d.controllerName} = ${ctlText(ctlNew) || "(empty)"}. Change ${d.label} too.`);
+  }
+  return out;
+}
+
+// ---------- what the person types ----------
+const emptyWhy = (f) => (f.nillable === false ? `${f.label} needs a value.` : `Type a value, or use "Make empty" to clear ${f.label}.`);
+const realDay = (s) => { const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s); if (!m) return false; const d = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3])); return d.getUTCMonth() === +m[2] - 1 && d.getUTCDate() === +m[3]; };
+
+/** A number as typed (digits and one dot), checked against the field's decimals and size. {ok, value} (the text, never rounded) or {ok:false, why}. */
+export function readNumber(f, text) {
+  const s = String(text ?? "").trim();
+  if (s === "") return { ok: false, why: emptyWhy(f) };
+  const m = /^([+-]?)(\d+)(?:\.(\d+))?$/.exec(s);
+  if (!m) return { ok: false, why: `${f.label} needs a plain number such as 1234.5: digits and one dot, no commas, spaces or letters.` };
+  const frac = (m[3] || "").replace(/0+$/, ""), whole = m[2].replace(/^0+(?=\d)/, "");
+  const scale = f.type === "int" || f.type === "long" ? 0 : Number.isInteger(f.scale) && f.precision > 0 ? f.scale : null;
+  if (scale !== null && frac.length > scale) return { ok: false, why: `${f.label} allows ${scale ? `${scale} decimal place${scale === 1 ? "" : "s"}` : "a whole number only"}. This page never rounds a value.` };
+  if (f.precision > 0 && scale !== null && (whole === "0" ? 0 : whole.length) > f.precision - scale) return { ok: false, why: `${f.label} allows ${f.precision - scale} digits before the decimal point.` };
+  if (whole.length + frac.length > 15) return { ok: false, why: `${f.label} has more digits than this page can send exactly.` };
+  return { ok: true, value: s.replace(/^\+/, "") };
+}
+/** How a field's number rule reads under the input. */
+export function numberHint(f) {
+  const scale = f.type === "int" || f.type === "long" ? 0 : Number.isInteger(f.scale) && f.precision > 0 ? f.scale : null;
+  return `A plain number${scale === 0 ? ", whole" : scale ? `, up to ${scale} decimal place${scale === 1 ? "" : "s"}` : ""}${f.type === "percent" ? " (without the % sign)" : ""}.`;
+}
+
+/** Checks what the person gave for a field and turns it into the value for planUpdate.
+ *  `raw`: text from the input (a list of values for a multi-select; {id, name, objectLabel} for a checked lookup).
+ *  ctx: {timeZone, locale, choices (picklists), current (the stored value), many (a lookup may point to several objects)}.
+ *  Returns {ok, value, display, stored, note} or {ok:false, why}. */
+export function readInput(f, raw, ctx = {}) {
+  const bad = (why) => ({ ok: false, why });
+  const good = (value, display, stored = "", note = "") => ({ ok: true, value, display, stored: stored === display ? "" : stored, note });
+  const kind = inputKind(f);
+  const text = typeof raw === "string" ? raw.trim() : raw;
+  if (kind === "boolean") return text === "true" ? good(true, "Yes") : text === "false" ? good(false, "No") : bad("Choose Yes or No.");
+  if (kind === "multipicklist") {
+    const list = Array.isArray(raw) ? raw : [];
+    if (!list.length) return bad(emptyWhy(f));
+    const now = new Set(ctlText(ctx.current).split(";").filter(Boolean));
+    const unfit = list.filter((v) => !(ctx.choices || []).some((c) => c.value === v) && !now.has(v));
+    if (unfit.length) return bad(`${f.label} does not allow ${unfit.map((v) => `"${v}"`).join(", ")} for this record.`);
+    const labelOf = (v) => (ctx.choices || []).find((c) => c.value === v)?.label || picklistLabels(f, v)[0];
+    return good(list, list.map(labelOf).join("; "), list.join(";"));
+  }
+  if (kind === "picklist") {
+    if (text === "" || text === undefined) return bad(emptyWhy(f));
+    const hit = (ctx.choices || []).find((c) => c.value === text);
+    if (!hit && text !== ctlText(ctx.current)) return bad(`${f.label} does not allow "${text}" for this record.`);
+    return good(text, hit?.label || picklistLabels(f, text)[0], text);
+  }
+  if (kind === "lookup") {
+    if (!raw || typeof raw !== "object" || typeof raw.id !== "string") return bad("Paste a record Id or the address of a record, then check it.");
+    return good(raw.id, ctx.many && raw.objectLabel ? `${raw.name} (${raw.objectLabel})` : String(raw.name), raw.id);
+  }
+  if (typeof text !== "string" || text === "") return bad(emptyWhy(f));
+  if (kind === "number") { const n = readNumber(f, text); return n.ok ? good(n.value, n.value) : n; }
+  if (kind === "date") {
+    if (!realDay(text)) return bad(`${f.label} needs a real date.`);
+    return text < MIN_DAY || text > MAX_DAY ? bad(`${f.label} needs a date between ${MIN_DAY} and ${MAX_DAY}.`) : good(text, text);
+  }
+  if (kind === "time") {
+    const m = /^(\d{2}):(\d{2})(?::(\d{2}))?$/.exec(text);
+    return m && +m[1] < 24 && +m[2] < 60 && +(m[3] || 0) < 60 ? good(`${m[1]}:${m[2]}:${m[3] || "00"}`, `${m[1]}:${m[2]}:${m[3] || "00"}`) : bad(`${f.label} needs a time such as 14:30.`);
+  }
+  if (kind === "datetime") {
+    const zone = ctx.timeZone || browserZone(), w = wallToInstant(text, zone);
+    if (w.bad) return bad(`${f.label} needs a real date and time.`);
+    if (w.gap) return bad(`That time does not exist on that day in ${zone}: the clocks skip it. Pick another time.`);
+    const iso = new Date(w.ms).toISOString();
+    if (iso.slice(0, 10) < MIN_DAY || iso.slice(0, 10) > MAX_DAY) return bad(`${f.label} needs a date between ${MIN_DAY} and ${MAX_DAY}.`);
+    return good(iso, formatDateTime(iso, ctx.locale, zone), iso, w.twice ? "This time happens twice that day (the clocks go back). The first one is used." : "");
+  }
+  const s = typeof raw === "string" ? raw.trim() : "";
+  if (f.length > 0 && s.length > f.length) return bad(`${f.label} allows ${f.length.toLocaleString("en-US")} characters, and this has ${s.length.toLocaleString("en-US")}. This page never shortens text.`);
+  if (kind === "email" && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(s)) return bad(`${f.label} needs an email address such as name@example.com.`);
+  if (kind === "url" && /\s/.test(s)) return bad(`${f.label} needs an address without spaces.`);
+  return good(s, s);
+}
+
+/** What the input starts with, from the stored value. */
+export function initialInput(f, stored, ctx = {}) {
+  const kind = inputKind(f);
+  if (stored === null || stored === undefined) return kind === "multipicklist" ? [] : kind === "boolean" ? "false" : "";
+  if (kind === "boolean") return stored === true || stored === "true" ? "true" : "false";
+  if (kind === "multipicklist") return String(stored).split(";").filter(Boolean);
+  if (kind === "datetime") { const ms = Date.parse(String(stored).replace(/([+-]\d\d)(\d\d)$/, "$1:$2")); return Number.isNaN(ms) ? "" : instantToWall(ms, ctx.timeZone || browserZone()); }
+  if (kind === "time") return String(stored).slice(0, 8);
+  return String(stored);
+}
+
+/** A pending change as one line: "Phone: 555 -> 777". */
+export const pendingLine = (p, oldText) => `${p.label}: ${oldText} → ${p.display}${p.stored ? ` (${p.stored})` : ""}`;
+
+// ---------- before and after a save ----------
+/** The fields of a preview whose old value is not what the page read: someone (or automation) changed them since. */
+export function changedSinceRead(plan, record) {
+  return plan.rows.flatMap((r) => r.fields).filter((x) => !sameValue(x.type, record[x.field], x.old)).map((x) => ({ field: x.field, label: x.label, page: x.old === null ? "" : String(record[x.field] ?? ""), now: x.oldText }));
+}
+export const changedSinceText = (list) => (list.length ? `Changed in Salesforce since this page read it: ${list.map((x) => `${x.label} (this page showed "${x.page || "(empty)"}", Salesforce has "${x.now || "(empty)"}")`).join("; ")}. The preview below uses what Salesforce has now.` : "");
+
+const differs = (type, a, b) => (typeof a === "object" && a !== null) || (typeof b === "object" && b !== null) ? JSON.stringify(a) !== JSON.stringify(b) : !sameValue(type, a, b);
+/** After a save and a new read. `sent`: [{name, type, value}]. Returns {typed: Map(name -> "same" | "different"), automation: [field names]}
+ *  (automation: other fields that are not what they were before the save, apart from the stamps). */
+export function afterSave(sent, before, after, fields) {
+  const typed = new Map(sent.map((s) => [s.name, sameValue(s.type, after[s.name], Array.isArray(s.value) ? s.value.join(";") : s.value) ? "same" : "different"]));
+  const automation = fields.filter((f) => !typed.has(f.name) && !AUTOMATION_SKIP.test(f.name) && f.name in before && f.name in after && differs(f.type, before[f.name], after[f.name])).map((f) => f.name);
+  return { typed, automation };
+}
+
+/** What Salesforce said about one record's result row: {general: [sentences], byField: Map(field API name -> [sentences])}.
+ *  Each sentence is our plain words followed by Salesforce's own message. */
+export function refusalWords(row) {
+  const general = [], byField = new Map();
+  if (!row || row.status === "saved") return { general, byField };
+  if (!row.errors?.length) { general.push(row.reason || "Salesforce did not save this."); return { general, byField }; }
+  for (const e of row.errors) {
+    const line = [e.words, e.message ? `Salesforce says: ${e.message}` : ""].filter(Boolean).join(" ");
+    if (!e.fields?.length) general.push(line);
+    for (const n of e.fields || []) byField.set(n, [...(byField.get(n) || []), line]);
+  }
+  return { general, byField };
+}
+
+/** Whether a lookup field may point at this object: {ok} or {ok:false, why}. `labelOf` gives an object's label. */
+export function lookupObjectOk(f, objectName, labelOf = (n) => n) {
+  const to = f.referenceTo || [];
+  if (to.includes(objectName)) return { ok: true };
+  return { ok: false, why: `${f.label} can only point to ${to.map(labelOf).join(" or ") || "another kind of record"}, not to a ${labelOf(objectName)} record.` };
+}

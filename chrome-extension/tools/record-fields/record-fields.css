@@ -53,3 +53,28 @@ button.mini { padding: 2px 10px; font-size: 13px; }
 #tech { font: 12px var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; margin-top: 4px; }
 #demoHints { margin-top: 12px; font-size: 14px; }
 #demoHints summary { cursor: pointer; color: var(--link); }
+
+/* Changing a value (only with "Allow changes to Salesforce" on; record-fields-edit.js) */
+.fnochange { font-size: 12px; color: var(--muted); margin-top: 2px; }
+.fpending { margin-top: 4px; padding: 4px 8px; border-left: 3px solid var(--warn); background: var(--warn-bg); font-size: 14px; overflow-wrap: anywhere; }
+.frow.was-saved .fpending { border-left-color: var(--good); background: var(--good-bg); }
+.fstored-inline { color: var(--muted); font: 12px var(--mono); }
+.frefused { margin-top: 4px; padding: 4px 8px; border-left: 3px solid var(--risk); background: var(--risk-bg); color: var(--text); font-size: 14px; overflow-wrap: anywhere; }
+.fedit { grid-column: 1 / -1; display: grid; gap: 6px; padding: 12px; border: 1px solid var(--line); border-left: 3px solid var(--warn); border-radius: var(--radius); background: var(--panel); }
+.fedit label { font-weight: 600; }
+.fedit input[type="text"], .fedit input[type="date"], .fedit input[type="time"], .fedit input[type="datetime-local"], .fedit input[type="email"], .fedit input[type="tel"], .fedit input[type="url"], .fedit select, .fedit textarea { width: 100%; max-width: 520px; font: inherit; }
+.fedit .checks { display: grid; gap: 4px; max-height: 220px; overflow: auto; padding: 4px 0; }
+.fedit .checks .check { font-weight: 400; }
+.fedit .hint, .fedit .error { margin: 0; }
+.fedit .hint.over { color: var(--risk); font-weight: 600; }
+.pending, .editstatus, .guard { margin: 12px 0; padding: 8px 12px; border: 1px solid var(--line); border-left: 3px solid var(--warn); border-radius: var(--radius); background: var(--panel); }
+.pending h3 { font-size: 15px; margin: 0 0 4px; }
+.pending h3:focus, .editstatus:focus { outline: none; }
+.pending ul { list-style: none; margin: 0; padding: 0; }
+.pending li { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; padding: 3px 0; overflow-wrap: anywhere; }
+.pending li > span { flex: 1 1 220px; min-width: 0; }
+.pwarn li { color: var(--warn); }
+.editstatus p { margin: 4px 0; overflow-wrap: anywhere; }
+.guard { border-left-color: var(--risk); }
+.guard p { margin: 0 0 6px; }
+#changePanel:empty { display: none; }
