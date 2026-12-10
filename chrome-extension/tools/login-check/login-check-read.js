@@ -114,6 +114,9 @@ export async function readLoginFacts(api, user, opts = {}) {
   const profileName = u.Profile?.Name || "";
 
   progress("Reading sign-ins, lock state and the profile…");
+  // A system user does not sign in: its profile hours, verification history and passkey rule do not apply, so they are not read.
+  const system = isSystemUserType(u.UserType);
+  const notApplicable = { state: "none", system: true };
   const [userLogin, logins, verifications, profile, org, grants] = await Promise.all([
     part(async () => {
       const r = (await api.query(userLoginQuery(u.Id))).records[0];
@@ -123,10 +126,10 @@ export async function readLoginFacts(api, user, opts = {}) {
       return { state: "read", isFrozen: r.IsFrozen === true, isPasswordLocked: r.IsPasswordLocked === true };
     }),
     part(() => readLogins(api, u.Id)),
-    part(() => readVerifications(api, u.Id)),
-    part(() => readProfile(api, u.ProfileId)),
+    system ? { ...notApplicable, rows: [] } : part(() => readVerifications(api, u.Id)),
+    system ? notApplicable : part(() => readProfile(api, u.ProfileId)),
     part(async () => ({ state: "read", zone: (await api.query(orgQuery)).records[0]?.TimeZoneSidKey || "" })),
-    part(() => readGrants(api, u.Id, profileName, now)),
+    system ? notApplicable : part(() => readGrants(api, u.Id, profileName, now)),
   ]);
 
   const problems = [];

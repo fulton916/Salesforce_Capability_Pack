@@ -31,3 +31,12 @@
 #loginTable .own { display: block; font: 12px var(--mono); color: var(--muted); overflow-wrap: anywhere; font-weight: 400; }
 #loginTable .tag { display: inline-block; font-size: 12px; border: 1px solid var(--line); border-radius: 8px; padding: 0 6px; margin-left: 6px; color: var(--muted); }
 #notesPanel #tech { font: 12px var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; margin-top: 4px; }
+
+/* Narrow screens: each sign-in is a small block with its labels, instead of a cramped scrolling table. */
+@media (max-width: 640px) {
+  #loginTable thead { display: none; }
+  #loginTable, #loginTable tbody, #loginTable tr, #loginTable td { display: block; width: 100%; }
+  #loginTable tr { border-bottom: 1px solid var(--line); padding: 6px 0; }
+  #loginTable td { border-bottom: 0; padding: 2px 8px; }
+  #loginTable td[data-label]:not(:empty)::before { content: attr(data-label) ": "; color: var(--muted); font-size: 12px; }
+}

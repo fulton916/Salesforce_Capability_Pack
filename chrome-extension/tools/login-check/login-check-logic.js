@@ -238,6 +238,9 @@ export const PRIVILEGED = [
 export function signInRule(facts) {
   const g = facts.grants;
   const lines = [];
+  if (g && g.state === "none") {
+    return { state: "no", headline: "The passkey rule does not apply: nobody signs in as a system user.", lines: [], sources: [] };
+  }
   if (!g || g.state === "unreadable") {
     return { state: "unsure", headline: "We could not read this user's permissions, so we cannot tell whether the passkey rule applies to them.", lines: [], sources: [] };
   }
@@ -284,6 +287,14 @@ const KIND_TODO = {
   other: ["Open the same entry in the user's Login History in Setup and read Salesforce's own text."],
 };
 
+/** The lock state in plain words for all four combinations. */
+export function lockStateWords(ul) {
+  if (ul.isFrozen && ul.isPasswordLocked) return "The user is frozen and locked out.";
+  if (ul.isFrozen) return "The user is frozen, but not locked out.";
+  if (ul.isPasswordLocked) return "The user is locked out, but not frozen.";
+  return "The user is not frozen and not locked out.";
+}
+
 const failureReasonWords = (row, tz) => `${row.status.own === row.status.words ? row.status.own : row.status.words} (${stamp(row.time, tz)})`;
 
 /**
@@ -310,7 +321,7 @@ export function analyze(facts, ctx = {}) {
   if (ul.state === "read") {
     if (ul.isFrozen) add({ key: "frozen", tone: "bad", text: "This user is frozen, so they cannot sign in.", todo: KIND_TODO.frozen, link: "user" });
     if (ul.isPasswordLocked) add({ key: "locked", tone: "bad", text: "This user is locked out after too many wrong passwords.", todo: KIND_TODO.locked, link: "user" });
-    checked.push(`The user is ${ul.isFrozen ? "frozen" : "not frozen"} and ${ul.isPasswordLocked ? "locked out" : "not locked out"}.`);
+    checked.push(lockStateWords(ul));
   } else if (ul.state === "none") {
     add({ key: "system", tone: "unsure", text: "This is a system user. Nobody signs in as it.", todo: ["If a person cannot sign in, they are using a different user. Search for that user instead."], link: "user" });
     checked.push(`The user type is ${u.userType || "a system type"}, which has no sign-in record, so there is no lock state to read.`);
@@ -324,7 +335,8 @@ export function analyze(facts, ctx = {}) {
   if (hoursNow?.state === "outside") {
     add({ key: "hoursNow", tone: "bad", text: `Right now is outside the login hours of the profile "${u.profile}", so a sign-in now is refused.`, todo: KIND_TODO.hours, link: "profile" });
   }
-  if (facts.profile.state === "read") checked.push(hours ? `The profile's login hours are set (now is ${hoursNow.state === "unsure" ? "not clear" : hoursNow.state}).` : "The profile has no login hours set.");
+  if (facts.profile.state === "none") checked.push("The profile's login hours and IP ranges do not apply to a system user.");
+  else if (facts.profile.state === "read") checked.push(hours ? `The profile's login hours are set (now is ${hoursNow.state === "unsure" ? "not clear" : hoursNow.state}).` : "The profile has no login hours set.");
   else cannotSee.push("The profile's login hours and IP ranges (that part could not be read).");
 
   // 4. The sign-in history: the newest person's attempt decides; integrations are told apart.
@@ -351,7 +363,7 @@ export function analyze(facts, ctx = {}) {
     } else if (newest && lastFailure && now.getTime() - new Date(lastFailure.time).getTime() < 7 * 86400000) {
       add({
         key: "recovered", tone: "ok",
-        text: `Nothing blocks this user now: their last sign-in worked (${stamp(newest.time, tz)}), after a failed attempt on ${stamp(lastFailure.time, tz)} (${lastFailure.status.words.charAt(0).toLowerCase()}${lastFailure.status.words.slice(1)}).`,
+        text: `We found nothing blocking this user now. Their last sign-in worked (${stamp(newest.time, tz)}), after a failed attempt on ${stamp(lastFailure.time, tz)} (${lastFailure.status.words.charAt(0).toLowerCase()}${lastFailure.status.words.slice(1)}).`,
         todo: ["If they still cannot sign in, ask what they see on screen and when. The problem may be new, or come from something we cannot see."], link: null, row: lastFailure,
       });
     }
@@ -374,7 +386,7 @@ export function analyze(facts, ctx = {}) {
       verificationNote = `Verification history: the latest entry is "${verifications[0].status}" (${verifications[0].means || "unknown method"}, ${stamp(verifications[0].time, tz)}).`;
     }
     checked.push(`Verification History: ${verifications.length} recent entr${verifications.length === 1 ? "y" : "ies"}.`);
-  } else {
+  } else if (facts.verifications.state !== "none") {
     cannotSee.push("Verification History (it could not be read).");
   }
 
@@ -382,21 +394,41 @@ export function analyze(facts, ctx = {}) {
   cannotSee.push("Some failed single sign-on attempts never reach Login History, so \"no failed sign-ins\" is not proof that none happened.",
     "The org's own trusted IP ranges and lockout settings, and whether this user has a passkey or other verification method set up.");
 
+  // Parts that could explain the problem and could not be read (Verification History only adds a note, so it is not one).
+  const unread = [];
+  if (ul.state === "unreadable") unread.push("whether the user is frozen or locked out");
+  if (facts.logins.state === "unreadable") unread.push("Login History");
+  if (facts.profile.state === "unreadable") unread.push("the profile's login hours and IP ranges");
+  const listWords = (a) => (a.length < 2 ? a.join("") : `${a.slice(0, -1).join(", ")} and ${a[a.length - 1]}`);
+  const unreadTodo = ["Ask an admin with more access to check the user, or look in Setup yourself: Users > the user (frozen and locked out), the user's Login History, and the profile's Login Hours and Login IP Ranges.",
+    "Then ask the user exactly what they see (the message and the time)."];
+
   const rule = signInRule(facts);
   const primary = reasons.find((r) => !r.secondary);
   let headline;
-  if (primary) {
+  let todo;
+  if (primary && primary.key === "recovered" && unread.length) {
+    const t = primary.text.replace(/^We found nothing blocking this user now\. /, "");
+    headline = { key: "recovered", tone: "unsure", text: `We found nothing blocking this user in what we could read, but we could not read ${listWords(unread)}. ${t}` };
+    todo = unreadTodo;
+  } else if (primary) {
     headline = { key: primary.key, tone: primary.tone, text: primary.text };
+  } else if (unread.length >= 2) {
+    headline = { key: "unreadable", tone: "unsure", text: `We could not read enough to say why this user cannot sign in. We could not read ${listWords(unread)}.` };
+    todo = unreadTodo;
+  } else if (unread.length === 1) {
+    headline = { key: "nothing", tone: "unsure", text: `We found nothing in what we could read, but we could not read ${unread[0]}.` };
+    todo = unreadTodo;
   } else {
     headline = {
       key: "nothing", tone: "unsure",
       text: "We found nothing that explains why this user cannot sign in.",
     };
   }
-  const todo = primary ? primary.todo
+  if (!todo) todo = primary ? primary.todo
     : ["Ask the user exactly what they see (the message and the time). Then look for that time in Login History and in Setup's Identity Verification History.",
       "If they sign in with single sign-on, ask whoever runs your identity provider: some failures there never reach Salesforce."];
-  const link = primary ? primary.link : "user";
+  const link = primary && !(headline.key === "recovered" && unread.length) ? primary.link : "user";
   const alsoFound = reasons.filter((r) => r !== primary && !(r.tone === "ok")).map((r) => r.text);
 
   return {
@@ -407,6 +439,7 @@ export function analyze(facts, ctx = {}) {
 }
 
 function hoursSummary(facts, days, now, tz) {
+  if (facts.profile.state === "none") return { state: "none", text: "Login hours do not apply to a system user." };
   if (facts.profile.state !== "read") return { state: "unreadable", text: "The profile's login hours could not be read, so we cannot say whether login hours play a part." };
   if (!days) return { state: "none", text: "No login hours are set on this profile." };
   const tzName = facts.orgTimeZone || "the org's time zone (could not be read)";
@@ -416,6 +449,7 @@ function hoursSummary(facts, days, now, tz) {
 }
 
 function ipSummary(facts, newest, lastFailure) {
+  if (facts.profile.state === "none") return { state: "none", text: "Login IP ranges do not apply to a system user.", ranges: [] };
   if (facts.profile.state !== "read") return { state: "unreadable", text: "The profile's login IP ranges could not be read, so we cannot say whether they play a part.", ranges: [] };
   const ranges = facts.profile.ipRanges || [];
   if (!ranges.length) return { state: "none", text: "No login IP ranges are set on this profile. (The org's own trusted IP ranges are not read here.)", ranges: [] };
@@ -565,6 +599,9 @@ export function demoModel(now = new Date()) {
   put(13, "Automated Process", "autoproc@example.com", {
     userLogin: { state: "none", system: true },
     logins: { state: "read", rows: [], limit: 50 },
+    verifications: { state: "none", rows: [], system: true },
+    profile: { state: "none", system: true },
+    grants: { state: "none", system: true },
   }, { userType: "AutomatedProcess", profile: "Automated Process" });
   put(14, "Pete Program", "pete.program@example.com", {
     logins: { state: "read", limit: 50, rows: [

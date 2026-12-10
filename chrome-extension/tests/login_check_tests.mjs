@@ -281,6 +281,69 @@ export async function run(test) {
     assert.match(r.headline.text, /wrong password/i);
   });
 
+  await test("headline: the recovered headline says only what is known", () => {
+    const r = A("Fiona");
+    assert.match(r.headline.text, /^We found nothing blocking this user now\. Their last sign-in worked \(.+\), after a failed attempt on .+\(wrong password\)\.$/);
+    assert.ok(!/Nothing blocks/.test(r.headline.text));
+  });
+
+  await test("headline: one unreadable part with nothing else found says which part", () => {
+    const f = structuredClone(byName("Nora"));
+    f.profile = { state: "unreadable", loginHours: null, ipRanges: [], raw: "x" };
+    const r = analyze(f, { now: NOW, timeZone: TZ });
+    assert.equal(r.headline.key, "nothing");
+    assert.equal(r.headline.text, "We found nothing in what we could read, but we could not read the profile's login hours and IP ranges.");
+    assert.match(r.todo.join(" "), /Setup/);
+    const g = structuredClone(byName("Nora"));
+    g.userLogin = { state: "unreadable", raw: "x" };
+    assert.equal(analyze(g, { now: NOW, timeZone: TZ }).headline.text, "We found nothing in what we could read, but we could not read whether the user is frozen or locked out.");
+  });
+
+  await test("headline: a recovered sign-in with an unreadable lock state or profile says so; a definite reason still wins", () => {
+    const f = structuredClone(byName("Fiona"));
+    f.userLogin = { state: "unreadable", raw: "x" };
+    const r = analyze(f, { now: NOW, timeZone: TZ });
+    assert.equal(r.headline.key, "recovered");
+    assert.notEqual(r.headline.tone, "ok");
+    assert.match(r.headline.text, /^We found nothing blocking this user in what we could read, but we could not read whether the user is frozen or locked out\. Their last sign-in worked/);
+    const g = structuredClone(byName("Fiona"));
+    g.profile = { state: "unreadable", loginHours: null, ipRanges: [], raw: "x" };
+    assert.match(analyze(g, { now: NOW, timeZone: TZ }).headline.text, /could not read the profile's login hours and IP ranges\. Their last sign-in worked/);
+    const h = structuredClone(byName("Frank"));
+    h.logins = { state: "unreadable", rows: [], raw: "x" };
+    assert.equal(analyze(h, { now: NOW, timeZone: TZ }).headline.key, "frozen");
+  });
+
+  await test("checked: the lock state reads clearly for all four combinations", () => {
+    const line = (isFrozen, isPasswordLocked) => {
+      const f = structuredClone(byName("Nora"));
+      f.userLogin = { state: "read", isFrozen, isPasswordLocked };
+      return analyze(f, { now: NOW, timeZone: TZ }).checked.find((c) => /frozen/.test(c));
+    };
+    assert.equal(line(false, false), "The user is not frozen and not locked out.");
+    assert.equal(line(true, false), "The user is frozen, but not locked out.");
+    assert.equal(line(false, true), "The user is locked out, but not frozen.");
+    assert.equal(line(true, true), "The user is frozen and locked out.");
+  });
+
+  await test("system user: login hours, IP ranges and other sign-in parts are not 'could not be read'", async () => {
+    const r = A("Automated");
+    const all = `${r.cannotSee.join("\n")}\n${r.hours.text}\n${r.ips.text}\n${r.rule.headline}`;
+    assert.ok(!/could not be read|could not read/.test(all), all);
+    assert.match(r.hours.text, /do not apply to a system user/);
+    const queries = [];
+    const api = fakeApi({
+      "FROM User WHERE": [{ Id: UID, Name: "Automated Process", Username: "auto@example.com", IsActive: true, UserType: "AutomatedProcess", ProfileId: "00e000000000009AAA", Profile: { Name: "Automated Process" }, LastLoginDate: null }],
+      "FROM UserLogin": [],
+    });
+    const q = api.query.bind(api);
+    api.query = (soql, o) => { queries.push(soql); return q(soql, o); };
+    const f = await readLoginFacts(api, PICK, { now: NOW });
+    assert.ok(!queries.some((x) => /FROM Profile|FROM VerificationHistory|FROM PermissionSetAssignment/.test(x)));
+    assert.equal(f.problems.length, 0);
+    assert.ok(!analyze(f, { now: NOW, timeZone: TZ }).cannotSee.join("\n").match(/could not be read/));
+  });
+
   await test("headline: an old failure behind a success is not the story", () => {
     const f = structuredClone(byName("Fiona"));
     f.logins.rows = f.logins.rows.map((x, i) => (i === 0 ? x : { ...x, time: new Date(NOW.getTime() - (40 + i) * 86400000).toISOString() }));
@@ -305,7 +368,9 @@ export async function run(test) {
 
   await test("headline: parts that could not be read are said, and nothing is shown as fine", () => {
     const r = analyze(byName("Una"), { now: NOW, timeZone: TZ });
-    assert.equal(r.headline.key, "nothing");
+    assert.equal(r.headline.key, "unreadable");
+    assert.equal(r.headline.text, "We could not read enough to say why this user cannot sign in. We could not read whether the user is frozen or locked out, Login History and the profile's login hours and IP ranges.");
+    assert.match(r.todo.join(" "), /admin with more access/);
     const cannot = r.cannotSee.join("\n");
     assert.match(cannot, /frozen or locked out \(that part could not be read\)/);
     assert.match(cannot, /Login History \(it could not be read/);
@@ -492,7 +557,7 @@ export async function run(test) {
     assert.equal(f.problems.length, 6);
     assert.ok(f.problems.every((p) => p.raw));
     const r = analyze(f, { now: NOW, timeZone: TZ });
-    assert.equal(r.headline.key, "nothing");
+    assert.equal(r.headline.key, "unreadable");
     assert.ok(r.cannotSee.length >= 5);
     assert.ok(!r.checked.some((c) => /not frozen|no login hours/.test(c)));
   });
