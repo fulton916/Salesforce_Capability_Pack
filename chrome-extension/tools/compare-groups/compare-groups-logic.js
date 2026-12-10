@@ -870,8 +870,11 @@ function highlights(a, b, sections) {
   for (const [s, name] of [[a, A], [b, B]]) {
     const st = s.psg.status;
     if (st !== "Updated") {
-      const said = typeof st === "string" && st.trim() ? ` (status: ${st.trim()})` : "";
-      push("note", "warn", `${name}: Salesforce has not finished updating this group${said}, so what is shown for it may be out of date.${said ? "" : " The saved file does not say which status it had."} In Setup, open the group, wait for its status to say Updated, then compare again.`);
+      if (typeof st === "string" && st.trim()) {
+        push("note", "warn", `${name}: Salesforce has not finished updating this group (status: ${st.trim()}), so what is shown for it may be out of date. In Setup, open the group, wait for its status to say Updated, then compare again.`);
+      } else {
+        push("note", "warn", `${name}: the saved file does not say whether Salesforce had finished updating this group, so what is shown for it may be out of date. To be sure, read the group again from its org, then compare.`);
+      }
     }
     // Older reads put their own "Not up to date" warning here; the note above says it, so it is not said twice.
     for (const w of (s.warnings || []).filter((x) => !/^Not up to date/.test(x))) push("note", "warn", `${name}: ${w}${/^Could not/.test(w) ? " These results may be incomplete. Try Compare again." : ""}`);

@@ -769,8 +769,71 @@ export async function run(test) {
     assert.ok(w.some((t) => t.endsWith("Other")));
     assert.deepEqual(reportModel(res).warnings.filter((t) => /finished updating/.test(t)), mine, "the report's warning box has them");
     const c = structuredClone(SA); delete c.psg.status;
-    const un = warns(compareSnapshots(c, SB)).find((t) => /finished updating/.test(t));
-    assert.ok(un && !/status:/.test(un) && /does not say/.test(un));
+    const cn = warns(compareSnapshots(c, SB));
+    assert.ok(!cn.some((t) => /has not finished updating/.test(t) && t.startsWith(`${c.psg.label}:`)), "no claim when the status is missing");
+    assert.ok(cn.includes(`${c.psg.label}: the saved file does not say whether Salesforce had finished updating this group, so what is shown for it may be out of date. To be sure, read the group again from its org, then compare.`));
+    for (const blank of ["", "  ", null]) {
+      const d = structuredClone(SA); d.psg.status = blank;
+      assert.ok(warns(compareSnapshots(d, SB)).some((t) => t.includes("does not say whether Salesforce had finished updating")), JSON.stringify(blank));
+    }
+  });
+
+  await test("notes: a group really read with Outdated, Updating or Failed gives ONE status note, and other warnings stay", async () => {
+    const AGG = "0PSAGG000000001AAA", MUTE = "0PSMUTE00000001AAA";
+    const fields = [{ name: "PermissionsP001", label: "Perm 1", type: "boolean" }, { name: "Name", label: "Name", type: "string" }];
+    const ops = ["Read", "Edit"].map((f) => ({ name: `Permissions${f}`, label: f, type: "boolean" }));
+    const routes = (status) => ({
+      describe: (s) => ({ fields: s === "PermissionSet" ? fields : s === "ObjectPermissions" ? ops : [] }),
+      query: [
+        [/FROM PermissionSetGroup WHERE Id/, () => [{ Id: "0PG1", DeveloperName: "Sales", MasterLabel: "Sales", NamespacePrefix: null, Description: "d", Status: status }]],
+        [/FROM PermissionSet WHERE PermissionSetGroupId/, () => [{ Id: AGG, Type: "Group" }]],
+        [/FROM PermissionSetGroupComponent/, () => [{ PermissionSetId: "0PSC1" }, { PermissionSetId: MUTE }]],
+        [/FROM PermissionSet WHERE Id IN/, () => [
+          { Id: "0PSC1", Name: "Core", Label: "Core", Type: "Regular", NamespacePrefix: null, LicenseId: "100LIC" },
+          { Id: MUTE, Name: "Sales_Muting", Label: "Sales Muting", Type: "Muting", NamespacePrefix: null, LicenseId: null },
+        ]],
+        [/FROM UserLicense/, () => [{ Id: "100LIC", Name: "Salesforce" }]],
+        [/FROM PermissionSetLicense/, () => []],
+        [/FROM PermissionSet WHERE Id = /, (q) => [{ Id: q.includes(MUTE) ? MUTE : AGG, ...(q.includes(MUTE) ? {} : { PermissionsP001: true }) }]],
+        [/FROM ObjectPermissions/, () => []],
+        [/FROM FieldPermissions/, () => []],
+        [/FROM SetupEntityAccess/, () => []],
+        [/FROM PermissionSetTabSetting/, () => []],
+        [/SELECT COUNT\(\) FROM PermissionSetAssignment .*IsActive/, () => Object.assign([], { totalSize: 7 })],
+        [/SELECT COUNT\(\) FROM PermissionSetAssignment/, () => Object.assign([], { totalSize: 9 })],
+      ],
+    });
+    const fetchFor = (r) => async (url) => {
+      const u = new URL(url);
+      let body;
+      if (u.pathname === "/services/data/") body = ["67.0"].map((v) => ({ version: v, label: v, url: `/services/data/v${v}` }));
+      else if (u.pathname.endsWith("/describe/")) body = r.describe(u.pathname.split("/").at(-3));
+      else if (u.pathname.includes("/query")) {
+        const q = u.searchParams.get("q");
+        const route = r.query.find(([re]) => re.test(q));
+        if (!route) return { ok: false, status: 400, text: async () => JSON.stringify([{ message: `no route for ${q}`, errorCode: "TEST" }]) };
+        const recs = route[1](q);
+        body = { done: true, totalSize: recs.totalSize ?? recs.length, records: Array.isArray(recs) ? recs : [] };
+      } else throw new Error(`unexpected url ${url}`);
+      return { ok: true, status: 200, text: async () => JSON.stringify(body) };
+    };
+    const { SfApi } = await import("../shared/sfconn.js");
+    const { takeSnapshot } = await import("../tools/compare-groups/compare-groups-read.js");
+    const read = (status) => takeSnapshot(new SfApi({ apiHost: "acme.my.salesforce.com", sessionId: "S", fetchImpl: fetchFor(routes(status)) }), "0PG1");
+    const statusNotes = (res) => res.highlights.filter((h) => h.kind === "note" && h.level === "warn" && /Outdated|Updating|Failed|not finished updating|Not up to date/.test(h.text)).map((h) => h.text);
+    for (const status of ["Outdated", "Updating", "Failed"]) {
+      const s = await read(status);
+      assert.equal(s.psg.status, status);
+      assert.ok(s.warnings.length >= 1, "the reader warns");
+      const ok = await read("Updated");
+      const res = compareSnapshots(s, ok);
+      const notes = statusNotes(res);
+      assert.equal(notes.length, 1, `${status}: ${JSON.stringify(notes)}`);
+      assert.ok(notes[0].includes(`(status: ${status})`));
+      // any other warning the reader made still comes through
+      const extra = structuredClone(s); extra.warnings.push("Could not read something.");
+      assert.ok(compareSnapshots(extra, ok).highlights.some((h) => h.text.includes(": Could not read something.")));
+    }
   });
 
   await test("report: powerful list puts a colon after the name; only the extra object rights are bold", () => {
