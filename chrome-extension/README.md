@@ -5,10 +5,10 @@
 A Chrome extension with tools that only read your org by default: **Compare permission set groups**, **User access summary and
 comparison**, **What broke since yesterday?**, **Einstein Activity Capture (email and calendar)**, **Territory & role hierarchy**, **Why can a user see this record?**, **All fields of this record**, **Where is it used?**,
 **Page details for a ticket**, **Error Tracer: read a debug log**, **Where does a user get this permission?**, **Who has this permission?**, **Why can't this user log in?** and
-**Search the Setup Audit Trail** and **Why does this case have this owner?**. A developer tool, **Run a query (SOQL)**, is off until you turn on "Show developer tools in the menu" in Settings.
+**Search the Setup Audit Trail** and **Why does this case have this owner?**. Two developer tools, **Run a query (SOQL)** and **Import or update records**, are off until you turn on "Show developer tools in the menu" in Settings.
 
 It works in any org you can log in to. It uses the Salesforce login you already have in the
-browser, so there is nothing to set up in the org. It only reads, unless you turn on **Allow changes to Salesforce** in Settings (off by default, see below). Today one tool uses it: **All fields of this record** can change a value that is not on the page layout.
+browser, so there is nothing to set up in the org. It only reads, unless you turn on **Allow changes to Salesforce** in Settings (off by default, see below). Today two tools use it: **All fields of this record** can change a value that is not on the page layout, and the developer tool **Import or update records** can correct many records from a file.
 
 ## What each tool answers
 
@@ -340,6 +340,23 @@ A developer tool (turn on "Show developer tools in the menu" in Settings). For p
 **What this page does not do:** it only reads. It cannot change, create or delete data, and it never stores anything.
 
 Try it without an org: <http://127.0.0.1:8765/tools/query/query.html?demo=1> (made-up accounts, 25,000 made-up contacts, a child list, an error and a refusal).
+
+## Import or update records
+
+A developer tool (turn on "Show developer tools in the menu" in Settings). It corrects records that already exist from rows you paste from Excel or from a CSV file, and tells you exactly what happened to each row. It cannot create records yet. Checking rows works whenever the page is connected; previewing and saving also need **Allow changes to Salesforce** in Settings (the page says so at the top when it is off). It never deletes, and it does not touch users, profiles, permissions, groups or sharing.
+
+1. **Choose the kind of record.** Type its name or label (the list offers the objects this tool may change). Anything else is refused with the reason. The org's name and "Sandbox" or "Production" stay at the top of the page.
+2. **Paste or choose a file.** Paste rows copied in Excel (a cell with a tab, a quote or a line break comes through whole), or choose a CSV file: comma, semicolon or tab is found by itself and shown; UTF-8 (with or without a byte order mark) is read as it is, and a file that is not UTF-8 is read as Windows-1252 and the page says so. The first row holds the column names. The first rows are shown. Nothing is uploaded or stored. At most 2,000 rows; more is refused with the count.
+3. **Match the columns.** By API name or label, in any case. A label that two fields share is left for you. Every column has a picker with "Do not use" and "The record Id" (the Id column is required; 15 or 18 characters). Fields that cannot be changed are in the list but cannot be picked, with the reason. Two columns on one field is refused. Columns such as `Owner.Name` and `attributes` are left out with a note. **Blank cells** leave the field alone, or (your choice, with a warning) empty it. **Dates and numbers are never guessed:** if a date column is not yyyy-mm-dd the page asks once how it is written (month first, day first, or day.month.year) and shows examples from your own rows; the same for numbers (comma or dot as the decimal sign). A date and time without a zone is read in a time zone you can see and change (your browser's by default); an hour the clocks skip or repeat is refused. Checkboxes take true/false, yes/no or 1/0 and nothing else. A picklist value must be an active value, or the label of exactly one active value (the page says it was translated); an unrestricted picklist is held to the same rule, so a typo is caught here. Record types and dependent picklists are not considered.
+4. **Check.** Every row is looked at, with its row number from the file (the header is row 1): an Id that is wrong, damaged, of another object or repeated (15 and 18 characters are the same record), a record that is not found, a value that is refused or too long. Rows with problems are listed and can be downloaded. They stay out of the save only after you tick the box to leave them out; otherwise correct them and paste again.
+5. **Preview and save.** Through the same preview and confirmation as "All fields of this record" (shared change panel). What is saved is exactly what was previewed: any change to the rows, the matching or a choice closes the preview and says so.
+6. **Results.** Every row of the file ends with a result: saved, unchanged, refused (with Salesforce's own message), changed since the preview, unknown, not sent, left out. Download all rows with their result, or only the rows that were not saved with your columns exactly as they came, ready to correct. **Correct the rows that were not saved** takes them back into step 3. A cell that starts with `=`, `+`, `-` or `@` gets a `'` in front in a downloaded file, so a spreadsheet does not run it as a formula; take it off when you correct that cell.
+
+**From the query tool.** After a query that reads one plain object and has an `Id` column, the result has a **Change these records** button. It opens this page in a new tab and hands over the rows shown, in memory (a message between the two pages of the extension, checked for origin, window and a one-time random key; nothing goes through storage or the address except that key). If they do not arrive the page says why.
+
+**Leaving.** Closing the page, or changing the kind of record, with rows loaded and not saved asks first.
+
+Try it without an org: <http://127.0.0.1:8765/tools/import-records/import-records.html?demo=1&changes=1> (made-up org; the page lists samples with problems, refusals, a record that changes after the preview and 2,000 rows; add `&prod=1` to make the made-up org a production org, `&fast=1` for no wait on a save). Verified live only in a throwaway Developer Edition org through the dev server (`--allow-changes`).
 
 ## Where does a user get this permission?
 
@@ -1047,7 +1064,7 @@ one again, or press **Show all tools**, to bring it back. Each change saves at o
 one place (the arrow stays under your keyboard focus, so you can press it again), or drag a row to a new place. The default order is:
 Compare permission set groups, User access summary and comparison, What broke since yesterday?, Territory & role hierarchy, Why can a user see this record?, All fields of this record,
 Where is it used?, Where does a user get this permission?, Who has this permission?, Why can't this user log in?, Search the Setup Audit Trail, Why does this case have this owner?,
-Einstein Activity Capture (email and calendar), Page details for a ticket, Error Tracer: read a debug log. The developer group has one tool so far: Run a query (SOQL). **Put tools back in the default order** returns both groups to it and does not change which tools are on
+Einstein Activity Capture (email and calendar), Page details for a ticket, Error Tracer: read a debug log. The developer group has two tools so far: Run a query (SOQL) and Import or update records. **Put tools back in the default order** returns both groups to it and does not change which tools are on
 or off. Tools you have turned off still show in Settings, so you can move them and turn them back on.
 
 - Hiding a tool only removes it from the menu. It changes nothing in Salesforce and does not stop anyone opening the tool.
@@ -1197,6 +1214,11 @@ Each tool has its own folder under `tools/`: `<tool>.html/.js/.css` is the page,
 | `tools/query/query-logic.js` | The check before any request, suggestions at the cursor, rows to columns, sorting, filtering, CSV and Excel text, errors in plain words. Pure |
 | `tools/query/query-read.js` | Reads the query in steps (GET only, through `SfApi`) and the object and field lists for suggestions |
 | `tools/query/query-demo.js` | The made-up org behind `?demo=1` |
+| `tools/import-records/import-records.*` | The "Import or update records" page (html, js, extra css on top of `shared/pack.css` and `shared/change-panel.css`) |
+| `tools/import-records/import-records-logic.js` | Reading pasted text and files, matching columns, the date and number questions, every cell to a value, the check of every row, the result of every row, the downloads. Pure |
+| `tools/import-records/import-records-read.js` | The object list, the description of one object, and which Ids exist (GET only, 100 Ids per query) |
+| `tools/import-records/import-records-demo.js` | The made-up org behind `?demo=1` (it also answers the save, in memory) |
+| `shared/records-handover.js` | Hands rows from the query page to the import page in memory (postMessage with origin, window and one-time key checks). Pure apart from the windows it is given |
 | `tools/audit-trail/audit-trail.*` | The "Search the Setup Audit Trail" page (html, js, extra css on top of `shared/pack.css` and `shared/user-picker.css`) |
 | `tools/audit-trail/audit-trail-logic.js` | Period bounds, changes, the search words, the type-of-change list, the three pick lists and their counts, sorting, the honest wording, the copy text, the CSV rows and the demo's fake org. Pure, no browser APIs |
 | `tools/audit-trail/audit-trail-kinds.js` | The fixed table of plain names for Salesforce's own codes. Pure |
