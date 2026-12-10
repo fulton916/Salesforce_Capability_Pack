@@ -50,6 +50,12 @@ export const TOOLS = [
     description: "Find every profile, permission set and group that gives a user one permission",
   },
   {
+    id: "who-has",
+    page: "tools/who-has/who-has.html",
+    title: "Who has this permission?",
+    description: "List every active user who has one permission, and how each one gets it",
+  },
+  {
     id: "audit-trail",
     page: "tools/audit-trail/audit-trail.html",
     title: "Search the Setup Audit Trail",

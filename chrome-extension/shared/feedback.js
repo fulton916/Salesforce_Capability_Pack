@@ -21,6 +21,7 @@ export const FEEDBACK_TOOLS = {
   snapshot: "Page details for a ticket (extension)",
   errors: "Error Tracer: read a debug log (extension)",
   grants: "Where does a user get this permission? (extension)",
+  has: "Who has this permission? (extension)",
   audit: "Search the Setup Audit Trail (extension)",
   cases: "Why does this case have this owner? (extension)",
   query: "Run a query (SOQL) (extension)",
