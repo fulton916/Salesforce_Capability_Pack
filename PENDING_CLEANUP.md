@@ -24,8 +24,8 @@ session is working there) but your work needs a change in that file.
 ## How to clear an entry
 
 Once the blocker is gone (that branch or PR is merged or abandoned), make the change in its own
-small commit or PR through the normal developer, tester, manager flow. Delete the entry in the
-same change.
+small PR, on the tiny or full path (see `.claude/agents/project-manager.md`). Delete the entry in
+the same change.
 
 ## Open items
 
