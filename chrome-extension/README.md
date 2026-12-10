@@ -2,7 +2,7 @@
 
 (Formerly the `sf-psg-compare` folder. Saved group files still use the schema ids `sf-psg-snapshot/1`, `/2` and `/3`.)
 
-A Chrome extension with eleven read-only tools: **Compare permission set groups**, **User access summary and
+A Chrome extension with read-only tools: **Compare permission set groups**, **User access summary and
 comparison**, **Einstein Activity Capture (email and calendar)**, **Territory & role hierarchy**, **Why can a user see this record?**, **Where is it used?**,
 **Page details for a ticket**, **Error Tracer: read a debug log**, **Where does a user get this permission?** and
 **Search the Setup Audit Trail** and **Why does this case have this owner?**.
@@ -455,7 +455,7 @@ push it by policy.
 
 1. Open any page of the org in Chrome (Lightning, Setup or Classic) and log in as usual.
 2. Click the Salesforce Capability Pack button in Chrome's toolbar. On a Salesforce tab it shows "Connected to this org:"
-   and eleven buttons: **Compare permission set groups** ("Find out how two permission set groups
+   and one button for each tool: **Compare permission set groups** ("Find out how two permission set groups
    differ"), **User access summary and comparison** ("See what a user can access, compare two users or the same person in two orgs (also their email and calendar connection)"),
    **Territory & role hierarchy** ("See the whole territory or role tree; export it for Excel"),
    **Why can a user see this record?** ("Explain who can see the record open in this tab, and why"),
@@ -864,11 +864,13 @@ Not every tool applies to everyone. Open **Settings** (the link at the bottom of
 extension icon and choose **Options**) and untick the tools you do not use. They disappear from the Salesforce Capability Pack menu; tick
 one again, or press **Show all tools**, to bring it back. Each change saves at once and says "Saved".
 
-**Change the order.** The menu lists the tools in the order Settings shows them. Press the up or down arrow beside a tool to move it
+**Developer tools.** Under the list there is a "Developer tools" section with one box, **Show developer tools in the menu**. It is off until you tick it, and it stays on after you reload (it is kept by Chrome on this computer, like the other choices). While it is off, developer tools are not in the menu and not listed in Settings. When it is on, they appear below the others under a small "Developer tools" heading, and in Settings below the box, with the same on/off box, arrows and dragging. **Show all tools** brings back hidden tools but never turns this box on. If the pack has no developer tool, the section is not shown at all.
+
+**Change the order.** The menu lists the tools in the order Settings shows them. Moves stay inside a group: a developer tool moves only among developer tools, and the first and last tool of each group have that arrow switched off. Press the up or down arrow beside a tool to move it
 one place (the arrow stays under your keyboard focus, so you can press it again), or drag a row to a new place. The default order is:
 Compare permission set groups, User access summary and comparison, Territory & role hierarchy, Why can a user see this record?,
 Where is it used?, Where does a user get this permission?, Search the Setup Audit Trail, Why does this case have this owner?,
-Einstein Activity Capture (email and calendar), Page details for a ticket, Error Tracer: read a debug log. **Put tools back in the default order** returns to it and does not change which tools are on
+Einstein Activity Capture (email and calendar), Page details for a ticket, Error Tracer: read a debug log. **Put tools back in the default order** returns both groups to it and does not change which tools are on
 or off. Tools you have turned off still show in Settings, so you can move them and turn them back on.
 
 - Hiding a tool only removes it from the menu. It changes nothing in Salesforce and does not stop anyone opening the tool.
@@ -881,7 +883,7 @@ or off. Tools you have turned off still show in Settings, so you can move them a
 
 ## Report a bug or suggest an improvement
 
-The popup ends with a small footer line, "Report a bug · Suggest an improvement · Settings · v0.15.0", and all eleven pages have the same two links at the top right. They open a new tab on GitHub with a short form already started: which
+The popup ends with a small footer line, "Report a bug · Suggest an improvement · Settings · v0.15.0", and every tool page has the same two links at the top right. They open a new tab on GitHub with a short form already started: which
 tool, the extension version and your browser (for example "Chrome 131"). You read it, add what
 happened, and press Submit yourself.
 
@@ -950,7 +952,7 @@ Each tool has its own folder under `tools/`: `<tool>.html/.js/.css` is the page,
 |---|---|
 | `manifest.json` | Chrome MV3 manifest (permissions: cookies, tabs, storage; Salesforce hosts only; registers the Settings page as the options page) |
 | `menu.html`, `menu.js` | The toolbar menu: a menu of the tools that are turned on. Detects the org in the current tab and opens the chosen page |
-| `settings.html`, `settings.js` | The Settings page: turn each tool on or off in the menu, and move tools up or down (arrow buttons or dragging) |
+| `settings.html`, `settings.js` | The Settings page: turn each tool on or off in the menu, move tools up or down inside their group (arrow buttons or dragging), and the "Show developer tools in the menu" box |
 | `settings-logic.js` | What the Settings page does on a click: keeps the boxes in step with what is saved, then shows one status |
 | `shared/tool-list.js` | The one list of tools (id, page, title, description) that the menu and Settings both read. Its order is the default menu order. Add a tool here |
 | `shared/menu-settings.js` | The only file that uses `chrome.storage`: keeps the list of hidden tool ids (`hiddenTools`) and the chosen order of tool ids (`toolOrder`) in Chrome's local storage (this computer only); falls back to showing every tool in the default order |

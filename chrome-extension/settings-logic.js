@@ -1,9 +1,9 @@
 // Copyright (c) 2026 Sean R Fulton. All rights reserved. No permission is granted to use, copy, modify,
 // or distribute this software without written permission.
 
-// What the Settings page does when a switch, a move or one of the two buttons ("Show all tools", "Put tools
+// What the Settings page does when a switch (a tool's, or the developer tools one), a move or one of the two buttons ("Show all tools", "Put tools
 // back in the default order") is used. Pure: no DOM, no storage of its own.
-// `store` is a settings store (shared/menu-settings.js); `ui` is { draw(hiddenIds, orderIds), say(text, bad) }.
+// `store` is a settings store (shared/menu-settings.js); `ui` is { draw(hiddenIds, orderIds, showDeveloper), say(text, bad) }.
 //
 // Rule: while saves are in flight the boxes show what the person clicked. When the LAST in-flight save
 // finishes (worked or failed), every row is redrawn from store.getState() (queued behind the saves, so it
@@ -27,7 +27,7 @@ export function createSettingsPage(store, ui) {
     // `failed` is cleared only here, once a status is actually said, so an error is never lost.
     const bad = failed;
     failed = false;
-    if (state) ui.draw(state.hidden, state.order);
+    if (state) ui.draw(state.hidden, state.order, state.showDeveloper);
     if (bad) ui.say(SAVE_ERROR, true); else ui.say(savedText());
   }
 
@@ -40,9 +40,11 @@ export function createSettingsPage(store, ui) {
 
   return {
     // Show the stored state (first draw).
-    async load() { const state = await store.getState(); ui.draw(state.hidden, state.order); },
+    async load() { const state = await store.getState(); ui.draw(state.hidden, state.order, state.showDeveloper); },
     toggle(id, on) { return save(() => store.setToolOn(id, on)); },
     showAll() { return save(() => store.showAll()); },
+    // The "Show developer tools in the menu" switch.
+    setShowDeveloper(on) { return save(() => store.setShowDeveloper(on)); },
     // Moves go through the same rule. `delta` is -1 (up) or 1 (down); `place` puts a tool at a place (0 = first).
     move(id, delta) { return save(() => store.moveTool(id, delta)); },
     place(id, index) { return save(() => store.placeTool(id, index)); },

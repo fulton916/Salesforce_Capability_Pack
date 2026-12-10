@@ -10,13 +10,15 @@
   body { width: 320px; padding: 16px; }
   .popup-title { padding-bottom: 8px; border-bottom: 2px solid var(--rule); }
   .host { font: 12px/16px var(--mono); color: var(--muted); word-break: break-all; margin: 8px 0 12px; }
-  #menu { display: flex; flex-direction: column; gap: 0; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); }
-  #menu button { width: 100%; text-align: left; padding: 8px 12px; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; background: var(--panel); }
-  #menu button:first-child { border-radius: var(--radius) var(--radius) 0 0; }
-  #menu button:last-child { border-bottom: 0; border-radius: 0 0 var(--radius) var(--radius); }
-  #menu button:hover:not(:disabled) { background: var(--raised); }
-  #menu .tool-title { display: block; font-size: 14px; line-height: 20px; font-weight: 600; }
-  #menu .tool-desc { display: block; font-size: 12px; line-height: 16px; color: var(--muted); }
+  #menu, #menu-dev { display: flex; flex-direction: column; gap: 0; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); }
+  #menu[hidden], #menu-dev[hidden], .group[hidden] { display: none; }
+  .group { margin: 12px 0 4px; font-size: 12px; line-height: 16px; font-weight: 600; color: var(--muted); text-transform: none; }
+  #menu button, #menu-dev button { width: 100%; text-align: left; padding: 8px 12px; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; background: var(--panel); }
+  #menu button:first-child, #menu-dev button:first-child { border-radius: var(--radius) var(--radius) 0 0; }
+  #menu button:last-child, #menu-dev button:last-child { border-bottom: 0; border-radius: 0 0 var(--radius) var(--radius); }
+  #menu button:hover:not(:disabled), #menu-dev button:hover:not(:disabled) { background: var(--raised); }
+  #menu .tool-title, #menu-dev .tool-title { display: block; font-size: 14px; line-height: 20px; font-weight: 600; }
+  #menu .tool-desc, #menu-dev .tool-desc { display: block; font-size: 12px; line-height: 16px; color: var(--muted); }
   .footer { margin-top: 16px; text-align: left; font-size: 12px; color: var(--muted); }
   .footer a { color: var(--link); text-decoration: none; }
   .footer a:hover, .footer a:focus-visible { text-decoration: underline; }
@@ -28,6 +30,8 @@
   <div id="state">Looking for a Salesforce tab…</div>
   <div class="host" id="host"></div>
   <div id="menu"></div>
+  <h2 class="group" id="dev-heading" hidden>Developer tools</h2>
+  <div id="menu-dev" hidden></div>
   <div class="footer">
     <a id="report-bug" href="#">Report a bug</a>
     <span aria-hidden="true">·</span>

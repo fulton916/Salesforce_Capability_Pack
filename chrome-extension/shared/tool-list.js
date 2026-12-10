@@ -5,6 +5,9 @@
 // The order here is the default order of the menu (people can change their own order in Settings).
 // To add a tool: add an entry here and ship its page. `id` is the tool's folder name under tools/;
 // it is what the Settings page remembers, so never rename one.
+// An entry may carry `group: "developer"`: it then shows (in the menu, under its own heading, and in
+// Settings) only after the person turns on "Show developer tools in the menu". Entries without `group`
+// are the main tools, as before. See "Adding a tool" in CLAUDE.md for every place a new tool is registered.
 export const TOOLS = [
   {
     id: "compare-groups",

@@ -1163,7 +1163,7 @@ export async function run(test) {
     assert.equal(manifest.version, "0.15.0");
     assert.ok(manifest.description.length <= 132, `${manifest.description.length} characters`);
     assert.deepEqual(manifest.permissions, ["cookies", "tabs", "storage"], "no new permission");
-    assert.match(read(ext("package.json")), /eleven read-only tools/);
+    assert.match(read(ext("package.json")), /read-only tools/);
     const page = read(ext("tools/audit-trail/audit-trail.js"));
     assert.ok(page.includes("FEEDBACK_TOOLS.audit"));
     const html = read(ext("tools/audit-trail/audit-trail.html"));

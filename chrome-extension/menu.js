@@ -6,12 +6,14 @@ import { recordIdFromUrl } from "./shared/recordid.js";
 import { parseUrlContext, contextQuery } from "./shared/urlcontext.js";
 import { cleanUrl } from "./shared/pageurl.js";
 import { TOOLS } from "./shared/tool-list.js";
-import { createSettingsStore, visibleTools } from "./shared/menu-settings.js";
+import { createSettingsStore, menuSections } from "./shared/menu-settings.js";
 import { issueUrl, FEEDBACK_TOOLS, versionText } from "./shared/feedback.js";
 
 const state = document.getElementById("state");
 const hostEl = document.getElementById("host");
 const menu = document.getElementById("menu");
+const devMenu = document.getElementById("menu-dev");
+const devHeading = document.getElementById("dev-heading");
 
 // chrome.tabs is missing when the popup is served outside the extension.
 let tab = null;
@@ -34,7 +36,8 @@ if (inOrg) {
 // Wait for both settings (which tools are on, and their order) before drawing, so the menu never shows
 // a tool and then hides it, or draws in one order and then another.
 const settings = await createSettingsStore(TOOLS).getState();
-const shown = visibleTools(TOOLS, settings.hidden, settings.order);
+// Developer tools are drawn only when the person turned them on; their heading only when one shows.
+const sections = menuSections(TOOLS, settings.hidden, settings.order, settings.showDeveloper);
 
 // Opens the Settings page (works with or without a Salesforce tab), then closes the menu.
 async function openSettings() {
@@ -46,7 +49,7 @@ async function openSettings() {
   window.close();
 }
 
-if (!shown.length) {
+if (sections.none) {
   const none = document.createElement("p");
   none.className = "hint";
   none.append("All tools are hidden. ");
@@ -58,7 +61,7 @@ if (!shown.length) {
   menu.append(none);
 }
 
-for (const tool of shown) {
+function addTool(tool, into) {
   const btn = document.createElement("button");
   btn.type = "button";
   btn.disabled = !inOrg;
@@ -80,7 +83,15 @@ for (const tool of shown) {
       window.close();
     });
   }
-  menu.append(btn);
+  into.append(btn);
+}
+
+for (const tool of sections.main) addTool(tool, menu);
+menu.hidden = !sections.none && sections.main.length === 0; // only developer tools shown: no empty box above them
+if (sections.showDeveloperHeading) {
+  devHeading.hidden = false;
+  devMenu.hidden = false;
+  for (const tool of sections.developer) addTool(tool, devMenu);
 }
 
 document.getElementById("settings").addEventListener("click", (event) => { event.preventDefault(); openSettings(); });

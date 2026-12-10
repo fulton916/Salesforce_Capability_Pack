@@ -618,7 +618,7 @@ export async function run(test) {
     assert.deepEqual(eacPage.match(/fetch\([^)]*\)/g), ['fetch("../../samples/eac_all_demo.json")']);
   });
 
-  await test("eac: the page is its own tool (eleventh, third from the bottom of the menu), and the User access page keeps only the one-user area", () => {
+  await test("eac: the page is its own tool (before Page details and Error Tracer in the menu), and the User access page keeps only the one-user area", () => {
     const html = readFileSync(path.join(here, "..", "tools", "user-access", "user-access.html"), "utf-8");
     assert.ok(!html.includes("eacPanel") && !/id="eac/.test(html), "the everyone panel moved out of the User access page");
     assert.ok(!html.includes("Show everyone") && !html.includes("Pull data"));
@@ -634,8 +634,8 @@ export async function run(test) {
     for (const id of ["eacLoad", "eacConfig", "eacShow", "eacSearch", "eacShowApi", "eacCsvAll", "eacCsvShown", "eacCsvNoConfig", "eacChange", "eacGroups", "eacCounts", "eacSummary", "eacScope", "org", "feedback"]) assert.ok(page.includes(`id="${id}"`), id);
     assert.match(page, /<label for="eacConfig">Configuration<\/label>/);
     assert.ok(/^<!doctype html>\r?\n<!-- Copyright \(c\) 2026 Sean R Fulton\./.test(page));
-    const tools = TOOLS.map((t) => t.id);
-    assert.equal(tools.indexOf("eac"), tools.length - 3, "eac is third from the bottom");
+    const tools = TOOLS.filter((t) => t.group !== "developer").map((t) => t.id); // the main group
+    assert.equal(tools.indexOf("eac"), tools.length - 3, "eac is third from the bottom of the main tools");
     assert.deepEqual(tools.slice(-4), ["case-routing", "eac", "page-details", "error-tracer"]);
     assert.match(page, /<button id="eacLoad" class="primary">Pull data<\/button>/);
     assert.ok(!page.includes("Show everyone"));

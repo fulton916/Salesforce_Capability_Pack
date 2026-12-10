@@ -2,14 +2,19 @@
 // or distribute this software without written permission.
 
 // Which tools show in the toolbar menu, and in what order. This is the ONLY file in the extension that
-// uses browser storage. It keeps two things, both in Chrome's local storage on this computer only (never
+// uses browser storage. It keeps three things, all in Chrome's local storage on this computer only (never
 // synced, never sent anywhere):
-//   `hiddenTools`  the ids of the tools the person turned off.
-//   `toolOrder`    the ids of the tools in the order the person chose.
+//   `hiddenTools`         the ids of the tools the person turned off.
+//   `toolOrder`           the ids of the tools in the order the person chose.
+//   `showDeveloperTools`  true only if the person turned on the "Developer tools" group (see below).
 // Nothing else is ever stored (no session id, host, org data or user names).
 // Hidden tools are stored (not shown ones) so a tool added later is on by default. A tool missing from
 // the saved order (added in a later version) goes at the end, in the default list's order. No saved order
 // means the default order (the order of the tool list).
+// A tool entry with `group: "developer"` is a developer tool: it shows in the menu only while
+// `showDeveloperTools` is exactly true (missing, anything else, or unreadable = off). Every other entry is in
+// the main group. There is still one saved order; moves act inside a tool's own group, so an order saved
+// before groups existed gives the same menu.
 // Outside the extension (the dev server) every tool shows in the default order and changes are kept in
 // memory for the page session only. If a read fails, the getters give the last values read in this page
 // session (or every tool on, in the default order, if none), and a change fails instead of saving over
@@ -17,6 +22,11 @@
 
 export const HIDDEN_KEY = "hiddenTools";
 export const ORDER_KEY = "toolOrder";
+export const SHOW_DEV_KEY = "showDeveloperTools";
+
+export const isDeveloper = (tool) => tool?.group === "developer";
+// "main" or "developer".
+export const groupOf = (tool) => (isDeveloper(tool) ? "developer" : "main");
 
 // Keep only known tool ids, once each, in the tool list's order.
 export function cleanHidden(list, tools) {
@@ -46,10 +56,80 @@ export function orderedTools(tools, order) {
 }
 
 // The tools to draw in the menu: everything not hidden, in the saved order (default order with none).
+// Developer tools are left out unless `showDeveloper` is exactly true (leaving it out means off).
 // Unknown ids in `hidden` or `order` are ignored.
-export function visibleTools(tools, hidden, order) {
+export function visibleTools(tools, hidden, order, showDeveloper = false) {
   const off = new Set(cleanHidden(hidden, tools));
-  return orderedTools(tools, order).filter((t) => !off.has(t.id));
+  return orderedTools(tools, order).filter((t) => !off.has(t.id) && (showDeveloper === true || !isDeveloper(t)));
+}
+
+// What the menu draws: the main tools, then (under their own heading) the developer tools. Pure.
+export function menuSections(tools, hidden, order, showDeveloper = false) {
+  const shown = visibleTools(tools, hidden, order, showDeveloper);
+  const main = shown.filter((t) => !isDeveloper(t));
+  const developer = shown.filter(isDeveloper);
+  return { main, developer, none: shown.length === 0, showDeveloperHeading: developer.length > 0 };
+}
+
+// What the Settings page draws. The developer section exists only if the list has a developer tool; its tool
+// rows are listed only while the switch is on. Ids are in the saved order. Pure.
+export function settingsSections(tools, order, showDeveloper = false) {
+  const all = orderedTools(tools, order);
+  const developer = all.filter(isDeveloper).map((t) => t.id);
+  return {
+    main: all.filter((t) => !isDeveloper(t)).map((t) => t.id),
+    developer,
+    hasDeveloperSection: developer.length > 0,
+    listDeveloper: developer.length > 0 && showDeveloper === true,
+  };
+}
+
+// The ids of the tools in the same group as `id`, in `order`. Empty if `id` is not a tool.
+function groupIdsOf(order, tools, id) {
+  const byId = new Map(tools.map((t) => [t.id, t]));
+  const tool = byId.get(id);
+  if (!tool) return [];
+  const g = groupOf(tool);
+  return order.filter((x) => byId.has(x) && groupOf(byId.get(x)) === g);
+}
+
+// Move `id` inside its own group so it ends at `toIndex` of that group (0 = first). Only the slots of that
+// group's tools change; the other group's places stay as they are. Pure.
+export function placeInGroup(order, tools, id, toIndex) {
+  const ids = groupIdsOf(order, tools, id);
+  if (!ids.includes(id)) return [...order];
+  const next = moveInOrder(ids, id, toIndex);
+  const slots = new Set(ids);
+  let n = 0;
+  return order.map((x) => (slots.has(x) ? next[n++] : x));
+}
+
+// Move `id` up (-1) or down (1) inside its own group. Moving past the group's first or last tool changes nothing.
+export function moveInGroup(order, tools, id, delta) {
+  const ids = groupIdsOf(order, tools, id);
+  const from = ids.indexOf(id);
+  if (from < 0) return [...order];
+  const to = Math.max(0, Math.min(ids.length - 1, from + (Math.trunc(Number(delta)) || 0)));
+  return to === from ? [...order] : placeInGroup(order, tools, id, to);
+}
+
+// Whether `id` is the first or last tool of its group (its up or down arrow is switched off).
+export function groupEdges(order, tools, id) {
+  const ids = groupIdsOf(order, tools, id);
+  const i = ids.indexOf(id);
+  return { first: i <= 0, last: i < 0 || i === ids.length - 1 };
+}
+
+// A drop of `dragId` on the row of `targetId` (before it, or after it if `after`): the place within the group
+// to put it at, or null if the two are not in the same group (dragging across groups does nothing). Pure.
+export function dropIndexInGroup(order, tools, dragId, targetId, after) {
+  const ids = groupIdsOf(order, tools, dragId);
+  const from = ids.indexOf(dragId);
+  const target = ids.indexOf(targetId);
+  if (from < 0 || target < 0) return null;
+  let to = target + (after ? 1 : 0);
+  if (from < to) to -= 1;
+  return to;
 }
 
 // A copy of `order` with `id` moved so it ends at `toIndex` (0 = first). Pure.
@@ -71,6 +151,7 @@ function browserStorage() {
 export function createSettingsStore(tools, storage = browserStorage()) {
   let memory = [];
   let memoryOrder = cleanOrder(null, tools);
+  let memoryDev = false;
   // Every read and save runs one after another, so quick changes each build on the one before.
   // A failed job rejects for its own caller only; the queue carries on.
   let tail = Promise.resolve();
@@ -94,19 +175,20 @@ export function createSettingsStore(tools, storage = browserStorage()) {
     return [...memoryOrder];
   }
   async function readStateStrict() {
-    if (!storage) return { hidden: cleanHidden(memory, tools), order: [...memoryOrder] };
-    const got = await storage.get([HIDDEN_KEY, ORDER_KEY]);
+    if (!storage) return { hidden: cleanHidden(memory, tools), order: [...memoryOrder], showDeveloper: memoryDev };
+    const got = await storage.get([HIDDEN_KEY, ORDER_KEY, SHOW_DEV_KEY]);
     memory = cleanHidden(got?.[HIDDEN_KEY], tools);
     memoryOrder = cleanOrder(got?.[ORDER_KEY], tools);
-    return { hidden: [...memory], order: [...memoryOrder] };
+    memoryDev = got?.[SHOW_DEV_KEY] === true; // anything but exactly true is off
+    return { hidden: [...memory], order: [...memoryOrder], showDeveloper: memoryDev };
   }
   // Never throw. On a failed read they give the last values read or saved in this page session,
-  // or [] hidden (every tool shows) and the default order if there is none.
+  // or [] hidden (every main tool shows), the default order and developer tools off if there is none.
   async function read() {
     try { return await readStrict(); } catch { return [...memory]; }
   }
   async function readState() {
-    try { return await readStateStrict(); } catch { return { hidden: [...memory], order: [...memoryOrder] }; }
+    try { return await readStateStrict(); } catch { return { hidden: [...memory], order: [...memoryOrder], showDeveloper: memoryDev }; }
   }
   async function write(ids) {
     const clean = cleanHidden(ids, tools);
@@ -120,11 +202,25 @@ export function createSettingsStore(tools, storage = browserStorage()) {
     memoryOrder = clean;
     return [...clean];
   }
+  async function writeDev(on) {
+    if (storage) await storage.set({ [SHOW_DEV_KEY]: on });
+    memoryDev = on;
+    return on;
+  }
   const store = {
     persistent: !!storage,
     getHidden() { return queued(read); },
-    // The hidden ids and the full order, read together.
+    // The hidden ids, the full order and the developer switch, read together.
     getState() { return queued(readState); },
+    getShowDeveloper() { return queued(async () => (await readState()).showDeveloper); },
+    // Turns the developer tools group on or off. Only true or false is accepted. Throws (and changes nothing)
+    // if the browser refuses the save.
+    setShowDeveloper(on) {
+      return queued(async () => {
+        if (typeof on !== "boolean") throw new TypeError("showDeveloperTools must be true or false");
+        return writeDev(on);
+      });
+    },
     getOrder() { return queued(async () => (await readState()).order); },
     // Saves the list. Throws if the browser refuses; the stored value then stays as it was.
     setHidden(ids) { return queued(() => write(ids)); },
@@ -137,30 +233,27 @@ export function createSettingsStore(tools, storage = browserStorage()) {
       });
     },
     showAll() { return queued(() => write([])); },
-    // Move one tool up (delta -1) or down (delta 1) in the saved order. Throws (and stores nothing) if the
-    // current order cannot be read. Moving past either end changes nothing.
+    // Move one tool up (delta -1) or down (delta 1) inside its own group. Throws (and stores nothing) if the
+    // current order cannot be read. Moving past either end of the group changes nothing.
     moveTool(id, delta) {
       return queued(async () => {
         const order = await readOrderStrict();
-        const from = order.indexOf(id);
-        if (from < 0) return order;
-        const step = Math.trunc(Number(delta)) || 0;
-        const to = Math.max(0, Math.min(order.length - 1, from + step));
-        if (to === from) return order;
-        return writeOrder(moveInOrder(order, id, to));
-      });
-    },
-    // Put one tool at a place in the saved order (0 = first), for dragging.
-    placeTool(id, toIndex) {
-      return queued(async () => {
-        const order = await readOrderStrict();
-        if (!order.includes(id)) return order;
-        const next = moveInOrder(order, id, toIndex);
+        const next = moveInGroup(order, tools, id, delta);
         if (next.join("\n") === order.join("\n")) return order;
         return writeOrder(next);
       });
     },
-    // Back to the default order. Does not touch which tools are on or off.
+    // Put one tool at a place inside its own group (0 = first), for dragging.
+    placeTool(id, toIndex) {
+      return queued(async () => {
+        const order = await readOrderStrict();
+        if (!order.includes(id)) return order;
+        const next = placeInGroup(order, tools, id, toIndex);
+        if (next.join("\n") === order.join("\n")) return order;
+        return writeOrder(next);
+      });
+    },
+    // Back to the default order, for both groups. Does not touch which tools are on or off.
     resetOrder() { return queued(() => writeOrder(null)); },
   };
   return store;

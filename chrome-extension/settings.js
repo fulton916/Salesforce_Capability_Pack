@@ -2,35 +2,52 @@
 // or distribute this software without written permission.
 
 import { TOOLS } from "./shared/tool-list.js";
-import { createSettingsStore, moveInOrder } from "./shared/menu-settings.js";
+import { createSettingsStore, moveInGroup, placeInGroup, groupEdges, dropIndexInGroup, groupOf, settingsSections } from "./shared/menu-settings.js";
 
 import { createSettingsPage } from "./settings-logic.js";
 
 const store = createSettingsStore(TOOLS);
-const list = document.getElementById("tools");
+const lists = { main: document.getElementById("tools"), developer: document.getElementById("dev-tools") };
+const devSection = document.getElementById("dev-section");
+const devBox = document.getElementById("dev-switch");
 const status = document.getElementById("status");
-const rows = new Map(); // tool id -> { li, box, up, down }
+const rows = new Map(); // tool id -> { li, box, up, down, group }
 let order = TOOLS.map((t) => t.id); // the order shown now (what the person last did, then what is stored)
+let showDeveloper = false;          // the developer switch shown now
 let dragId = null;       // the tool being dragged
-let waitingDraw = null;  // a redraw that arrived during a drag: [hidden, order]
+let waitingDraw = null;  // a redraw that arrived during a drag: [hidden, order, showDeveloper]
 
 function say(text, bad) {
   status.textContent = text;
   status.className = bad ? "bad" : "";
 }
 
-// Put the rows in `order` and set which arrow buttons work. `keep` is the button that had the keyboard
-// before (it may have been moved in the page, or have just been switched off).
+// Which parts of the page exist now (decided by settingsSections in shared/menu-settings.js):
+// no developer tool in the list = no developer section; the developer rows only while the switch is on.
+function showSections() {
+  const plan = settingsSections(TOOLS, order, showDeveloper);
+  devSection.hidden = !plan.hasDeveloperSection;
+  lists.developer.hidden = !plan.listDeveloper;
+  devBox.checked = showDeveloper;
+}
+
+// Put the rows in `order` (each group in its own list) and set which arrow buttons work. `keep` is the
+// button that had the keyboard before (it may have been moved in the page, or have just been switched off).
 function showOrder(keep) {
-  order.forEach((id, i) => {
-    const li = rows.get(id).li;
-    if (list.children[i] !== li) list.insertBefore(li, list.children[i] || null); // only rows out of place move
-  });
-  order.forEach((id, i) => {
+  const plan = settingsSections(TOOLS, order, showDeveloper);
+  for (const group of ["main", "developer"]) {
+    const list = lists[group];
+    plan[group].forEach((id, i) => {
+      const li = rows.get(id).li;
+      if (list.children[i] !== li) list.insertBefore(li, list.children[i] || null); // only rows out of place move
+    });
+  }
+  for (const id of order) {
     const row = rows.get(id);
-    row.up.disabled = i === 0;
-    row.down.disabled = i === order.length - 1;
-  });
+    const edge = groupEdges(order, TOOLS, id);
+    row.up.disabled = edge.first;
+    row.down.disabled = edge.last;
+  }
   if (keep && keep.isConnected) {
     let target = keep;
     if (target.disabled) target = target.dataset.dir === "up" ? target.nextElementSibling : target.previousElementSibling;
@@ -38,13 +55,15 @@ function showOrder(keep) {
   }
 }
 
-function draw(hidden, newOrder) {
-  if (dragId) { waitingDraw = [hidden, newOrder]; return; } // do not shuffle rows under a drag
+function draw(hidden, newOrder, newShowDeveloper) {
+  if (dragId) { waitingDraw = [hidden, newOrder, newShowDeveloper]; return; } // do not shuffle rows under a drag
   const off = new Set(hidden);
   for (const [id, row] of rows) row.box.checked = !off.has(id);
   if (Array.isArray(newOrder)) order = [...newOrder];
+  showDeveloper = newShowDeveloper === true;
+  showSections();
   const active = document.activeElement;
-  showOrder(list.contains(active) && active.tagName === "BUTTON" ? active : null);
+  showOrder((lists.main.contains(active) || lists.developer.contains(active)) && active.tagName === "BUTTON" ? active : null);
 }
 
 const page = createSettingsPage(store, { draw, say });
@@ -52,16 +71,17 @@ const page = createSettingsPage(store, { draw, say });
 if (!store.persistent) document.getElementById("notkept").hidden = false;
 
 function moveBy(id, delta, button) {
-  const to = order.indexOf(id) + delta;
-  if (to < 0 || to >= order.length) return;
-  order = moveInOrder(order, id, to);
+  const next = moveInGroup(order, TOOLS, id, delta); // moves stay inside the tool's own group
+  if (next.join("\n") === order.join("\n")) return;
+  order = next;
   showOrder(button); // the rows show the change at once; the save follows
   page.move(id, delta);
 }
 
-function placeAt(id, to) {
-  if (order.indexOf(id) === to) return;
-  order = moveInOrder(order, id, to);
+function placeAt(id, to) { // `to` is a place inside the tool's own group (0 = first)
+  const next = placeInGroup(order, TOOLS, id, to);
+  if (next.join(",") === order.join(",")) return;
+  order = next;
   showOrder(null);
   page.place(id, to);
 }
@@ -109,6 +129,11 @@ for (const tool of TOOLS) {
   move.append(up, down);
   li.append(grip, label, move);
 
+  // Dragging works inside a group only: a drop on a row of the other group does nothing.
+  const isAfter = (event) => {
+    const box2 = li.getBoundingClientRect();
+    return event.clientY > box2.top + box2.height / 2;
+  };
   li.addEventListener("dragstart", (event) => {
     if (event.target !== li) return;
     dragId = tool.id;
@@ -117,42 +142,44 @@ for (const tool of TOOLS) {
     li.classList.add("dragging");
   });
   li.addEventListener("dragover", (event) => {
-    if (!dragId) return;
+    if (!dragId || dropIndexInGroup(order, TOOLS, dragId, tool.id, false) === null) return; // not allowed here
     event.preventDefault();
     event.dataTransfer.dropEffect = "move";
-    const box2 = li.getBoundingClientRect();
-    const after = event.clientY > box2.top + box2.height / 2;
+    const after = isAfter(event);
     li.classList.toggle("drop-after", after);
     li.classList.toggle("drop-before", !after);
   });
   li.addEventListener("dragleave", () => { li.classList.remove("drop-before", "drop-after"); });
   li.addEventListener("drop", (event) => {
     if (!dragId) return;
+    const to = dropIndexInGroup(order, TOOLS, dragId, tool.id, isAfter(event));
+    if (to === null) { clearMarks(); return; } // across groups: nothing happens
     event.preventDefault();
-    const box2 = li.getBoundingClientRect();
-    const after = event.clientY > box2.top + box2.height / 2;
     const moving = dragId;
-    const from = order.indexOf(moving);
-    let to = order.indexOf(tool.id) + (after ? 1 : 0);
-    if (from < to) to -= 1;
     clearMarks();
     placeAt(moving, to);
   });
   li.addEventListener("dragend", () => {
     dragId = null;
     clearMarks();
-    if (waitingDraw) { const [h, o] = waitingDraw; waitingDraw = null; draw(h, o); }
+    if (waitingDraw) { const w = waitingDraw; waitingDraw = null; draw(...w); }
   });
 
-  list.append(li);
+  lists[groupOf(tool)].append(li);
   rows.set(tool.id, { li, box, up, down });
 }
+
+devBox.addEventListener("change", () => {
+  showDeveloper = devBox.checked;
+  showSections(); // the rows appear or go at once; the save follows
+  page.setShowDeveloper(devBox.checked);
+});
 
 await page.load();
 
 document.getElementById("show-all").addEventListener("click", () => { page.showAll(); });
 document.getElementById("reset-order").addEventListener("click", () => {
-  order = TOOLS.map((t) => t.id); // the rows show the default order at once; the save follows
+  order = TOOLS.map((t) => t.id); // the rows show the default order at once (both groups); the save follows
   showOrder(null);
   page.resetOrder();
 });
