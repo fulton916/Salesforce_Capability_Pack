@@ -1014,3 +1014,5 @@ Each tool has its own folder under `tools/`: `<tool>.html/.js/.css` is the page,
 
 Copyright (c) 2026 Sean R Fulton. All rights reserved. No permission is granted to use, copy, modify, or
 distribute this software without written permission.
+
+The IBM Plex Sans and IBM Plex Mono fonts in `shared/fonts/` are the exception: they belong to IBM and are used under the SIL Open Font License 1.1. The license texts are in that folder, next to the fonts.

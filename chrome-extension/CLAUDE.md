@@ -23,6 +23,7 @@ settings.html, settings.js           the Settings page (manifest `options_ui`): 
 shared/        eac-logic.js and eac-read.js (Einstein Activity Capture rows, counts, filters and reads; used by the eac and user-access tools), tool-list.js (TOOLS: the one list the menu and Settings read), menu-settings.js (hidden-tool and tool-order store; the only chrome.storage user), sfconn.js, metadata-read.js (readMetadata: the one allow-listed Metadata API read), criteria.js and criteria-read.js (rule criteria against one record), flows-read.js and flow-scan.js (read flows, look inside them), sfread.js (readOrg), roles-read.js (readRoles), users-read.js (searchUsers; user-access, record-access, who-grants), users-logic.js (matchUsers),
                recordid.js (recordIdFromUrl, looksLikeId), pageurl.js (cleanUrl), csv.js (toCsv), feedback.js, pick.js,
                urlcontext.js, livereload.js, pack.css, user-picker.css (user list and error box styles for user-access, record-access and who-grants)
+               fonts/ (IBM Plex Sans and Mono woff2 files with their OFL 1.1 license texts, loaded by pack.css)
 tools/<tool>/  one folder per tool: compare-groups, user-access, eac, hierarchy, record-access, flow-usage, who-grants, audit-trail, case-routing, page-details, error-tracer
 icons/, samples/, tests/, dev/dev_server.py
 ```
@@ -31,6 +32,8 @@ Naming rule: the folder is the tool's short name. `<tool>.html`, `<tool>.js` and
 `<tool>-read.js` reads Salesforce, `<tool>-logic.js` is pure logic (no browser, no network), and any further part is
 `<tool>-<part>.js` (flow-usage has `-scan`, `-object` and `-places`). Compare-groups has no css of its own: `shared/pack.css`
 is the common stylesheet every page loads first.
+The look is called "Case file" (warm paper, ink, flat, 4px corners). Colors are tokens defined in `pack.css` for light and dark; `--a` / `--b` mean side A / side B of a comparison only; caution uses `--warn`, problems `--risk`, good `--good`.
+Fonts are bundled with relative `@font-face` urls, never from an outside URL. Keep the license texts in `shared/fonts/` with the fonts (the OFL requires it) and do not add the pack's license header to them.
 
 A tool does not import from or link to another tool's folder, and `menu.js` and `settings.js` import nothing from `tools/`. Code
 several tools need lives in `shared/` (a layout test checks this). Shared reads are named `<what>-read.js`, pure helpers
