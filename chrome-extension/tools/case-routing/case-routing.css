@@ -1,41 +1,43 @@
 /* Copyright (c) 2026 Sean R Fulton. All rights reserved. No permission is granted to use, copy, modify,
    or distribute this software without written permission. */
 /* Additions for the "Why does this case have this owner?" page. pack.css (shared) comes first. */
+.hero { text-align: left; }
 .casecard { font-size: 15px; line-height: 1.6; margin-bottom: 12px; }
-.casecard .case-name { font-size: 18px; font-weight: 700; }
-.casecard .case-sub { color: var(--muted); margin-top: 2px; }
+.casecard .case-name { font-size: 18px; font-weight: 600; }
+.casecard .case-sub { color: var(--muted); margin-top: 4px; }
 .caserow { margin-top: 8px; }
 .inputrow { display: flex; gap: 8px; }
 .inputrow input { flex: 1; font-size: 15px; }
-.resultactions { display: flex; gap: 12px; align-items: center; justify-content: center; margin-top: 12px; }
+.resultactions { display: flex; gap: 12px; align-items: center; justify-content: flex-start; margin-top: 12px; }
 #copied { color: var(--good); font-size: 14px; }
 #progress { color: var(--muted); font-size: 14px; }
+.hero .verdict { font-size: 16px; font-weight: 500; max-width: 72ch; margin-top: 0; padding-top: 0; border-top: 0; }
 
-.panel h2 { font-size: 17px; margin: 0 0 6px; }
-.panel h2 .num { display: inline-block; min-width: 24px; height: 24px; line-height: 24px; text-align: center; border-radius: 12px; background: var(--a-bg); color: var(--a); font-size: 13px; margin-right: 8px; }
-.lead { margin: 0 0 10px; }
+.panel h2 { font-size: 17px; }
+.panel h2 .num { display: inline-block; min-width: 24px; height: 24px; line-height: 22px; text-align: center; border-radius: var(--radius); background: var(--raised); color: var(--text); border: 1px solid var(--line); font: 500 13px/22px var(--mono); margin-right: 8px; }
+.lead { margin: 0 0 12px; }
 .timeline, .entries, .flowlist, .omnilist { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 8px; }
-.timeline > li { border-left: 3px solid var(--line); padding: 2px 0 2px 12px; }
-.timeline > li.auto { border-left-color: var(--b); }
-.timeline .when { font-weight: 600; font-size: 13px; color: var(--muted); display: block; }
-.entries > li { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; }
-.entries > li.yes { border-color: var(--good); background: var(--good-bg); }
-.entries > li.maybe { background: var(--diff-bg); }
-.entries > li.skipped > .row, .entries > li.skipped > .formula { opacity: .6; }
-.chip.skipchip { background: var(--diff-bg); color: var(--text); border: 1px solid var(--line); }
+.timeline > li { border-left: 3px solid var(--line); padding: 4px 0 4px 12px; }
+.timeline > li.auto { border-left-color: var(--rule); }
+.timeline .when { font: 500 13px var(--mono); color: var(--muted); display: block; }
+.entries > li { border: 1px solid var(--line); border-left: 3px solid var(--muted); border-radius: var(--radius); background: var(--panel); padding: 8px 12px; }
+.entries > li.yes { border-left-color: var(--good); }
+.entries > li.maybe { border-left: 3px dashed var(--muted); }
+.entries > li.skipped > .row, .entries > li.skipped > .formula { color: var(--muted); }
 .entries .head { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; font-weight: 600; }
-.chip { font-size: 12px; font-weight: 700; padding: 1px 8px; border-radius: 9px; background: var(--diff-bg); color: var(--muted); }
-.chip.yes { background: var(--good-bg); color: var(--good); }
-.chip.no { background: var(--diff-bg); color: var(--muted); }
-.chip.maybe { background: var(--warn-bg); color: var(--b); }
+.chip { font-weight: 500; background: var(--raised); color: var(--muted); border: 1px solid var(--line); }
+.chip.yes { background: var(--good-bg); color: var(--good); border-color: var(--good); }
+.chip.no { background: var(--raised); color: var(--muted); }
+.chip.maybe { background: none; color: var(--text); border: 1px dashed var(--muted); }
+.chip.skipchip { background: var(--raised); color: var(--muted); border: 1px solid var(--line); }
 .entries .row { margin-top: 4px; font-size: 14px; }
-.entries .formula { font-family: var(--mono); font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; margin-top: 6px; }
-.panel h3 { font-size: 14px; margin: 14px 0 0; }
-.outcome { font-weight: 600; margin: 12px 0 4px; }
-.flowlist > li, .omnilist > li { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; }
+.entries .formula { font-family: var(--mono); font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; background: var(--raised); color: var(--text); border: 1px solid var(--line); border-radius: var(--radius); padding: 8px; margin-top: 8px; }
+.panel h3 { font-size: 14px; margin: 16px 0 0; }
+.outcome { font-weight: 500; margin: 12px 0 4px; max-width: 72ch; text-align: left; }
+.flowlist > li, .omnilist > li { border: 1px solid var(--line); border-radius: var(--radius); padding: 8px 12px; }
 .flowlist .fname { font-weight: 600; }
-.flowlist ul { margin: 4px 0 0; padding-left: 18px; font-size: 14px; }
+.flowlist ul { margin: 4px 0 0; padding-left: 20px; font-size: 14px; }
 .empty { color: var(--muted); }
-details.notes details.tech { margin-top: 10px; font-size: 12px; }
+details.notes details.tech { margin-top: 12px; font-size: 12px; }
 details.notes details.tech div { font-family: var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; margin-top: 4px; }
 @media (max-width: 720px) { .inputrow { flex-direction: column; } }
