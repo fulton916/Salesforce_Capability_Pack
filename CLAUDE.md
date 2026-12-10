@@ -41,9 +41,9 @@ The main session is the project-manager agent (`.claude/settings.json`). Definit
 - **Full path** (the default): the manager plans and writes task briefs; a developer agent codes; a
   tester agent checks independently and reports PASS/FAIL with evidence; the manager reads the diff
   and approves.
-- **Tiny path**, only for wording, docs, or a small fix in one package with no new behavior: one
-  developer makes the change and runs that package's offline tests, and the manager reads the diff
-  and approves. No separate tester, no bar, no issue needed. Never tiny: anything that writes to an
+- **Tiny path**, only for wording, docs, or a small fix in one package with no new behavior
+  (agent instructions and guardrails count as behavior): one developer makes the change and runs
+  that package's offline tests, and the manager reads the diff and approves. No separate tester, no bar, no issue needed. Never tiny: anything that writes to an
   org, `sf-user-password-reset`, sign-in or session handling, manifest permissions, `shared/` files,
   or how org data is shown on a page. If unsure, use the full path.
 
@@ -57,9 +57,9 @@ Planned work is one GitHub issue per feature, labelled `enhancement` (bugs: `bug
 `group: <area>` for the part of the pack it touches, and its pull request closes it.
 Developers never commit or push; testers never edit. On the full path, briefs for anything people see
 or use name a bar (the best available alternative to compare against, not just the thing being
-replaced); bug fixes and wording have none. The tester, who is not given the developer's self-assessment, picks ours or the bar and
-names the biggest gap (or, if ours wins, our biggest remaining weakness). At most 3 rounds, then the
-user decides.
+replaced); bug fixes and wording have none. The tester, who is not given the developer's
+self-assessment, picks ours or the bar and names the biggest gap (or, if ours wins, our biggest
+remaining weakness). At most 3 rounds, then the user decides.
 
 Releasing: bump `version` in `chrome-extension/manifest.json`, merge, then push a tag `vX.Y.Z` equal to it.
 `.github/workflows/release.yml` builds `salesforce-capability-pack-extension.zip` (extension files at the zip root,
