@@ -11,7 +11,7 @@ import path from "node:path";
 import { SfApi } from "../shared/sfconn.js";
 import { useDevStorage } from "../shared/menu-settings.js";
 import { planUpdate, savePlan, WriteError, canChangeObject } from "../shared/org-write.js";
-import { valueShown, clipPair, RESTORE_TEXT, mountChangePanel } from "../shared/change-panel.js";
+import { valueShown, clipPair, sameBreaks, invisibleNote, INVISIBLE_TEXT, RESTORE_TEXT, mountChangePanel } from "../shared/change-panel.js";
 import { createFakeOrg } from "../dev/fake-org.js";
 import { readRecord } from "../tools/record-fields/record-fields-read.js";
 import { buildRows } from "../tools/record-fields/record-fields-logic.js";
@@ -582,6 +582,37 @@ export async function run(test) {
     assert.ok(e.endsWith("1") && f.endsWith("2") && !e.endsWith("…"), "no ellipsis after the end of the text");
     const src = code(read(ext("shared/change-panel.js")));
     assert.ok(/Show all/.test(src) && /textContent = all \? full : shown/.test(src), "a cut value has a Show all that puts in the whole text, as text");
+  });
+
+  await test("record-fields edit: old and new are compared and shown with the same line breaks, and a change nobody can see is said in one line", () => {
+    assert.equal(sameBreaks("a\r\nb\rc\nd"), "a\nb\nc\nd");
+    const lines = Array.from({ length: 40 }, (_, i) => `line ${i} of the text`).join("\n");
+    const salesforce = (lines + "\nthe end is wrong").replace(/\n/g, "\r\n"), typed = lines + "\nthe end is right";
+    const [o, n] = clipPair(salesforce, typed);
+    assert.ok(!o.includes("\r") && !n.includes("\r"), "no carriage returns are shown");
+    assert.ok(o.includes("wrong") && n.includes("right") && o.startsWith("…") && n.startsWith("…"), "the real difference is in view, not the first line break");
+    assert.deepEqual(clipPair("a\r\nb", "a\nb"), ["a\nb", "a\nb"]);
+    assert.equal(invisibleNote("one two", "one  two"), INVISIBLE_TEXT, "repeated spaces");
+    assert.equal(invisibleNote("one two", "one two "), INVISIBLE_TEXT, "trailing space");
+    assert.equal(invisibleNote("one two", "one\ntwo"), INVISIBLE_TEXT, "only a line break");
+    assert.equal(invisibleNote("one\u00a0two", "one two"), INVISIBLE_TEXT, "kind of space");
+    assert.equal(invisibleNote("one two", "one three"), "");
+    assert.equal(invisibleNote("same", "same"), "");
+    const src = code(read(ext("shared/change-panel.js"))), css = read(ext("shared/change-panel.css"));
+    assert.ok(/class: "cp-valtext"/.test(src) && /\.cp-valtext \{[^}]*white-space: pre-wrap[^}]*overflow-wrap: break-word/.test(css), "values keep their line breaks and spaces, long words still break");
+    assert.ok(/@media \(max-width: 480px\)[\s\S]*\.cp-valtext \{ overflow-wrap: anywhere/.test(css), "and on a narrow screen");
+  });
+
+  await test("record-fields edit: the list of waiting changes, a row's 'Will change to' and the announcement are cut like the review; a failed read clears focusBack and gives the focus back (source checks)", () => {
+    const src = code(read(ext("tools/record-fields/record-fields-edit.js"))), page = code(read(ext("tools/record-fields/record-fields.js")));
+    assert.ok(/shortPair\(name, p\.display\)\[1\]/.test(src) && /shortPair\(p\.name, p\.display\)/.test(src) && /will change to \$\{shortPair\(name, res\.display\)\[1\]\}/.test(src));
+    const [co, cn] = clipPair("old", "x".repeat(32000));
+    assert.equal(co, "old"); assert.equal(cn.length, 201, "a 32,000 character value is shown as 200 characters and an ellipsis");
+    assert.ok(/readFailed: \(\) => \{ focusBack = ""; \}/.test(src), "the editor can forget where the focus was to go");
+    assert.ok((page.match(/editor\.readFailed\(\)/g) || []).length === 2, "a read that fails (or cannot start) clears it");
+    assert.ok(/from: \$\("#refresh"\)/.test(page) && /from: \$\("#show"\)/.test(page));
+    assert.ok(/if \(from\) giveFocusBack\(failed \? \$\("#error"\) : from\)/.test(page) && /function giveFocusBack\(target\) \{ if \(focusLost\(\) && usable\(target\)\)/.test(page), "only when nothing usable has the focus");
+    assert.ok(/id="error"[^>]*tabindex="-1"/.test(read(ext("tools/record-fields/record-fields.html"))), "the error can take focus");
   });
 
   await test("record-fields edit: a save is judged by what the plan held, not by what is pending later", () => {

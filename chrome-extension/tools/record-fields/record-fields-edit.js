@@ -7,7 +7,7 @@
 // Org text goes onto the page with textContent only. Nothing is stored: pending changes live in this page until saved, undone or closed.
 import { readAllowChanges, watchAllowChanges } from "../../shared/menu-settings.js";
 import { canChangeObject, planUpdate, sameValue, WriteError } from "../../shared/org-write.js";
-import { mountChangePanel } from "../../shared/change-panel.js";
+import { mountChangePanel, clipPair } from "../../shared/change-panel.js";
 import { formatValue, EMPTY_WORD } from "./record-fields-logic.js";
 import {
   whyNotEditable, compoundParents, inputKind, readInput, initialInput, numberHint, picklistChoices, recordTypeFor, dependentWarnings, pendingLine, changedSinceRead, changedSinceText,
@@ -92,6 +92,8 @@ export function createEditor({ el, $, getState, rerender, reload, locale, timeZo
     rowUi.set(r.name, ui);
     paintRow(r.name);
   }
+  /** [old, new] as the review shows them: cut near the first difference when long ("…"), the same line breaks on both sides. Only for display. */
+  const shortPair = (name, display) => { const old = rowUi.get(name)?.r; return clipPair(old ? (old.state === "empty" ? EMPTY_WORD : old.shown) : "", display); };
   function paintRow(name) {
     const ui = rowUi.get(name);
     if (!ui) return;
@@ -101,7 +103,7 @@ export function createEditor({ el, $, getState, rerender, reload, locale, timeZo
     ui.li.classList.toggle("has-pending", !!p);
     ui.li.classList.toggle("was-saved", !p && !!(mark || auto));
     const strong = (t) => el("strong", { text: t });
-    const line = p ? [strong("Will change to: "), p.display === "" ? EMPTY_WORD : p.display, p.stored ? el("span", { class: "fstored-inline", text: ` (${p.stored})` }) : null, p.note ? el("span", { class: "fstored-inline", text: ` ${p.note}` }) : null]
+    const line = p ? [strong("Will change to: "), p.display === "" ? EMPTY_WORD : shortPair(name, p.display)[1], p.stored ? el("span", { class: "fstored-inline", text: ` (${p.stored})` }) : null, p.note ? el("span", { class: "fstored-inline", text: ` ${p.note}` }) : null]
       : mark === "same" ? [strong("Saved. "), "Salesforce now has this value."]
       : mark === "different" ? [strong("Saved, but Salesforce kept a different value. "), "The value above is what it has now."]
       : auto ? [strong("Changed by Salesforce or your org's automation "), "when the record was saved."] : null;
@@ -240,7 +242,7 @@ export function createEditor({ el, $, getState, rerender, reload, locale, timeZo
       }
       pending.set(name, { name, label: r.label, type: f.type, value: res.value, display: res.display, stored: res.stored, note: res.note, input });
       touch();
-      done(`${r.label} will change to ${res.display}.${res.note ? ` ${res.note}` : ""}`);
+      done(`${r.label} will change to ${shortPair(name, res.display)[1]}.${res.note ? ` ${res.note}` : ""}`);
     };
     const done = (msg) => { closeEditor(true); paintRow(name); renderPending(); say(msg); updateWarnings(); };
     addBtn.addEventListener("click", () => {
@@ -268,7 +270,6 @@ export function createEditor({ el, $, getState, rerender, reload, locale, timeZo
     $("#pendingHead").textContent = `${pending.size} change${pending.size === 1 ? "" : "s"} waiting`;
     $("#review").disabled = saving || reviewing || !on;
     $("#pendingList").replaceChildren(...[...pending.values()].map((p) => {
-      const old = rowUi.get(p.name)?.r;
       const undo = el("button", { class: "mini", type: "button", text: "Undo", "aria-label": `Undo the change to ${p.label}`, disabled: saving });
       undo.addEventListener("click", () => {
         const names = [...pending.keys()], i = names.indexOf(p.name);
@@ -276,7 +277,8 @@ export function createEditor({ el, $, getState, rerender, reload, locale, timeZo
         const next = names[i + 1] || names[i - 1];
         if (!focusIf(next && $("#pendingList").querySelector(`[data-field="${next}"] button`)) && !focusIf(rowUi.get(p.name)?.btn) && !focusIf($("#pendingHead"))) toStatus(); // the list is gone with its last change: back to the row
       });
-      return el("li", { "data-field": p.name }, el("span", { text: pendingLine(p, old ? (old.state === "empty" ? EMPTY_WORD : old.shown) : "") + (p.note ? ` ${p.note}` : "") }), undo);
+      const [co, cn] = shortPair(p.name, p.display);
+      return el("li", { "data-field": p.name }, el("span", { text: pendingLine({ ...p, display: cn }, co) + (p.note ? ` ${p.note}` : "") }), undo);
     }));
   }
   async function updateWarnings() {
@@ -431,5 +433,5 @@ export function createEditor({ el, $, getState, rerender, reload, locale, timeZo
     });
   }
 
-  return { init, prepare, decorate, afterRender, guard, isActive: active, pendingCount: () => pending.size };
+  return { init, prepare, readFailed: () => { focusBack = ""; }, decorate, afterRender, guard, isActive: active, pendingCount: () => pending.size };
 }
