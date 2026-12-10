@@ -82,6 +82,9 @@ const unitOf = (raw) => (isMb(raw) ? " MB" : "");
 /** First letter lower case: "Daily API requests" -> "daily API requests" (acronyms stay). */
 const lowerFirst = (s) => `${s.charAt(0).toLowerCase()}${s.slice(1)}`;
 
+/** A number as Salesforce sends it (a number, or a numeric string); null, "" , true or [] are NaN, not 0. */
+const strictNumber = (x) => ((typeof x === "number" || (typeof x === "string" && x.trim() !== "")) ? Number(x) : NaN);
+
 /** Pure: the section's result from the body of GET /limits. Throws when the body is not a list of limits (the section then
  * says it could not be read, never "nothing"). */
 export function buildLimitsResult(body) {
@@ -91,11 +94,11 @@ export function buildLimitsResult(body) {
   let notUnderstood = 0;
   const left = [];
   for (const [raw, v] of Object.entries(body)) {
-    const max = Number(v?.Max);
-    const remaining = Number(v?.Remaining);
+    const max = strictNumber(v?.Max);
+    const remaining = strictNumber(v?.Remaining);
     if (!v || typeof v !== "object" || !Number.isFinite(max) || !Number.isFinite(remaining)) { notUnderstood++; continue; }
     if (max <= 0) { skippedZero++; continue; }
-    if (isConcurrent(raw)) { left.push(raw); continue; }
+    if (isConcurrent(raw)) { left.push({ raw, max, remaining }); continue; }
     const used = Math.max(0, max - remaining); // a Remaining above Max is not a negative use
     const fraction = used / max;
     all.push({ raw, name: plainLimitName(raw), max, remaining, used, fraction, over: remaining < 0, usedUp: fraction >= 1, flagged: fraction >= FLAG_AT, windowText: windowWords(raw), unit: unitOf(raw) });
@@ -135,8 +138,13 @@ export function buildLimitsResult(body) {
       `Limits that Salesforce reports with a maximum of 0 (${nf(skippedZero)} now) are skipped.${notUnderstood ? ` ${nf(notUnderstood)} entries in a shape this page does not understand were skipped.` : ""}`,
     ],
     caps: [],
+    // An entry with a Max or Remaining that is missing or not a number is not read as 0 ("Used up"): it is not understood, so the
+    // section does not claim that every limit was checked.
+    notChecked: notUnderstood ? [countOf(notUnderstood, ["limit", "limits"])] : [],
     caveats,
-    csvRows: all.map((x) => [x.name, x.raw, x.max, x.remaining, `${x.usedUp ? 100 : Math.floor(x.fraction * 1000) / 10}%`, x.unit.trim() || "count", x.windowText, x.usedUp ? (x.over ? "Over the limit" : "Used up") : x.flagged ? "Needs attention" : "Fine"]),
+    // The limits that are not judged are in the file too, with their numbers and a state that says so (the page names them in a note).
+    csvRows: [...all.map((x) => [x.name, x.raw, x.max, x.remaining, `${x.usedUp ? 100 : Math.floor(x.fraction * 1000) / 10}%`, x.unit.trim() || "count", x.windowText, x.usedUp ? (x.over ? "Over the limit" : "Used up") : x.flagged ? "Needs attention" : "Fine"]),
+      ...left.map((x) => [plainLimitName(x.raw), x.raw, x.max, x.remaining, "", unitOf(x.raw).trim() || "count", windowWords(x.raw), "Not judged (counts what is running at one moment)"])],
   };
 }
 

@@ -797,7 +797,7 @@ export async function run(test) {
     assert.match(plainProblem(err(403, "INSUFFICIENT_ACCESS"), { what: "deployments", needs: "the permission \"X\"" }).message, /^Salesforce did not let you read deployments\. You need the permission "X"\. Ask your Salesforce administrator\.$/);
     assert.match(plainProblem(new TypeError("Failed to fetch")).message, /connection to Salesforce was lost/);
     assert.match(plainProblem(err(403, "REQUEST_LIMIT_EXCEEDED")).message, /daily API request limit/);
-    assert.match(plainProblem(err(400, "INVALID_TYPE", "sObject type 'X' is not supported")).message, /does not offer/);
+    assert.match(plainProblem(err(400, "INVALID_TYPE", "sObject type 'X' is not supported")).message, /not available to this login or in this version of the Salesforce API/);
     assert.equal(plainProblem(Object.assign(new SalesforceError("expired", { status: 401 }), { detail: "raw" })).login, true);
     assert.equal(plainProblem(err(500, "UNKNOWN", "boom")).raw, "boom");
   });

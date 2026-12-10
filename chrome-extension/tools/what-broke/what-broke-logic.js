@@ -312,7 +312,11 @@ export function plainProblem(e, { what = "this", needs = "" } = {}) {
   if (status === 403 || /INSUFFICIENT_ACCESS|NO_ACCESS/i.test(code)) {
     return { message: `Salesforce did not let you read ${what}.${needs ? ` You need ${needs}.` : ""} Ask your Salesforce administrator.`, raw, login: false };
   }
-  if (status === 404 || (status === 400 && /INVALID_TYPE|sObject type|not supported|INVALID_FIELD|No such column/i.test(`${code} ${raw}`))) {
+  // An unknown field or object: either this login cannot see it or the API version in use is too old to know it. Not only a permission.
+  if (status === 400 && /INVALID_TYPE|INVALID_FIELD|No such column|sObject type/i.test(`${code} ${raw}`)) {
+    return { message: `Salesforce did not offer ${what} to this page: a field or list it needs is not available to this login or in this version of the Salesforce API.${needs ? ` One possible reason is a missing permission (${needs}).` : ""}`, raw, login: false };
+  }
+  if (status === 404 || (status === 400 && /not supported/i.test(`${code} ${raw}`))) {
     return { message: `This org does not offer ${what} to this page.${needs ? ` It needs ${needs}.` : ""}`, raw, login: false };
   }
   if (status === undefined && (e instanceof TypeError || /fetch|network|Failed to fetch/i.test(raw))) {

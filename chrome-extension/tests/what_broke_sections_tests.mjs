@@ -1032,6 +1032,132 @@ export async function run(test) {
     assert.equal(topSentence([{ id: "loads", short: "data loads", noun: ["data load", "data loads"] }], new Map([["loads", st]]), BOUNDS), "We found nothing that failed since yesterday, 12:00 AM, but we did not check everything: only 0 of 50 data loads were checked.");
   });
 
+  // ---------- gaps found by the second look: stopped jobs, odd limits, unknown fields, the file against the page ----------
+
+  const stoppedRows = (n, cls = "NightlyCleanupBatch", who = "Sam Okafor") => Array.from({ length: n }, (_, i) => ({ Id: `707${cls}${i}`, ApexClass: { Name: cls }, JobType: "BatchApex", Status: "Aborted", NumberOfErrors: 0, CreatedDate: iso(NOW - (i + 1) * 60 * MIN), CreatedBy: { Name: who } }));
+
+  await test("jobs: stopped jobs are their own lines by class (when, how many, who), in the copy and the file, never counted as failed", () => {
+    const rows = [...stoppedRows(2), ...stoppedRows(1, "ReportExportQueueable", "Riley Quinn")];
+    const r = buildJobResult([], [], { abortedRows: rows, tz: "UTC" });
+    assert.equal(r.things, 0);
+    assert.equal(r.stopped, 3);
+    assert.match(r.headline, /^No background job failed\. 3 Apex jobs were stopped/);
+    assert.ok(!/failed: /.test(r.headline), "no 'N background jobs failed:' sentence");
+    const g = r.groups.find((x) => x.title === "NightlyCleanupBatch (stopped)");
+    assert.ok(g && g.stopped === true);
+    assert.equal(g.times, 2);
+    assert.equal(g.first, NOW - 2 * 60 * MIN);
+    assert.equal(g.last, NOW - 60 * MIN);
+    assert.deepEqual(g.lines, [["Kind", "Batch"], ["State", "Stopped before it finished, often on purpose (not counted as failed)"], ["Started by", "Sam Okafor"]]);
+    assert.equal(r.groups.length, 2);
+    const csv = r.csvRows.find((x) => x[0] === "NightlyCleanupBatch (stopped)");
+    assert.deepEqual(csv, ["NightlyCleanupBatch (stopped)", "Batch", "Stopped before it finished, often on purpose (not counted as failed)", "", "", "Sam Okafor", 2, "2026-12-09 13:30:00 UTC", "2026-12-09 14:30:00 UTC", "", ""]);
+    const st = { status: "ok", result: r };
+    const copy = summaryText([jobsSection], new Map([["jobs", st]]), BOUNDS, { tz: "UTC" });
+    assert.match(copy, /- NightlyCleanupBatch \(stopped\) \(2 times: first 2026-12-09 1:30 PM, last 2026-12-09 2:30 PM\)\n\s+Kind: Batch\n\s+State: Stopped before it finished, often on purpose \(not counted as failed\)\n\s+Started by: Sam Okafor/);
+    assert.equal(sectionTone(st), "clean", "stopped jobs alone are not a failure");
+    assert.notEqual(toneLabel(jobsSection, "clean"), "Failed");
+    // with a failed job as well: the failed count and sentence do not change
+    const failedRow = { Id: "7071", ApexClass: { Name: "SyncBatch" }, JobType: "BatchApex", Status: "Failed", NumberOfErrors: 0, ExtendedStatus: "boom", CreatedDate: iso(NOW - 5 * MIN), CreatedBy: { Name: "Sam Okafor" } };
+    const both = buildJobResult([failedRow], [], { abortedRows: rows, tz: "UTC" });
+    const alone = buildJobResult([failedRow], [], { tz: "UTC" });
+    assert.equal(both.things, alone.things);
+    assert.equal(both.things, 1);
+    assert.ok(both.headline.startsWith(alone.headline));
+    assert.equal(both.groups.filter((x) => !x.stopped).length, 1);
+  });
+
+  await test("jobs: a cut list of stopped jobs is announced as a cut, not hidden in a note", () => {
+    const r = buildJobResult([], [], { abortedRows: stoppedRows(1), abortedCapped: true, tz: "UTC" });
+    assert.equal(r.caps.length, 1);
+    assert.match(r.caps[0], /^Only the newest 2,000 stopped Apex jobs were read/);
+    assert.ok(isPartial({ status: "ok", result: r }));
+    assert.ok(sectionNotes({ status: "ok", result: r }).some((n) => /^Cut short: Only the newest 2,000 stopped/.test(n)));
+  });
+
+  await test("top sentence: only attention items and nothing failed says both, and never 'failed'", () => {
+    const st = states({ approvals: okState(2, { phrase: "2 approvals wait on people who cannot act" }), limits: okState(1, { phrase: "the data storage limit is 86% used" }) });
+    const t = topSentence(SECTIONS, st, BOUNDS);
+    assert.equal(t, "3 things need attention now: 2 approvals wait on people who cannot act and the data storage limit is 86% used. Nothing failed since yesterday, 12:00 AM.");
+    assert.ok(!/things failed/.test(t));
+    const one = topSentence(SECTIONS, states({ limits: okState(1, { phrase: "the data storage limit is 86% used" }) }), BOUNDS);
+    assert.equal(one, "1 thing needs attention now: the data storage limit is 86% used. Nothing failed since yesterday, 12:00 AM.");
+  });
+
+  await test("limits: a Max or Remaining that is null, empty or not a number is not read as 0 ('Used up'): it is skipped, counted and said", () => {
+    const body = { DailyApiRequests: lim(15000, 15000), DataStorageMB: lim(null, null), FileStorageMB: lim("", 5), SingleEmail: lim(15, "n/a"), MassEmail: { Max: 10 }, HourlySyncReportRuns: lim(true, 1), DailyBulkApiBatches: lim([], []) };
+    const r = buildLimitsResult(body);
+    assert.equal(r.things, 0, "nothing is called used up");
+    assert.equal(r.groups.length, 0);
+    assert.deepEqual(r.csvRows.map((x) => x[1]), ["DailyApiRequests"]);
+    assert.deepEqual(r.notChecked, ["6 limits"]);
+    const st = { status: "ok", result: r };
+    assert.ok(isPartial(st));
+    assert.equal(sectionTone(st), "partial");
+    assert.match(sectionHeadline(limitsSection, st), /6 limits could not be checked/);
+    assert.ok(sectionNotes(st).includes("We could not check 6 limits."));
+    assert.ok(sectionCsv(limitsSection, st).some((x) => /^Note: We could not check 6 limits\.$/.test(x[0])));
+    assert.match(topSentence([limitsSection], new Map([["limits", st]]), BOUNDS), /We could not check 6 limits\./);
+    // a number sent as text still counts, and a clean reading has no such note
+    const text = buildLimitsResult({ DailyApiRequests: lim("100", "5") });
+    assert.equal(text.groups.length, 1);
+    assert.deepEqual(text.notChecked, []);
+    assert.deepEqual(buildLimitsResult({ DailyApiRequests: lim(100, 100), DataStorageMB: lim(null, 0) }).notChecked, ["1 limit"]);
+  });
+
+  await test("limits: a limit that is not judged (concurrent) is a row in the file with a state that says so, not only a note", () => {
+    const r = buildLimitsResult({ DailyApiRequests: lim(100, 100), ConcurrentSyncReportRuns: lim(20, 18) });
+    const row = r.csvRows.find((x) => x[1] === "ConcurrentSyncReportRuns");
+    assert.ok(row, "the concurrent limit is in the file");
+    assert.equal(row[7], "Not judged (counts what is running at one moment)");
+    assert.equal(row[2], 20);
+    assert.equal(r.groups.length, 0);
+    assert.equal(r.things, 0);
+  });
+
+  await test("problems: an unknown field or object names the login and the API version as well as the permission; other errors keep their words", () => {
+    for (const code of ["INVALID_FIELD", "INVALID_TYPE"]) {
+      const m = plainProblem(err(400, code), { what: "background jobs", needs: "the permission \"View Setup and Configuration\"" }).message;
+      assert.match(m, /not available to this login or in this version of the Salesforce API/);
+      assert.match(m, /One possible reason is a missing permission \(the permission "View Setup and Configuration"\)\./);
+      assert.ok(!/It needs the permission/.test(m), code);
+    }
+    assert.ok(!/missing permission/.test(plainProblem(err(400, "INVALID_FIELD"), { what: "x" }).message), "no permission named when none is known");
+    assert.match(plainProblem(err(404, "NOT_FOUND"), { what: "x", needs: "the permission \"Y\"" }).message, /^This org does not offer x to this page\. It needs the permission "Y"\.$/);
+    assert.match(plainProblem(err(403, "INSUFFICIENT_ACCESS"), { what: "x", needs: "Y" }).message, /^Salesforce did not let you read x\. You need Y\./);
+  });
+
+  await test("every section, every demo org: each group on the page is also in that section's CSV (and a stopped job, a limit or an app is not only a note)", async () => {
+    const asked = new Set();
+    for (const kind of ["failures", "unreadable", "quiet", "partial"]) {
+      const st = new Map();
+      await runSections(demoApi(kind, new Date(NOW)), SECTIONS, { from: NOW - 3 * DAY, tz: "UTC", phrase: "since yesterday, 12:00 AM" }, { onUpdate: (id, x) => st.set(id, x), ctx: { now: NOW } });
+      for (const s of SECTIONS) {
+        const x = st.get(s.id);
+        if (x?.status !== "ok") continue;
+        const cells = sectionCsv(s, x).slice(1).map((r) => r.map((c) => String(c ?? "")).join(" \u0001 ").toLowerCase());
+        // What the section says it set aside as "stopped" (not counted) is in the file as rows too, not only in a note.
+        if (x.result.stopped > 0) {
+          asked.add(`${kind}/${s.id}/stopped`);
+          assert.ok(cells.filter((row) => /stopped before it finished/.test(row)).length >= 1, `${kind}/${s.id}: ${x.result.stopped} stopped but no row says so in the CSV`);
+        }
+        for (const g of x.result.groups) {
+          asked.add(`${kind}/${s.id}`);
+          // The group "N people and N programs failed and then got in" is one line on the page and one row per person in the file.
+          if (s.id === "logins" && /failed and then got in/.test(g.title)) {
+            assert.equal(cells.filter((row) => /no: signed in again/.test(row)).length, g.lines.length, `${kind}/logins: every person who got in again has a row`);
+            continue;
+          }
+          // Covered: the title's words are in one row, or at least two of the group's own values are (a sign-in line is titled by who and how).
+          const words = String(g.title).toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+          const values = [...new Set(g.lines.map((l) => String(l[1]).toLowerCase()))];
+          assert.ok(cells.some((row) => words.every((w) => row.includes(w)) || values.filter((v) => row.includes(v)).length >= Math.min(2, values.length)), `${kind}/${s.id}: "${g.title}" is on the page but not in the CSV`);
+        }
+      }
+    }
+    assert.ok(asked.has("failures/jobs") && asked.has("failures/loads") && asked.has("failures/limits") && asked.has("failures/jobs/stopped") && asked.has("failures/loads/stopped") && asked.size >= 8, [...asked].join());
+  });
+
   // ---------- the page, the demo and the files ----------
 
   await test("demo: every made-up org shows its new cases through the real reads", async () => {

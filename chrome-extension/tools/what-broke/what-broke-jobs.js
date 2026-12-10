@@ -15,7 +15,7 @@ export const jobQuery = (from) =>
   `SELECT Id, ApexClass.Name, JobType, Status, ExtendedStatus, NumberOfErrors, JobItemsProcessed, TotalJobItems, CreatedDate, CompletedDate, CreatedBy.Name, MethodName FROM AsyncApexJob WHERE (Status = 'Failed' OR NumberOfErrors > 0) AND CreatedDate >= ${soqlDate(from)} ORDER BY CreatedDate DESC`;
 // Jobs that were stopped (aborted) with no error are not failures (often on purpose): their own query, own line.
 export const abortedQuery = (from) =>
-  `SELECT Id, ApexClass.Name, JobType, Status, ExtendedStatus, NumberOfErrors, CreatedDate, CreatedBy.Name FROM AsyncApexJob WHERE Status = 'Aborted' AND NumberOfErrors = 0 AND CreatedDate >= ${soqlDate(from)} ORDER BY CreatedDate DESC`;
+  `SELECT Id, ApexClass.Name, JobType, Status, ExtendedStatus, NumberOfErrors, CreatedDate, CompletedDate, CreatedBy.Name FROM AsyncApexJob WHERE Status = 'Aborted' AND NumberOfErrors = 0 AND CreatedDate >= ${soqlDate(from)} ORDER BY CreatedDate DESC`;
 export const scheduledQuery = (from) =>
   `SELECT Id, CronJobDetail.Name, State, NextFireTime, PreviousFireTime, CreatedDate FROM CronTrigger WHERE State = 'ERROR' AND PreviousFireTime >= ${soqlDate(from)} ORDER BY PreviousFireTime DESC`;
 
@@ -78,9 +78,24 @@ export function buildJobResult(rows, scheduledRows, { capped = false, scheduledF
   if (scheduledCapped) caps.push(`Only the newest ${nf(MAX_SCHEDULED)} scheduled jobs in an error state were read.`);
   // Stopped jobs: not failed, not hidden. A job that was stopped but also had errors is a failed one (jobFailed) and is not here.
   const stopped = (abortedRows || []).filter((r) => r?.Status === "Aborted" && !jobFailed(r));
-  const stoppedByClass = groupBy(stopped, (r) => cleanText(r.ApexClass?.Name) || (r.JobType === "Future" ? "A future method" : "An Apex job with no class name"));
+  const className = (r) => cleanText(r.ApexClass?.Name) || (r.JobType === "Future" ? "A future method" : "An Apex job with no class name");
+  const stoppedByClass = groupBy(stopped, className);
+  // One line per class and kind, after the failed ones; never counted in `things`.
+  const STOPPED_STATE = "Stopped before it finished, often on purpose (not counted as failed)";
+  const stoppedGroups = groupBy(stopped, (r) => `${className(r)}\u0000${KIND[r.JobType] || cleanText(r.JobType) || "Apex job"}`).map((g) => {
+    const t = span(g.rows.map((r) => parseSfDate(r.CreatedDate)));
+    const kind = KIND[g.rows[0].JobType] || cleanText(g.rows[0].JobType) || "Apex job";
+    const who = distinctList(g.rows.map((r) => r.CreatedBy?.Name)) || "not recorded";
+    return {
+      title: `${className(g.rows[0])} (stopped)`, times: g.rows.length, first: t.first, last: t.last, scheduled: false, stopped: true,
+      lines: [["Kind", kind], ["State", STOPPED_STATE], ["Started by", who]],
+      csv: { kind, state: STOPPED_STATE, says: "", items: "", who, lastRan: null, nextRun: null },
+    };
+  }).sort((a, b) => (b.last ?? 0) - (a.last ?? 0));
+  const shown = [...all, ...stoppedGroups];
+  if (abortedCapped) caps.push(`Only the newest ${nf(MAX_JOBS)} stopped Apex jobs were read. There are more in this period, so the counts are at least these.`);
   const stoppedWords = stopped.length
-    ? `${countOf(stopped.length, ["Apex job was", "Apex jobs were"])} stopped before ${stopped.length === 1 ? "it" : "they"} finished (${stoppedByClass.length === 1 ? "class" : "classes"}: ${stoppedByClass.slice(0, 5).map((g) => `${g.key}${g.rows.length > 1 ? ` x${nf(g.rows.length)}` : ""}`).join(", ")}${stoppedByClass.length > 5 ? ` and ${nf(stoppedByClass.length - 5)} more` : ""}). This is often on purpose, so ${stopped.length === 1 ? "it is" : "they are"} not counted as failed.${abortedCapped ? " There may be more." : ""}`
+    ? `${countOf(stopped.length, ["Apex job was", "Apex jobs were"])} stopped before ${stopped.length === 1 ? "it" : "they"} finished (${stoppedByClass.length === 1 ? "class" : "classes"}: ${stoppedByClass.slice(0, 5).map((g) => `${g.key}${g.rows.length > 1 ? ` x${nf(g.rows.length)}` : ""}`).join(", ")}${stoppedByClass.length > 5 ? ` and ${nf(stoppedByClass.length - 5)} more` : ""}). This is often on purpose, so ${stopped.length === 1 ? "it is" : "they are"} not counted as failed.`
     : "";
   const parts = [];
   if (groups.length) parts.push(`${countOf(groups.length, ["Apex class", "Apex classes"])} (${nf(runs)} ${runs === 1 ? "run" : "runs"} in all)`);
@@ -90,13 +105,13 @@ export function buildJobResult(rows, scheduledRows, { capped = false, scheduledF
     things,
     headline: (parts.length ? `${countOf(things, ["background job", "background jobs"])} failed: ${joinWords(parts)}.` : "No background job failed.")
       + (stopped.length ? ` ${countOf(stopped.length, ["Apex job was", "Apex jobs were"])} stopped before ${stopped.length === 1 ? "it" : "they"} finished (often on purpose, so not counted as failed; listed below).` : ""),
-    groups: all,
+    groups: shown,
     info: ["A job counts as failed when its status is Failed or it reported errors. Jobs are grouped by Apex class."],
     caps,
     notChecked: [...(scheduledFailed ? ["scheduled jobs"] : []), ...(abortedFailed ? ["stopped Apex jobs"] : [])],
     caveats: stoppedWords ? [stoppedWords] : [],
     stopped: stopped.length,
-    csvRows: all.map((g) => [g.title, g.csv.kind, g.csv.state, g.csv.says, g.csv.items, g.csv.who, g.times, formatUtc(g.first), formatUtc(g.last), formatUtc(g.csv.lastRan), formatUtc(g.csv.nextRun)]),
+    csvRows: shown.map((g) => [g.title, g.csv.kind, g.csv.state, g.csv.says, g.csv.items, g.csv.who, g.times, formatUtc(g.first), formatUtc(g.last), formatUtc(g.csv.lastRan), formatUtc(g.csv.nextRun)]),
   };
 }
 
