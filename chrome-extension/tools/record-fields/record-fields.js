@@ -43,8 +43,9 @@ const tracker = createRunTracker();
 // Changing values (only with "Allow changes to Salesforce" on): everything about it is in record-fields-edit.js. With the switch off it draws nothing.
 const editor = createEditor({
   el, $, getState: () => state, locale: LOCALE,
-  rerender: async () => { if (state.facts) { await editor.prepare(state.facts); render(); } },
-  reload: (id) => load(id, { keepSearch: true }),
+  rerender: async () => { const f = state.facts; if (f) { await editor.prepare(f); if (state.facts === f) render(); } }, // not when another record came meanwhile
+  // After a save: read the record again, keeping what is on screen (the save result) when that fails. Resolves to true when it was read.
+  reload: (id) => load(id, { keepSearch: true, keepResults: true }),
 });
 
 function showError(msg, raw) {
@@ -155,7 +156,7 @@ function render() {
 // ---------- reading ----------
 
 /** Start a lookup. The newest lookup wins: an older one that is still reading is dropped, whenever it answers. */
-function load(text, { keepSearch = false } = {}) {
+function load(text, { keepSearch = false, keepResults = false } = {}) {
   const p = parseInput(text);
   showError("");
   if (p.error) {
@@ -170,12 +171,12 @@ function load(text, { keepSearch = false } = {}) {
     return Promise.resolve(false);
   }
   $("#recordInput").value = p.id;
+  let read = false; // true once this record was read and drawn
   return runLookup(tracker, p.id, (progress) => readRecord(state.api, p.id, { progress }), {
     onStart() {
       $("#refresh").disabled = true;
       if (!keepSearch) { $("#search").value = ""; $("#hideEmpty").checked = false; }
-      state.facts = null;
-      $("#results").hidden = true; // nothing from an earlier record stays on screen while this one is read
+      if (!keepResults) { state.facts = null; $("#results").hidden = true; } // nothing from an earlier record stays on screen while this one is read (a read after a save keeps the result of the save)
       setProgress("");
       showError("");
     },
@@ -183,11 +184,11 @@ function load(text, { keepSearch = false } = {}) {
     async onResult(facts) {
       state.facts = facts; state.id = facts.id;
       await editor.prepare(facts); // may this object be changed, and are the pending changes for this record?
-      if (state.facts === facts) render(); // not when another record was asked for meanwhile
+      if (state.facts === facts) { render(); read = true; } // not when another record was asked for meanwhile
     },
     onError(e) { const w = errorWords(e); showError(w.message, w.raw); },
     onDone() { setProgress(""); $("#refresh").disabled = false; },
-  });
+  }).then(() => read);
 }
 
 // Asking for another record, or Refresh, first asks about changes that are not saved (editor.guard).

@@ -185,6 +185,8 @@ bad_cases = [
     ("external object", "POST", GOOD, {"allOrNone": False, "records": [{"attributes": {"type": "Thing__x"}, "Name": "a"}]}, {}),
     ("not json", "PATCH", GOOD, b"not json", {}),
     ("json list", "PATCH", GOOD, b"[]", {}),
+    ("repeated name in the body", "PATCH", GOOD, b'{"allOrNone": false, "allOrNone": false, "records": [{"attributes": {"type": "Account"}, "id": "001000000000001AAA", "Phone": "1"}]}', {}),
+    ("repeated field in a record", "PATCH", GOOD, b'{"allOrNone": false, "records": [{"attributes": {"type": "Account"}, "id": "001000000000001AAA", "Phone": "1", "Phone": "2"}]}', {}),
     ("wrong content type", "PATCH", GOOD, upd, {"Content-Type": "text/plain"}),
     ("no auto-assign header", "PATCH", GOOD, upd, {"Sforce-Auto-Assign": None}),
     ("auto-assign TRUE", "PATCH", GOOD, upd, {"Sforce-Auto-Assign": "TRUE"}),

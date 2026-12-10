@@ -38,7 +38,18 @@ export function confirmHint(plan, c, typed) {
 }
 
 const plural = (n, one, many) => `${n.toLocaleString("en-US")} ${n === 1 ? one : many}`;
-const clip = (s, n = 200) => (s.length > n ? s.slice(0, n) + "…" : s);
+const SHOWN_CHARS = 200;
+const clip = (s, n = SHOWN_CHARS) => (s.length > n ? s.slice(0, n) + "…" : s);
+/** The part of a long old and new value that the preview shows: [old, new]. Each is cut at SHOWN_CHARS; when both are the same for that
+ *  long, both start a little before the first difference instead (with "…" on the side that was cut), so the difference is in view.
+ *  A value that is not cut is shown whole; a cut one has its whole text behind "Show all". */
+export function clipPair(a, b, n = SHOWN_CHARS) {
+  if ((a.length <= n && b.length <= n) || a.slice(0, n) !== b.slice(0, n)) return [clip(a, n), clip(b, n)];
+  let d = n;
+  while (d < a.length && d < b.length && a[d] === b[d]) d++;
+  const from = Math.max(0, d - 30), cut = (s) => (from > 0 ? "…" : "") + s.slice(from, from + n) + (s.length > from + n ? "…" : "");
+  return [cut(a), cut(b)];
+}
 const exact = (v) => (v === null || v === undefined ? "null" : JSON.stringify(String(v)));
 
 // ---------- downloads (pure: they return the text of a CSV file) ----------
@@ -85,7 +96,15 @@ function el(tag, attrs = {}, ...kids) {
   for (const c of kids.flat()) if (c !== null && c !== undefined && c !== false) n.append(c instanceof Node ? c : document.createTextNode(String(c)));
   return n;
 }
-const table = (head, rows) => el("div", { class: "cp-wrap" }, el("table", {}, el("thead", {}, el("tr", {}, head.map((h) => el("th", { text: h })))), el("tbody", {}, rows.map((r) => el("tr", {}, r.map((c) => el("td", { text: c })))))));
+const table = (head, rows) => el("div", { class: "cp-wrap" }, el("table", {}, el("thead", {}, el("tr", {}, head.map((h) => el("th", { text: h })))), el("tbody", {}, rows.map((r) => el("tr", {}, r.map((c) => (c instanceof Node ? el("td", {}, c) : el("td", { text: c }))))))));
+/** A table cell for a value that may have been cut: the shown part, and when it was cut a "Show all" button that swaps in the whole text (text only). */
+function valueCell(shown, full) {
+  if (shown === full) return full;
+  const text = el("span", { class: "cp-valtext", text: shown }), more = el("button", { type: "button", class: "mini", "aria-expanded": "false", text: "Show all" });
+  let all = false;
+  more.addEventListener("click", () => { all = !all; text.textContent = all ? full : shown; text.classList.toggle("cp-full", all); more.setAttribute("aria-expanded", String(all)); more.textContent = all ? "Show less" : "Show all"; });
+  return el("div", {}, text, " ", more);
+}
 
 function download(name, text) {
   const url = URL.createObjectURL(new Blob([text], { type: "text/csv;charset=utf-8" }));
@@ -152,7 +171,10 @@ export async function mountChangePanel(container, plan, { onDone, onStart, onAbo
   const counts = el("p", { class: "cp-counts", text: [`${plural(plan.counts.toSave, "record", "records")} will be ${verb}`, plan.counts.unchanged ? `${plural(plan.counts.unchanged, "record", "records")} already have these values` : "", skipped.length ? `${plural(skipped.length, "record", "records")} cannot be ${verb}` : ""].filter(Boolean).join(". ") + "." });
 
   const shown = changing.slice(0, SHOWN_RECORDS);
-  const previewRows = shown.flatMap((r) => r.fields.map((f, i) => [i === 0 ? r.name : "", f.label, ...(create ? [] : [clip(valueShown(describeValue, f, "old"))]), clip(valueShown(describeValue, f, "new"))]));
+  const previewRows = shown.flatMap((r) => r.fields.map((f, i) => {
+    const o = create ? "" : valueShown(describeValue, f, "old"), n = valueShown(describeValue, f, "new"), [co, cn] = create ? ["", clip(n)] : clipPair(o, n);
+    return [i === 0 ? r.name : "", f.label, ...(create ? [] : [valueCell(co, o)]), valueCell(cn, n)];
+  }));
   const preview = changing.length
     ? el("div", {}, table(["Record", "Field", ...(create ? [] : ["Old value"]), "New value"], previewRows),
         changing.length > SHOWN_RECORDS ? el("p", { class: "hint", text: `Showing the first ${SHOWN_RECORDS} of ${changing.length.toLocaleString("en-US")} records. The download has all of them.` }) : null)
@@ -177,6 +199,7 @@ export async function mountChangePanel(container, plan, { onDone, onStart, onAbo
   const progressBox = el("div", { class: "cp-progress", hidden: true }, progress, progressText, stopBtn);
   const results = el("div", { class: "cp-results", "aria-live": "off" });
   const error = el("p", { class: "error", role: "alert", hidden: true });
+  let confirmBox = null;
 
   const typed = () => ({ count: countBox.value, orgName: nameBox.value });
   const refresh = () => {
@@ -223,12 +246,12 @@ export async function mountChangePanel(container, plan, { onDone, onStart, onAbo
       error.hidden = false;
       try { onAbort?.(); } catch { /* the tool's listener must not break the panel */ }
       if (e instanceof WriteError && (e.code === "NOT_CONFIRMED" || e.code === "RUN_ACTIVE")) { started = false; saveBtn.removeAttribute("aria-disabled"); countBox.disabled = false; nameBox.disabled = false; refresh(); countBox.focus(); }
-      else saveBtn.hidden = true;
+      else { saveBtn.hidden = true; confirmBox?.remove(); }
       return;
     }
     window.removeEventListener("beforeunload", leave);
     progressBox.hidden = true;
-    saveBtn.hidden = true; help.textContent = ""; // a save that has ended is not offered again, whatever the switch says later
+    saveBtn.hidden = true; help.textContent = ""; confirmBox?.remove(); // a save that has ended is not offered again, whatever the switch says later: no button and no confirm boxes
     showResult(result);
     try { onDone?.(result); } catch { /* the tool's listener must not break the panel */ }
   }
@@ -257,11 +280,11 @@ export async function mountChangePanel(container, plan, { onDone, onStart, onAbo
     el("div", { class: "actions" }, oldBtn),
     el("details", { class: "cp-about" }, el("summary", { text: "About this file" }), el("p", { class: "hint", text: EXACT_TEXT })),
     plan.accessChecked === false ? el("p", { class: "hint cp-access", text: NO_ACCESS_CHECK_TEXT }) : null,
-    changing.length ? el("fieldset", { class: "cp-confirm" },
+    changing.length ? (confirmBox = el("fieldset", { class: "cp-confirm" },
       el("legend", { text: "Confirm" }),
       el("div", { class: "cp-field" }, el("label", { for: `${uid}-count`, text: `Type the number of records to ${create ? "create" : "change"} (${plan.confirm.count})` }), countBox),
       plan.confirm.needsOrgName ? el("div", { class: "cp-field" }, el("label", { for: `${uid}-name`, text: `This org is not a sandbox. Type its name (${plan.confirm.orgName})` }), nameBox) : null,
-      help, el("div", { class: "actions" }, saveBtn)) : null,
+      help, el("div", { class: "actions" }, saveBtn))) : null,
     error, progressBox, results].filter(Boolean));
   refresh();
   if (changing.length) countBox.focus(); else heading.focus();

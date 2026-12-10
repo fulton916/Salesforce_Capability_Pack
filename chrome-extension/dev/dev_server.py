@@ -133,10 +133,20 @@ def standard_objects() -> frozenset:
 WRITE_STANDARD = standard_objects()
 
 
+def _no_repeated_names(pairs):
+    """json.loads hook: an object that names the same key twice is refused (the last one would silently win)."""
+    names = [k for k, _ in pairs]
+    if len(set(names)) != len(names):
+        raise KeyError("a name is repeated")
+    return dict(pairs)
+
+
 def write_body_ok(method: str, raw: bytes):
     """True when `raw` is a body the dev server may forward for this method; otherwise a short reason. Fail-closed."""
     try:
-        body = json.loads(raw.decode("utf-8"))
+        body = json.loads(raw.decode("utf-8"), object_pairs_hook=_no_repeated_names)
+    except KeyError:
+        return "the body repeats a name"
     except (UnicodeDecodeError, json.JSONDecodeError):
         return "the body is not JSON"
     if not isinstance(body, dict) or set(body) != {"allOrNone", "records"}:

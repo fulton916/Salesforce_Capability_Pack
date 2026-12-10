@@ -11,14 +11,15 @@ import path from "node:path";
 import { SfApi } from "../shared/sfconn.js";
 import { useDevStorage } from "../shared/menu-settings.js";
 import { planUpdate, savePlan, WriteError, canChangeObject } from "../shared/org-write.js";
-import { valueShown } from "../shared/change-panel.js";
+import { valueShown, clipPair } from "../shared/change-panel.js";
+import { createFakeOrg } from "../dev/fake-org.js";
 import { readRecord } from "../tools/record-fields/record-fields-read.js";
 import { buildRows } from "../tools/record-fields/record-fields-logic.js";
 import { makeDemoFetch, IDS } from "../tools/record-fields/record-fields-demo.js";
 import { readPicklistUi, readLookup } from "../tools/record-fields/record-fields-edit-read.js";
 import {
   whyNotEditable, inputKind, compoundParents, readInput, readNumber, initialInput, wallToInstant, instantToWall, zoneLabel, picklistChoices, dependentWarnings, recordTypeFor,
-  changedSinceRead, changedSinceText, afterSave, refusalWords, lookupObjectOk, pendingLine, numberHint,
+  changedSinceRead, changedSinceText, afterSave, refusalWords, lookupObjectOk, pendingLine, numberHint, sentFromPlan, ALTERED_NOTE,
 } from "../tools/record-fields/record-fields-edit-logic.js";
 import { createEditor } from "../tools/record-fields/record-fields-edit.js";
 
@@ -531,6 +532,66 @@ export async function run(test) {
     assert.ok(dev.includes("useDevStorage"));
     const server = read(ext("dev/dev_server.py"));
     assert.ok(server.includes("dev-changes.js") && server.includes("allow_changes or (no_org and"));
+  });
+
+  // ===== review found: the review panel and the pending list, long values, late answers, leftovers =====
+  await test("record-fields edit: a long value is cut at 200 characters, and when old and new start the same the shown part starts near the first difference", () => {
+    const base = "x".repeat(300);
+    const [o, n] = clipPair(base + "A", base + "B");
+    assert.ok(o.startsWith("…") && n.startsWith("…"), "both start with an ellipsis");
+    assert.ok(o.includes("A") && n.includes("B") && !n.includes("A"), "the difference is in view");
+    assert.ok(o.length <= 200 + 2 && n.length <= 200 + 2);
+    assert.deepEqual(clipPair("short", "other"), ["short", "other"], "short values are not cut");
+    const [a, b] = clipPair("a".repeat(250), "b" + "a".repeat(249));
+    assert.equal(a, "a".repeat(200) + "…", "different at the start: the plain cut");
+    assert.equal(b, "b" + "a".repeat(199) + "…");
+    const [c, d] = clipPair("x".repeat(250), "x".repeat(250) + "tail");
+    assert.ok(d.includes("tail") && c.startsWith("…") && !c.includes("tail"), "one is the start of the other");
+    const [e, f] = clipPair("x".repeat(205) + "1", "x".repeat(205) + "2");
+    assert.ok(e.endsWith("1") && f.endsWith("2") && !e.endsWith("…"), "no ellipsis after the end of the text");
+    const src = code(read(ext("shared/change-panel.js")));
+    assert.ok(/Show all/.test(src) && /textContent = all \? full : shown/.test(src), "a cut value has a Show all that puts in the whole text, as text");
+  });
+
+  await test("record-fields edit: a save is judged by what the plan held, not by what is pending later", () => {
+    const snap = [{ name: "Phone" }, { name: "Website" }];
+    const plan = { rows: [{ fields: [{ field: "Phone" }] }] };
+    assert.deepEqual(sentFromPlan(snap, plan).map((x) => x.name), ["Phone"]);
+    assert.deepEqual(sentFromPlan(snap, { rows: [{ fields: [] }] }), []);
+    assert.equal(ALTERED_NOTE, "Your changes were altered, so review them again.");
+  });
+
+  await test("record-fields edit: every alteration of the pending list closes the review; late answers change nothing; a failed read after a save is told (source checks)", () => {
+    const src = code(read(ext("tools/record-fields/record-fields-edit.js"))), page = code(read(ext("tools/record-fields/record-fields.js")));
+    assert.equal((src.match(/\btouch\(\);/g) || []).length, 3, "add, make empty and undo all call touch()");
+    assert.ok(/function touch\(\)[\s\S]*?mounted\?\.destroy\(\)[\s\S]*?ALTERED_NOTE/.test(src));
+    assert.ok(!/catch\(\(\) => \{\}\)/.test(src), "no error is thrown away");
+    assert.ok(/pending\.get\(p\.name\) === p/.test(src) && !/pending\.values\(\)\]\.map\(\(p\) => \(\{ name: p\.name, type/.test(src), "only what the plan held is removed and reported");
+    assert.ok(/SAVED_NOT_READ_NOTE/.test(src) && /keepResults: true/.test(page) && /read = true/.test(page), "the saved message stays when the record cannot be read again");
+    assert.ok(/const stale = \(\)/.test(src) && /mine !== seq \|\| stale\(\)/.test(src) && /mine === prepSeq/.test(src) && /t === switchSeq/.test(src), "answers that come late are dropped");
+    assert.ok(/getState\(\)\.facts !== facts/.test(src.slice(src.indexOf("async function updateWarnings"))), "the warnings of a record that was left are dropped");
+  });
+
+  await test("org write: each element of a list value is read once; after a lost answer the words fit what is left; the panel removes the confirm boxes after a save", async () => {
+    useDevStorage({ get: async () => ({ allowChanges: true }) });
+    try {
+      const reads = new Map();
+      const list = new Proxy(["a", "b"], { get(t, k, r) { if (typeof k === "string" && /^\d+$/.test(k)) reads.set(k, (reads.get(k) || 0) + 1); return Reflect.get(t, k, r); } });
+      const org0 = createFakeOrg({ records: [{ Name: "ZZ Edit 1" }] });
+      await planUpdate(org0.api, { object: "Account", changes: [{ id: [...org0.records.keys()][0], values: { Name: list } }] }).catch(() => {});
+      assert.ok([...reads.values()].every((n) => n === 1) && reads.size === 2, `each element read once: ${JSON.stringify([...reads])}`);
+      const phones = (org) => [...org.records.keys()].map((id) => ({ id, values: { Phone: "555" } }));
+      // one group, answer lost but it was saved: nothing was left to send, so "the rest" is not mentioned and nothing is called stopped
+      const one = createFakeOrg({ records: [{ Name: "ZZ Edit 1" }, { Name: "ZZ Edit 2" }], script: ["lose"] });
+      const r1 = await savePlan(await planUpdate(one.api, { object: "Account", changes: phones(one) }), { count: "2" });
+      assert.equal(r1.summary.saved, 2); assert.equal(r1.stopped, null);
+      // one group, not saved, answer lost: unknown, said without "the rest"
+      const two = createFakeOrg({ records: [{ Name: "ZZ Edit 1" }], script: ["lose-unsaved"] });
+      const r2 = await savePlan(await planUpdate(two.api, { object: "Account", changes: phones(two) }), { count: "1" });
+      assert.equal(r2.summary.unknown, 1); assert.match(r2.stopped, /did not arrive or could not be read$/);
+    } finally { useDevStorage(null); }
+    const panel = code(read(ext("shared/change-panel.js")));
+    assert.ok((panel.match(/confirmBox\?\.remove\(\)/g) || []).length === 2, "the confirm boxes go with the button, after a save and after a save that could not start");
   });
 
   await test("record-fields edit: the demo takes saves only through the one composite request; anything else it refuses", async () => {

@@ -10,7 +10,14 @@ import { formatDateTime, MASTER_RECORD_TYPE_ID } from "./record-fields-logic.js"
 
 export const EDIT_OFF_NOTE = "Editing can be turned on in the extension's Settings (\"Allow changes to Salesforce\").";
 export const SWITCHED_OFF_NOTE = "Changes to Salesforce were turned off in Settings, so editing was closed and nothing was sent.";
-export const RT_NOT_CONSIDERED = "The record type could not be considered";
+export const ALTERED_NOTE = "Your changes were altered, so review them again.";
+export const SAVED_NOT_READ_NOTE = "Your change WAS saved. The record could not be read again, so the values below are from before the save and may be out of date. Reload the Salesforce tab if you have been away a while, then press Refresh to see what Salesforce has now.";
+/** Of the pending changes taken when the review began (`snapshot`: [{name, ...}]), the ones the plan really held. A save is judged by this, never by what is pending later. */
+export function sentFromPlan(snapshot, plan) {
+  const names = new Set((plan?.rows?.[0]?.fields || []).map((f) => f.field));
+  return snapshot.filter((p) => names.has(p.name));
+}
+export const RT_NOT_CONSIDERED ="The record type could not be considered";
 const SYSTEM = /^(CreatedById|CreatedDate|LastModifiedById|LastModifiedDate|SystemModstamp|IsDeleted|LastViewedDate|LastReferencedDate|LastActivityDate|MasterRecordId)$/;
 const AUTOMATION_SKIP = /^(LastModifiedById|LastModifiedDate|SystemModstamp|LastViewedDate|LastReferencedDate|LastActivityDate)$/;
 const CAN = new Set(["boolean", "string", "textarea", "email", "phone", "url", "int", "long", "double", "currency", "percent", "date", "datetime", "time", "picklist", "multipicklist", "reference", "combobox"]);

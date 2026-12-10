@@ -11,7 +11,7 @@ import { mountChangePanel } from "../../shared/change-panel.js";
 import { formatValue, EMPTY_WORD } from "./record-fields-logic.js";
 import {
   whyNotEditable, compoundParents, inputKind, readInput, initialInput, numberHint, picklistChoices, recordTypeFor, dependentWarnings, pendingLine, changedSinceRead, changedSinceText,
-  afterSave, refusalWords, wallToInstant, zoneLabel, browserZone, DESCRIBE_NOTE, SWITCHED_OFF_NOTE,
+  afterSave, refusalWords, wallToInstant, zoneLabel, browserZone, DESCRIBE_NOTE, SWITCHED_OFF_NOTE, ALTERED_NOTE, SAVED_NOT_READ_NOTE, sentFromPlan,
 } from "./record-fields-edit-logic.js";
 import { readPicklistUi, readLookup } from "./record-fields-edit-read.js";
 
@@ -23,13 +23,14 @@ export function createEditor({ el, $, getState, rerender, reload, locale, timeZo
   let allowed = false, objectCheck = { ok: false }, fields = [], byName = new Map(), parents = new Set();
   const pending = new Map(); // field API name -> {name, label, type, value, display, stored, input}
   let pendingId = "", refused = new Map(), general = [], saving = false, mounted = null, open = null, after = null, status = [], warnToken = 0;
+  let rev = 0, reviewing = false, reviewOpen = false, switchSeq = 0, prepSeq = 0; // rev: counts alterations of the pending list; reviewOpen: a panel that has not been used yet
   const rowUi = new Map(); // field API name -> {r, btn, pend, refuse}
   const picklists = new Map();
   const say = (t) => { $("#editLive").textContent = ""; setTimeout(() => { $("#editLive").textContent = t; }, 30); };
   const active = () => allowed && objectCheck.ok;
 
   // ---------- the switch and the object ----------
-  async function readSwitch() { allowed = await readAllowChanges(); }
+  async function readSwitch() { const t = ++switchSeq, v = await readAllowChanges(); if (t === switchSeq) allowed = v; } // an older answer never replaces a newer one
   let footerOff = "";
   async function init() {
     footerOff = $("#footer").textContent;
@@ -37,7 +38,7 @@ export function createEditor({ el, $, getState, rerender, reload, locale, timeZo
     watchAllowChanges(async () => {
       const was = allowed;
       await readSwitch();
-      if (was && !allowed) { closeEditor(); pending.clear(); refused.clear(); general = []; status = [SWITCHED_OFF_NOTE]; }
+      if (was && !allowed) { closeEditor(); pending.clear(); refused.clear(); general = []; reviewOpen = false; rev++; status = [SWITCHED_OFF_NOTE]; }
       if (!was && allowed) status = [];
       if (was !== allowed) { rerender(); if (!allowed) $("#editStatus").focus(); }
     });
@@ -46,11 +47,21 @@ export function createEditor({ el, $, getState, rerender, reload, locale, timeZo
   }
   /** Before a record is drawn: may this object be changed, and are the pending changes for this record? */
   async function prepare(facts) {
+    const mine = ++prepSeq;
+    closeEditor(); // an editor of the record before is gone with its rows
     fields = facts.fields; byName = new Map(fields.map((f) => [f.name, f])); parents = compoundParents(fields);
-    if (pendingId !== facts.id) { pending.clear(); refused.clear(); general = []; after = after?.id === facts.id ? after : null; mounted?.destroy(); mounted = null; pendingId = facts.id; picklists.clear(); }
+    if (pendingId !== facts.id) { pending.clear(); refused.clear(); general = []; after = after?.id === facts.id ? after : null; mounted?.destroy(); mounted = null; pendingId = facts.id; picklists.clear(); reviewOpen = false; rev++; }
     objectCheck = { ok: false };
     if (!allowed) return;
-    try { objectCheck = canChangeObject(facts.object.name, await getState().api.describe(facts.object.name)); } catch { objectCheck = { ok: false, why: "This object could not be judged, so it cannot be changed with this tool." }; }
+    let check;
+    try { check = canChangeObject(facts.object.name, await getState().api.describe(facts.object.name)); } catch { check = { ok: false, why: "This object could not be judged, so it cannot be changed with this tool." }; }
+    if (mine === prepSeq) objectCheck = check; // an answer for an older record is dropped
+  }
+
+  /** Called on every alteration of the pending list (add, change again, undo, make empty): a review that is open, or being made, no longer matches it. */
+  function touch() {
+    rev++;
+    if (reviewOpen && !saving) { reviewOpen = false; mounted?.destroy(); mounted = null; status = [ALTERED_NOTE]; showStatus(); }
   }
 
   // ---------- the rows ----------
@@ -110,11 +121,12 @@ export function createEditor({ el, $, getState, rerender, reload, locale, timeZo
     if (saving || !active()) return;
     closeEditor();
     const ui = rowUi.get(name), { r } = ui, f = r.field, kind = inputKind(f), { facts } = getState(), record = facts.record;
-    const id = `ed-${name}`, p = pending.get(name);
+    const id = `ed-${name}`, p = pending.get(name), api0 = getState().api;
     const err = el("p", { class: "error", role: "alert", hidden: true });
     const hint = el("p", { class: "hint" });
     const node = el("div", { class: "fedit", role: "group", "aria-label": `Change ${r.label}` });
     open = { name, node };
+    const stale = () => open?.node !== node || getState().facts !== facts || !active(); // closed, replaced, another record, or the switch went off
     ui.li.append(node);
     let ctx = { timeZone, locale, current: record[name], many: (f.referenceTo || []).length > 1, choices: [] };
     let get, focusEl, ready = true, checked = p?.input && kind === "lookup" ? p.input : null;
@@ -125,7 +137,7 @@ export function createEditor({ el, $, getState, rerender, reload, locale, timeZo
     if (kind === "picklist" || kind === "multipicklist") {
       node.append(el("p", { class: "hint", text: "Reading the allowed values…" }));
       const info = await choicesFor(f);
-      if (open?.node !== node) return; // closed or replaced meanwhile
+      if (stale()) { if (open?.node === node) closeEditor(); return; } // closed or replaced meanwhile, or the record or the switch changed
       node.firstChild.remove();
       const held = new Set(String(record[name] ?? "").split(";").filter(Boolean));
       const choices = info.choices;
@@ -155,14 +167,21 @@ export function createEditor({ el, $, getState, rerender, reload, locale, timeZo
       const found = el("p", { class: "hint", role: "status" });
       const check = el("button", { type: "button", text: "Check the record" });
       const showFound = () => { found.textContent = checked ? `Found: ${checked.name} (${checked.objectLabel}), ${checked.id}` : ""; addBtn.disabled = !checked; };
+      let seq = 0; // a check whose answer comes after the text was changed, or another check was started, or the editor was left, is dropped
       const run = async () => {
+        const mine = ++seq;
         err.hidden = true; checked = null; showFound(); found.textContent = "Checking…";
-        try { const res = await readLookup(getState().api, f, input.value); if (open?.node !== node) return; if (res.ok) checked = res; else { err.textContent = res.why; err.hidden = false; found.textContent = ""; } } catch { err.textContent = "Salesforce could not be reached. Reload the Salesforce tab if you have been away a while, then try again."; err.hidden = false; found.textContent = ""; }
+        let res = null, lost = false;
+        try { res = await readLookup(api0, f, input.value); } catch { lost = true; }
+        if (mine !== seq || stale()) return;
+        if (lost) { err.textContent = "Salesforce could not be reached. Reload the Salesforce tab if you have been away a while, then try again."; err.hidden = false; found.textContent = ""; }
+        else if (res.ok) checked = res;
+        else { err.textContent = res.why; err.hidden = false; found.textContent = ""; }
         showFound();
         if (checked) addBtn.focus(); // the checked record is shown: the next step is Add
       };
       check.addEventListener("click", run);
-      input.addEventListener("input", () => { checked = null; err.hidden = true; showFound(); });
+      input.addEventListener("input", () => { seq++; checked = null; err.hidden = true; showFound(); });
       input.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); if (checked) addBtn.click(); else run(); } });
       hint.textContent = `Points to: ${(f.referenceTo || []).join(" or ")}. The record is read first and its name shown before you can use it.`;
       get = () => checked; focusEl = input; body.push(el("div", { class: "inputrow" }, input, check), found);
@@ -197,6 +216,7 @@ export function createEditor({ el, $, getState, rerender, reload, locale, timeZo
       if (!res.ok) { err.textContent = res.why; err.hidden = false; focusEl?.focus(); return; }
       if (sameValue(f.type, record[name], Array.isArray(res.value) ? res.value.join(";") : res.value)) { err.textContent = `${r.label} already has that value.`; err.hidden = false; focusEl?.focus(); return; }
       pending.set(name, { name, label: r.label, type: f.type, value: res.value, display: res.display, stored: res.stored, input });
+      touch();
       done(`${r.label} will change to ${res.display}.`);
     };
     const done = (msg) => { closeEditor(true); paintRow(name); renderPending(); say(msg); updateWarnings(); };
@@ -204,6 +224,7 @@ export function createEditor({ el, $, getState, rerender, reload, locale, timeZo
     emptyBtn?.addEventListener("click", () => {
       if (r.state === "empty") { err.textContent = `${r.label} is already empty.`; err.hidden = false; return; }
       pending.set(name, { name, label: r.label, type: f.type, value: null, display: "", stored: "", input: kind === "multipicklist" ? [] : kind === "lookup" ? null : "" });
+      touch();
       done(`${r.label} will be made empty.`);
     });
     cancel.addEventListener("click", () => closeEditor(true));
@@ -218,13 +239,13 @@ export function createEditor({ el, $, getState, rerender, reload, locale, timeZo
     const on = active() && pending.size > 0;
     $("#pendingBox").hidden = !on;
     $("#pendingHead").textContent = `${pending.size} change${pending.size === 1 ? "" : "s"} waiting`;
-    $("#review").disabled = saving || !on;
+    $("#review").disabled = saving || reviewing || !on;
     $("#pendingList").replaceChildren(...[...pending.values()].map((p) => {
       const old = rowUi.get(p.name)?.r;
       const undo = el("button", { class: "mini", type: "button", text: "Undo", "aria-label": `Undo the change to ${p.label}`, disabled: saving });
       undo.addEventListener("click", () => {
         const names = [...pending.keys()], i = names.indexOf(p.name);
-        pending.delete(p.name); refused.delete(p.name); paintRow(p.name); renderPending(); updateWarnings(); say(`The change to ${p.label} was undone.`);
+        pending.delete(p.name); refused.delete(p.name); touch(); paintRow(p.name); renderPending(); updateWarnings(); say(`The change to ${p.label} was undone.`);
         const next = names[i + 1] || names[i - 1];
         (next ? $("#pendingList").querySelector(`[data-field="${next}"] button`) : $("#pendingHead"))?.focus();
       });
@@ -236,7 +257,7 @@ export function createEditor({ el, $, getState, rerender, reload, locale, timeZo
     if (!facts) return;
     const deps = fields.filter((d) => d.controllerName && pending.has(d.controllerName));
     const uis = new Map(await Promise.all(deps.map(async (d) => [d.name, await picklistUi(d.name)])));
-    if (token !== warnToken) return;
+    if (token !== warnToken || getState().facts !== facts || !active()) return;
     const lines = dependentWarnings({ pending, fields, record: facts.record, choicesFor: (d, c) => picklistChoices(d, { ui: uis.get(d.name), fieldsByName: byName, controllerValue: c }).choices });
     $("#pendingWarn").replaceChildren(...lines.map((t) => el("li", { text: t })));
   }
@@ -247,47 +268,75 @@ export function createEditor({ el, $, getState, rerender, reload, locale, timeZo
     box.hidden = !status.length;
     box.replaceChildren(...status.map((t) => el("p", { text: t })));
   };
-  function describeValue(x, side) {
+  function describeValue(x, side, snapshot) {
     const ui = rowUi.get(x.field), { facts } = getState();
     if (!ui || !["picklist", "multipicklist", "reference", "datetime"].includes(ui.r.field.type)) return undefined;
-    if (side === "new") return pending.get(x.field)?.display;
+    if (side === "new") return snapshot.find((p) => p.name === x.field)?.display;
     const v = formatValue(ui.r.field, x.old, { locale, timeZone, record: facts.record, link: facts.links?.[x.old] });
     return v.empty ? undefined : v.shown;
   }
   async function review() {
-    const { api, facts } = getState();
-    if (saving || !facts || !pending.size || pendingId !== facts.id || !active()) return;
+    const { facts } = getState();
+    if (reviewing || saving || !facts || !pending.size || pendingId !== facts.id || !active()) return;
+    reviewing = true;
+    try { await reviewNow(facts); } finally { reviewing = false; renderPending(); }
+  }
+  async function reviewNow(facts) {
+    const { api } = getState(), my = rev, snapshot = [...pending.values()]; // the plan, and later the save, are judged by this list
+    const stale = () => getState().facts !== facts || !active();
+    const altered = () => { reviewOpen = false; status = [ALTERED_NOTE]; showStatus(); };
     closeEditor();
-    refused.clear(); general = []; status = []; showStatus();
+    refused.clear(); general = []; status = []; showStatus(); reviewOpen = false;
     for (const n of rowUi.keys()) paintRow(n);
     $("#review").disabled = true;
     let plan;
-    try { plan = await planUpdate(api, { object: facts.object.name, changes: [{ id: facts.id, values: Object.fromEntries([...pending].map(([n, p]) => [n, p.value])) }] }); }
-    catch (e) { status = [e instanceof WriteError ? e.plain : `The preview could not be made: ${e?.message || e}. If you have been away a while, reload the Salesforce tab and try again.`]; showStatus(); renderPending(); return; }
-    if (getState().facts !== facts) return; // another record was loaded while the preview was made
-    renderPending();
+    try { plan = await planUpdate(api, { object: facts.object.name, changes: [{ id: facts.id, values: Object.fromEntries(snapshot.map((p) => [p.name, p.value])) }] }); }
+    catch (e) {
+      if (stale()) return;
+      if (my !== rev) { altered(); return; }
+      status = [e instanceof WriteError ? e.plain : `The preview could not be made: ${e?.message || e}. If you have been away a while, reload the Salesforce tab and try again.`]; showStatus(); return;
+    }
+    if (stale()) return; // another record was loaded, or the switch went off, while the preview was made
+    if (my !== rev) { altered(); return; }
     const row = plan.rows[0], warn = changedSinceText(changedSinceRead(plan, facts.record));
     status = [warn, row.status === "blocked" ? `Nothing can be saved: ${row.reason}` : row.status === "unchanged" ? "Salesforce already has these values, so there is nothing to save." : ""].filter(Boolean);
     showStatus();
-    mounted?.destroy();
-    mounted = await mountChangePanel($("#changePanel"), plan, { describeValue, onStart: () => lock(true), onAbort: () => lock(false), onDone: (result) => { finished(facts, result).catch(() => {}); } });
+    mounted?.destroy(); mounted = null;
+    const sent = sentFromPlan(snapshot, plan); // what the plan held, and nothing else
+    const panel = await mountChangePanel($("#changePanel"), plan, { describeValue: (x, side) => describeValue(x, side, snapshot), onStart: () => lock(true), onAbort: () => lock(false), onDone: (result) => { reviewOpen = false; finished(facts, sent, result).catch((e) => failedAfter(e)); } });
+    if (stale() || my !== rev) { panel.destroy(); if (!stale()) altered(); return; } // altered or left while the panel was being drawn
+    mounted = panel; reviewOpen = true;
   }
-  async function finished(facts, result) {
+  /** Something went wrong after a save ended: say so in plain words, never hide the result in the panel. */
+  function failedAfter(e) {
+    lock(false);
+    status = [`The save ended, but this page had a problem afterwards (${e?.message || e}). The result is in the panel. Press Refresh to read the record again and check it.`];
+    showStatus();
+  }
+  async function finished(facts, sent, result) {
     lock(false);
     const row = result.rows[0], w = refusalWords(row);
     if (row.status === "saved") {
-      after = { id: facts.id, sent: [...pending.values()].map((p) => ({ name: p.name, type: p.type, value: p.value, label: p.label })), before: facts.record };
-      pending.clear(); pendingId = facts.id;
-      await reload(facts.id);
+      after = { id: facts.id, sent: sent.map((p) => ({ name: p.name, type: p.type, value: p.value, label: p.label })), before: facts.record };
+      for (const p of sent) if (pending.get(p.name) === p) pending.delete(p.name); // only what the plan held
+      pendingId = facts.id;
+      for (const n of rowUi.keys()) paintRow(n);
+      renderPending();
+      if (!(await reload(facts.id))) { status = [SAVED_NOT_READ_NOTE]; showStatus(); $("#editStatus").focus(); } // the change is saved; say so even when the record cannot be read
       return;
     }
     general = w.general; refused = new Map([...w.byField].filter(([n]) => rowUi.has(n)));
     const loose = [...w.byField].filter(([n]) => !rowUi.has(n)).flatMap(([n, t]) => t.map((x) => `${x} (field ${n})`));
-    status = [row.status === "changed" || row.status === "unknown" ? `${row.reason} The record was read again; your changes are kept below.` : "Not saved. Your changes are kept below: correct them and review again.", ...general, ...loose];
+    const lead = row.status === "changed" || row.status === "unknown" ? `${row.reason} Your changes are kept below.` : "Not saved. Your changes are kept below: correct them and review again.";
+    status = [lead, ...general, ...loose];
     showStatus();
     for (const n of rowUi.keys()) paintRow(n);
     renderPending();
-    if (row.status === "changed" || row.status === "unknown") await reload(facts.id);
+    if (row.status === "changed" || row.status === "unknown") {
+      const ok = await reload(facts.id);
+      status = [`${lead} ${ok ? "The record was read again." : "The record could not be read again, so the values shown may be out of date."}`, ...general, ...loose];
+      showStatus();
+    }
   }
 
   /** After the record was drawn again: the status lines for a save, the marks on the rows, the pending list. */
@@ -325,7 +374,7 @@ export function createEditor({ el, $, getState, rerender, reload, locale, timeZo
       const asked = document.activeElement;
       const finish = (v) => { box.hidden = true; box.replaceChildren(); resolve(v); };
       keep.addEventListener("click", () => { finish(false); (asked?.isConnected ? asked : $("#pendingHead")).focus?.(); });
-      drop.addEventListener("click", () => { pending.clear(); refused.clear(); general = []; status = []; after = null; mounted?.destroy(); mounted = null; box.hidden = true; box.replaceChildren(); resolve(go()); });
+      drop.addEventListener("click", () => { pending.clear(); refused.clear(); general = []; status = []; after = null; mounted?.destroy(); mounted = null; reviewOpen = false; rev++; box.hidden = true; box.replaceChildren(); resolve(go()); });
       box.replaceChildren(el("p", { id: "guardText", text: saving ? "A save is running. Wait until it has finished." : `You have ${pending.size} change${pending.size === 1 ? "" : "s"} that ${pending.size === 1 ? "is" : "are"} not saved. If you go on, ${pending.size === 1 ? "it is" : "they are"} lost.` }), el("div", { class: "actions" }, keep, saving ? null : drop));
       box.hidden = false;
       keep.focus();

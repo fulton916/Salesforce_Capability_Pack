@@ -155,7 +155,9 @@ function demoSave(id, obj, values) {
  *  org with no saves; `demoFetch` below is the one the read-only tests share. Nothing leaves the browser. */
 export function makeDemoFetch() {
   const edits = new Map(); // key15(record Id) -> values saved in this demo, on top of the made-up record
-  let clock = 0;
+  let clock = 0, saved = false;
+  const slow = Number(new URLSearchParams(globalThis.location?.search || "").get("slow")) || 0;
+  const lostReads = new URLSearchParams(globalThis.location?.search || "").has("lostreads"); // ?lostreads=1: after the first save every read fails (to see the page when the record cannot be read again)
   const find = (id) => Object.keys(RECORDS).find((k) => key15(k) === key15(id));
   const rowOf = (id) => { const k = find(id); return k ? [RECORDS[k][0], { ...RECORDS[k][1], ...(edits.get(key15(k)) || {}) }] : null; };
   const nameOf = (id) => { const k = Object.keys(NAMES).find((x) => key15(x) === key15(id)); return k ? [k, ...NAMES[k]] : null; };
@@ -163,6 +165,8 @@ export function makeDemoFetch() {
   const unknownColumn = (obj, names) => names.find((n) => !DESCRIBE[obj].some((f) => f.name === n));
 
   return async function demoFetchFor(url, init) {
+    if (lostReads && saved && !init?.body) throw new TypeError("Failed to fetch");
+    if (slow && !init?.body && /\/ui-api\/|WHERE Id = /.test(decodeURIComponent(String(url).replace(/\+/g, " ")))) await new Promise((r) => setTimeout(r, slow)); // ?slow=1500: allowed-values and lookup reads answer late
     const u = new URL(url, "https://demo.invalid");
     const p = u.pathname.replace(/^\/sf(?=\/services\/)/, "").replace(/^\/services\/data\/v[\d.]+/, "");
     if (init?.body) { // the one save: composite/sobjects
@@ -174,6 +178,7 @@ export function makeDemoFetch() {
         const done = demoSave(find(id), hit[0], values);
         if (done.errors) return { id, success: false, errors: done.errors };
         edits.set(key15(id), { ...(edits.get(key15(id)) || {}), ...done.values, LastModifiedDate: new Date(Date.UTC(2026, 11, 10, 12, 0, ++clock)).toISOString().replace("Z", "+0000") });
+        saved = true;
         return { id, success: true, errors: [] };
       }));
     }

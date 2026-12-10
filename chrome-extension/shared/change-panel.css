@@ -13,6 +13,7 @@
 .change-panel th { white-space: normal; }
 /* break between words where possible (never in the middle of a word, as "anywhere" would on a narrow screen); a long unbroken value makes the table scroll in its own box */
 .change-panel td { overflow-wrap: break-word; word-break: normal; max-width: 320px; }
+.change-panel .cp-full { display: block; white-space: pre-wrap; max-height: 20em; overflow: auto; } /* a long value shown whole (Show all) */
 .change-panel .cp-skipped { margin: 12px 0; }
 .change-panel .cp-skipped summary { cursor: pointer; color: var(--link); }
 .change-panel .cp-confirm { border: 1px solid var(--line); border-radius: var(--radius); margin: 16px 0 0; padding: 12px 16px; }

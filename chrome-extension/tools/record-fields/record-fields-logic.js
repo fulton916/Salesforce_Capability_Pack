@@ -58,7 +58,7 @@ export async function runLookup(tracker, id, read, { onStart = () => {}, onProgr
   onStart();
   try {
     const result = await read((t) => { if (tracker.isCurrent(token)) onProgress(t); });
-    if (tracker.isCurrent(token)) onResult(result);
+    if (tracker.isCurrent(token)) await onResult(result); // waited for: the caller learns the record was drawn (or that drawing failed)
   } catch (e) {
     if (tracker.isCurrent(token)) onError(e);
   } finally {
