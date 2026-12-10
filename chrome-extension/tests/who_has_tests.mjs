@@ -12,7 +12,7 @@ import { TOOLS } from "../shared/tool-list.js";
 import { FEEDBACK_TOOLS } from "../shared/feedback.js";
 import {
   analyzeOrg, summarize, filterPeople, profileChoices, sourceRows, howWords, personTags, personKind, csvRows, csvText, csvName, copyText, unitsOf,
-  factsFromOrgModel, apartCountWords, apartItemWords, CSV_NOTE, QUICK_PICKS, COPY_PEOPLE_LIMIT, FACTS_SCHEMA, CSV_HEADER,
+  factsFromOrgModel, apartCountWords, apartItemWords, placeCaveat, CSV_NOT_COMPLETE_NOTE, CSV_NOTE, QUICK_PICKS, COPY_PEOPLE_LIMIT, FACTS_SCHEMA, CSV_HEADER,
 } from "../tools/who-has/who-has-logic.js";
 import { readOrgGrants, ASSIGNMENT_CHUNK, SOQL_LIMIT } from "../tools/who-has/who-has-read.js";
 import { estimateHeight, buildOffsets, rowAt, windowRange, applyMeasured } from "../tools/who-has/who-has-list.js";
@@ -837,6 +837,171 @@ export async function run(test) {
     assert.equal(by("Quinn Sample").state, "counted", "one expired row and one active row of the same set");
   });
 
+  // ===== caveats: groups being recalculated, activation not known, and what the download says =====
+
+  /** One group (status given) that has Delete on Account in its combined permissions, with the people assigned to it. */
+  const recalcOrg = (status, extra = {}) => facts({
+    sets: [S("agg", "Crew", { kind: "group", obj: { read: true, delete: true } }), S("c1", "Inner A", { obj: { read: true, delete: true } }), S("d1", "Cleanup", { obj: { read: true, delete: true } }), ...(extra.sets || [])],
+    groups: [G("g1", "Crew", { agg: "agg", comps: ["c1"], status }), ...(extra.groups || [])],
+    users: [U("a", "Ann Only"), U("b", "Bob Both"), U("c", "Cy Inactive", { active: false }), ...(extra.users || [])],
+    assignments: [row("a", "g1", { group: true }), row("b", "g1", { group: true }), row("b", "d1"), row("c", "g1", { group: true }), ...(extra.assignments || [])],
+    ...(extra.facts || {}),
+  });
+
+  await test("who-has: a group being recalculated (Outdated, Updating, Failed) stays counted, and the page says who is counted only through it, near the headline", () => {
+    for (const status of ["Outdated", "Updating", "Failed"]) {
+      const r = analyzeOrg(recalcOrg(status), OBJ("delete"));
+      assert.deepEqual(names(r), ["Ann Only", "Bob Both", "Cy Inactive"], `${status}: everyone stays counted`);
+      const s = summarize(r, {});
+      assert.equal(s.answer, "upTo");
+      assert.equal(s.headline, "Up to 2 active users have Delete on Account. Some people are counted only through something that may not count (see below), so there may be fewer.");
+      assert.deepEqual(s.caveats, [`1 permission set group is being recalculated: "Crew" (status ${status}). 1 person is counted only through it, so the list can be out of date.`]);
+      assert.equal(summarize(r, { includeInactive: true }).caveats[0], `1 permission set group is being recalculated: "Crew" (status ${status}). 2 people are counted only through it, so the list can be out of date.`);
+      assert.equal(r.uncertain, true);
+      assert.equal(r.incomplete.is, false, "nothing was left unread");
+      // the person's row, the place's card, the copied text and the CSV
+      const ann = r.people.find((p) => p.name === "Ann Only");
+      assert.equal(ann.caveats[0].text, `Counted through the group "Crew", which is being recalculated (status ${status}), so this can be out of date.`);
+      assert.equal(r.sources.find((x) => x.label === "Crew").recalc, status);
+      assert.equal(placeCaveat(r.sources.find((x) => x.label === "Crew")), `group being recalculated, status ${status}: can be out of date`);
+      const text = copyText(r, {});
+      assert.ok(text.includes(`- 1 permission set group is being recalculated: "Crew" (status ${status}).`));
+      assert.ok(text.includes(`[group being recalculated, status ${status}: can be out of date]`));
+      assert.ok(text.includes("    Caveat: Counted through the group \"Crew\""));
+      assert.ok(text.includes('named "-not-complete"'));
+      const rows = csvRows(filterPeople(r, { includeInactive: true }), { timeZone: "UTC" });
+      assert.equal(rows[0][12], "Caveat");
+      assert.ok(rows.find((x) => x[0] === "Ann Only")[12].includes("being recalculated"));
+      assert.equal(rows.find((x) => x[0] === "Bob Both" && x[6] === "Cleanup")[12], "", "a line the caveat does not apply to stays empty");
+      assert.ok(r.notes.some((n) => /status is not "Updated"/.test(n)));
+    }
+    const plain = analyzeOrg(recalcOrg("Updated"), OBJ("delete"));
+    assert.equal(summarize(plain, {}).headline, "2 active users have Delete on Account.");
+    assert.deepEqual(summarize(plain, {}).caveats, []);
+    assert.equal(plain.uncertain, false);
+  });
+
+  await test("who-has: a muted or not-passed-on group that is being recalculated may wrongly leave people out, and the page says so", () => {
+    const f = facts({
+      sets: [S("agg", "Crew", { kind: "group", obj: { read: true } }), S("c1", "Inner A", { obj: { read: true, delete: true } }), S("m1", "Mute", { kind: "muting", obj: { delete: true } }), S("d1", "Cleanup", { obj: { read: true, delete: true } })],
+      groups: [G("gm", "Muted Crew", { agg: "agg", comps: ["c1"], mute: ["m1"], status: "Outdated" }), G("gp", "Quiet Crew", { agg: "agg", comps: ["c1"], status: "Updating" })],
+      users: [U("a", "Ann Muted"), U("b", "Bob Quiet"), U("c", "Cy Fine")],
+      assignments: [row("a", "gm", { group: true }), row("b", "gp", { group: true }), row("c", "d1")],
+    });
+    const r = analyzeOrg(f, OBJ("delete"));
+    assert.deepEqual(names(r), ["Cy Fine"]);
+    const s = summarize(r, {});
+    assert.equal(s.answer, "atLeast");
+    assert.equal(s.headline, "At least 1 active user has Delete on Account. Some of it could not be read, so there may be more.", "Bob Quiet's group is being recalculated, which already puts him under 'could not be checked'");
+    assert.match(s.caveats[0], /2 permission set groups are being recalculated: "Muted Crew" \(status Outdated\) and "Quiet Crew" \(status Updating\)\. The list can be out of date for people in them\. A group that is being recalculated can also leave people out wrongly: 2 users are not counted because muting removes it or the group does not pass it on, but some of them may in fact have it\./);
+    assert.equal(r.apart.find((a) => a.key === "muted").items[0].recalc, "Outdated");
+    assert.equal(r.apart.find((a) => a.key === "notSure").items[0].recalc, "Updating");
+    assert.match(r.people.find((p) => p.name === "Ann Muted").caveats[0].text, /^The group "Muted Crew" is being recalculated \(status Outdated\), so muting may be taking it away wrongly/);
+    assert.match(copyText(r, {}), /Removed by muting:\n- Permission set group "Muted Crew": 1 user \[group being recalculated, status Outdated: can be out of date\]/);
+    assert.equal(csvName(r.spec, { complete: !r.uncertain }), "who-has_Account_delete-not-complete.csv");
+    const mutedOnly = analyzeOrg({ ...f, assignments: [row("a", "gm", { group: true }), row("c", "d1")] }, OBJ("delete"));
+    assert.equal(mutedOnly.incomplete.is, false, "nothing could not be read: only the muting group is being recalculated");
+    assert.equal(summarize(mutedOnly, {}).headline, "At least 1 active user has Delete on Account. A group is being recalculated, so there may be more.");
+    assert.match(summarize(mutedOnly, {}).caveats[0], /1 permission set group is being recalculated: "Muted Crew" \(status Outdated\)\. The list can be out of date for people in it\. A group that is being recalculated can also leave people out wrongly: 1 user is not counted because muting removes it or the group does not pass it on, but that user may in fact have it\./);
+    const none = analyzeOrg({ ...f, assignments: [row("a", "gm", { group: true })] }, OBJ("delete"));
+    assert.equal(summarize(none, {}).headline, "We found no active user who has Delete on Account, but a group is being recalculated, so there may be some.");
+  });
+
+  await test("who-has: a place whose session activation could not be read is counted with a warning, and the word is 'Up to' (or 'About' with a gap in the reading)", () => {
+    const set = { ...S("d1", "Maybe Session", { obj: { read: true, delete: true } }), activationUnknown: true };
+    const f = facts({ sets: [set, S("d2", "Cleanup", { obj: { read: true, delete: true } })], users: [U("a", "Ann Only"), U("b", "Bob Both")], assignments: [row("a", "d1"), row("b", "d1"), row("b", "d2")] });
+    const r = analyzeOrg(f, OBJ("delete"));
+    const s = summarize(r, {});
+    assert.equal(s.answer, "upTo");
+    assert.equal(s.headline, "Up to 2 active users have Delete on Account. Some people are counted only through something that may not count (see below), so there may be fewer.");
+    assert.deepEqual(s.caveats, ['We could not read whether permission set "Maybe Session" is session-based. 1 person is counted only through it; if it is session-based, that person only has it after activating it.']);
+    assert.match(r.people.find((p) => p.name === "Bob Both").caveats[0].text, /^We could not read whether the permission set "Maybe Session" is session-based\. If it is, it only counts after the person activates it\.$/);
+    assert.equal(r.sources.find((x) => x.label === "Maybe Session").activationUnknown, true);
+    assert.equal(r.uncertain, true);
+    assert.match(csvRows(filterPeople(r, {}), {}).find((x) => x[0] === "Ann Only")[12], /session-based/);
+    const gap = analyzeOrg({ ...f, stopped: true }, OBJ("delete"));
+    assert.equal(summarize(gap, {}).answer, "about");
+    assert.equal(summarize(gap, {}).headline, "About 2 active users have Delete on Account. Some of it could not be read, and some people are counted only through something that may not count (see below), so the real number can be higher or lower.");
+  });
+
+  await test("who-has: a place the reasons already name is not said twice after a failed read (the reasons, not also the notes)", () => {
+    const f = facts({ sets: [S("d1", "Cleanup", { obj: { read: true, delete: true } })], users: [U("a", "Ann One")], assignments: [row("a", "d1")],
+      unreadSources: [{ kind: "set", key: "x", label: "A" }, { kind: "set", key: "y", label: "B" }],
+      problems: [{ text: "The people assigned through 2 places could not be read.", blocks: false, covered: true, short: "some assignments could not be read" }] });
+    const r = analyzeOrg(f, OBJ("delete"));
+    const all = [...r.incomplete.reasons, ...r.notes].filter((t) => /could not be read/.test(t) && /assigned through/.test(t));
+    assert.equal(all.length, 1, all.join(" | "));
+  });
+
+  await test("who-has: the CSV of a complete reading keeps its plain name; an incomplete or uncertain one says so in its name, its column and the page note", () => {
+    const plain = analyzeOrg(smallOrg(), OBJ("delete"));
+    assert.equal(plain.uncertain, false);
+    assert.equal(csvName(plain.spec, { complete: !plain.uncertain }), "who-has_Account_delete.csv");
+    assert.ok(csvRows(filterPeople(plain, {}), {}).slice(1).every((x) => x[12] === ""));
+    const stopped = analyzeOrg(smallOrg({ facts: { stopped: true } }), OBJ("delete"));
+    assert.equal(stopped.uncertain, true);
+    assert.equal(csvName(stopped.spec, { complete: !stopped.uncertain }), "who-has_Account_delete-not-complete.csv");
+    assert.equal(csvName(SYS, { complete: false }), "who-has_ModifyAllData-not-complete.csv");
+    assert.ok(summarize(stopped, {}).uncertain);
+    assert.match(CSV_NOT_COMPLETE_NOTE, /^This file is not complete or not certain/);
+    const js = read(ext("tools/who-has/who-has.js"));
+    assert.ok(js.includes("CSV_NOT_COMPLETE_NOTE") && js.includes("complete: !state.result.uncertain"));
+    assert.ok(read(ext("tools/who-has/who-has.html")).includes('id="csvWarn"') && read(ext("tools/who-has/who-has.html")).includes('id="caveats"'));
+  });
+
+  /** The same made-up user judged by "Where does a user get this permission?" and by "Who has this permission?": a caveat in one must be in the other. */
+  const grantsCaveat = (a) => a.notSure.length > 0 || /recalculated|session-based|Not sure|could not be checked/.test(a.headline) || a.notes.some((n) => /recalculated/.test(n)) || a.problems.some((p) => p.blocks);
+  const hasCaveat = (r, uid) => (r.caveatsOf[uid] || []).length > 0 || r.incomplete.is;
+  const field = (o) => {
+    const set = S("f1", "Field Set", { obj: { read: true }, fld: { read: false } });
+    set.obj.viewAllFields = null;
+    set.sys.viewAllFieldsGlobal = null;
+    return set;
+  };
+
+  await test("who-has gives a caveat for every user for whom who-grants gives one (all group statuses, activation not known, unreadable parts), and none where who-grants gives none", () => {
+    const unk = (id, label, o = {}) => ({ ...S(id, label, { obj: { read: true, delete: true }, ...o }), activationUnknown: true });
+    const scenes = [];
+    const add = (name, f, rows, spec = OBJ("delete"), expectCaveat = true) => scenes.push({ name, f, rows, spec, expectCaveat });
+    const base = (extra) => ({ sets: [S("agg", "Crew", { kind: "group", obj: { read: true, delete: true } }), S("aggN", "NoCrew", { kind: "group", obj: { read: true } }), S("c1", "Inner", { obj: { read: true, delete: true } }), S("m1", "Mute", { kind: "muting", obj: { delete: true } }), S("d1", "Cleanup", { obj: { read: true, delete: true } }), ...(extra.sets || [])], groups: extra.groups || [], problems: extra.problems || [] });
+    for (const status of ["Outdated", "Updating", "Failed"]) {
+      add(`${status}: the group's combined permissions give it`, base({ groups: [G("g", "Crew", { agg: "agg", comps: ["c1"], status })] }), [row("u", "g", { group: true })]);
+      add(`${status}: the parts have it, the combined permissions do not`, base({ groups: [G("g", "Crew", { agg: "aggN", comps: ["c1"], status })] }), [row("u", "g", { group: true })]);
+      add(`${status}: muted`, base({ groups: [G("g", "Crew", { agg: "aggN", comps: ["c1"], mute: ["m1"], status })] }), [row("u", "g", { group: true })]);
+      add(`${status}: the group gives nothing`, base({ groups: [G("g", "Crew", { agg: "aggN", comps: [], status })] }), [row("u", "g", { group: true })]);
+      add(`${status}: one group and another place`, base({ groups: [G("g", "Crew", { agg: "agg", comps: ["c1"], status })] }), [row("u", "g", { group: true }), row("u", "d1")]);
+    }
+    add("a set whose session activation is not known", base({ sets: [unk("u1", "Maybe")] }), [row("u", "u1")]);
+    add("a group whose session activation is not known", base({ groups: [{ ...G("g", "Crew", { agg: "agg", comps: ["c1"] }), activationUnknown: true }] }), [row("u", "g", { group: true })]);
+    add("a group's combined permissions could not be read", base({ groups: [G("g", "Crew", { agg: null, read: false })] }), [row("u", "g", { group: true })]);
+    add("what is inside a group could not be read", base({ groups: [G("g", "Crew", { agg: "aggN", read: false })] }), [row("u", "g", { group: true })]);
+    add("a set's permissions could not be read", base({ sets: [{ ...S("bad", "Unread Set"), obj: null }] }), [row("u", "bad")]);
+    add("a covering permission could not be read", base({ sets: [field()] }), [row("u", "f1")], FLD("read"));
+    add("a read that failed (blocking problem)", base({ problems: [{ text: "Access to the object Account could not be read.", short: "x", blocks: true }] }), [row("u", "d1")]);
+    add("nothing wrong at all", base({}), [row("u", "d1")], OBJ("delete"), false);
+    add("an assignment that ended", base({}), [row("u", "d1", { expires: PAST })], OBJ("delete"), false);
+    add("a group with status Updated", base({ groups: [G("g", "Crew", { agg: "agg", comps: ["c1"] })] }), [row("u", "g", { group: true })], OBJ("delete"), false);
+    let withCaveat = 0;
+    for (const sc of scenes) {
+      const f = facts({ ...sc.f, users: [U("u", "Una User")], assignments: sc.rows });
+      const mine = analyzeOrg(f, sc.spec);
+      const theirs = analyze({ user: { id: "u", name: "Una User", username: "una@example.com", isActive: true }, units: unitsOf(sc.rows, f, NOW), sets: f.sets, groups: f.groups, problems: f.problems, notes: [], objectPermissionsApply: true }, sc.spec);
+      const g = grantsCaveat(theirs);
+      assert.equal(g, sc.expectCaveat, `${sc.name}: who-grants ${g ? "gives" : "gives no"} caveat (${theirs.headline})`);
+      assert.equal(hasCaveat(mine, "u"), g, `${sc.name}: who-has must agree with who-grants`);
+      if (g) withCaveat++;
+    }
+    assert.ok(withCaveat >= 20 && scenes.length - withCaveat >= 3, `${withCaveat} of ${scenes.length}`);
+  });
+
+  await test("who-has: an assignment that ends soon shows its expiry where who-grants shows it (the how-words and the CSV)", () => {
+    const f = facts({ sets: [S("d1", "Temp", { obj: { read: true, delete: true } })], users: [U("u", "Una User")], assignments: [row("u", "d1", { expires: "2026-11-30T23:59:00Z" })] });
+    const r = analyzeOrg(f, OBJ("delete"));
+    const a = analyze({ user: { name: "Una User" }, units: unitsOf(f.assignments, f, NOW), sets: f.sets, groups: f.groups, problems: [], notes: [], objectPermissionsApply: true }, OBJ("delete"));
+    assert.equal(a.gives[0].expires, r.people[0].sources[0].expires, "the same expiry");
+    assert.match(howWords(r.people[0].sources[0], { timeZone: "UTC" }), /until Nov 30, 2026, 11:59 PM UTC$/);
+  });
+
   // ===== the demo =====
 
   await test("who-has demo: covers profile, direct set, group, muting, session, ended, inactive, Modify All Data and an unreadable part", () => {
@@ -853,7 +1018,9 @@ export async function run(test) {
     assert.ok(!by("Sync Integration").isPerson && !by("Automated Process").isPerson);
     assert.deepEqual(r.apart.map((a) => a.key), ["activation", "notActive", "muted", "notSure"]);
     assert.equal(r.incomplete.is, true);
-    assert.match(summarize(r, {}).headline, /^At least [\d,]+ active users have Delete on Account\./);
+    assert.match(summarize(r, {}).headline, /^About [\d,]+ active users have Delete on Account\./, "part of it could not be read, and two people are counted only through a group being recalculated");
+    assert.deepEqual(r.caveats.recalc.map((g) => [g.label, g.status]), [["Account Auditors", "Outdated"]], "one group being recalculated");
+    assert.deepEqual(r.people.filter((p) => p.caveats.some((k) => /being recalculated/.test(k.text))).map((p) => p.name).sort(), ["Pat Recalc", "Sam Recalc"]);
     assert.ok(Object.keys(factsFromOrgModel(m, spec).users).length > 3000, "a few thousand made-up people");
     assert.ok(r.people.length > 500);
     const sys = { kind: "system", api: "PermissionsModifyAllData", label: "Modify All Data" };

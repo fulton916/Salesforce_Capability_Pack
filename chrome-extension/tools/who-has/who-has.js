@@ -7,7 +7,7 @@ import { el } from "../../shared/combo.js";
 import { createPermissionPicker } from "../../shared/permission-picker.js";
 import { copyWithFallback, errorWords, SessionLookupError, connectErrorWords, setupUrl as sharedSetupUrl } from "../../shared/permission-logic.js";
 import {
-  analyzeOrg, summarize, filterPeople, profileChoices, sourceRows, howWords, personTags, csvText, csvName, apartItemWords, CSV_NOTE, copyText, whenStamp, factsFromOrgModel, QUICK_PICKS,
+  analyzeOrg, summarize, filterPeople, profileChoices, sourceRows, howWords, personTags, csvText, csvName, apartItemWords, placeCaveat, CSV_NOTE, CSV_NOT_COMPLETE_NOTE, copyText, whenStamp, factsFromOrgModel, QUICK_PICKS,
 } from "./who-has-logic.js";
 import { readOrgGrants } from "./who-has-read.js";
 import { createVirtualList } from "./who-has-list.js";
@@ -21,6 +21,7 @@ const HOST = params.get("host");
 // The host the "Open in Setup" links go to: only a Salesforce host from ?host= (setupUrl checks it again). No links in demo mode.
 const LINK_HOST = !DEMO && HOST && isSalesforceHost(HOST) ? HOST : null;
 const ROW_HEIGHT = 84; // only a first guess for rows not yet drawn; drawn rows are measured
+const CAVEAT_LINES = 2; // a row shows this many caveats; the copied text and the CSV have all of them
 const HOW_LINES = 3; // a row shows this many places; "and N more" says the rest, and the CSV has all of them
 
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -172,6 +173,12 @@ function renderSummary() {
   const reasons = $("#reasons");
   reasons.hidden = !sum.reasons.length;
   reasons.replaceChildren(...sum.reasons.map((t) => el("li", { text: t })));
+  const caveats = $("#caveats");
+  caveats.hidden = !sum.caveats.length;
+  caveats.replaceChildren(...sum.caveats.map((t) => el("li", { text: t })));
+  const warn = $("#csvWarn");
+  warn.hidden = !sum.uncertain;
+  warn.textContent = sum.uncertain ? CSV_NOT_COMPLETE_NOTE : "";
 }
 
 /** The profile and source choices of the filters (the chosen one stays when it is still there). */
@@ -195,6 +202,8 @@ const list = createVirtualList({
         ...personTags(p).map((t) => el("span", { class: "tag-inactive tag-person", text: t })),
         el("span", { class: "sub", text: [p.username, p.profile].filter(Boolean).join(" · ") })),
       lines,
+      ...(p.caveats || []).slice(0, CAVEAT_LINES).map((k) => el("p", { class: "caveat", text: k.text })),
+      p.caveats && p.caveats.length > CAVEAT_LINES ? el("p", { class: "caveat", text: `and ${p.caveats.length - CAVEAT_LINES} more ${p.caveats.length - CAVEAT_LINES === 1 ? "caveat" : "caveats"} (see the copied text)` }) : null,
       rest > 0 ? el("p", { class: "more", text: `and ${rest} more ${rest === 1 ? "place" : "places"}` }) : null);
   },
 });
@@ -219,6 +228,7 @@ function renderSources() {
       s.apiName ? el("span", { class: "api", text: s.apiName }) : null,
       el("span", { class: "count", text: `${fmt(s.count)} ${s.count === 1 ? "user" : "users"}${s.nonPeople ? ` (${fmt(s.nonPeople)} not ${s.nonPeople === 1 ? "a person" : "people"})` : ""}` }),
       note ? el("p", { class: "note", text: note }) : null,
+      placeCaveat(s) ? el("p", { class: "caveat", text: `Caveat: ${placeCaveat(s)}.` }) : null,
       link ? el("span", {}, link) : null);
   }));
   if (!rows.length) $("#sourceList").replaceChildren(el("li", {}, el("span", { class: "count", text: "No profile, permission set or group was found that gives it to anyone." })));
@@ -236,6 +246,7 @@ function renderApart() {
         s.apiName ? el("span", { class: "api", text: s.apiName }) : null,
         el("span", { class: "count", text: `${apartItemWords(s, inc)}${s.names.length ? `, for example ${s.names.slice(0, 3).join(", ")}` : ""}` }),
         s.text ? el("p", { class: "note", text: s.text }) : null,
+        s.recalc ? el("p", { class: "caveat", text: `Caveat: this group is being recalculated (status ${s.recalc}), so it may wrongly leave people out.` }) : null,
         link ? el("span", {}, link) : null);
     })))));
 }
@@ -277,12 +288,12 @@ $("#csv").addEventListener("click", () => {
   if (!state.result || picker.isDirty()) return;
   const blob = new Blob([csvText(state.shown, { timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone })], { type: "text/csv;charset=utf-8" });
   const url = URL.createObjectURL(blob);
-  const a = el("a", { href: url, download: csvName(state.result.spec) });
+  const a = el("a", { href: url, download: csvName(state.result.spec, { complete: !state.result.uncertain }) });
   document.body.append(a);
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
-  $("#copied").textContent = `Downloaded ${fmt(state.shown.length)} ${state.shown.length === 1 ? "person" : "people"} (the filters apply).`;
+  $("#copied").textContent = `Downloaded ${fmt(state.shown.length)} ${state.shown.length === 1 ? "person" : "people"} (the filters apply)${state.result.uncertain ? "; the file is not complete" : ""}.`;
 });
 
 // ---------- connecting ----------

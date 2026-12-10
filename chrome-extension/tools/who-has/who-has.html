@@ -81,6 +81,7 @@
       <p class="headline" id="headline"></p>
       <p class="detail" id="detail" hidden></p>
       <ul class="reasons" id="reasons" hidden></ul>
+      <ul class="caveats" id="caveats" hidden aria-label="What may make this number wrong"></ul>
       <label class="check"><input type="checkbox" id="includeInactive"> Include inactive users</label>
       <div class="resultactions">
         <button id="copy">Copy for a ticket</button>
@@ -88,6 +89,7 @@
         <span id="copied" role="status"></span>
       </div>
       <p class="hint" id="csvNote"></p>
+      <p class="csv-warn" id="csvWarn" hidden></p>
       <div id="copyFallback" hidden>
         <p class="hint">Your browser did not allow copying. Select all and copy it yourself.</p>
         <textarea id="copyText" rows="10" readonly spellcheck="false" aria-label="Text to copy"></textarea>
@@ -102,7 +104,7 @@
 
       <div id="viewPeople" role="tabpanel" aria-labelledby="tabPeople">
         <div class="filters">
-          <label>Search <input type="search" id="filterText" placeholder="Name, username or profile" autocomplete="off"></label>
+          <label>Search <input type="search" id="filterText" placeholder="Name, username, profile" autocomplete="off"></label>
           <label>Profile <select id="filterProfile"></select></label>
           <label>Comes from <select id="filterSource"></select></label>
           <label class="check"><input type="checkbox" id="filterOutside"> Only people who get it outside their profile</label>

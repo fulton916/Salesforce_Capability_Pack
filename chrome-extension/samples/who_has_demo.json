@@ -6,6 +6,7 @@
     "Open 'Where it comes from' (the view by source): each profile, permission set or group, with how many people. Casey Sample and Taylor Sample get it from the group 'Cleanup Crew' through the permission set 'Account Cleanup'.",
     "Under 'Not counted': a session-based permission set (Support Escalation), an assignment that ended (Quarter End Access) and a group where muting removes it (Sales Operations, so Riley Sample does not get it).",
     "Part of this org could not be read: the people assigned through the permission set 'Regional Auditors', and Alex Unread's group. So the total says 'At least', and under 'Where it comes from', in the 'Not counted' part, the card 'Could not be checked' names Alex Unread.",
+    "One group is being recalculated: 'Account Auditors' (status Outdated). Sam Recalc and Pat Recalc are counted only through it, so the page says near the headline that the list can be out of date, and the total says 'About' (part of the org could not be read, and these two may not really have it). Their rows, the card under 'Where it comes from', the copied text and the CSV say it too, and the CSV file is named '-not-complete'.",
     "Tick 'Include inactive users' to count the inactive people too. Tick 'Only people who get it outside their profile' to leave out those who have it from their profile alone.",
     "A system permission: press Modify All Data in the quick row. Morgan Admin has it from a profile, Jordan Sample from a permission set.",
     "Access to a field, Account, Industry, Read: the note says the object access was not checked for each person.",
@@ -67,7 +68,11 @@
     { "id": "005000000000007", "name": "Alex Unread", "username": "alex.unread@example.com", "isActive": true, "profile": "Standard Sales",
       "units": [{ "kind": "profile", "ref": "ps01" }, { "kind": "group", "ref": "g_unread" }] },
     { "id": "005000000000008", "name": "Taylor Sample", "username": "taylor.sample@example.com", "isActive": true, "profile": "Standard Sales",
-      "units": [{ "kind": "profile", "ref": "ps01" }, { "kind": "group", "ref": "g_crew" }, { "kind": "set", "ref": "s08" }] }
+      "units": [{ "kind": "profile", "ref": "ps01" }, { "kind": "group", "ref": "g_crew" }, { "kind": "set", "ref": "s08" }] },
+    { "id": "005000000000009", "name": "Sam Recalc", "username": "sam.recalc@example.com", "isActive": true, "profile": "Minimal Access",
+      "units": [{ "kind": "profile", "ref": "ps02" }, { "kind": "group", "ref": "g_audit" }] },
+    { "id": "005000000000010", "name": "Pat Recalc", "username": "pat.recalc@example.com", "isActive": true, "profile": "Minimal Access",
+      "units": [{ "kind": "profile", "ref": "ps02" }, { "kind": "group", "ref": "g_audit" }] }
   ],
   "bulk": { "count": 3000, "profile": "ps01", "profileName": "Standard Sales", "direct": "s01", "directEvery": 5, "group": "g_crew", "groupEvery": 11, "inactiveEvery": 40 },
   "unreadSources": ["s07"],
@@ -89,13 +94,16 @@
     "s06": { "label": "Sales Data Editors", "apiName": "Sales_Data_Editors", "obj": { "Account": { "read": true, "create": true, "edit": true } }, "fld": { "Account.Industry": { "read": true, "edit": true } } },
     "s07": { "label": "Regional Auditors", "apiName": "Regional_Auditors", "obj": { "Account": { "read": true, "delete": true } } },
     "s08": { "label": "Read-Only Auditor", "apiName": "Read_Only_Auditor", "sys": { "PermissionsViewAllData": true } },
+    "s09": { "label": "Account Auditing", "apiName": "Account_Auditing", "obj": { "Account": { "read": true, "delete": true } } },
     "mu1": { "label": "Sales Muting", "kind": "muting", "apiName": "Sales_Muting", "obj": { "Account": { "delete": true } } },
     "agg_ops": { "label": "Sales Operations", "kind": "group", "obj": { "Account": { "read": true, "create": true, "edit": true } }, "fld": { "Account.Industry": { "read": true, "edit": true } } },
+    "agg_audit": { "label": "Account Auditors", "kind": "group", "obj": { "Account": { "read": true, "delete": true } } },
     "agg_crew": { "label": "Cleanup Crew", "kind": "group", "obj": { "Account": { "read": true, "edit": true, "delete": true } } }
   },
   "groups": {
     "g_ops": { "label": "Sales Operations", "apiName": "Sales_Operations", "status": "Updated", "aggregate": "agg_ops", "components": ["s05", "s06"], "muting": ["mu1"] },
     "g_crew": { "label": "Cleanup Crew", "apiName": "Cleanup_Crew", "status": "Updated", "aggregate": "agg_crew", "components": ["s01"], "muting": [] },
+    "g_audit": { "label": "Account Auditors", "apiName": "Account_Auditors", "status": "Outdated", "aggregate": "agg_audit", "components": ["s09"], "muting": [] },
     "g_unread": { "label": "Regional Reports", "apiName": "Regional_Reports", "status": "Updated", "aggregate": "agg_unread", "components": ["s05"], "muting": [] }
   }
 }

@@ -24,6 +24,7 @@ export const FEEDBACK_TOOLS = {
   has: "Who has this permission? (extension)",
   audit: "Search the Setup Audit Trail (extension)",
   cases: "Why does this case have this owner? (extension)",
+  query: "Run a query (SOQL) (extension)",
   menu: "Extension menu / other",
 };
 

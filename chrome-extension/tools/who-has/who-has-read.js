@@ -56,7 +56,7 @@ export async function readOrgGrants(api, spec, opts = {}) {
   const now = opts.now || new Date();
   const problems = [];
   const notes = [];
-  const problem = (text, e, { blocks = true, short } = {}) => problems.push({ text, raw: rawOf(e), blocks, short: short || text.replace(/\.$/, "") });
+  const problem = (text, e, { blocks = true, short, covered = false } = {}) => problems.push({ text, raw: rawOf(e), blocks, short: short || text.replace(/\.$/, ""), covered }); // `covered`: the reasons under the headline already name it, so the notes do not repeat it
 
   await useNewestVersion(api);
   const [aNames, setNames, groupNames, mutingNames, userNames] = await Promise.all([
@@ -176,7 +176,7 @@ export async function readOrgGrants(api, spec, opts = {}) {
       if (e?.status === 401) throw e; // the login ran out: the page says so
       assignments.length = before; // a half-read chunk is dropped whole, so a place is never counted from part of its people
       unreadSources.push(...p.things);
-      problem(`The people assigned through ${p.things.length === 1 ? `"${p.things[0].label}"` : `${p.things.length} places`} could not be read.`, e, { blocks: false, short: "some assignments could not be read" });
+      problem(`The people assigned through ${p.things.length === 1 ? `"${p.things[0].label}"` : `${p.things.length} places`} could not be read.`, e, { blocks: false, covered: true, short: "some assignments could not be read" });
     }
   }
 

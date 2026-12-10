@@ -94,8 +94,9 @@ const sourceKey = (x) => `${x.kind}:${x.id || x.label}`;
 const viaOf = (list) => (list || []).map((v) => ({ label: v.label, kind: v.kind, id: v.id || null, groupId: v.groupId || null }));
 
 /** One place that gives (or covers) the permission, as a person has it. */
-function sourceOf(x, how) {
+function sourceOf(x, how, unknownActivation = false) {
   return {
+    recalc: x.recalc || null, activationUnknown: unknownActivation,
     key: sourceKey(x), kind: x.kind, kindWord: x.kindWord, label: x.label, apiName: x.apiName || "", id: x.id || null, groupId: x.groupId || null,
     unnamed: x.unnamed === true, how, direct: x.direct === true, via: viaOf(x.via), reasons: how === "covers" ? x.reasons || [] : x.alsoImplied || [], expires: x.expires || null,
   };
@@ -108,6 +109,18 @@ const APART = [
   { key: "notPassed", title: "In a group but not passed on", hint: "A permission set inside the group has it, but the group's combined permissions do not. Not counted." },
   { key: "notSure", title: "Could not be checked", hint: "These people may have it, but something needed could not be read. They are not counted, so the total is \"at least\"." },
 ];
+const APART_MAY_LEAVE_OUT = ["muted", "notPassed", "notSure"]; // a group being recalculated can wrongly put people here
+
+// ---------- the caveats (what "Where does a user get this permission?" hedges, said for the whole list) ----------
+
+const groupBeingRecalculated = (shared, x) => {
+  const g = x.kind === "group" ? shared.groups[x.groupId] : null;
+  return g && g.status && g.status !== "Updated" ? g.status : null;
+};
+const recalcText = (label, status) => `The group "${label}" is being recalculated (status ${status}), so what is counted for it can be out of date.`;
+const unknownActivationText = (kindWord, label) => `We could not read whether the ${kindWord.toLowerCase()} "${label}" is session-based. If it is, it only counts after the person activates it.`;
+export const RECALC_STATUS_NOTE = 'A permission set group whose status is not "Updated" (Outdated, Updating or Failed) is being recalculated, so what Salesforce says it gives can be out of date.';
+
 
 function addTo(map, x, person, extra = {}) {
   const key = sourceKey(x);
@@ -132,6 +145,10 @@ export function analyzeOrg(facts, spec, opts = {}) {
   const apart = Object.fromEntries(APART.map((a) => [a.key, new Map()]));
   const uncertain = { active: 0, inactive: 0, reasons: new Set() };
   const shared = { sets: facts.sets || {}, groups: facts.groups || {} };
+  const risk = { shakyActive: 0, shakyInactive: 0, onlyRecalcActive: 0, onlyRecalcInactive: 0, onlyUnknownActive: 0, onlyUnknownInactive: 0, leftOutActive: 0, leftOutInactive: 0 };
+  const recalcGroups = new Map(); // groups being recalculated that someone has an active assignment to
+  const unknownPlaces = new Map(); // places whose "session-based or not" could not be read and that give it to someone
+  const caveatsOf = {}; // user Id -> every caveat that applies to that person (also people who are not listed)
 
   for (const [uid, rows] of byUser) {
     const u = (facts.users || {})[uid] || { id: uid, name: "A user that could not be read", username: "", isActive: true, profile: "", userType: "" };
@@ -140,21 +157,63 @@ export function analyzeOrg(facts, spec, opts = {}) {
       id: uid, name: u.name || "", username: u.username || "", profile: u.profile || "", isActive: u.isActive !== false, userType: u.userType || "",
       isPerson: kind.isPerson, typeLabel: kind.label, state: "none", sources: [],
     };
-    const c = collect({ units: unitsOf(rows, facts, now), ...shared }, spec);
-    person.sources = [...c.gives.map((x) => sourceOf(x, "lists")), ...c.implied.map((x) => sourceOf(x, "covers"))];
+    const units = unitsOf(rows, facts, now);
+    const c = collect({ units, ...shared }, spec);
+    const unknownKeys = new Set(c.unknownActivation.map(sourceKey));
+    person.sources = [...c.gives.map((x) => sourceOf(x, "lists", unknownKeys.has(sourceKey(x)))), ...c.implied.map((x) => sourceOf(x, "covers", unknownKeys.has(sourceKey(x))))];
     const counted = person.sources.length > 0;
+    const caveats = []; // {text, key (the place it is about, when it is about one)}
+    const say = (text, key = null) => { if (!caveats.some((k) => k.text === text && k.key === key)) caveats.push({ text, key }); };
+    for (const s of person.sources) {
+      if (s.recalc) { say(`Counted through the group "${s.label}", which is being recalculated (status ${s.recalc}), so this can be out of date.`, s.key); }
+      if (s.activationUnknown) say(`${unknownActivationText(s.kindWord, s.label)}`, s.key);
+    }
+    for (const u of units) {
+      const status = u.status === "active" ? groupBeingRecalculated(shared, { kind: u.kind, groupId: u.groupId }) : null;
+      if (!status) continue;
+      const k = `group:${u.groupId}`;
+      if (!recalcGroups.has(k)) recalcGroups.set(k, { key: k, label: u.label, apiName: u.apiName || "", groupId: u.groupId, status, assignedActive: 0, assignedInactive: 0, id: u.groupId });
+      const rg = recalcGroups.get(k);
+      if (person.isActive) rg.assignedActive++; else rg.assignedInactive++;
+    }
+    for (const x of c.unknownActivation) {
+      const k = sourceKey(x);
+      if (!unknownPlaces.has(k)) unknownPlaces.set(k, { key: k, kind: x.kind, kindWord: x.kindWord, label: x.label, apiName: x.apiName || "" });
+    }
+    const allRecalc = counted && person.sources.every((s) => s.recalc);
+    const allUnknown = counted && person.sources.every((s) => s.activationUnknown);
+    if (counted && person.sources.every((s) => s.recalc || s.activationUnknown)) {
+      const t = person.isActive ? "Active" : "Inactive";
+      risk[`shaky${t}`]++;
+      if (allRecalc) risk[`onlyRecalc${t}`]++;
+      else if (allUnknown) risk[`onlyUnknown${t}`]++;
+      else risk[`onlyRecalc${t}`]++; // a mix of both kinds is told with the recalculated groups
+    }
     if (counted) {
       person.state = "counted";
       for (const s of person.sources) {
-        const e = addTo(sources, s, person, { how: s.how, via: s.via, reasons: new Set(), nonPeople: 0, implied: s.how === "covers" });
+        const e = addTo(sources, s, person, { how: s.how, via: s.via, reasons: new Set(), nonPeople: 0, implied: s.how === "covers", recalc: s.recalc, activationUnknown: s.activationUnknown });
         for (const r of s.reasons) e.reasons.add(r);
         if (!person.isPerson && person.isActive) e.nonPeople++;
       }
     }
+    let leftOutByRecalc = false;
     for (const a of APART) for (const x of c[a.key]) {
-      const e = addTo(apart[a.key], x, person, { alsoActive: 0, alsoInactive: 0, ...(a.key === "notSure" ? { text: x.text } : a.key === "muted" || a.key === "notPassed" ? { via: viaOf(x.sets), mutingSets: viaOf(x.mutingSets) } : {}) });
+      const status = APART_MAY_LEAVE_OUT.includes(a.key) ? groupBeingRecalculated(shared, x) : null;
+      const e = addTo(apart[a.key], x, person, { alsoActive: 0, alsoInactive: 0, recalc: status, ...(a.key === "notSure" ? { text: x.text } : a.key === "muted" || a.key === "notPassed" ? { via: viaOf(x.sets), mutingSets: viaOf(x.mutingSets) } : {}) });
       if (counted) { if (person.isActive) e.alsoActive++; else e.alsoInactive++; }
+      if (status) {
+        say(`The group "${x.label}" is being recalculated (status ${status}), so ${a.key === "muted" ? "muting may be taking it away wrongly" : "it may in fact give it"} for this person.`, sourceKey(x));
+        if (!counted) leftOutByRecalc = true;
+      } else if (a.key === "notSure" && x.short) say(`Could not be checked: ${x.short}.`);
     }
+    if (leftOutByRecalc) risk[person.isActive ? "leftOutActive" : "leftOutInactive"]++;
+    for (const n of c.notes) if (/is still being recalculated/.test(n)) { // a group that gives nothing, but whose answer may change
+      const m = /^The group "(.*)" is still being recalculated \(status (\w+)\)/.exec(n);
+      if (m && !caveats.some((k) => k.text.includes(`"${m[1]}"`))) say(`The group "${m[1]}" is being recalculated (status ${m[2]}), so the answer for this person may change.`);
+    }
+    caveatsOf[uid] = caveats.map((k) => k.text);
+    person.caveats = caveats;
     if (!counted && c.notSure.length) {
       person.state = "uncertain";
       if (person.isActive) uncertain.active++; else uncertain.inactive++;
@@ -173,7 +232,11 @@ export function analyzeOrg(facts, spec, opts = {}) {
   const counts = {
     active: count(counted, (p) => p.isActive), inactive: count(counted, (p) => !p.isActive),
     nonPeopleActive: count(counted, (p) => p.isActive && !p.isPerson), nonPeopleInactive: count(counted, (p) => !p.isActive && !p.isPerson),
-    uncertainActive: uncertain.active, uncertainInactive: uncertain.inactive,
+    uncertainActive: uncertain.active, uncertainInactive: uncertain.inactive, ...risk,
+  };
+  const caveats = {
+    recalc: [...recalcGroups.values()].sort((a, b) => a.label.localeCompare(b.label)),
+    unknownActivation: [...unknownPlaces.values()].sort((a, b) => a.label.localeCompare(b.label)),
   };
 
   const problems = (facts.problems || []).filter(Boolean);
@@ -193,41 +256,93 @@ export function analyzeOrg(facts, spec, opts = {}) {
   if (spec.kind === "field") notes.push(FIELD_OBJECT_NOTE(spec));
   if (spec.kind === "object" && facts.objectPermissionsApply === false) notes.push(`${spec.objectLabel || spec.object} is not controlled by object permissions, so no permission set or profile lists it. Its access is set another way (for example by the record it belongs to).`);
   for (const n of facts.notes || []) notes.push(n);
-  for (const p of problems) if (!blocking.includes(p)) notes.push(p.text);
+  for (const p of problems) if (!blocking.includes(p) && !p.covered) notes.push(p.text); // a problem the reasons already name is said once
+  if (caveats.recalc.length) notes.push(RECALC_STATUS_NOTE);
   notes.push(INACTIVE_NOTE, UNREAD_PEOPLE_NOTE);
   notes.push(ENDED_NOTE);
   notes.push(NOT_CHECKED_NOTE);
 
   return {
-    spec, people, sources: sourceList, apart: apartList, counts, incomplete: { is: reasons.length > 0, reasons },
+    spec, people, sources: sourceList, apart: apartList, counts, caveats, caveatsOf, incomplete: { is: reasons.length > 0, reasons },
+    // The list is not a complete and certain answer: something could not be read, or some counted people depend on a group being recalculated or on activation that is not known.
+    uncertain: reasons.length > 0 || caveats.recalc.length > 0 || caveats.unknownActivation.length > 0,
     notes: [...new Set(notes)], problems, readAt: facts.readAt || null, assignmentRows: (facts.assignments || []).length, stopped: facts.stopped === true,
   };
 }
 
 // ---------- the answer in words ----------
 
-/** What the page and the copied text say first. `opts.includeInactive` counts inactive users too. */
+/**
+ * What the page and the copied text say first. `opts.includeInactive` counts inactive users too.
+ * The headline's word says which way the number can be wrong:
+ *   "At least": people could be missing (something could not be read, or a muted or not-passed-on group is being recalculated and may wrongly leave people out);
+ *   "Up to": some counted people may not really have it (counted only through a group being recalculated, or a place whose session activation could not be read);
+ *   "About": both can be true. Otherwise the number is plain.
+ */
 export function summarize(result, opts = {}) {
   const c = result.counts;
   const inc = opts.includeInactive === true;
+  const add = (a, i) => c[a] + (inc ? c[i] : 0);
   const n = c.active + (inc ? c.inactive : 0);
   const nonPeople = c.nonPeopleActive + (inc ? c.nonPeopleInactive : 0);
   const perm = permissionWords(result.spec);
-  const most = result.incomplete.is;
+  const incomplete = result.incomplete.is;
+  const leftOut = add("leftOutActive", "leftOutInactive");
+  const shaky = add("shakyActive", "shakyInactive");
+  const low = incomplete || leftOut > 0; // there may be more
+  const high = shaky > 0; // there may be fewer
+  const lowWhy = incomplete ? "some of it could not be read" : "a group is being recalculated";
+  const who = inc ? plural(n, "user has", "users have") : plural(n, "active user has", "active users have");
+  const cap = (t) => t.charAt(0).toUpperCase() + t.slice(1);
   let headline;
-  if (!most) {
-    if (n === 0) headline = `No ${inc ? "user" : "active user"} has ${perm}.`;
-    else headline = `${fmt(n)} ${inc ? plural(n, "user has", "users have") : plural(n, "active user has", "active users have")} ${perm}.`;
+  let answer;
+  if (!low && !high) {
+    answer = n ? "yes" : "no";
+    headline = n === 0 ? `No ${inc ? "user" : "active user"} has ${perm}.` : `${fmt(n)} ${who} ${perm}.`;
   } else if (n === 0) {
-    headline = `We found no ${inc ? "user" : "active user"} who has ${perm}, but some of it could not be read, so there may be some.`;
+    answer = "unsure";
+    headline = `We found no ${inc ? "user" : "active user"} who has ${perm}, but ${lowWhy}, so there may be some.`;
+  } else if (low && high) {
+    answer = "about";
+    headline = `About ${fmt(n)} ${who} ${perm}. ${cap(lowWhy)}, and some people are counted only through something that may not count (see below), so the real number can be higher or lower.`;
+  } else if (low) {
+    answer = "atLeast";
+    headline = `At least ${fmt(n)} ${who} ${perm}. ${cap(lowWhy)}, so there may be more.`;
   } else {
-    headline = `At least ${fmt(n)} ${inc ? plural(n, "user has", "users have") : plural(n, "active user has", "active users have")} ${perm}. Some of it could not be read, so there may be more.`;
+    answer = "upTo";
+    headline = `Up to ${fmt(n)} ${who} ${perm}. Some people are counted only through something that may not count (see below), so there may be fewer.`;
   }
   const parts = [];
   if (inc && c.inactive) parts.push(`${fmt(c.inactive)} of them ${plural(c.inactive, "is", "are")} inactive.`);
   if (nonPeople) parts.push(`${fmt(nonPeople)} ${plural(nonPeople, "is not a person", "are not people")} (automated process, integration or site guest users); they are marked in the list.`);
   if (!inc && c.inactive) parts.push(`${fmt(c.inactive)} inactive ${plural(c.inactive, "user also has", "users also have")} it and ${plural(c.inactive, "is", "are")} not counted.`);
-  return { n, headline, detail: parts.join(" "), nonPeople, incomplete: most, reasons: result.incomplete.reasons, answer: !most ? (n ? "yes" : "no") : n ? "atLeast" : "unsure" };
+
+  // The caveat lines, shown near the headline and in the copied text.
+  const caveats = [];
+  const groups = result.caveats?.recalc || [];
+  if (groups.length) {
+    const named = andList(groups.slice(0, 3).map((g) => `"${g.label}" (status ${g.status})`)) + (groups.length > 3 ? ` and ${groups.length - 3} more` : "");
+    const only = add("onlyRecalcActive", "onlyRecalcInactive");
+    let t = `${fmt(groups.length)} permission set ${plural(groups.length, "group is", "groups are")} being recalculated: ${named}.`;
+    t += only
+      ? ` ${fmt(only)} ${plural(only, "person is", "people are")} counted only through ${plural(groups.length, "it", "them")}, so the list can be out of date.`
+      : ` The list can be out of date for people in ${plural(groups.length, "it", "them")}.`;
+    if (leftOut) t += ` A group that is being recalculated can also leave people out wrongly: ${fmt(leftOut)} ${plural(leftOut, "user is", "users are")} not counted because muting removes it or the group does not pass it on, but ${plural(leftOut, "that user", "some of them")} may in fact have it.`;
+    caveats.push(t);
+  }
+  const places = result.caveats?.unknownActivation || [];
+  if (places.length) {
+    const named = andList(places.slice(0, 3).map((p) => `${p.kindWord.toLowerCase()} "${p.label}"`)) + (places.length > 3 ? ` and ${places.length - 3} more` : "");
+    const only = add("onlyUnknownActive", "onlyUnknownInactive");
+    let t = `We could not read whether ${named} ${plural(places.length, "is", "are")} session-based.`;
+    t += only
+      ? ` ${fmt(only)} ${plural(only, "person is", "people are")} counted only through ${plural(places.length, "it", "them")}; if ${plural(places.length, "it is", "they are")} session-based, ${plural(only, "that person", "those people")} only ${plural(only, "has", "have")} it after activating it.`
+      : ` If ${plural(places.length, "it is", "they are")} session-based, it only counts after the person activates it.`;
+    caveats.push(t);
+  }
+  return {
+    n, headline, detail: parts.join(" "), nonPeople, incomplete, reasons: result.incomplete.reasons, caveats, uncertain: result.uncertain === true, answer,
+  };
 }
 
 // ---------- the people list ----------
@@ -271,6 +386,14 @@ export function apartItemWords(item, includeInactive = false) {
   return apartCountWords(item.active + (includeInactive ? item.inactive : 0), (item.alsoActive || 0) + (includeInactive ? item.alsoInactive || 0 : 0));
 }
 
+/** A short caveat for one place (a profile, set or group card): the status of a group being recalculated, or session activation not known. */
+export function placeCaveat(s) {
+  const out = [];
+  if (s.recalc) out.push(`group being recalculated, status ${s.recalc}: can be out of date`);
+  if (s.activationUnknown) out.push("session activation could not be read");
+  return out.join("; ");
+}
+
 const quote = (names) => andList(names.map((n) => `"${n}"`));
 
 /** How one person gets it from one place, in a sentence (no quotes around the kind). */
@@ -299,7 +422,9 @@ export function personTags(p) {
 // ---------- download and copy ----------
 
 export const CSV_NOTE = "One line for each place a person gets it from, so a person can have several lines.";
-export const CSV_HEADER = ["Name", "Username", "Profile", "Active", "Type", "Comes from", "Name of that place", "API name", "How", "Through", "Covered by", "Expires"];
+export const CSV_HEADER = ["Name", "Username", "Profile", "Active", "Type", "Comes from", "Name of that place", "API name", "How", "Through", "Covered by", "Expires", "Caveat"];
+/** Said next to the download button (and in the copied text) when the file is not a complete, certain list. */
+export const CSV_NOT_COMPLETE_NOTE = "This file is not complete or not certain: something could not be read, or some people are counted through a group being recalculated or a place whose session activation is not known. The Caveat column names it for each line it applies to.";
 
 /** One row per person and place. `people` is what the page shows (the filters apply); the header row comes first. */
 export function csvRows(people, opts = {}) {
@@ -311,6 +436,7 @@ export function csvRows(people, opts = {}) {
         s.kindWord, s.label, s.apiName,
         s.kind === "set" ? (s.direct ? "Assigned directly" : "Assigned") : s.kind === "group" ? "Through a group" : "Profile",
         s.via.map((v) => v.label).join("; "), s.reasons.join("; "), s.expires ? expiryWords(s.expires, opts.timeZone) : "",
+        (p.caveats || []).filter((k) => !k.key || k.key === s.key).map((k) => k.text).join(" | "),
       ]);
     }
   }
@@ -319,9 +445,9 @@ export function csvRows(people, opts = {}) {
 export const csvText = (people, opts) => toCsv(csvRows(people, opts));
 
 /** The file name for the download: no org or user names, only the permission. */
-export function csvName(spec) {
+export function csvName(spec, opts = {}) {
   const part = (spec.kind === "system" ? systemApiShort(spec.api) : spec.kind === "object" ? `${spec.object}_${spec.level}` : `${fieldApiShort(spec.field, spec.object)}_${spec.level}`).replace(/[^A-Za-z0-9_-]+/g, "_");
-  return `who-has_${part}.csv`;
+  return `who-has_${part}${opts.complete === false ? "-not-complete" : ""}.csv`; // "-not-complete" as tools/query uses "-not-all"
 }
 
 const specLine = (s) => {
@@ -340,19 +466,20 @@ export function copyText(result, ctx = {}) {
   lines.push("", sum.headline);
   if (sum.detail) lines.push(sum.detail);
   for (const r of sum.reasons) lines.push(`- ${r}`);
+  for (const t of sum.caveats) lines.push(`- ${t}`);
   const rows = sourceRows(result, { includeInactive: ctx.includeInactive });
   if (rows.length) {
     lines.push("", "WHERE IT COMES FROM (a person with several places is counted in each)");
     for (const s of rows) {
       const extra = s.kind === "group" && s.how === "lists" && s.via.length ? ` (through ${quote(s.via.map((v) => v.label))})` : s.how === "covers" ? ` (covers it through ${andList(s.reasons.map((r) => `"${r}"`))})` : "";
-      lines.push(`- ${s.kindWord} "${s.label}"${s.apiName ? ` [${s.apiName}]` : ""}${extra}: ${fmt(s.count)} ${plural(s.count, "user", "users")}`);
+      lines.push(`- ${s.kindWord} "${s.label}"${s.apiName ? ` [${s.apiName}]` : ""}${extra}: ${fmt(s.count)} ${plural(s.count, "user", "users")}${placeCaveat(s) ? ` [${placeCaveat(s)}]` : ""}`);
     }
   }
   if (result.apart.length) {
     lines.push("", "NOT COUNTED");
     for (const a of result.apart) {
       lines.push(`${a.title}:`);
-      for (const s of a.items) lines.push(`- ${s.kindWord} "${s.label}": ${apartItemWords(s, ctx.includeInactive)}`);
+      for (const s of a.items) lines.push(`- ${s.kindWord} "${s.label}": ${apartItemWords(s, ctx.includeInactive)}${placeCaveat(s) ? ` [${placeCaveat(s)}]` : ""}`);
     }
   }
   const counted = filterPeople(result, { includeInactive: ctx.includeInactive });
@@ -361,10 +488,12 @@ export function copyText(result, ctx = {}) {
     for (const p of counted) {
       lines.push(`- ${p.name}${p.username ? ` (${p.username})` : ""}${p.profile ? `, profile ${p.profile}` : ""}${personTags(p).length ? ` [${personTags(p).join(", ")}]` : ""}`);
       for (const s of p.sources) lines.push(`    ${howWords(s, { timeZone: ctx.timeZone })}`);
+      for (const k of p.caveats || []) lines.push(`    Caveat: ${k.text}`);
     }
   } else if (counted.length) {
     lines.push("", `The ${fmt(counted.length)} people are not listed here. Use "Download CSV" on the page for the full list.`);
   }
+  if (sum.uncertain) lines.push("", `A CSV file of this answer is named "-not-complete". ${CSV_NOT_COMPLETE_NOTE}`);
   if (result.notes.length) {
     lines.push("", "NOTES");
     for (const n of result.notes) lines.push(`- ${n}`);
