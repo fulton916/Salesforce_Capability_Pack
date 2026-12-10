@@ -34,6 +34,11 @@ nothing). The page never sends that POST: this server checks the type against it
 against a plain API-name pattern (at most 10), builds the request itself with its own token, and returns the answer. Nothing
 else can be sent through it.
 
+Requests to /sf/, /sf2/, /sfmeta/read and /sf2meta/read are refused with 403 when they come from another site: a
+Sec-Fetch-Site header that is not same-origin, or an Origin header that is not this server's own address. (Requests
+with neither header still work.) Tooling API paths that run code (executeAnonymous, runTests...) are refused too.
+/__version and the static pages are answered to any page.
+
 Listens on 127.0.0.1 only.
 """
 from __future__ import annotations
@@ -146,7 +151,9 @@ def forward_path_ok(api_path: str) -> bool:
     Refused: a '.' or '..' segment (also percent-encoded, also encoded twice), a backslash, an encoded slash,
     control characters, a ';' (path parameters such as '..;' that some servers treat as '..'), a '%' still
     left after decoding (such as %u002e, which some servers decode), and anything that does not start with
-    /services/data/ once decoded. The query string after '?' is never checked.
+    /services/data/ once decoded. Also refused (compared in lower case, any API version, empty segments skipped): a
+    Tooling API path whose segment after 'tooling' starts with 'execute' or 'run' (executeAnonymous, runTests and the like
+    run code in the org); /tooling/query and /tooling/sobjects stay allowed. The query string after '?' is never checked.
     """
     path = api_path.split("?", 1)[0]
     if "#" in path:
@@ -165,7 +172,26 @@ def forward_path_ok(api_path: str) -> bool:
         return False
     if any(seg in (".", "..") for seg in path.split("/")):
         return False
-    return path.startswith("/services/data/")
+    if not path.startswith("/services/data/"):
+        return False
+    segs = [x for x in path.lower().split("/") if x]  # empty segments (/tooling//executeAnonymous) must not hide it
+    for i, seg in enumerate(segs[:-1]):
+        if seg == "tooling" and segs[i + 1].startswith(("execute", "run")):
+            return False
+    return True
+
+
+def cross_site(headers, port: int) -> bool:
+    """True when a request to a forwarding route looks like it came from another site (a web page, not our own pages).
+
+    Refused: Sec-Fetch-Site present and not 'same-origin' ('none' too), or Origin present and not http://127.0.0.1:PORT
+    or http://localhost:PORT. A request with neither header (curl, the tests) is not refused.
+    """
+    site = headers.get("Sec-Fetch-Site")
+    if site is not None and site.strip().lower() != "same-origin":
+        return True
+    origin = headers.get("Origin")
+    return origin is not None and origin.strip() not in (f"http://127.0.0.1:{port}", f"http://localhost:{port}")
 
 
 def make_handler(login: OrgLogin | None, port: int, login2: OrgLogin | None = None):
@@ -196,6 +222,9 @@ def make_handler(login: OrgLogin | None, port: int, login2: OrgLogin | None = No
             if self.headers.get("Host") not in allowed_hosts:
                 return self.refuse(403, "Host not allowed")
             path = urlsplit(self.path).path
+            # Block other web pages from reading the org through this server (/__version and static pages stay open).
+            if (path in ("/sfmeta/read", "/sf2meta/read") or path.startswith(("/sf/", "/sf2/"))) and cross_site(self.headers, port):
+                return self.refuse(403, "Cross-site request refused")
             if path == "/__version":
                 return self.send(200, json.dumps({"v": tree_version()}).encode(), "application/json",
                                  {"Access-Control-Allow-Origin": "*"})

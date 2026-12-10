@@ -932,7 +932,7 @@ Open <http://127.0.0.1:8765/tools/compare-groups/compare-groups.html?dev=1> or `
 - **A second org** (the user access page, "The same person in another org"): add `--second-org <alias>`. Its calls go
   under `/sf2/` and are forwarded the same read-only way; the page then offers that org by its real org name. Without
   it the page says there is no second org. In `?demo=1` a made-up second org (`samples/user_access_other_org.json`) is offered.
-- **Read-only.** Only GET requests to `/services/data/` are forwarded; anything else gets 405. One narrow extra route, `GET /sfmeta/read?type=SharingRules&names=Account,Case` (`/sf2meta/` for the second org), makes the fixed sharing-rule read for the page: the server checks the type against its own list and the names against a plain-name pattern (at most 10), builds the request itself and returns the answer.
+- **Read-only.** Only GET requests to `/services/data/` are forwarded; anything else gets 405. One narrow extra route, `GET /sfmeta/read?type=SharingRules&names=Account,Case` (`/sf2meta/` for the second org), makes the fixed sharing-rule read for the page: the server checks the type against its own list and the names against a plain-name pattern (at most 10), builds the request itself and returns the answer. The four forwarding routes also refuse (403) a request that comes from another site (a `Sec-Fetch-Site` other than same-origin, or a foreign `Origin`) and any Tooling API path that runs code (`executeAnonymous`, `runTests`...).
 - **The token stays in the server.** The page never sees it. The server listens on 127.0.0.1 only
   and refuses requests addressed to any other host name.
 - **Live reload.** Pages reload by themselves within about two seconds of a file change in the

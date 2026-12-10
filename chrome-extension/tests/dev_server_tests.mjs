@@ -34,9 +34,9 @@ function freePort() {
 }
 
 /** Sends the path exactly as given (no normalising), with a Host header the server accepts. */
-function get(port, p) {
+function get(port, p, extra = {}) {
   return new Promise((resolve, reject) => {
-    const req = http.request({ host: "127.0.0.1", port, path: p, method: "GET", headers: { Host: `127.0.0.1:${port}` } }, (res) => {
+    const req = http.request({ host: "127.0.0.1", port, path: p, method: "GET", headers: { Host: `127.0.0.1:${port}`, ...extra } }, (res) => {
       res.resume();
       res.on("end", () => resolve(res.statusCode));
     });
@@ -119,6 +119,65 @@ export async function run(test) {
       child.kill();
     }
     assert.ok(!existsSync(path.join(ext, "dev", "__pycache__")), "dev/__pycache__ was created");
+  });
+
+  await test("the dev server refuses Tooling API paths that run code, and cross-site requests on all four forwarding routes", async () => {
+    const py = findPython();
+    assert.ok(py, "No working Python found.");
+    const port = await freePort();
+    const child = spawn(py, [path.join(ext, "dev", "dev_server.py"), "--no-org", "--port", String(port)], { stdio: "ignore", env: { ...process.env, PYTHONDONTWRITEBYTECODE: "1" } });
+    try {
+      await waitUntilUp(port, child);
+      const bad = [
+        "/sf/services/data/v67.0/tooling/executeAnonymous?anonymousBody=x",
+        "/sf/services/data/v67.0/tooling/executeAnonymous/?anonymousBody=x",
+        "/sf/services/data/v67.0/tooling/executeAnonymous/extra",
+        "/sf/services/data/v1.0/tooling/executeAnonymous",
+        "/sf/services/data/v67.0/tooling/runTestsAsynchronous",
+        "/sf/services/data/v67.0/tooling/runTestsSynchronous",
+        "/sf/services/data/v67.0/tooling/run",
+        "/sf/services/data/v67.0/tooling//executeAnonymous",
+        "/sf/services/data/v67.0//tooling///executeAnonymous",
+        "/sf/services/data/v67.0/tooling/%65xecuteAnonymous",
+        "/sf/services/data/v67.0/tooling/%2565xecuteAnonymous",
+        "/sf/services/data/v67.0/tooling/EXECUTEANONYMOUS",
+        "/sf/services/data/v67.0/ToolIng/ExecuteAnonymous",
+        "/sf/services/data/v67.0/%74ooling/executeAnonymous",
+        "/sf2/services/data/v67.0/tooling/executeAnonymous",
+      ];
+      for (const p of bad) assert.equal(await get(port, p), 403, p);
+      const good = [
+        "/sf/services/data/v67.0/tooling/query?q=SELECT+Id+FROM+ApexClass",
+        "/sf/services/data/v67.0/tooling/query/01gxx-2000",
+        "/sf/services/data/v67.0/tooling/sobjects/ApexClass/describe",
+        "/sf2/services/data/v67.0/tooling/query?q=x",
+      ];
+      for (const p of good) assert.equal(await get(port, p), 503, p);
+
+      const routes = [
+        "/sf/services/data/v67.0/limits",
+        "/sf2/services/data/v67.0/limits",
+        "/sfmeta/read?type=SharingRules&names=Account",
+        "/sf2meta/read?type=SharingRules&names=Account",
+      ];
+      const own = `http://127.0.0.1:${port}`;
+      const badHeaders = [
+        { "Sec-Fetch-Site": "cross-site" }, { "Sec-Fetch-Site": "same-site" }, { "Sec-Fetch-Site": "none" },
+        { Origin: "https://evil.example" }, { Origin: "null" }, { Origin: `http://127.0.0.1:${port + 1}` },
+        { Origin: `https://127.0.0.1:${port}` }, { "Sec-Fetch-Site": "same-origin", Origin: "https://evil.example" },
+      ];
+      for (const r of routes) {
+        for (const h of badHeaders) assert.equal(await get(port, r, h), 403, `${r} ${JSON.stringify(h)}`);
+        for (const h of [{}, { "Sec-Fetch-Site": "same-origin" }, { Origin: own }, { Origin: `http://localhost:${port}` }, { "Sec-Fetch-Site": "same-origin", Origin: own }]) {
+          assert.equal(await get(port, r, h), 503, `${r} ${JSON.stringify(h)}`); // passes; no org
+        }
+      }
+      // the version check and static pages stay reachable from anywhere
+      assert.equal(await get(port, "/__version", { "Sec-Fetch-Site": "cross-site", Origin: "https://evil.example" }), 200);
+      assert.equal(await get(port, "/tools/compare-groups/compare-groups.html", { "Sec-Fetch-Site": "cross-site", Origin: "https://evil.example" }), 200);
+    } finally {
+      child.kill();
+    }
   });
 
   await test("the dev server's one metadata route (sharing rules): refuses other types and names before the org, 503 without an org, POST stays 405", async () => {
