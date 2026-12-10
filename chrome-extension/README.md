@@ -3,7 +3,7 @@
 (Formerly the `sf-psg-compare` folder. Saved group files still use the schema ids `sf-psg-snapshot/1`, `/2` and `/3`.)
 
 A Chrome extension with read-only tools: **Compare permission set groups**, **User access summary and
-comparison**, **Einstein Activity Capture (email and calendar)**, **Territory & role hierarchy**, **Why can a user see this record?**, **Where is it used?**,
+comparison**, **What broke since yesterday?**, **Einstein Activity Capture (email and calendar)**, **Territory & role hierarchy**, **Why can a user see this record?**, **Where is it used?**,
 **Page details for a ticket**, **Error Tracer: read a debug log**, **Where does a user get this permission?** and
 **Search the Setup Audit Trail** and **Why does this case have this owner?**.
 
@@ -335,6 +335,22 @@ Not checked in this version: permission set licenses, sharing, and access to Ape
 Try it: `python dev/dev_server.py --no-org`, then open
 <http://127.0.0.1:8765/tools/who-grants/who-grants.html?demo=1>. The demo has a made-up org with three users (one inactive) and a list of things to try at the top of the page. Checked read-only in a developer org through the dev server: the lists (system permissions, objects, fields), a profile, a directly assigned set, a group with a muting permission set, a session-based set, an expiry date and access from View All Fields. Checked again after a fix for asking about Modify All Data, View All Data or View All Fields (Global), for a test user and an administrator in a developer org: system permissions, object levels and fields all matched a separate query. Not checked in a real org: a group that is not Updated, an expired or revoked assignment, an inactive user, and View All Data or Modify All Data covering an object. Checked by a tester on 2026-11-24 in real Chromium 141 with a made-up org: the real toolbar popup (opened with `chrome.action.openPopup`, not a physical click), the cookie session lookup, all 8 menu entries, the answer pages, the real Windows clipboard, the Setup link opening, Settings on and off, that nothing is stored, and the 401 and no-cookie messages. Still not checked: the toolbar path against a real org's session, and in the user's own Chrome. If the page cannot connect (no session cookie, expired session, org not reachable), it hides the two steps and shows only what to do (log in to the org in this browser, then reload this page); a raw error text is only ever shown under the folded Technical details.
 
+## What broke since yesterday?
+
+Use it first thing in the morning: it shows what failed in this org since yesterday, in plain words, before users report it.
+It is read-only (only `SELECT` queries and `GET` requests) and nothing is saved. It reads four places side by side, each on its
+own: **Flows**, **Background jobs**, **Data loads** and **Deployments**. Results show as they arrive.
+
+- **The period.** Since yesterday 12:00 AM (the default), the last 24 hours, the last 3 days, the last 7 days, or a date and time you choose. The page states the exact start and your time zone.
+- **The answer at the top**, in one sentence with the total, for example "3 things failed since yesterday, 12:00 AM: 2 flows and 1 data load." A part that could not be read is never counted as clean: the sentence says "We could not check deployments." The sentence counts **things** (flows, job classes, loads, deployments); each section says how many **times** they failed.
+- **Each section** shows its count, a plain sentence, the details (open them), a link to the matching Setup page, and a CSV for Excel. A section with nothing says what was checked. A section that could not be read says so in its own colour and words.
+- **Copy a summary** gives plain text for the morning call with the same facts.
+- **What it cannot see** is written on the page: flows that handle their own error with a fault path, runs Salesforce no longer keeps, and screen flows (not tested).
+
+What each section reads: flow runs that ended in an error (`FlowInterview`, repeats grouped by flow, step and message; the Error text has links in it, so tags are removed and it is shown as text); Apex jobs with a failed status or errors (`AsyncApexJob`, grouped by class) and scheduled jobs in an error state (`CronTrigger`); Bulk API 2.0 loads (`GET /jobs/ingest`, then the detail of at most 100 loads in the period, three at a time, because only the detail has the count of failed rows); deployments that failed, partly succeeded or were canceled (Tooling `DeployRequest`). Each read has a cap and the page says when it was hit. Nothing is written, and row data and result files are never fetched.
+
+Try it without an org: <http://127.0.0.1:8765/tools/what-broke/what-broke.html?demo=1> (a made-up org with failures of each kind, one made-up org with parts that could not be read and one where nothing failed).
+
 ## Search the Setup Audit Trail
 
 Use it when you need to know **who changed what in Setup**. Setup's "View Setup Audit Trail" page shows only the latest
@@ -460,6 +476,7 @@ push it by policy.
    **Territory & role hierarchy** ("See the whole territory or role tree; export it for Excel"),
    **Why can a user see this record?** ("Explain who can see the record open in this tab, and why"),
    **Where is it used?** ("Find the flows, Apex, page layouts, validation rules and other places that use an object, a field or a record Id"),
+   **What broke since yesterday?** ("See in plain words what failed in this org: flows, background jobs, data loads and deployments"),
    **Einstein Activity Capture (email and calendar)** ("See who is in each configuration and who is not connected; prepare adds, moves and removes for Salesforce Inspector"),
    **Page details for a ticket** ("Copy who you are, which org and which page, to paste into a
    ticket"), **Error Tracer: read a debug log** ("See what failed, where and for which user, from a
@@ -868,7 +885,7 @@ one again, or press **Show all tools**, to bring it back. Each change saves at o
 
 **Change the order.** The menu lists the tools in the order Settings shows them. Moves stay inside a group: a developer tool moves only among developer tools, and the first and last tool of each group have that arrow switched off. Press the up or down arrow beside a tool to move it
 one place (the arrow stays under your keyboard focus, so you can press it again), or drag a row to a new place. The default order is:
-Compare permission set groups, User access summary and comparison, Territory & role hierarchy, Why can a user see this record?,
+Compare permission set groups, User access summary and comparison, What broke since yesterday?, Territory & role hierarchy, Why can a user see this record?,
 Where is it used?, Where does a user get this permission?, Search the Setup Audit Trail, Why does this case have this owner?,
 Einstein Activity Capture (email and calendar), Page details for a ticket, Error Tracer: read a debug log. **Put tools back in the default order** returns both groups to it and does not change which tools are on
 or off. Tools you have turned off still show in Settings, so you can move them and turn them back on.
@@ -986,6 +1003,7 @@ Each tool has its own folder under `tools/`: `<tool>.html/.js/.css` is the page,
 | `tools/who-grants/who-grants.*` | The "Where does a user get this permission?" page (html, js, extra css on top of `shared/pack.css` and `shared/user-picker.css`) |
 | `tools/who-grants/who-grants-logic.js` | Turns what was read into the answer: places, muting, implied access, session and expired assignments, the copy text, the pick lists. Pure, no browser APIs |
 | `tools/who-grants/who-grants-read.js` | Reads the user's assignments, groups, parts, muting sets and the object or field permissions for one permission (GET and `SELECT` only; the newest API version for this page only) |
+| `tools/what-broke/what-broke.*`, `what-broke-logic.js`, `what-broke-read.js`, `what-broke-sections.js`, `what-broke-flows.js`, `what-broke-jobs.js`, `what-broke-loads.js`, `what-broke-deploys.js`, `what-broke-demo.js` | The "What broke since yesterday?" page: the frame (period, answer, copy, CSV, the section contract) and one small module per section; the demo is a made-up org behind the same reads. GET and SELECT only |
 | `tools/audit-trail/audit-trail.*` | The "Search the Setup Audit Trail" page (html, js, extra css on top of `shared/pack.css` and `shared/user-picker.css`) |
 | `tools/audit-trail/audit-trail-logic.js` | Period bounds, entries, the search words, the three pick lists and their counts, sorting, the "only part was read" wording, the copy text, the CSV rows and the demo's fake org. Pure, no browser APIs |
 | `tools/case-routing/case-routing.*` | The "Why does this case have this owner?" page (html, js, css on top of `shared/pack.css`) |

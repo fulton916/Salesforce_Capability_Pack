@@ -1,0 +1,280 @@
+// Copyright (c) 2026 Sean R Fulton. All rights reserved. No permission is granted to use, copy, modify,
+// or distribute this software without written permission.
+
+import { SfApi, findSession, isSalesforceHost } from "../../shared/sfconn.js";
+import { readOrg } from "../../shared/sfread.js";
+import { toCsv } from "../../shared/csv.js";
+import { startLiveReload } from "../../shared/livereload.js";
+import { issueUrl, FEEDBACK_TOOLS, versionText } from "../../shared/feedback.js";
+import {
+  PERIODS, DEFAULT_PERIOD, MAX_GROUPS_SHOWN, timeZoneName, periodBounds, formatClock, topSentence, sectionHeadline, sectionTone, TONE_LABEL,
+  summaryText, sectionCsv, whenText, nf,
+} from "./what-broke-logic.js";
+import { runSections } from "./what-broke-read.js";
+import { SECTIONS } from "./what-broke-sections.js";
+import { demoApi, DEMO_KINDS, DEMO_HINTS } from "./what-broke-demo.js";
+
+const params = new URLSearchParams(location.search);
+const DEMO = params.has("demo");
+const DEV = params.has("dev"); // served by dev/dev_server.py, which forwards API calls to the org
+const HOST = params.get("host");
+const TZ = timeZoneName();
+// The host the "Open in Setup" links go to: only a Salesforce host from ?host=. No links in the demo.
+const LINK_HOST = !DEMO && HOST && isSalesforceHost(HOST) ? HOST : null;
+
+const $ = (sel, root = document) => root.querySelector(sel);
+
+/** Build an element. Text is always set with textContent (org data is never parsed as HTML). */
+function el(tag, attrs = {}, ...children) {
+  const n = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (v === undefined || v === null || v === false) continue;
+    if (k === "class") n.className = v;
+    else if (k === "text") n.textContent = v;
+    else if (k.startsWith("on")) n.addEventListener(k.slice(2), v);
+    else n.setAttribute(k, v === true ? "" : v);
+  }
+  for (const c of children.flat(Infinity)) if (c !== null && c !== undefined && c !== false) n.append(c instanceof Node ? c : document.createTextNode(String(c)));
+  return n;
+}
+
+let manifestVersion = "";
+try { manifestVersion = chrome.runtime.getManifest().version; } catch { /* dev server */ }
+
+// Kept in memory for this page only.
+const state = {
+  api: null, orgName: "", bounds: null, readAt: null, run: 0, reading: false,
+  states: new Map(), // section id -> {status, result?, problem?}
+  open: new Set(), // details the person opened, so a redraw keeps them open
+  shown: new Map(), // section id -> how many lines are drawn
+  demoKind: DEMO ? (DEMO_KINDS.some((k) => k.value === params.get("demo")) ? params.get("demo") : "failures") : "",
+};
+
+function showError(msg, raw) {
+  const box = $("#error");
+  box.hidden = !msg;
+  box.replaceChildren();
+  if (!msg) return;
+  box.append(msg);
+  if (raw) box.append(el("details", { class: "tech" }, el("summary", { text: "Technical details" }), el("div", { text: raw })));
+}
+
+// ---------- drawing ----------
+
+function remember(key, details) {
+  details.addEventListener("toggle", () => { if (details.open) state.open.add(key); else state.open.delete(key); });
+  details.open = state.open.has(key);
+  return details;
+}
+
+function groupItem(g) {
+  return el("li", {},
+    el("div", { class: "gtitle", text: g.title }),
+    el("div", { class: "gwhen", text: whenText(g, TZ) }),
+    el("dl", { class: "facts" }, g.lines.map(([k, v]) => [el("dt", { text: k }), el("dd", { text: String(v) })])));
+}
+
+function drawGroups(section, groups) {
+  const limit = state.shown.get(section.id) || MAX_GROUPS_SHOWN;
+  const list = el("ul", { class: "groups" }, groups.slice(0, limit).map(groupItem));
+  const more = groups.length > limit
+    ? el("button", { type: "button", text: `Show all ${nf(groups.length)} lines`, onclick: () => { state.shown.set(section.id, groups.length); drawSection(section); } })
+    : null;
+  return [list, more];
+}
+
+function drawSection(section) {
+  const st = state.states.get(section.id) || { status: "pending" };
+  const tone = sectionTone(st);
+  const r = st.status === "ok" ? st.result : null;
+  let node = document.getElementById(`sec-${section.id}`);
+  if (!node) {
+    node = el("section", { class: "panel wb", id: `sec-${section.id}`, "aria-labelledby": `h-${section.id}` });
+    $("#sections").append(node);
+  }
+  node.dataset.tone = tone;
+  node.setAttribute("aria-busy", String(tone === "pending"));
+  const body = [];
+  body.push(el("div", { class: "wb-head" },
+    el("h2", { id: `h-${section.id}`, text: section.title }),
+    el("span", { class: "tone", text: TONE_LABEL[tone] }),
+    r ? el("span", { class: "count", text: `${nf(r.things)} ${r.things === 1 ? section.noun[0] : section.noun[1]}` }) : null));
+  body.push(el("p", { class: "wb-headline", text: sectionHeadline(section, st) }));
+  if (st.status === "unreadable" || st.status === "login") {
+    // The words and the colour say "not checked": this is never shown as clean.
+    body.push(el("div", { class: "wb-problem" }, st.problem?.raw ? el("details", { class: "tech" }, el("summary", { text: "Technical details" }), el("div", { text: st.problem.raw })) : null));
+  }
+  if (r) {
+    for (const c of r.caps) body.push(el("p", { class: "cap", text: `Cut short: ${c}` }));
+    for (const c of r.notChecked) body.push(el("p", { class: "cap", text: `We could not check ${c}.` }));
+    if (!r.groups.length) body.push(el("p", { class: "wb-checked", text: section.checked }));
+    if (r.groups.length) {
+      const d = remember(`${section.id}:details`, el("details", { class: "fold" }, el("summary", { text: `Show the details (${nf(r.groups.length)} ${r.groups.length === 1 ? "line" : "lines"})` })));
+      d.append(...drawGroups(section, r.groups).filter(Boolean));
+      if (r.info.length) d.append(el("ul", { class: "notes" }, r.info.map((t) => el("li", { text: t }))));
+      body.push(d);
+    }
+  } else if (st.status === "unreadable" || st.status === "login") {
+    body.push(el("p", { class: "wb-checked", text: `What we tried to check: ${section.checked.replace(/^We checked /, "")}` }));
+  }
+  if (section.cannotSee?.length) {
+    const d = remember(`${section.id}:cannot`, el("details", { class: "fold" }, el("summary", { text: "What this cannot see" })));
+    d.append(el("ul", { class: "notes" }, section.cannotSee.map((t) => el("li", { text: t }))));
+    body.push(d);
+  }
+  const actions = [];
+  if (LINK_HOST && section.setupPath) actions.push(el("a", { href: `https://${LINK_HOST}${section.setupPath}`, target: "_blank", rel: "noopener noreferrer", text: section.setupLabel }));
+  actions.push(el("button", { type: "button", text: "Download CSV for Excel", disabled: !(r && r.csvRows.length), onclick: () => downloadCsv(section) }));
+  body.push(el("div", { class: "wb-actions" }, actions));
+  node.replaceChildren(...body);
+}
+
+function drawAnswer() {
+  $("#answer").textContent = state.bounds ? topSentence(SECTIONS, state.states, state.bounds) : "Not read yet.";
+}
+
+function drawAll() {
+  for (const s of SECTIONS) drawSection(s);
+  drawAnswer();
+}
+
+// ---------- the read ----------
+
+function currentBounds() {
+  return periodBounds($("#period").value, new Date(), $("#customFrom").value, TZ);
+}
+
+async function refresh() {
+  if (!state.api) return;
+  const bounds = currentBounds();
+  if (!bounds.ok) { showError(bounds.error); return; }
+  showError("");
+  const token = ++state.run;
+  state.bounds = bounds;
+  state.reading = true;
+  state.states = new Map(SECTIONS.map((s) => [s.id, { status: "pending" }]));
+  state.shown = new Map();
+  $("#periodLine").textContent = bounds.detail;
+  $("#readAt").textContent = "Reading...";
+  $("#sections").setAttribute("aria-busy", "true");
+  drawAll();
+  const { loginLost } = await runSections(state.api, SECTIONS, bounds, {
+    isCurrent: () => token === state.run,
+    onUpdate: (id, st) => {
+      state.states.set(id, st);
+      drawSection(SECTIONS.find((s) => s.id === id));
+      drawAnswer();
+    },
+  });
+  if (token !== state.run) return; // a newer reading took over
+  state.reading = false;
+  state.readAt = Date.now();
+  $("#sections").removeAttribute("aria-busy");
+  $("#readAt").textContent = `Read at ${formatClock(state.readAt, TZ)}.`;
+  if (loginLost) showError(loginLost.message, loginLost.raw);
+  drawAnswer();
+}
+
+// ---------- copy and download ----------
+
+async function copyNow() {
+  const text = summaryText(SECTIONS, state.states, state.bounds || { phrase: "in this period", from: Date.now() }, { org: state.orgName, readAt: state.readAt, tz: TZ });
+  let ok = false;
+  try { await navigator.clipboard.writeText(text); ok = true; } catch { ok = false; }
+  $("#copyFallback").hidden = ok;
+  if (!ok) { $("#copyText").value = text; $("#copyText").focus(); $("#copyText").select(); }
+  $("#copied").textContent = ok ? "Copied." : "";
+  if (ok) setTimeout(() => { $("#copied").textContent = ""; }, 3000);
+}
+
+function stamp() {
+  const d = new Date();
+  const p = (n) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}_${p(d.getHours())}${p(d.getMinutes())}`;
+}
+
+function downloadCsv(section) {
+  const rows = sectionCsv(section, state.states.get(section.id));
+  const url = URL.createObjectURL(new Blob([toCsv(rows)], { type: "text/csv" }));
+  const a = el("a", { href: url, download: `what_broke_${section.id}_${stamp()}.csv` });
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+// ---------- controls ----------
+
+$("#period").replaceChildren(...PERIODS.map((p) => el("option", { value: p.value, text: p.label })));
+$("#period").value = DEFAULT_PERIOD;
+$("#period").addEventListener("change", () => {
+  const custom = $("#period").value === "custom";
+  $("#customBox").hidden = !custom;
+  if (custom && !$("#customFrom").value) {
+    const d = new Date(Date.now() - 24 * 3600 * 1000);
+    const p = (n) => String(n).padStart(2, "0");
+    $("#customFrom").value = `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
+  }
+  refresh();
+});
+$("#customFrom").addEventListener("change", refresh);
+$("#refresh").addEventListener("click", refresh);
+$("#copy").addEventListener("click", copyNow);
+
+// ---------- connecting ----------
+
+async function start() {
+  if (DEMO) {
+    const connect = () => { state.api = demoApi(state.demoKind, new Date(), { delayMs: 250 }); };
+    connect();
+    state.orgName = "Made-up demo org";
+    $("#org").replaceChildren(el("span", { class: "badge demo", text: "DEMO" }), " Made-up failures, no org connected");
+    $("#demoHints").hidden = false;
+    $("#demoKind").replaceChildren(...DEMO_KINDS.map((k) => el("option", { value: k.value, text: k.label })));
+    $("#demoKind").value = state.demoKind;
+    $("#demoKind").addEventListener("change", () => { state.demoKind = $("#demoKind").value; connect(); refresh(); });
+    $("#demoHintList").replaceChildren(...DEMO_HINTS.map((h) => el("li", { text: h })));
+    return true;
+  }
+  let session;
+  try {
+    if (DEV) {
+      session = { apiHost: location.host, sessionId: "dev", base: `${location.origin}/sf` };
+    } else if (HOST && typeof chrome !== "undefined" && chrome.cookies) {
+      $("#org").textContent = `Connecting to ${HOST}...`;
+      session = await findSession(HOST, chrome.cookies);
+    } else {
+      $("#org").textContent = "No org connected. Open this page from the Salesforce Capability Pack button on a Salesforce tab.";
+      $("#refresh").disabled = true;
+      $("#copy").disabled = true;
+      return false;
+    }
+  } catch (e) {
+    $("#org").textContent = `Could not connect${HOST ? " to " + HOST : ""}.`;
+    $("#refresh").disabled = true;
+    showError(e?.status === 401 || /session/i.test(e?.message || "") ? e.message : "Could not connect to the org. If you have been away a while, reload the Salesforce tab and try again.", e?.message);
+    return false;
+  }
+  state.api = new SfApi(session);
+  const host = DEV ? (HOST || "") : (HOST || session.apiHost);
+  $("#org").textContent = DEV ? "Local dev server" : host;
+  try {
+    const org = await readOrg(state.api, host);
+    state.orgName = org.name || host;
+    $("#org").replaceChildren(el("strong", { text: org.name || host }), " ", el("span", { class: `badge ${org.isSandbox ? "sbx" : "prod"}`, text: org.isSandbox ? "Sandbox" : "Production" }));
+  } catch { /* the header keeps the host; the sections report their own problems */ }
+  return true;
+}
+
+drawAll();
+start().then((ok) => { if (ok) refresh(); }).catch((e) => showError("Something went wrong while starting.", e?.message || String(e)));
+startLiveReload();
+
+// Header links to GitHub's new-issue form. Only tool, extension version and browser go in the link.
+{
+  const version = versionText(manifestVersion, navigator);
+  const link = (text, kind) => el("a", {
+    href: issueUrl({ kind, tool: FEEDBACK_TOOLS.broke, version }), target: "_blank", rel: "noopener noreferrer", text,
+  });
+  $("#feedback").replaceChildren(link("Report a bug", "bug"), " · ", link("Suggest an improvement", "enhancement"));
+}

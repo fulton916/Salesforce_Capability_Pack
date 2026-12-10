@@ -22,6 +22,12 @@ export const TOOLS = [
     description: "See what a user can access, compare two users or the same person in two orgs (also their email and calendar connection)",
   },
   {
+    id: "what-broke",
+    page: "tools/what-broke/what-broke.html",
+    title: "What broke since yesterday?",
+    description: "See in plain words what failed in this org: flows, background jobs, data loads and deployments",
+  },
+  {
     id: "hierarchy",
     page: "tools/hierarchy/hierarchy.html",
     title: "Territory & role hierarchy",

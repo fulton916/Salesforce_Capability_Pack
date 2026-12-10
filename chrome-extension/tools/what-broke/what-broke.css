@@ -1,0 +1,56 @@
+/* Copyright (c) 2026 Sean R Fulton. All rights reserved. No permission is granted to use, copy, modify,
+   or distribute this software without written permission. */
+/* Additions for the "What broke since yesterday?" page. shared/pack.css is loaded first. */
+.demo-hints { margin: 12px 0 0; padding-left: 20px; font-size: 14px; }
+.demo-hints li { margin: 4px 0; }
+.readrow { display: flex; gap: 16px; flex-wrap: wrap; align-items: flex-end; }
+.readrow .field { margin: 0; min-width: 0; max-width: 100%; }
+.readrow select, .readrow input[type="datetime-local"], #demoKind { padding: 8px 12px; font-size: 15px; max-width: 100%; font: inherit; color: inherit; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); }
+.readrow .actions { margin: 0; }
+#copied { color: var(--good); font-size: 14px; }
+#copyFallback textarea { width: 100%; font: 13px var(--mono); }
+#periodLine { margin: 12px 0 0; }
+#readAt { margin: 0; min-height: 1.2em; }
+
+.answer { border-left: 4px solid var(--text); }
+.answer-text { font-size: 18px; font-weight: 600; margin: 0; overflow-wrap: anywhere; }
+
+.wb { border-left: 4px solid var(--line); }
+.wb[data-tone="failed"] { border-left-color: var(--risk); }
+.wb[data-tone="clean"] { border-left-color: var(--good); }
+.wb[data-tone="unreadable"] { border-left-color: var(--warn); background: var(--warn-bg); }
+.wb[data-tone="pending"] { border-left-color: var(--line); }
+.wb-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; }
+.wb-head h2 { overflow-wrap: anywhere; }
+.wb .tone { font-size: 12px; line-height: 20px; font-weight: 600; padding: 0 8px; border-radius: var(--radius); border: 1px solid currentColor; white-space: nowrap; }
+.wb[data-tone="failed"] .tone { color: var(--risk); }
+.wb[data-tone="clean"] .tone { color: var(--good); }
+.wb[data-tone="unreadable"] .tone { color: var(--warn); }
+.wb[data-tone="pending"] .tone { color: var(--muted); }
+.wb .count { font: 600 14px var(--mono); color: var(--muted); }
+.wb-headline { margin: 8px 0; overflow-wrap: anywhere; }
+.wb-checked { color: var(--muted); font-size: 14px; margin: 4px 0 8px; }
+.wb-problem { margin: 8px 0; overflow-wrap: anywhere; }
+.wb-problem details.tech { margin-top: 8px; font-size: 12px; }
+.wb-problem details.tech summary { cursor: pointer; }
+.wb-problem details.tech div { margin-top: 4px; font-family: var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+.wb details.fold { margin: 8px 0; }
+.wb details.fold > summary { cursor: pointer; color: var(--link); padding: 4px 0; }
+.wb ul.notes { margin: 8px 0; padding-left: 20px; color: var(--muted); font-size: 14px; }
+.wb .cap { margin: 8px 0; padding: 8px 12px; border: 1px solid var(--warn); border-left-width: 3px; border-radius: var(--radius); background: var(--warn-bg); font-size: 14px; overflow-wrap: anywhere; }
+ul.groups { list-style: none; margin: 8px 0; padding: 0; }
+ul.groups > li { padding: 12px 0; border-top: 1px solid var(--line); }
+.gtitle { font-weight: 600; overflow-wrap: anywhere; }
+.gwhen { color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; margin-bottom: 4px; }
+dl.facts { display: grid; grid-template-columns: minmax(120px, 190px) minmax(0, 1fr); gap: 4px 16px; margin: 0; font-size: 14px; }
+dl.facts dt { color: var(--muted); }
+dl.facts dd { margin: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
+.wb-actions { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; margin-top: 12px; }
+.wb-actions a { font-size: 14px; }
+
+@media (max-width: 560px) {
+  dl.facts { grid-template-columns: 1fr; gap: 0; }
+  dl.facts dd { margin-bottom: 6px; }
+  .answer-text { font-size: 16px; }
+  .readrow .field, .readrow select, .readrow input[type="datetime-local"] { width: 100%; }
+}

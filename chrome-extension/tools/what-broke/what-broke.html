@@ -1,0 +1,66 @@
+<!doctype html>
+<!-- Copyright (c) 2026 Sean R Fulton. All rights reserved. No permission is granted to use, copy, modify,
+     or distribute this software without written permission. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>What broke since yesterday?</title>
+<link rel="stylesheet" href="../../shared/pack.css">
+<link rel="stylesheet" href="what-broke.css">
+</head>
+<body>
+<header class="top">
+  <h1>What broke since yesterday?</h1>
+  <div class="org" id="org">Not connected</div>
+  <div class="feedback-links" id="feedback" aria-label="Feedback"></div>
+</header>
+
+<main>
+  <section class="panel" id="demoHints" hidden>
+    <h2 class="step">Things to try in this demo</h2>
+    <div class="field">
+      <label class="pick-label" for="demoKind">Made-up org</label>
+      <select id="demoKind"></select>
+    </div>
+    <ul class="demo-hints" id="demoHintList"></ul>
+  </section>
+
+  <section class="panel" id="readPanel">
+    <h2 class="step">What to look at</h2>
+    <div class="readrow">
+      <div class="field">
+        <label class="pick-label" for="period">Period</label>
+        <select id="period"></select>
+      </div>
+      <div class="field" id="customBox" hidden>
+        <label class="pick-label" for="customFrom">Start (date and time)</label>
+        <input type="datetime-local" id="customFrom">
+      </div>
+      <div class="actions">
+        <button id="refresh" class="primary">Refresh</button>
+        <button id="copy">Copy a summary</button>
+        <span id="copied" role="status"></span>
+      </div>
+    </div>
+    <p class="hint" id="periodLine"></p>
+    <p class="hint" id="readAt" role="status"></p>
+    <div id="error" class="error" role="alert" hidden></div>
+    <div id="copyFallback" hidden>
+      <p class="hint">Your browser did not allow copying. Select all and copy it yourself.</p>
+      <textarea id="copyText" rows="8" readonly spellcheck="false" aria-label="Text to copy"></textarea>
+    </div>
+  </section>
+
+  <section class="panel answer" id="answerPanel">
+    <h2 class="step">The answer</h2>
+    <p id="answer" class="answer-text" role="status" aria-live="polite">Not read yet.</p>
+  </section>
+
+  <div id="sections"></div>
+
+  <p class="footer">Read-only: this page only reads from your org and never changes anything. Nothing is saved. The session id is never kept.</p>
+</main>
+<script type="module" src="what-broke.js"></script>
+</body>
+</html>
