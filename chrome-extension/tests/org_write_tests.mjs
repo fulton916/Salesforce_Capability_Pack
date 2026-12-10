@@ -11,8 +11,8 @@ import path from "node:path";
 import { ALLOW_KEY, HIDDEN_KEY, ORDER_KEY, SHOW_DEV_KEY, createSettingsStore, readAllowChanges, useDevStorage } from "../shared/menu-settings.js";
 import { createAllowSwitch, ALLOW_SAVE_ERROR } from "../settings-logic.js";
 import { TOOLS } from "../shared/tool-list.js";
-import { planUpdate, planCreate, savePlan, checkConfirmation, blockedReason, blockedByName, sameValue, WriteError, NAMED_ACTIONS, MAX_PER_RUN } from "../shared/org-write.js";
-import { oldValuesCsv, resultsCsv, hideUnlessAllowed, changesAllowed, OFF_TEXT } from "../shared/change-panel.js";
+import { planUpdate, planCreate, savePlan, checkConfirmation, blockedReason, blockedByName, canChangeObject, CHANGEABLE_STANDARD, CHANGED_TEXT, sameValue, WriteError, NAMED_ACTIONS, MAX_PER_RUN } from "../shared/org-write.js";
+import { oldValuesCsv, resultsCsv, hideUnlessAllowed, changesAllowed, OFF_TEXT, EXACT_TEXT, NO_ACCESS_CHECK_TEXT } from "../shared/change-panel.js";
 import { createFakeOrg, fakeDescribe, fakeId } from "../dev/fake-org.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -161,12 +161,30 @@ export async function run(test) {
   await test("block list: users, access, sharing, setup and sync objects are blocked by name; ordinary data and custom objects pass", () => {
     const ok = (n, extra = {}) => blockedReason(n, fakeDescribe(n, n, "a00", { custom: /__c$/.test(n), ...extra }));
     for (const n of ["Account", "Case", "Lead", "Contact", "Opportunity", "Task", "Event", "Product2", "Campaign", "OpportunityContactRole", "Site_Visit__c", "Group_Booking__c", "User_Story__c", "ns__Thing__c"]) assert.equal(ok(n), null, n);
+    for (const n of CHANGEABLE_STANDARD) assert.equal(ok(n), null, n);
     const names = ["User", "UserLogin", "UserRole", "Profile", "PermissionSet", "PermissionSetAssignment", "PermissionSetGroup", "PermissionSetLicense", "UserPackageLicense", "Group", "GroupMember", "QueueSobject", "Queue",
-      "AccountShare", "CaseShare", "Thing__Share", "Territory2", "UserTerritory2Association", "ObjectTerritory2Association", "ConnectedApplication", "OauthToken", "AuthSession", "LoginHistory", "NamedCredential", "ExternalCredential",
+      "IPAddressRange", "IframeWhiteListUrl", "AccountTeamMember", "OpportunityTeamMember", "PaymentGateway", "PrivacyPolicy", "NamespaceRegistry", "OmniProcess", "ExpressionSet", "DevopsPipeline", "DataAction", "MessagingChannel", "account", "ACCOUNT", "Account__Share", "AccountShare", "CaseShare", "Thing__Share", "Territory2", "UserTerritory2Association", "ObjectTerritory2Association", "ConnectedApplication", "OauthToken", "AuthSession", "LoginHistory", "NamedCredential", "ExternalCredential",
       "ApexClass", "ApexTrigger", "FlowDefinitionView", "FlowInterview", "CustomObject", "Foo__mdt", "Foo__e", "Foo__b", "Foo__x", "EmailTemplate", "EmailServicesFunction", "EacConfig", "ActivityCaptureConfig", "UserAppInfo",
       "Organization", "Network", "Site", "AccountHistory", "AccountFeed", "AccountChangeEvent", "ExternalCalendarSync", "Account; DELETE", "Ac count", "../User", "", null, undefined, 5];
     for (const n of names) assert.ok(blockedByName(n), String(n));
     for (const n of names.filter((x) => typeof x === "string" && /^[A-Za-z]\w*$/.test(x))) assert.ok(blockedReason(n, fakeDescribe(n, n, "a00")), n);
+  });
+
+  await test("block list: the allow list is the 46 named business objects, frozen; a listed object needs no page layouts, a custom one does", () => {
+    assert.equal(CHANGEABLE_STANDARD.length, 46);
+    assert.ok(Object.isFrozen(CHANGEABLE_STANDARD) && new Set(CHANGEABLE_STANDARD).size === 46);
+    assert.throws(() => { CHANGEABLE_STANDARD.push("User"); }, TypeError);
+    for (const n of ["Note", "CaseComment", "OpportunityLineItemSchedule", "PricebookEntry", "Account", "Event"]) assert.equal(blockedReason(n, fakeDescribe(n, n, "a00", { layoutable: false })), null, n);
+    assert.match(blockedReason("Widget__c", fakeDescribe("Widget__c", "W", "a01", { custom: true, layoutable: false })), /no page layouts/);
+    for (const n of ["Widget__mdt", "Widget__e", "Widget__x", "Widget__Share", "Widget__c__Share"]) assert.ok(blockedByName(n), n);
+    assert.equal(blockedByName("Widget__c"), null);
+    // the function for pages: never throws, says why
+    assert.deepEqual(canChangeObject("Account", fakeDescribe()), { ok: true, why: null });
+    for (const [n, d] of [["IPAddressRange", fakeDescribe("IPAddressRange")], ["Account", undefined], ["Account", null], [null, {}], [undefined, undefined], ["Account", { name: "Account", get fields() { throw new Error("x"); } }], ["Account", { ...fakeDescribe(), updateable: false, createable: false }], [{}, 5]]) {
+      const r = canChangeObject(n, d);
+      assert.equal(r.ok, false); assert.ok(r.why.length > 10 && !/\[object|undefined/.test(r.why), String(r.why));
+    }
+    assert.match(canChangeObject("IPAddressRange", fakeDescribe("IPAddressRange")).why, /only changes ordinary business records .* and custom objects/);
   });
 
   await test("block list: fails closed on the describe (no describe, not layoutable, custom setting, a property missing, wrong name)", () => {
@@ -183,8 +201,9 @@ export async function run(test) {
     assert.match(blockedReason("Widget__c", { ...good, queryable: false }), /cannot be read/);
     assert.match(blockedReason("Widget__c", { ...good, custom: false }), /named like a custom object/);
     assert.match(blockedReason("Widget__c", { ...good, fields: [] }), /fields could not be read/);
-    assert.match(blockedReason("Gadget", { ...fakeDescribe("Gadget"), custom: true }), /unusual kind/);
-    assert.match(blockedReason("Gadget", { ...fakeDescribe("Gadget"), layoutable: false }), /setup object/, "an unknown standard object with no page layouts");
+    assert.match(blockedReason("Account", { ...fakeDescribe("Account"), custom: true }), /unusual kind/);
+    assert.match(blockedReason("Account", { ...fakeDescribe("Account"), queryable: false }), /cannot be read/);
+    assert.match(blockedReason("Gadget", fakeDescribe("Gadget")), /only changes ordinary business records/, "an unknown standard object is refused even with a perfect describe");
     assert.deepEqual(Object.keys(NAMED_ACTIONS), [], "no named exceptions yet");
   });
 
@@ -220,7 +239,7 @@ export async function run(test) {
     const ids = idsOf(org);
     org.state.noEdit.add(ids[1]);
     const plan = await planUpdate(org.api, { object: "Account", changes: [
-      { id: ids[0], values: { Phone: "555", Industry: "Energy", AnnualRevenue: "1,000" } },
+      { id: ids[0], values: { Phone: "555", Industry: "Energy", AnnualRevenue: "1,000.00" } },
       { id: ids[1], values: { Phone: "555" } },
       { id: fakeId("001", 99999), values: { Phone: "555" } },
       { id: ids[3], values: { Phone: "555", Industry: "Retail", AnnualRevenue: "1000.0" } },
@@ -394,7 +413,7 @@ export async function run(test) {
     org.records.get(ids[3]).Phone = "1003";                        // set back to the same value: no change (same stamp)
     const r = await savePlan(plan, { count: "5" });
     assert.deepEqual(r.rows.map((x) => x.status), ["changed", "changed", "saved", "saved", "saved"]);
-    assert.equal(r.rows[0].reason, "Changed by someone since the preview, not saved.");
+    assert.equal(r.rows[0].reason, "Changed since the preview (by someone else or by your org's automation), not saved.");
     assert.deepEqual(body(org.sends()[0]).records.map((x) => x.id), ids.slice(2));
     assert.equal(org.records.get(ids[0]).Phone, "changed by someone", "that record was not touched");
     assert.equal(r.summary.changed, 2);
@@ -589,6 +608,179 @@ export async function run(test) {
       assert.equal(r.summary.saved, n);
       assert.ok(org.sends().every((l) => l.headers["Sforce-Auto-Assign"] === "FALSE"));
     }
+  });
+
+  // ---------- strict values ----------
+  /** The preview of one change of one field of one record: the row, so a test can read its status, reason and new value. */
+  const oneRow = async (field, value, extra = {}, rec = {}) => {
+    const org = createFakeOrg({ records: [{ Name: "ZZ Write v", ...rec }], ...extra });
+    const plan = await planUpdate(org.api, { object: "Account", changes: [{ id: idsOf(org)[0], values: { [field]: value } }] });
+    return { row: plan.rows[0], plan, org };
+  };
+
+  await test("values: a date must be exactly YYYY-MM-DD and a real day; a date-time ISO with a zone and real; a time real; nothing is guessed", async () => {
+    withSwitch(true);
+    for (const [v, want] of [["2026-09-12", "2026-09-12"], ["2028-02-29", "2028-02-29"], [" 2026-12-31 ", "2026-12-31"]]) assert.equal((await oneRow("RenewalDate__c", v)).row.fields[0].new, want, v);
+    for (const v of ["09/12/2026", "12.09.2026", "2026-9-12", "2026-02-31", "2027-02-29", "2026-13-01", "2026-00-10", "2026-04-31", "2026-09-12T10:00:00Z", "12 Sep 2026", "tomorrow", 20260912]) {
+      const { row } = await oneRow("RenewalDate__c", v);
+      assert.equal(row.status, "blocked", String(v));
+      assert.match(row.reason, /YYYY-MM-DD/, String(v));
+    }
+    for (const [v, want] of [["2026-09-12T14:30:00Z", "2026-09-12T14:30:00.000Z"], ["2026-09-12T14:30:00+02:00", "2026-09-12T12:30:00.000Z"], ["2026-09-12T14:30:00.5+0200", "2026-09-12T12:30:00.500Z"], ["2026-09-12T14:30Z", "2026-09-12T14:30:00.000Z"]]) assert.equal((await oneRow("LastCall__c", v)).row.fields[0]?.new, want, v);
+    for (const v of ["2026-09-12T14:30:00", "2026-09-12 14:30:00", "2026-09-12", "09/12/2026 10:00", "2026-02-31T10:00:00Z", "2026-09-12T25:00:00Z", "2026-09-12T10:61:00Z", "2026-09-12T10:00:00+25:00", "2026-09-12T10:00:00+02", "nope"]) {
+      const { row } = await oneRow("LastCall__c", v);
+      assert.equal(row.status, "blocked", v);
+      assert.match(row.reason, /time zone, written like 2026-09-12T14:30:00Z/, v);
+    }
+    for (const [v, want] of [["10:00", "10:00:00.000Z"], ["23:59:59.5", "23:59:59.500Z"], ["08:05:00Z", "08:05:00.000Z"]]) assert.equal((await oneRow("Hour__c", v)).row.fields[0].new, want, v);
+    for (const v of ["24:00", "10:60", "10", "10:00 PM", "9:00", "10:00:61"]) { const { row } = await oneRow("Hour__c", v); assert.equal(row.status, "blocked", v); assert.match(row.reason, /HH:MM/, v); }
+    // values that come from Salesforce are still compared tolerantly
+    assert.ok(sameValue("datetime", "2026-01-01T10:00:00.000+0000", "2026-01-01 10:00:00Z") && sameValue("date", "2026-01-01T00:00:00.000Z", "2026-01-01"));
+    // a create is just as strict
+    const org = createFakeOrg({});
+    const p = await planCreate(org.api, { object: "Account", records: [{ Name: "ZZ Write d", RenewalDate__c: "09/12/2026" }] });
+    assert.equal(p.rows[0].status, "blocked");
+  });
+
+  await test("numbers: never rounded; decimals above scale, digits above precision, decimals for an int and a lone '1,234' are refused; unmistakable '1,234.56' is read", async () => {
+    withSwitch(true);
+    const num = async (field, v, rec) => (await oneRow(field, v, {}, rec)).row;
+    for (const [field, v, want] of [["AnnualRevenue", "1,234.56", 1234.56], ["AnnualRevenue", "1,234,567", 1234567], ["AnnualRevenue", "1234.50", 1234.5], ["AnnualRevenue", 12.5, 12.5], ["AnnualRevenue", "-0.10", -0.1], ["AnnualRevenue", "007", 7], ["AnnualRevenue", "10.00", 10], ["NumberOfEmployees", "12.0", 12], ["NumberOfEmployees", "1,234,567", 1234567], ["Ratio__c", "123.45", 123.45], ["Ratio__c", "0.07", 0.07], ["Ratio__c", 0.3, 0.3]]) {
+      const row = await num(field, v);
+      assert.equal(row.fields[0]?.new, want, `${field} ${v}: ${row.reason}`);
+    }
+    const refused = [["AnnualRevenue", "1.005", /allows 2 decimal places, and "1.005" has 3/], ["AnnualRevenue", 0.001, /has 3/], ["NumberOfEmployees", "5.5", /whole number/], ["NumberOfEmployees", 2.5, /whole number/], ["NumberOfEmployees", "123456789", /allows 8 digits before the decimal point/],
+      ["Ratio__c", "1234.5", /allows 3 digits before/], ["Ratio__c", "1.234", /has 3/], ["AnnualRevenue", "1,234", /could mean 1234 or 1\.234\. Write it without a comma/], ["AnnualRevenue", "12,5", /needs a number/], ["AnnualRevenue", "1.234,56", /needs a number/], ["AnnualRevenue", "1,23,456", /needs a number/],
+      ["AnnualRevenue", "1e3", /needs a number/], ["AnnualRevenue", "12 000", /needs a number/], ["AnnualRevenue", "$5", /needs a number/], ["AnnualRevenue", "5%", /needs a number/], ["AnnualRevenue", NaN, /needs a number/]];
+    for (const [field, v, re] of refused) { const row = await num(field, v); assert.equal(row.status, "blocked", `${field} ${v}`); assert.match(row.reason, re, `${field} ${v}`); }
+    // counting is on the text, so floating point cannot fool it: 1.1 * 3 is 3.3000000000000003 as a number
+    assert.equal((await num("AnnualRevenue", "3.30")).fields[0].new, 3.3);
+    assert.equal((await num("AnnualRevenue", String(1.1 * 3))).status, "blocked");
+    // an existing stored value with more decimals than the field allows still compares properly
+    const stored = await oneRow("AnnualRevenue", "2.5678", {}, { AnnualRevenue: 2.5678 });
+    assert.equal(stored.row.status, "unchanged", "setting the value it already has is no change, and not a refusal");
+    const other = await oneRow("AnnualRevenue", "2.57", {}, { AnnualRevenue: 2.5678 });
+    assert.equal(other.row.status, "change");
+    assert.ok(sameValue("currency", "2.5678", 2.5678) && !sameValue("currency", "2.5678", "2.57"));
+    // a field with no precision in its describe (some standard fields) is not limited by it
+    const org = createFakeOrg({ records: [{ Name: "ZZ Write n" }], describes: {} });
+    org.describes.Account.fields.find((f) => f.name === "AnnualRevenue").precision = 0;
+    const pl = await planUpdate(org.api, { object: "Account", changes: [{ id: idsOf(org)[0], values: { AnnualRevenue: "1.23456" } }] });
+    assert.equal(pl.rows[0].fields[0].new, 1.23456);
+    const pl2 = await planUpdate(org.api, { object: "Account", changes: [{ id: idsOf(org)[0], values: { AnnualRevenue: "1234567890.123456" } }] });
+    assert.match(pl2.rows[0].reason, /more digits than this tool can send exactly/);
+  });
+
+  await test("text: Salesforce trims spaces at both ends, so the preview says the trimmed value and a spaces-only difference is no change", async () => {
+    withSwitch(true);
+    const a = await oneRow("Phone", "  555 1  ", {}, { Phone: "000" });
+    assert.equal(a.row.fields[0].new, "555 1");
+    assert.equal((await oneRow("Phone", "555 1 ", {}, { Phone: "555 1" })).row.status, "unchanged");
+    assert.equal((await oneRow("Description", " x\n ", {}, { Description: "x" })).row.status, "unchanged");
+    assert.equal((await oneRow("Phone", "   ", {}, { Phone: "000" })).row.fields[0].new, null, "only spaces is empty");
+    assert.match((await oneRow("Name", "   ")).row.reason, /cannot be empty/);
+    assert.equal((await oneRow("Name", " " + "x".repeat(80) + " ")).row.status, "change", "the length check is on the trimmed text");
+    assert.equal((await oneRow("Name", "x".repeat(81))).row.status, "blocked");
+    // the lost-answer check: saved as the trimmed value counts as saved
+    withSwitch(true);
+    const org = createFakeOrg({ records: [{ Name: "ZZ Write t", Phone: "1" }], script: ["lose"] });
+    const r = await savePlan(await planUpdate(org.api, { object: "Account", changes: [{ id: idsOf(org)[0], values: { Phone: " 555 " } }] }), { count: "1" });
+    assert.equal(r.rows[0].status, "saved");
+    assert.equal(org.sends().length, 1);
+    assert.equal(JSON.parse(org.sends()[0].body).records[0].Phone, "555");
+  });
+
+  await test("save: every error Salesforce gives for a record is kept (message and fields), in the result and in both files; a refused whole request keeps all too", async () => {
+    withSwitch(true);
+    const two = [{ statusCode: "FIELD_CUSTOM_VALIDATION_EXCEPTION", message: "Phone must be a real number.", fields: ["Phone"] }, { statusCode: "FIELD_CUSTOM_VALIDATION_EXCEPTION", message: "Industry is needed for this rating.", fields: ["Industry", "Rating"] }, { statusCode: "REQUIRED_FIELD_MISSING", message: "Required fields are missing: [Rating]", fields: ["Rating"] }];
+    const org = createFakeOrg({ records: accounts(2), refuse: (rec, v) => (v.Phone === "BAD" ? two : null) });
+    const [a, b] = idsOf(org);
+    const plan = await planUpdate(org.api, { object: "Account", changes: [{ id: a, values: { Phone: "BAD" } }, { id: b, values: { Phone: "7" } }] });
+    const r = await savePlan(plan, { count: "2" });
+    const row = r.rows[0];
+    assert.equal(row.errors.length, 3);
+    assert.deepEqual(row.errors.map((e) => e.message), two.map((e) => e.message));
+    assert.deepEqual(row.errors[1].fields, ["Industry", "Rating"]);
+    assert.equal(row.errors[0].code, "FIELD_CUSTOM_VALIDATION_EXCEPTION");
+    assert.deepEqual(row.salesforceFields, ["Phone", "Industry", "Rating"]);
+    assert.equal(row.message, "Phone must be a real number. | Industry is needed for this rating. | Required fields are missing: [Rating]");
+    assert.match(row.reason, /validation rule .* required field is empty/);
+    assert.deepEqual(r.rows[1].errors, []);
+    const line = parseCsv(resultsCsv(plan, r).slice(1)).find((x) => x[0] === a);
+    assert.equal(line[7], "Phone must be a real number. (field: Phone) | Industry is needed for this rating. (field: Industry, Rating) | Required fields are missing: [Rating] (field: Rating)");
+    assert.equal(line[8], "Phone; Industry; Rating");
+    assert.ok(Object.isFrozen(r.rows[0].errors[0]));
+    // creates, too
+    const org2 = createFakeOrg({ refuse: () => two });
+    const p2 = await planCreate(org2.api, { object: "Account", records: [{ Name: "ZZ Write e" }] });
+    const r2 = await savePlan(p2, { count: "1" });
+    assert.equal(r2.rows[0].errors.length, 3);
+    assert.ok(resultsCsv(p2, r2).includes("Industry is needed"));
+    // the whole request refused with several errors
+    const org3 = createFakeOrg({ records: accounts(2), script: [{ http: 400, body: [{ message: "Bad one", errorCode: "JSON_PARSER_ERROR" }, { message: "Bad two", errorCode: "INVALID_FIELD", fields: ["Phone"] }] }] });
+    const r3 = await savePlan(await planUpdate(org3.api, { object: "Account", changes: phones(idsOf(org3)) }), { count: "2" });
+    assert.deepEqual(r3.rows[0].errors.map((e) => e.message), ["Bad one", "Bad two"]);
+    assert.equal(r3.rows[0].message, "Bad one | Bad two");
+    assert.deepEqual(r3.rows[0].salesforceFields, ["Phone"]);
+  });
+
+  await test("save: a record changed since the preview says so in one sentence (someone else or automation), everywhere", async () => {
+    withSwitch(true);
+    const org = createFakeOrg({ records: accounts(2) });
+    const [a, b] = idsOf(org);
+    const plan = await planUpdate(org.api, { object: "Account", changes: phones([a, b]) });
+    org.records.get(a).Phone = "x";
+    const r = await savePlan(plan, { count: "2" });
+    const SAID = "Changed since the preview (by someone else or by your org's automation), not saved.";
+    assert.equal(r.rows[0].reason, SAID);
+    assert.equal(CHANGED_TEXT, SAID);
+    assert.ok(resultsCsv(plan, r).includes(SAID));
+    assert.ok(!resultsCsv(plan, r).includes("by someone since"));
+    for (const f of ["shared/change-panel.js", "shared/org-write.js"]) assert.ok(!readFileSync(ext(f), "utf-8").includes("by someone since"), f);
+  });
+
+  await test("confirm: '1,234' counts as 1234 and the number is shown plain; other forms of the number are still refused", async () => {
+    withSwitch(true);
+    const org = createFakeOrg({ records: accounts(1234), sandbox: true });
+    const plan = await planUpdate(org.api, { object: "Account", changes: phones(idsOf(org)) }).catch((e) => e);
+    assert.equal(plan.confirm.count, 1234);
+    for (const [typed, want] of [["1234", true], ["1,234", true], [" 1,234 ", true], ["1 234", false], ["12,34", false], ["1,23", false], ["1,2345", false], ["1.234", false], [",1234", false], ["01,234", false]]) assert.equal(checkConfirmation(plan, { count: typed }).ok, want, typed);
+    assert.match(checkConfirmation(plan, { count: "1" }).problems[0], /^Type 1234 /);
+  });
+
+  await test("preview: the org is labelled Sandbox, Developer Edition, Trial or Production, and everything but a sandbox still asks for the org's name", async () => {
+    withSwitch(true);
+    const labels = [];
+    for (const extra of [{ sandbox: true }, { sandbox: false, edition: "Developer Edition" }, { sandbox: false, trial: true }, { sandbox: false }, { sandbox: "unreadable" }]) {
+      const org = createFakeOrg({ records: accounts(1), orgName: "Acme Corp", ...extra });
+      const plan = await planUpdate(org.api, { object: "Account", changes: phones(idsOf(org)) });
+      labels.push([plan.org.label, plan.confirm.needsOrgName, plan.org.isSandbox]);
+    }
+    assert.deepEqual(labels, [["Sandbox", false, true], ["Developer Edition (not a sandbox)", true, false], ["Trial (not a sandbox)", true, false], ["Production", true, false], ["Production", true, false]]);
+    // a sandbox that is also flagged Developer Edition stays a sandbox
+    const org = createFakeOrg({ records: accounts(1), sandbox: true, edition: "Developer Edition" });
+    assert.equal((await planUpdate(org.api, { object: "Account", changes: phones(idsOf(org)) })).org.label, "Sandbox");
+  });
+
+  await test("preview: when the access check (UserRecordAccess) cannot be read the plan says so; when it can, it does not", async () => {
+    withSwitch(true);
+    const bad = createFakeOrg({ records: accounts(2), noAccessRead: true });
+    const p = await planUpdate(bad.api, { object: "Account", changes: phones(idsOf(bad)) });
+    assert.equal(p.accessChecked, false);
+    assert.equal(p.counts.toSave, 2, "the preview still works; Salesforce checks when saving");
+    const good = createFakeOrg({ records: accounts(2) });
+    assert.equal((await planUpdate(good.api, { object: "Account", changes: phones(idsOf(good)) })).accessChecked, true);
+    assert.equal((await planCreate(good.api, { object: "Account", records: [{ Name: "ZZ Write c" }] })).accessChecked, null, "a create has nothing to check");
+    assert.equal(NO_ACCESS_CHECK_TEXT, "We could not check beforehand whether you may edit these records; Salesforce checks it when saving.");
+  });
+
+  await test("panel text: the old-values note is one sentence, has no JSON, and names the column", () => {
+    assert.ok(!/json/i.test(EXACT_TEXT));
+    assert.equal(EXACT_TEXT, "The column \"Old value (exact)\" shows exactly what was stored, in double quotes, because a spreadsheet may change how a value looks.");
+    const src = readFileSync(ext("shared", "change-panel.js"), "utf-8");
+    assert.ok(src.includes("About this file") && src.includes('el("details"'));
+    assert.ok(!/id: "cp-(count|name|help)"/.test(src), "no fixed input ids");
+    assert.ok(src.includes("openOptionsPage") && src.includes("settings.html"));
   });
 
   // ---------- downloads ----------

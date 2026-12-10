@@ -12,8 +12,8 @@
 //   an address, method or header.
 // Before anything is sent:
 //   - the switch "Allow changes to Salesforce" (Settings) is read again, right before EVERY request. Off or unreadable: nothing is sent.
-//   - the object must not be on the block list (`blockedReason`, which fails closed) and must be updateable/createable in its
-//     describe; each field must exist in the describe and be updateable/createable; Ids must look like Ids of that object.
+//   - the object must be on the allow list (a short frozen list of ordinary standard objects, or a plain `__c`; `blockedReason`,
+//     which fails closed) and be updateable/createable in its describe; each field must exist in the describe and be updateable/createable; Ids must look like Ids of that object.
 //   - a change goes through steps that cannot be skipped: `planUpdate` / `planCreate` (preview: reads the records now, works out
 //     old and new value, at most 2,000 records) produce a plan, remembered here in a module-private WeakMap. `savePlan` accepts only
 //     such a plan, once, and only with the typed confirmation (the number of records; for an org that is not a sandbox, the org's
@@ -43,22 +43,18 @@ const NAME = /^[A-Za-z][A-Za-z0-9_]*$/;
 const ID = /^[a-zA-Z0-9]{15}(?:[a-zA-Z0-9]{3})?$/;
 const VERSION = /^\d{2}\.\d$/;
 
-// ---------- the block list ----------
-// Objects that hold setup, access, security or sync settings are never changed here. Two layers, both must pass:
-// (1) names that are blocked whatever the describe says; (2) positive evidence that this is an ordinary data object:
-// the describe says it is `layoutable` (it has page layouts, which setup objects do not) and queryable, is not a custom
-// setting, and a custom object is a plain `__c`. Anything that cannot be judged (no describe, a property missing) is blocked.
-const BLOCK_START = /^(User|Profile|Permission|Group|Queue|Role|Territory|Connected|OAuth|Oauth|Named|External|Auth|Apex|Flow|Setup|Metadata|Login|Email|Calendar|Einstein|Eac|ActivityCapture|Sync|Organization|Network|Site|Community|Domain|Package|Installed|Certificate|Remote|Cors|Csp|Trigger|Sandbox|Session|Token|Audit|Custom(Permission|Object|Field|Tab|Label)|Business(Process|Hours)|Record(Type|Action)|Lightning|Standard|Report|Dashboard|Folder|Content(Workspace|Document|Asset)|Data(Category|Source)|Sso|Saml|Identity|Multi|Sharing|Assignment|Escalation|Queue)/;
-const BLOCK_ANYWHERE = /(Share$|ShareGroup|Credential|OAuth|ConnectedApp|Login|Territory|Permission|PermSet|Profile|Apex|FlowDef|FlowVersion|FlowInterview|Metadata|Setup|AuthProvider|AuthConfig|AuthSession|Sso|Saml|Token|Certificate|EmailServices|ExternalDataSource|ChangeEvent$|History$|Feed$|UserRole|GroupMember|QueueSobject|Sync|Calendar)/;
-const BLOCK_SUFFIX = /(__mdt|__e|__b|__x|__ka|__kav|__Share|__ChangeEvent|__History|__Feed)$/;
+// ---------- which objects may be changed ----------
+// An allow list. A standard object may be changed only when its exact name is in this short frozen list of ordinary business
+// records; every other standard object (settings, access, sharing, sync, setup ...) is refused whatever its describe says. A custom
+// object must be a plain `__c`. On top of that the describe must say it is an ordinary, readable object (fails closed: a missing
+// describe or property blocks).
+export const CHANGEABLE_STANDARD = Object.freeze(["Account", "AccountContactRelation", "Asset", "AssetRelationship", "Campaign", "CampaignMember", "Case", "CaseComment", "CaseContactRole", "ChangeRequest", "Contact", "ContactRequest", "Contract", "ContractContactRole", "ContractLineItem", "Entitlement", "Event", "Idea", "Incident", "Individual", "Lead", "Location", "Note", "Opportunity", "OpportunityContactRole", "OpportunityLineItem", "OpportunityLineItemSchedule", "Order", "OrderItem", "Pricebook2", "PricebookEntry", "Problem", "Product2", "ProductItem", "ProductRequest", "ProductRequestLineItem", "Quote", "QuoteLineItem", "ReturnOrder", "ReturnOrderLineItem", "ServiceAppointment", "ServiceContract", "Solution", "Task", "WorkOrder", "WorkOrderLineItem"]);
+export const ONLY_ORDINARY = "this tool only changes ordinary business records (such as accounts, contacts, cases and opportunities) and custom objects";
 
-/** Why this object can never be changed here judging by its name alone, or null. A custom `__c` object is judged by its describe
- *  only (an admin's "Site_Visit__c" is data); every other name is checked against the lists above. */
+/** Why this object can never be changed here judging by its name alone, or null. */
 export function blockedByName(object) {
   if (typeof object !== "string" || !NAME.test(object) || object.length > 80) return "that is not a plain object name";
-  if (BLOCK_SUFFIX.test(object)) return "it is a setup, event, share or history object";
-  if (!/__c$/.test(object) && (BLOCK_START.test(object) || BLOCK_ANYWHERE.test(object))) return "it holds users, access, sharing, setup or sync settings";
-  return null;
+  return /__c$/.test(object) || CHANGEABLE_STANDARD.includes(object) ? null : ONLY_ORDINARY;
 }
 
 /** Why this object can never be changed here, or null when it may be. `describe` is the object's describe result (or undefined). */
@@ -67,12 +63,22 @@ export function blockedReason(object, describe) {
   if (early) return early;
   if (!describe || typeof describe !== "object" || describe.name !== object) return "its description could not be read, so it cannot be judged";
   if (describe.customSetting === true) return "it is a custom setting";
-  if (describe.layoutable !== true) return "it does not look like an ordinary data object (no page layouts), so it is treated as a setup object";
+  if (/__c$/.test(object) && describe.layoutable !== true) return "it does not look like an ordinary data object (no page layouts), so it is treated as a setup object";
   if (describe.queryable !== true) return "it cannot be read, so a change cannot be checked";
   if (describe.custom === true && !/__c$/.test(object)) return "it is a custom object of an unusual kind";
   if (describe.custom !== true && /__c$/.test(object)) return "it is named like a custom object but is not one";
   if (!Array.isArray(describe.fields) || !describe.fields.length) return "its fields could not be read";
   return null;
+}
+
+/** For a tool's page: may records of this object be changed here? Never throws. { ok, why } (why is plain words, null when ok). */
+export function canChangeObject(object, describe) {
+  try {
+    const why = blockedReason(object, describe);
+    if (why) return { ok: false, why: `Records of ${typeof object === "string" ? object.slice(0, 60) : "that object"} cannot be changed with this tool: ${why}.` };
+    if (describe.updateable !== true && describe.createable !== true) return { ok: false, why: `Salesforce does not allow ${describe.label || object} records to be changed through the API.` };
+    return { ok: true, why: null };
+  } catch { return { ok: false, why: "This object could not be judged, so it cannot be changed with this tool." }; }
 }
 
 // ---------- comparing values ----------
@@ -115,20 +121,63 @@ export function sameValue(type, a, b) {
 
 export const showValue = (v) => (v === null || v === undefined ? "" : typeof v === "object" ? JSON.stringify(v) : String(v));
 
+// Values the caller gives are read strictly and never guessed at: a date is YYYY-MM-DD, a date-time is ISO with a zone, a time is
+// HH:MM[:SS[.mmm]], a number is never rounded. (The tolerant readers above are only for comparing values that came from Salesforce.)
+const TEXTY = /^(string|textarea|url|email|phone|picklist|combobox)$/;
+const dayCount = (y, m) => (m === 2 ? (y % 4 === 0 && (y % 100 !== 0 || y % 400 === 0) ? 29 : 28) : [4, 6, 9, 11].includes(m) ? 30 : 31);
+const realDay = (y, m, d) => m >= 1 && m <= 12 && d >= 1 && d <= dayCount(y, m);
+const shortText = (v) => String(v).slice(0, 40);
+
+function prepareDate(f, v) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(v).trim());
+  return m && realDay(+m[1], +m[2], +m[3]) ? { ok: true, value: m[0] } : { ok: false, why: `${f.label} needs a real date written YYYY-MM-DD (for example 2026-09-12), not "${shortText(v)}"` };
+}
+function prepareDateTime(f, v) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,3}))?)?(Z|[+-](\d{2}):?(\d{2}))$/i.exec(String(v).trim());
+  const real = m && realDay(+m[1], +m[2], +m[3]) && +m[4] < 24 && +m[5] < 60 && +(m[6] || 0) < 60 && (m[8].toUpperCase() === "Z" || (+m[9] < 24 && +m[10] < 60));
+  if (!real) return { ok: false, why: `${f.label} needs a real date and time with its time zone, written like 2026-09-12T14:30:00Z or 2026-09-12T14:30:00+02:00, not "${shortText(v)}"` };
+  const ms = Date.parse(`${m[1]}-${m[2]}-${m[3]}T${m[4]}:${m[5]}:${m[6] || "00"}.${(m[7] || "").padEnd(3, "0")}${m[8].toUpperCase() === "Z" ? "Z" : `${m[8][0]}${m[9]}:${m[10]}`}`);
+  return Number.isNaN(ms) ? { ok: false, why: `${f.label} is not a real date and time` } : { ok: true, value: new Date(ms).toISOString() };
+}
+function prepareTime(f, v) {
+  const m = /^(\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,3}))?)?Z?$/i.exec(String(v).trim());
+  return m && +m[1] < 24 && +m[2] < 60 && +(m[3] || 0) < 60 ? { ok: true, value: `${m[1]}:${m[2]}:${m[3] || "00"}.${(m[4] || "").padEnd(3, "0")}Z` } : { ok: false, why: `${f.label} needs a real time written HH:MM or HH:MM:SS (24-hour), not "${shortText(v)}"` };
+}
+/** Works on the text, never on floating point: refuses more decimals than the field's scale, more whole digits than precision - scale,
+ *  a decimal for a whole-number field, and "1,234" (a lone comma group is ambiguous). "1,234.56" and "1,234,567" are fine. */
+function prepareNumber(f, v) {
+  const bad = (why) => ({ ok: false, why: `${f.label} ${why}` });
+  let s = typeof v === "number" ? (Number.isFinite(v) ? String(v) : "") : typeof v === "string" ? v.trim() : "";
+  const grouped = /^([+-]?\d{1,3}(?:,\d{3})+)(\.\d+)?$/.exec(s);
+  if (grouped) {
+    if (!grouped[2] && grouped[1].split(",").length === 2) return bad(`needs a number, and "${s}" could mean ${s.replace(",", "")} or ${s.replace(",", ".")}. Write it without a comma`);
+    s = grouped[1].replace(/,/g, "") + (grouped[2] || "");
+  }
+  const m = /^([+-]?)(\d+)(?:\.(\d+))?$/.exec(s);
+  if (!m) return bad(`needs a number such as 1234.5 (digits and one decimal point, no other signs or letters), not "${shortText(v)}"`);
+  const whole = m[2].replace(/^0+(?=\d)/, ""), frac = (m[3] || "").replace(/0+$/, "");
+  const whole0 = whole === "0" ? "" : whole;
+  const scale = f.precision > 0 && f.scale > 0 ? f.scale : 0;
+  if (/^(int|long)$/.test(f.type) && frac) return bad(`needs a whole number, and "${shortText(v)}" has decimals. This tool never rounds a value`);
+  if (f.precision > 0 && frac.length > scale) return bad(`allows ${scale ? `${scale} decimal place${scale === 1 ? "" : "s"}` : "no decimals"}, and "${shortText(v)}" has ${frac.length}. This tool never rounds a value`);
+  if (f.precision > 0 && whole0.length > f.precision - scale) return bad(`allows ${f.precision - scale} digits before the decimal point, and "${shortText(v)}" has ${whole0.length}`);
+  if (whole0.length + frac.length > 15) return bad(`has more digits than this tool can send exactly ("${shortText(v)}")`);
+  return { ok: true, value: Number(`${m[1]}${whole}${frac ? "." + frac : ""}`) || 0 };
+}
+
 /** A value as the caller gave it, made ready to send for a field. {ok:true, value} or {ok:false, why}. */
 function prepare(f, v) {
+  if (typeof v === "string" && TEXTY.test(f.type)) v = v.trim(); // Salesforce trims spaces at both ends when saving, so the plan says the trimmed value
   if (isEmpty(v)) return f.nillable === false && f.type !== "boolean" ? { ok: false, why: `${f.label} cannot be empty` } : { ok: true, value: null };
   const t = f.type;
-  if (NUMERIC.has(t)) { const n = toNumber(v); return Number.isFinite(n) ? { ok: true, value: n } : { ok: false, why: `${f.label} needs a number, not "${String(v).slice(0, 40)}"` }; }
+  if (NUMERIC.has(t)) return prepareNumber(f, v);
   if (t === "boolean") { const b = toBool(v); return b === null ? { ok: false, why: `${f.label} needs true or false` } : { ok: true, value: b }; }
-  if (t === "date" || t === "datetime") {
-    const ms = toMs(v);
-    if (Number.isNaN(ms)) return { ok: false, why: `${f.label} is not a date` };
-    return { ok: true, value: t === "date" ? dateOnly(v) : /(Z|[+-]\d{2}:?\d{2})$/i.test(String(v).trim()) ? String(v).trim() : new Date(ms).toISOString() };
-  }
+  if (t === "date") return prepareDate(f, v);
+  if (t === "datetime") return prepareDateTime(f, v);
+  if (t === "time") return prepareTime(f, v);
   if (t === "multipicklist") return { ok: true, value: Array.isArray(v) ? v.join(";") : String(v) };
   const s = String(v);
-  if (f.length > 0 && /^(string|textarea|url|email|phone|picklist|combobox)$/.test(t) && s.length > f.length) return { ok: false, why: `${f.label} is longer than the ${f.length} characters it allows (this tool never shortens a value)` };
+  if (f.length > 0 && TEXTY.test(t) && s.length > f.length) return { ok: false, why: `${f.label} is longer than the ${f.length} characters it allows (this tool never shortens a value)` };
   return { ok: true, value: s };
 }
 
@@ -168,8 +217,9 @@ async function readRecords(api, object, ids, fields) {
 async function identityNow(api) {
   const user = (await currentUserId(api)).id;
   let org = null;
-  try { org = (await api.query("SELECT Id, Name, IsSandbox FROM Organization")).records[0] || null; } catch { /* org stays unknown */ }
-  return { userId: user, orgId: org?.Id ?? null, orgName: org?.Name ?? null, isSandbox: org ? org.IsSandbox === true : false, orgKnown: !!org };
+  try { org = (await api.query("SELECT Id, Name, IsSandbox, OrganizationType, TrialExpirationDate FROM Organization")).records[0] || null; } catch { /* org stays unknown */ }
+  const edition = org ? (org.OrganizationType === "Developer Edition" ? "Developer Edition" : org.TrialExpirationDate ? "Trial" : null) : null;
+  return { userId: user, orgId: org?.Id ?? null, orgName: org?.Name ?? null, isSandbox: org ? org.IsSandbox === true : false, orgKnown: !!org, edition };
 }
 
 // ---------- plans ----------
@@ -211,12 +261,12 @@ function checkFields(desc, kind, names) {
   return fields;
 }
 
-function finishPlan(api, kind, object, desc, ident, rows, snaps, fieldNames) {
+function finishPlan(api, kind, object, desc, ident, rows, snaps, fieldNames, accessChecked = null) {
   const sendable = rows.filter((r) => r.status === "change").length;
   const orgName = ident.orgKnown && ident.orgName ? ident.orgName : hostOf(api);
   const plan = deepFreeze({
-    kind, object, objectLabel: desc.label || object, apiVersion: api.apiVersion,
-    org: { id: ident.orgId, name: orgName, isSandbox: ident.isSandbox === true, known: ident.orgKnown },
+    kind, object, objectLabel: desc.label || object, apiVersion: api.apiVersion, accessChecked,
+    org: { id: ident.orgId, name: orgName, isSandbox: ident.isSandbox === true, known: ident.orgKnown, label: ident.isSandbox === true ? "Sandbox" : ident.edition ? `${ident.edition} (not a sandbox)` : "Production" },
     user: { id: ident.userId },
     rows,
     counts: { total: rows.length, toSave: sendable, unchanged: rows.filter((r) => r.status === "unchanged").length, blocked: rows.filter((r) => r.status === "blocked").length },
@@ -248,13 +298,13 @@ export async function planUpdate(api, { object, changes, action } = {}) {
   const readFields = [...new Set(["Id", nameField, ...stamps, ...names].filter(Boolean))];
   if (!readFields.every(SOQL_FIELD)) throw new WriteError("BAD_FIELD", "A field name is not a plain API name.");
   const current = await readRecords(api, object, changes.map((c) => c.id), readFields);
-  let access = new Map(); // key15 -> HasEditAccess, only where it can be read
+  let access = new Map(), accessChecked = true; // key15 -> HasEditAccess, only where it can be read
   try {
     for (const part of chunk(changes.map((c) => c.id), MAX_PER_REQUEST)) {
       const { records } = await api.query(`SELECT RecordId, HasEditAccess FROM UserRecordAccess WHERE UserId = ${soqlString(ident.userId)} AND RecordId IN (${part.map(soqlString).join(", ")})`);
       for (const r of records) access.set(key15(r.RecordId), r.HasEditAccess === true);
     }
-  } catch { access = new Map(); }
+  } catch { access = new Map(); accessChecked = false; }
   const rows = [], snaps = [];
   changes.forEach((c, index) => {
     const rec = current.get(key15(c.id));
@@ -267,6 +317,7 @@ export async function planUpdate(api, { object, changes, action } = {}) {
       for (const n of Object.keys(c.values || {})) {
         const f = fields.get(n);
         const p = prepare(f, c.values[n]);
+        if (!p.ok && sameValue(f.type, rec[n], c.values[n])) continue; // the value the record already has needs no new check (a stored value may have more decimals than the field now allows)
         if (!p.ok) { row.status = "blocked"; row.reason = p.why + "."; row.fields = []; break; }
         snap.values[n] = rec[n];
         if (!sameValue(f.type, rec[n], p.value)) row.fields.push({ field: n, label: f.label, type: f.type, old: rec[n] ?? null, new: p.value, oldText: showValue(rec[n]), newText: showValue(p.value) });
@@ -276,7 +327,7 @@ export async function planUpdate(api, { object, changes, action } = {}) {
     rows.push(row);
     snaps.push(snap);
   });
-  return finishPlan(api, "update", object, desc, ident, rows, snaps, names);
+  return finishPlan(api, "update", object, desc, ident, rows, snaps, names, accessChecked);
 }
 
 /** PREVIEW of a create. `records`: [{ FieldApiName: value }]. Nothing is read from the org except who and where. */
@@ -314,7 +365,8 @@ export function checkConfirmation(plan, typed) {
   const st = PLANS.get(plan);
   const problems = [];
   if (!st) return { ok: false, countOk: false, nameOk: false, problems: ["This is not a plan made by a preview."] };
-  const countOk = typeof typed?.count === "string" && typed.count.trim() === String(plan.confirm.count);
+  const said = typeof typed?.count === "string" ? typed.count.trim().replace(/^(\d{1,3}(?:,\d{3})+)$/, (m) => m.replace(/,/g, "")) : null; // "1,234" counts as 1234
+  const countOk = said !== null && said === String(plan.confirm.count);
   if (!countOk) problems.push(`Type ${plan.confirm.count} (the number of records) to confirm.`);
   const nameOk = !plan.confirm.needsOrgName || (typeof typed?.orgName === "string" && typed.orgName.trim() !== "" && typed.orgName.trim().toLowerCase() === plan.confirm.orgName.trim().toLowerCase());
   if (!nameOk) problems.push(`Type the org's ${plan.confirm.orgNameKind} (${plan.confirm.orgName}) to confirm.`);
@@ -338,21 +390,27 @@ async function sendBatch(api, kind, records, timeoutMs) {
   } finally { clearTimeout(timer); }
 }
 
-const REFUSED_WHOLE = new Set([400, 403, 404, 405, 413, 415]);
+export const CHANGED_TEXT = "Changed since the preview (by someone else or by your org's automation), not saved.";
+const REFUSED_WHOLE =new Set([400, 403, 404, 405, 413, 415]);
 /** What an answer means: results (one per record), refused (the whole request, nothing saved), expired (login), or unknown. */
 function classify(answer, n) {
   if (answer.status === 401) return { kind: "expired" };
   let body = null;
   try { body = answer.text ? JSON.parse(answer.text) : null; } catch { /* unreadable */ }
   if (answer.status >= 200 && answer.status < 300 && Array.isArray(body) && body.length === n && body.every((x) => x && typeof x === "object" && typeof x.success === "boolean")) return { kind: "results", results: body };
-  if (REFUSED_WHOLE.has(answer.status) && Array.isArray(body) && body.length && body.every((x) => x && typeof x.errorCode === "string")) return { kind: "refused", error: body[0] };
+  if (REFUSED_WHOLE.has(answer.status) && Array.isArray(body) && body.length && body.every((x) => x && typeof x.errorCode === "string")) return { kind: "refused", errors: body.map((e) => ({ statusCode: e.errorCode, message: e.message, fields: e.fields })) };
   return { kind: "unknown" };
 }
 
 const blank = (st) => st.rows.map((r) => ({
   index: r.index, id: r.id, name: r.name, newId: null, fields: r.fields,
-  status: r.status === "change" ? "notsent" : "skipped", reason: r.status === "change" ? "Not sent." : r.reason, message: "", salesforceFields: [],
+  status: r.status === "change" ? "notsent" : "skipped", reason: r.status === "change" ? "Not sent." : r.reason, message: "", salesforceFields: [], errors: [],
 }));
+/** Every error Salesforce gave for one record (several validation rules can fail at once), kept whole. */
+const keepErrors = (list) => {
+  const errors = (Array.isArray(list) && list.length ? list : [{}]).map((e) => ({ code: String(e?.statusCode ?? ""), words: wordsFor(e?.statusCode), message: String(e?.message ?? "").slice(0, 400), fields: Array.isArray(e?.fields) ? e.fields.map(String) : [] }));
+  return { errors, reason: [...new Set(errors.map((e) => e.words))].join(" "), message: errors.map((e) => e.message).filter(Boolean).join(" | "), salesforceFields: [...new Set(errors.flatMap((e) => e.fields))] };
+};
 const tally = (rows) => {
   const s = { total: rows.length, saved: 0, failed: 0, changed: 0, unknown: 0, skipped: 0, notsent: 0 };
   for (const r of rows) s[r.status]++;
@@ -403,7 +461,7 @@ async function run(st, plan, { onProgress, shouldStop, timeoutMs }) {
         const rec = now.get(key15(st.rows[i].id)), snap = st.snaps[i];
         let reason = null;
         if (!rec) reason = "The record can no longer be found.";
-        else if (st.rows[i].fields.some((f) => !sameValue(types.get(f.field), rec[f.field], snap.values[f.field])) || stamps.some((s) => !sameValue("datetime", rec[s], snap.stamps[s]))) reason = "Changed by someone since the preview, not saved.";
+        else if (st.rows[i].fields.some((f) => !sameValue(types.get(f.field), rec[f.field], snap.values[f.field])) || stamps.some((s) => !sameValue("datetime", rec[s], snap.stamps[s]))) reason = CHANGED_TEXT; // by someone else, or by automation set off by an earlier group of this save
         if (reason) setRows([i], reason.startsWith("Changed") ? "changed" : "failed", reason); else send.push(i);
       }
     }
@@ -421,13 +479,14 @@ async function run(st, plan, { onProgress, shouldStop, timeoutMs }) {
       const verdict = answer ? classify(answer, records.length) : { kind: "unknown" };
       if (verdict.kind === "results") {
         send.forEach((i, k) => {
-          const res = verdict.results[k], err = res.errors?.[0];
+          const res = verdict.results[k];
           if (res.success) setRows([i], "saved", kind === "update" ? "Saved." : "Created.", { newId: kind === "create" ? res.id ?? null : null });
-          else { bad = true; setRows([i], "failed", wordsFor(err?.statusCode), { message: String(err?.message ?? "").slice(0, 400), salesforceFields: Array.isArray(err?.fields) ? err.fields.map(String) : [] }); }
+          else { bad = true; const { reason, ...rest } = keepErrors(res.errors); setRows([i], "failed", reason, rest); }
         });
       } else if (verdict.kind === "refused") {
         bad = true;
-        setRows(send, "failed", `Salesforce refused the whole request, nothing in this group was saved. ${wordsFor(verdict.error.errorCode)}`, { message: String(verdict.error.message ?? "").slice(0, 400) });
+        const { reason, ...rest } = keepErrors(verdict.errors);
+        setRows(send, "failed", `Salesforce refused the whole request, nothing in this group was saved. ${reason}`, rest);
       } else if (verdict.kind === "expired") {
         setRows(send, "failed", "Your Salesforce login has expired, nothing in this group was saved. Reload the Salesforce tab and make a new preview.");
         stop("your Salesforce login expired", gi + 1); settled += idxs.length; say(); break;

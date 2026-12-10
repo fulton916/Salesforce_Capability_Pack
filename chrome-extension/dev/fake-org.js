@@ -19,13 +19,15 @@ export function fakeDescribe(name = "Account", label = "Account", prefix = "001"
       F("Name", "Account Name", "string", { nameField: true, nillable: false, length: 80 }),
       F("Phone", "Phone", "phone", { length: 40 }),
       F("Industry", "Industry", "picklist"),
-      F("AnnualRevenue", "Annual Revenue", "currency"),
-      F("NumberOfEmployees", "Employees", "int"),
+      F("AnnualRevenue", "Annual Revenue", "currency", { precision: 18, scale: 2 }),
+      F("NumberOfEmployees", "Employees", "int", { precision: 8, scale: 0 }),
       F("Description", "Description", "textarea", { length: 32000 }),
       F("IsPartner", "Partner", "boolean", { nillable: false, defaultedOnCreate: true }),
       F("Tags__c", "Tags", "multipicklist"),
       F("RenewalDate__c", "Renewal Date", "date"),
       F("LastCall__c", "Last Call", "datetime"),
+      F("Hour__c", "Hour", "time"),
+      F("Ratio__c", "Ratio", "double", { precision: 5, scale: 2 }),
       F("OwnerId", "Owner ID", "reference", { nillable: false, defaultedOnCreate: true }),
       F("CreatedDate", "Created Date", "datetime", { updateable: false, createable: false }),
       F("LastModifiedDate", "Last Modified Date", "datetime", { updateable: false, createable: false }),
@@ -38,7 +40,8 @@ export function fakeDescribe(name = "Account", label = "Account", prefix = "001"
 /** Builds the fake. Options:
  *    object: "Account" (the one data object it knows, besides any in `describes`), describes: { Name: describe }
  *    sandbox: true/false/"unreadable"   (Organization.IsSandbox)
- *    refuse(rec, values, kind) -> { statusCode, message, fields } | null   per-record rule, default: validation, required, lock
+ *    edition: "Developer Edition" (Organization.OrganizationType), trial: true (a TrialExpirationDate), noAccessRead: true (UserRecordAccess cannot be read)
+ *    refuse(rec, values, kind) -> { statusCode, message, fields } | [that, that ...] | null   per-record rule, default: validation, required, lock
  *    script: [...]  one entry per composite request, in order: undefined/"ok" | "lose" (saved, answer lost) | "lose-unsaved" (not saved, answer lost)
  *                   | { http: 401, body } | { http: 500, text }
  *    beforeApply(n, records)  runs when request n arrives, before it is processed (a test can change a record "in between")
@@ -75,7 +78,7 @@ export function createFakeOrg(opts = {}) {
     let rows;
     if (from === "Organization") {
       if (state.sandbox === "unreadable") return err(403, "no access", "INSUFFICIENT_ACCESS");
-      rows = [{ Id: state.org, Name: state.orgName, IsSandbox: state.sandbox === true }];
+      rows = [{ Id: state.org, Name: state.orgName, IsSandbox: state.sandbox === true, OrganizationType: opts.edition || "Enterprise Edition", TrialExpirationDate: opts.trial ? "2027-01-01T00:00:00.000+0000" : null }];
     } else if (from === "UserRecordAccess") {
       if (opts.noAccessRead) return err(400, "not supported", "INVALID_TYPE");
       rows = ids.slice(1).map((id) => ({ RecordId: id, HasEditAccess: !state.noEdit.has(id) }));
@@ -115,12 +118,12 @@ export function createFakeOrg(opts = {}) {
         const rec = records.get(id);
         if (!rec) return { id, success: false, errors: [{ statusCode: "ENTITY_IS_DELETED", message: "entity is deleted", fields: [] }] };
         const bad = refuse(rec, values, "update");
-        if (bad) return { id, success: false, errors: [bad] };
+        if (bad) return { id, success: false, errors: [].concat(bad) };
         Object.assign(rec, values, { LastModifiedDate: stamp(state.clock), SystemModstamp: stamp(state.clock++) });
         return { id, success: true, errors: [] };
       }
       const bad = refuse(null, values, "create");
-      if (bad) return { id: null, success: false, errors: [bad] };
+      if (bad) return { id: null, success: false, errors: [].concat(bad) };
       return { id: addRecord(values).Id, success: true, errors: [] };
     });
     if (step === "lose") throw new TypeError("Failed to fetch");

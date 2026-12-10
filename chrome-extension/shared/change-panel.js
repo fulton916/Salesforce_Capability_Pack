@@ -9,14 +9,15 @@
 // Tools hide their own change buttons with `hideUnlessAllowed`.
 
 import { readAllowChanges } from "./menu-settings.js";
-import { savePlan, checkConfirmation, WriteError } from "./org-write.js";
+import { savePlan, checkConfirmation, WriteError, CHANGED_TEXT } from "./org-write.js";
 import { toCsv } from "./csv.js";
 
 export const SHOWN_RECORDS = 50;
 export const OFF_TEXT = "Changes to Salesforce are turned off; to use this, turn on \"Allow changes to Salesforce\" in the extension's Settings.";
 export const AUTOMATION_TEXT = "Saving runs your org's own automation (flows, triggers, emails and so on). This preview cannot show what that does, and it can change other fields or other records too.";
 export const RESTORE_TEXT = "To put the old values back, use the downloaded old-values file by hand or with an import tool; that does not undo what your org's automation did when it saved.";
-export const EXACT_TEXT = "In the old-values file, a value that starts with = + - @ or a tab has a ' put in front of it so a spreadsheet cannot run it as a formula. The \"Old value (exact)\" column holds each old value as text in double quotes (empty shows as null, a line break as \\n): read that column as JSON to get the exact value back.";
+export const EXACT_TEXT = "The column \"Old value (exact)\" shows exactly what was stored, in double quotes, because a spreadsheet may change how a value looks.";
+export const NO_ACCESS_CHECK_TEXT = "We could not check beforehand whether you may edit these records; Salesforce checks it when saving.";
 export const LEAVE_TEXT = "Changes are being saved. If you leave now, the rest will not be saved.";
 
 /** For a tool: true when changes are allowed right now (read from Settings, never remembered). */
@@ -45,16 +46,18 @@ export function oldValuesCsv(plan) {
   ]);
 }
 
-const RESULT_WORDS = { saved: "Saved", failed: "Not saved", changed: "Not saved (changed by someone since the preview)", unknown: "Unknown, check in Salesforce", skipped: "Skipped", notsent: "Not sent" };
+/** What Salesforce said for a record: every error, with its fields, one after the other. */
+const says = (r) => (r.errors?.length ? r.errors.map((e) => [e.message, e.fields.length ? `(field: ${e.fields.join(", ")})` : ""].filter(Boolean).join(" ")).filter(Boolean).join(" | ") : r.message);
+const RESULT_WORDS = { saved: "Saved", failed: "Not saved", changed: "Not saved (changed since the preview)", unknown: "Unknown, check in Salesforce", skipped: "Skipped", notsent: "Not sent" };
 /** The results after a save. Updates: Id, field, old, new, result. Creates: new Id and result. */
 export function resultsCsv(plan, result) {
   if (plan.kind === "create") {
     return toCsv([
       ["New record Id", "Record", "Result", "Reason", "Salesforce message", "Salesforce field", "Values"],
-      ...result.rows.map((r) => [r.newId ?? "", r.name, RESULT_WORDS[r.status], r.reason, r.message, r.salesforceFields.join("; "), r.fields.map((f) => `${f.field}=${f.newText}`).join("; ")]),
+      ...result.rows.map((r) => [r.newId ?? "", r.name, RESULT_WORDS[r.status], r.reason, says(r), r.salesforceFields.join("; "), r.fields.map((f) => `${f.field}=${f.newText}`).join("; ")]),
     ]);
   }
-  const line = (r, f) => [r.id, r.name, f?.label ?? "", f?.oldText ?? "", f?.newText ?? "", RESULT_WORDS[r.status], r.reason, r.message, r.salesforceFields.join("; ")];
+  const line = (r, f) => [r.id, r.name, f?.label ?? "", f?.oldText ?? "", f?.newText ?? "", RESULT_WORDS[r.status], r.reason, says(r), r.salesforceFields.join("; ")];
   return toCsv([
     ["Record Id", "Record", "Field", "Old value", "New value", "Result", "Reason", "Salesforce message", "Salesforce field"],
     ...result.rows.flatMap((r) => (r.fields.length ? r.fields.map((f) => line(r, f)) : [line(r, null)])),
@@ -84,6 +87,7 @@ function download(name, text) {
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 10000);
 }
+let panelSeq = 0;
 const stampName = () => new Date().toISOString().replace(/[:T]/g, "-").slice(0, 16);
 
 /** Draws the panel for `plan` (from planUpdate / planCreate) inside `container`. Resolves to { destroy() } once drawn.
@@ -92,7 +96,10 @@ export async function mountChangePanel(container, plan, { onDone } = {}) {
   container.replaceChildren();
   container.classList.add("change-panel");
   if (!(await readAllowChanges())) {
-    container.append(el("p", { class: "cp-off", text: OFF_TEXT }));
+    const mark = "the extension's Settings", at = OFF_TEXT.indexOf(mark);
+    const link = el("a", { href: new URL("../settings.html", import.meta.url).href, target: "_blank", rel: "noopener", text: mark });
+    link.addEventListener("click", (e) => { try { if (globalThis.chrome?.runtime?.openOptionsPage) { e.preventDefault(); chrome.runtime.openOptionsPage(); } } catch { /* the plain link still works */ } });
+    container.append(el("p", { class: "cp-off" }, OFF_TEXT.slice(0, at), link, OFF_TEXT.slice(at + mark.length)));
     return { destroy() { container.replaceChildren(); } };
   }
   const create = plan.kind === "create";
@@ -105,7 +112,7 @@ export async function mountChangePanel(container, plan, { onDone } = {}) {
   const heading = el("h2", { tabindex: "-1", text: `Review: ${plural(plan.counts.toSave, "record", "records")} to be ${verb}` });
   const org = el("p", { class: "cp-org" },
     el("strong", { text: plan.org.name }), " ",
-    el("span", { class: plan.org.isSandbox ? "badge sbx" : "badge prod", text: plan.org.isSandbox ? "Sandbox" : "Production" }),
+    el("span", { class: plan.org.isSandbox ? "badge sbx" : "badge prod", text: plan.org.label || (plan.org.isSandbox ? "Sandbox" : "Production") }),
     plan.org.known ? "" : " (we could not read this org's details, so it is treated as production)");
   const counts = el("p", { class: "cp-counts", text: [`${plural(plan.counts.toSave, "record", "records")} will be ${verb}`, plan.counts.unchanged ? `${plural(plan.counts.unchanged, "record", "records")} already have these values` : "", skipped.length ? `${plural(skipped.length, "record", "records")} cannot be ${verb}` : ""].filter(Boolean).join(". ") + "." });
 
@@ -124,9 +131,10 @@ export async function mountChangePanel(container, plan, { onDone } = {}) {
   const oldBtn = el("button", { type: "button", text: create ? "Download what will be created (.csv)" : "Download old values (.csv)" });
   oldBtn.addEventListener("click", () => download(`${create ? "to-create" : "old-values"}-${plan.object}-${stampName()}.csv`, oldValuesCsv(plan)));
 
-  const countBox = el("input", { type: "text", id: "cp-count", inputmode: "numeric", autocomplete: "off", "aria-describedby": "cp-help" });
-  const nameBox = el("input", { type: "text", id: "cp-name", autocomplete: "off", "aria-describedby": "cp-help" });
-  const help = el("p", { id: "cp-help", class: "hint", "aria-live": "polite" });
+  const uid = `cp${++panelSeq}`; // ids unique per panel
+  const countBox = el("input", { type: "text", id: `${uid}-count`, inputmode: "numeric", autocomplete: "off", "aria-describedby": `${uid}-help` });
+  const nameBox = el("input", { type: "text", id: `${uid}-name`, autocomplete: "off", "aria-describedby": `${uid}-help` });
+  const help = el("p", { id: `${uid}-help`, class: "hint", "aria-live": "polite" });
   const saveBtn = el("button", { type: "button", class: "primary big", text: create ? "Create the records" : "Save the changes", disabled: true });
   const stopBtn = el("button", { type: "button", text: "Stop after this group", hidden: true });
   const progress = el("progress", { max: String(Math.max(plan.rows.length, 1)), value: "0", "aria-label": "Progress" });
@@ -187,13 +195,13 @@ export async function mountChangePanel(container, plan, { onDone } = {}) {
     const s = result.summary;
     const bad = result.rows.filter((r) => !["saved", "skipped"].includes(r.status));
     const head = el("h2", { tabindex: "-1", text: result.stopped ? "The save stopped" : "Done" });
-    const parts = [`${plural(s.saved, "record", "records")} ${create ? "created" : "saved"}`, s.failed ? `${s.failed.toLocaleString("en-US")} not saved` : "", s.changed ? `${s.changed.toLocaleString("en-US")} changed by someone since the preview, not saved` : "", s.unknown ? `${s.unknown.toLocaleString("en-US")} unknown (check them in Salesforce)` : "", s.notsent ? `${s.notsent.toLocaleString("en-US")} not sent` : "", s.skipped ? `${s.skipped.toLocaleString("en-US")} skipped` : ""].filter(Boolean);
+    const parts = [`${plural(s.saved, "record", "records")} ${create ? "created" : "saved"}`, s.failed ? `${s.failed.toLocaleString("en-US")} not saved` : "", s.changed ? `${s.changed.toLocaleString("en-US")} ${CHANGED_TEXT.replace(/^Changed/, "changed").replace(/\.$/, "")}` : "", s.unknown ? `${s.unknown.toLocaleString("en-US")} unknown (check them in Salesforce)` : "", s.notsent ? `${s.notsent.toLocaleString("en-US")} not sent` : "", s.skipped ? `${s.skipped.toLocaleString("en-US")} skipped` : ""].filter(Boolean);
     const dl = el("button", { type: "button", class: "primary", text: "Download the results (.csv)" });
     dl.addEventListener("click", () => download(`results-${plan.object}-${stampName()}.csv`, resultsCsv(plan, result)));
     results.replaceChildren(...[head,
       result.stopped ? el("p", { class: "alert", role: "alert", text: `Stopped because ${result.stopped}.` }) : null,
       el("p", { text: parts.join(". ") + "." }),
-      bad.length ? table(["Record", "Result", "Why", "Salesforce says"], bad.slice(0, SHOWN_RECORDS).map((r) => [r.name, RESULT_WORDS[r.status], r.reason, [r.message, r.salesforceFields.length ? `(field: ${r.salesforceFields.join(", ")})` : ""].filter(Boolean).join(" ")])) : null,
+      bad.length ? table(["Record", "Result", "Why", "Salesforce says"], bad.slice(0, SHOWN_RECORDS).map((r) => [r.name, RESULT_WORDS[r.status], r.reason, says(r)])) : null,
       bad.length > SHOWN_RECORDS ? el("p", { class: "hint", text: `Showing the first ${SHOWN_RECORDS} of ${bad.length.toLocaleString("en-US")} records with problems. The download has all of them.` }) : null,
       el("div", { class: "actions" }, dl, create ? null : el("span", { class: "hint", text: "The old-values file from before the save is still available above." })),
       create ? null : el("p", { class: "hint", text: RESTORE_TEXT })].filter(Boolean));
@@ -204,11 +212,12 @@ export async function mountChangePanel(container, plan, { onDone } = {}) {
     el("p", { class: "cp-automation", text: AUTOMATION_TEXT }),
     preview, skippedBox,
     el("div", { class: "actions" }, oldBtn),
-    el("p", { class: "hint", text: EXACT_TEXT }),
+    el("details", { class: "cp-about" }, el("summary", { text: "About this file" }), el("p", { class: "hint", text: EXACT_TEXT })),
+    plan.accessChecked === false ? el("p", { class: "hint cp-access", text: NO_ACCESS_CHECK_TEXT }) : null,
     changing.length ? el("fieldset", { class: "cp-confirm" },
       el("legend", { text: "Confirm" }),
-      el("div", { class: "cp-field" }, el("label", { for: "cp-count", text: `Type the number of records to ${create ? "create" : "change"} (${plan.confirm.count.toLocaleString("en-US")})` }), countBox),
-      plan.confirm.needsOrgName ? el("div", { class: "cp-field" }, el("label", { for: "cp-name", text: `This org is not a sandbox. Type its ${plan.confirm.orgNameKind} (${plan.confirm.orgName})` }), nameBox) : null,
+      el("div", { class: "cp-field" }, el("label", { for: `${uid}-count`, text: `Type the number of records to ${create ? "create" : "change"} (${plan.confirm.count})` }), countBox),
+      plan.confirm.needsOrgName ? el("div", { class: "cp-field" }, el("label", { for: `${uid}-name`, text: `This org is not a sandbox. Type its ${plan.confirm.orgNameKind} (${plan.confirm.orgName})` }), nameBox) : null,
       help, el("div", { class: "actions" }, saveBtn)) : null,
     error, progressBox, results].filter(Boolean));
   refresh();
