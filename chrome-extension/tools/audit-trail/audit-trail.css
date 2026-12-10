@@ -83,6 +83,21 @@ dl.facts dd { margin: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
 .detail .btns { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .more { text-align: center; }
 
+/* Flow name changes: the old and the new name are told apart by a label and by weight, and the API name sits under them. */
+#table.flowtable th:nth-child(3) { width: auto; }
+#table.flowtable th:nth-child(4) { width: 300px; }
+.fn-line { display: block; margin: 2px 0; }
+.fn-lab { display: inline-block; min-width: 72px; margin-right: 8px; font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
+.fn-name { white-space: pre-wrap; overflow-wrap: anywhere; }
+.fn-name.old { color: var(--muted); }
+.fn-name.new { font-weight: 600; }
+td .sub.apiname { display: block; margin-top: 4px; font: 12px var(--mono); color: var(--muted); overflow-wrap: anywhere; }
+td.howcell { font-size: 14px; }
+td.when.between { white-space: normal; }
+td.when.between .tm { white-space: nowrap; text-decoration: underline; } /* inline, so each time keeps the link underline (an inline-block loses it) */
+td.when.between button.link { text-align: left; }
+#flowNote, #flowPerson { margin: 0 0 12px; max-width: 760px; }
+
 @media (max-width: 800px) {
   .facets { grid-template-columns: 1fr; }
   .readrow .field.person { flex-basis: 100%; max-width: none; }

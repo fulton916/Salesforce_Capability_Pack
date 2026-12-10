@@ -71,10 +71,11 @@
       <summary>How this works</summary>
       <ul>
         <li>One search looks through every change in the period you choose. Salesforce keeps about 180 days.</li>
-        <li>Choosing a type of change makes the search quicker.</li>
+        <li>Choosing a type of change makes the search quicker, except Flow name changes, which always reads everything Salesforce keeps.</li>
         <li>You can use the results while the search is running. Press Stop to keep what was found.</li>
         <li>Type words in any order. Use "quotes" for an exact phrase. Put a minus sign before a word to leave it out, for example -login.</li>
         <li>A change is certain when the person made it, or their Id, username or email is in its text. A change with only their name may be about someone else.</li>
+        <li id="flowHow">Flow name changes: Salesforce does not write a "Renamed" line every time. This type compares the names a flow had, oldest first, and always reads everything Salesforce keeps. It can only see what Salesforce wrote in about 180 days. A name that changed before a flow's first change in the audit trail cannot be seen, so finding nothing is not proof that no name changed.</li>
         <li>Times are shown in your time zone: <b id="tzName"></b>.</li>
       </ul>
     </details>
@@ -83,6 +84,7 @@
   <section id="results" hidden>
     <div class="panel">
       <p class="hint readline" id="readLine"></p>
+      <p class="hint" id="flowNote" hidden></p>
       <p class="alert stale" id="stale" role="status" hidden></p>
       <p class="alert stale" id="earlier" role="status" hidden></p>
       <div id="resultBody">
@@ -90,6 +92,8 @@
         <p id="partial" role="status"></p>
         <button type="button" id="keepGoing" class="primary" hidden>Keep searching</button>
       </div>
+
+      <p class="hint" id="flowPerson" role="status" hidden></p>
 
       <div class="facets" id="facets">
         <details class="facet" data-facet="section"><summary><span class="ft">Area of Setup</span> <span class="fn" id="fn-section"></span></summary><div class="fbody"></div></details>
