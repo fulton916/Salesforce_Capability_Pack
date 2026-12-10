@@ -30,10 +30,10 @@ handling, manifest permissions, `shared/` files, or how org data is shown on a p
 unsure, or the work grows past tiny, use the full path.
 
 The tiny path has no separate tester, no bar loop and needs no issue:
-1. Do step 1 below, then brief one developer: the change, the files, what done looks like. They
+1. Do step 1, then brief one developer: the change, the files, what done looks like. They
    make the change and run that package's offline tests (for files outside a package, the
    `chrome-extension` tests, which read the root docs).
-2. Read the whole diff yourself and approve it as in step 6.
+2. Read the whole diff and approve it as in step 6.
 3. Do steps 7 to 9. Green CI and the stop-and-ask list apply as always.
 
 ## The full path (everything else)
