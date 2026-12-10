@@ -19,8 +19,8 @@
 <main>
   <section class="panel org-only" id="eacPanel">
     <h2 class="step">Who is in each email and calendar configuration?</h2>
-    <p class="hint">Lists every user in each Einstein Activity Capture configuration, with no 500-user limit: users assigned directly, and everyone on a profile that is assigned. It also shows who is not connected, inactive users who are still assigned, users who are connected but have synced nothing, and users who have Einstein Activity Capture access but are in no configuration. Only &ldquo;Connected&rdquo; counts as connected: a blank status means the user has not connected yet. Choose one configuration to see only its users. Every list can be downloaded for Excel. This reads every user, so it can take a moment in a large org.</p>
-    <div class="actions"><button id="eacLoad" class="primary">Show everyone</button><span id="eacProgress" role="status"></span></div>
+    <p class="hint">Click Pull data first. Then choose one configuration, filter or search the lists, and download them for Excel. Lists every user in each Einstein Activity Capture configuration, with no 500-user limit: users assigned directly, and everyone on a profile that is assigned. It also shows who is not connected, inactive users who are still assigned, users who are connected but have synced nothing, and users who have Einstein Activity Capture access but are in no configuration. Only &ldquo;Connected&rdquo; counts as connected: a blank status means the user has not connected yet. This reads every user, so it can take a moment in a large org.</p>
+    <div class="actions"><button id="eacLoad" class="primary">Pull data</button><span id="eacProgress" role="status"></span></div>
     <div id="eacError" class="error" hidden></div>
     <div id="eacResult" hidden>
       <p class="eac-summary" id="eacSummary"></p>

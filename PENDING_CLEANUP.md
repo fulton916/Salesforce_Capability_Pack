@@ -29,11 +29,4 @@ same change.
 
 ## Open items
 
-### Document the bundled fonts (shared/fonts) in the extension docs
-- Date: 2026-12-08
-- File(s): chrome-extension/CLAUDE.md, chrome-extension/README.md
-- Change: in chrome-extension/CLAUDE.md "Folder layout and naming", add `fonts/` to the shared/ line (IBM Plex Sans and Mono, woff2, OFL 1.1 license files kept beside them; loaded by pack.css with relative @font-face rules; no outside URL) and note that pack.css is the "Case file" look (warm paper, ink, 4px corners; side A/B colors only for the two compared sides; --warn for caution). In chrome-extension/README.md's License section, add one sentence that the bundled IBM Plex fonts are third-party, under the SIL Open Font License 1.1, with their license files in shared/fonts/.
-- Deferred because: issue #116's scope covered only the extension's stylesheets, page HTML and a new fonts folder; the docs were outside it.
-- Belongs to: branch claude/unslop-look (PR for issue #116)
-- Added by: project-manager session for #116
-
+None.

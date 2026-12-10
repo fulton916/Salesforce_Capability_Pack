@@ -618,10 +618,10 @@ export async function run(test) {
     assert.deepEqual(eacPage.match(/fetch\([^)]*\)/g), ['fetch("../../samples/eac_all_demo.json")']);
   });
 
-  await test("eac: the page is its own tool (eleventh, right after User access), and the User access page keeps only the one-user area", () => {
+  await test("eac: the page is its own tool (eleventh, third from the bottom of the menu), and the User access page keeps only the one-user area", () => {
     const html = readFileSync(path.join(here, "..", "tools", "user-access", "user-access.html"), "utf-8");
     assert.ok(!html.includes("eacPanel") && !/id="eac/.test(html), "the everyone panel moved out of the User access page");
-    assert.ok(!html.includes("Show everyone"));
+    assert.ok(!html.includes("Show everyone") && !html.includes("Pull data"));
     assert.match(html, /Einstein Activity Capture \(email and calendar\)&rdquo; tool from the Salesforce Capability Pack menu/);
     assert.ok(!/href=|<a /.test(html.slice(html.indexOf("Choose a user"), html.indexOf("orgpick"))), "words only, no link");
     const ua = readFileSync(path.join(here, "..", "tools", "user-access", "user-access.js"), "utf-8");
@@ -635,7 +635,12 @@ export async function run(test) {
     assert.match(page, /<label for="eacConfig">Configuration<\/label>/);
     assert.ok(/^<!doctype html>\r?\n<!-- Copyright \(c\) 2026 Sean R Fulton\./.test(page));
     const tools = TOOLS.map((t) => t.id);
-    assert.equal(tools.indexOf("eac"), tools.indexOf("user-access") + 1);
+    assert.equal(tools.indexOf("eac"), tools.length - 3, "eac is third from the bottom");
+    assert.deepEqual(tools.slice(-4), ["case-routing", "eac", "page-details", "error-tracer"]);
+    assert.match(page, /<button id="eacLoad" class="primary">Pull data<\/button>/);
+    assert.ok(!page.includes("Show everyone"));
+    assert.match(page, /<p class="hint">Click Pull data first\. Then choose one configuration, filter or search the lists, and download them for Excel\./);
+    assert.ok(readFileSync(path.join(here, "..", "tools", "eac", "eac.js"), "utf-8").includes('eac.loaded ? "Pull data again" : "Pull data"'));
     const t = TOOLS.find((x) => x.id === "eac");
     assert.equal(t.title, "Einstein Activity Capture (email and calendar)");
     assert.equal(t.page, "tools/eac/eac.html");
@@ -874,7 +879,7 @@ export async function run(test) {
     assert.equal(plan.skipped.find((s) => s.code === "profilePermission").detail, "Service Standard");
     assert.ok(!plan.items.some((i) => i.name === "Pru Profileperm"), "none of the profile user's rows is listed for deletion");
     assert.match(skipHelp("remove", "profilePermission"), /Deleting assignments would not remove it.*profile.*Setup/);
-    assert.match(skipHelp("remove", "noPermission"), /may already be removed; click Show everyone to read again/);
+    assert.match(skipHelp("remove", "noPermission"), /may already be removed; click Pull data again to see the current list/);
     assert.match(skipHelp("remove", "profileOnly"), /Setup > Einstein Activity Capture > Configurations/);
     assert.equal(skipHelp("remove", "noRealId"), "", "the no-real-Id refusal is gone");
     assert.match(PROFILE_ASSIGNMENT_NOTE, /Setup > Einstein Activity Capture > Configurations/);
@@ -949,7 +954,7 @@ export async function run(test) {
     assert.deepEqual(out.steps.map((s) => s.loads[0].object), ["PermissionSetAssignment", "PermissionSetAssignment", "UserEmailCalendarSync"]);
     assert.match(out.steps[1].note, /does not put them back in the configuration by itself/);
     assert.match(MOVE_ORDER_NOTE, /only after the one before has finished/);
-    assert.match(MOVE_ORDER_NOTE, /click Show everyone/);
+    assert.match(MOVE_ORDER_NOTE, /click Pull data again/);
     assert.deepEqual(out.undoSteps, []);
     assert.match(MOVE_UNDO_NOTE, /Move with their old configuration/);
     assert.match(previewSummary(plan), /^Move 2 users to Config B: delete 2 permission assignments, give the permission back, then add them to the configuration\.$/);
@@ -1368,7 +1373,7 @@ export async function run(test) {
     assert.ok(inspectorSteps("remove")[1].includes("Delete") && inspectorSteps("remove")[2].includes("PermissionSetAssignment"));
     assert.deepEqual(inspectorSteps(LOADS.giveGroup).slice(1, 3), ["Action: Insert.", "Object: PermissionSetAssignment."]);
     assert.deepEqual(inspectorSteps("nope"), []);
-    assert.equal(AFTER_STEP, "Then click Show everyone again here to check the result.");
+    assert.equal(AFTER_STEP, "Then click Pull data again here to check the result.");
     assert.equal(CHANGE_WARNING, "This changes who captures email and calendar activity. Check the preview first.");
     assert.match(NOT_VERIFIED_NOTE, /not verified this load in a real org/);
     const page = readFileSync(path.join(here, "..", "tools", "eac", "eac.js"), "utf-8");
