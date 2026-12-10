@@ -5,7 +5,7 @@
 A Chrome extension with read-only tools: **Compare permission set groups**, **User access summary and
 comparison**, **Einstein Activity Capture (email and calendar)**, **Territory & role hierarchy**, **Why can a user see this record?**, **Where is it used?**,
 **Page details for a ticket**, **Error Tracer: read a debug log**, **Where does a user get this permission?** and
-**Search the Setup Audit Trail** and **Why does this case have this owner?**.
+**Search the Setup Audit Trail** and **Why does this case have this owner?**. A developer tool, **Run a query (SOQL)**, is off until you turn on "Show developer tools in the menu" in Settings.
 
 It works in any org you can log in to. It uses the Salesforce login you already have in the
 browser, so there is nothing to set up in the org. It only reads; it never changes anything.
@@ -298,6 +298,31 @@ close the page.
 Try it: `python dev/dev_server.py --no-org`, then open
 <http://127.0.0.1:8765/tools/error-tracer/error-tracer.html?demo=1> (five made-up logs: a trigger error, a
 validation rule, a failed flow, a clean log and a cut-off one). Not checked against a real org's logs.
+
+## Run a query (SOQL)
+
+A developer tool (turn on "Show developer tools in the menu" in Settings). For people who write SOQL: write a query with help, see the rows, and get them into Excel. It only reads.
+
+1. Open **Run a query (SOQL)** from the Salesforce Capability Pack button. On a page that shows an object or a record, the box starts with a query for that object (`SELECT FIELDS(STANDARD) FROM <object> LIMIT 100`); otherwise it holds a simple example. The org's name is at the top and next to **Run**.
+2. Choose **Ordinary data** or **Setup data (Tooling API)** (Apex classes, custom fields, flows and other setup objects).
+3. Type the query. Object names are suggested after `FROM`; field names (with label and type) for the object in the query as you type, also through relationships (type `Owner.` for the owner's fields, `Contacts` inside `(SELECT ... FROM` for child lists). Up and down arrows choose, Enter or Tab accepts, Escape closes, Ctrl+Space opens the list. If the names cannot be read, the box still works.
+4. Press **Run** (or Ctrl+Enter). **Stop** keeps the rows read so far.
+
+**Checked before anything is sent.** The query must be one statement that starts with `SELECT`. `FOR VIEW`, `FOR REFERENCE`, `FOR UPDATE`, `UPDATE TRACKING` and `UPDATE VIEWSTAT` are refused, because they change "recently viewed" data or lock rows, and so is anything else that is not a plain read. The page says why in plain words and marks the place. Words inside quotes do not count (`WHERE Name = 'For View'` is fine), and line breaks, extra spaces and comments do not hide a clause. Comments and a final semicolon are blanked out of what is sent.
+
+**The result.** A table with the columns in the order of the query. A related field (`Owner.Name`) is its own column; an aggregate shows its alias (or `expr0`, `expr1`); a child list shows its count and opens under the table, and says when Salesforce cut it off. Ids link to the record; empty values are blank; dates are as Salesforce sent them. Click a heading to sort (again for the other way, a third time for Salesforce's order). The filter box narrows the rows shown. Only the rows on screen are drawn, so a large result stays quick.
+
+**Large results.** Rows are read in steps with progress. At 10,000 rows the read pauses and **Read more** carries on; the page holds at most 200,000 rows. The line above the table always says "Showing X of Y rows" when not everything was read, and why (paused, stopped, failed). `SELECT COUNT()` shows the number; `FIELDS(ALL)` and `FIELDS(STANDARD)` work (Salesforce needs `LIMIT 200` or less for `FIELDS(ALL)`).
+
+**Errors.** Salesforce's message in plain words, with the row and column marked on a copy of the line, and its own text under "Technical details". For a wrong field or object name the page offers the closest real name and a button to use it.
+
+**Download CSV** and **Copy for Excel** (tab separated) use the rows shown now, after the filter and sort, and every column. A child list becomes one cell with one line per child record, written `Field=value; Field=value`. A text value starting with `=`, `+`, `-` or `@` gets a `'` in front so Excel does not run it (the same rule as the other downloads).
+
+**Queries you ran** in this page session are listed to run again. Nothing is saved: closing the page clears the list.
+
+**What this page does not do:** it only reads. It cannot change, create or delete data, and it never stores anything.
+
+Try it without an org: <http://127.0.0.1:8765/tools/query/query.html?demo=1> (made-up accounts, 25,000 made-up contacts, a child list, an error and a refusal).
 
 ## Where does a user get this permission?
 
@@ -870,7 +895,7 @@ one again, or press **Show all tools**, to bring it back. Each change saves at o
 one place (the arrow stays under your keyboard focus, so you can press it again), or drag a row to a new place. The default order is:
 Compare permission set groups, User access summary and comparison, Territory & role hierarchy, Why can a user see this record?,
 Where is it used?, Where does a user get this permission?, Search the Setup Audit Trail, Why does this case have this owner?,
-Einstein Activity Capture (email and calendar), Page details for a ticket, Error Tracer: read a debug log. **Put tools back in the default order** returns both groups to it and does not change which tools are on
+Einstein Activity Capture (email and calendar), Page details for a ticket, Error Tracer: read a debug log. The developer group has one tool so far: Run a query (SOQL). **Put tools back in the default order** returns both groups to it and does not change which tools are on
 or off. Tools you have turned off still show in Settings, so you can move them and turn them back on.
 
 - Hiding a tool only removes it from the menu. It changes nothing in Salesforce and does not stop anyone opening the tool.
@@ -986,6 +1011,10 @@ Each tool has its own folder under `tools/`: `<tool>.html/.js/.css` is the page,
 | `tools/who-grants/who-grants.*` | The "Where does a user get this permission?" page (html, js, extra css on top of `shared/pack.css` and `shared/user-picker.css`) |
 | `tools/who-grants/who-grants-logic.js` | Turns what was read into the answer: places, muting, implied access, session and expired assignments, the copy text, the pick lists. Pure, no browser APIs |
 | `tools/who-grants/who-grants-read.js` | Reads the user's assignments, groups, parts, muting sets and the object or field permissions for one permission (GET and `SELECT` only; the newest API version for this page only) |
+| `tools/query/query.*` | The "Run a query (SOQL)" page (html, js, extra css on top of `shared/pack.css` and `shared/user-picker.css`) |
+| `tools/query/query-logic.js` | The check before any request, suggestions at the cursor, rows to columns, sorting, filtering, CSV and Excel text, errors in plain words. Pure |
+| `tools/query/query-read.js` | Reads the query in steps (GET only, through `SfApi`) and the object and field lists for suggestions |
+| `tools/query/query-demo.js` | The made-up org behind `?demo=1` |
 | `tools/audit-trail/audit-trail.*` | The "Search the Setup Audit Trail" page (html, js, extra css on top of `shared/pack.css` and `shared/user-picker.css`) |
 | `tools/audit-trail/audit-trail-logic.js` | Period bounds, entries, the search words, the three pick lists and their counts, sorting, the "only part was read" wording, the copy text, the CSV rows and the demo's fake org. Pure, no browser APIs |
 | `tools/case-routing/case-routing.*` | The "Why does this case have this owner?" page (html, js, css on top of `shared/pack.css`) |

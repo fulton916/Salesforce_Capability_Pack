@@ -1,0 +1,94 @@
+<!doctype html>
+<!-- Copyright (c) 2026 Sean R Fulton. All rights reserved. No permission is granted to use, copy, modify,
+     or distribute this software without written permission. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Run a query (SOQL)</title>
+<link rel="stylesheet" href="../../shared/pack.css">
+<link rel="stylesheet" href="../../shared/user-picker.css">
+<link rel="stylesheet" href="query.css">
+</head>
+<body>
+<header class="top">
+  <h1>Run a query (SOQL)</h1>
+  <div class="org" id="org">Not connected</div>
+  <div class="feedback-links" id="feedback" aria-label="Feedback"></div>
+</header>
+
+<main>
+  <section class="panel" id="demoHints" hidden>
+    <h2 class="step">Things to try in this demo</h2>
+    <ul class="demo-hints" id="demoHintList"></ul>
+  </section>
+
+  <section class="panel" id="queryPanel">
+    <h2 class="step">Your query</h2>
+    <fieldset class="modes">
+      <legend class="pick-label">What to query</legend>
+      <label class="check"><input type="radio" name="mode" value="data" checked> Ordinary data (accounts, contacts, your own objects)</label>
+      <label class="check"><input type="radio" name="mode" value="tooling"> Setup data (Tooling API: Apex classes, custom fields, flows)</label>
+    </fieldset>
+    <p class="hint" id="starterNote"></p>
+    <div class="combo qbox">
+      <label class="pick-label" for="q">Query</label>
+      <textarea id="q" rows="7" spellcheck="false" autocomplete="off" autocapitalize="off" role="combobox" aria-expanded="false" aria-autocomplete="list" aria-controls="sugList" aria-describedby="sugNote"></textarea>
+      <ul class="psg-list" id="sugList" role="listbox" hidden></ul>
+    </div>
+    <p class="hint" id="sugNote" role="status">Suggestions: type after FROM for object names, and a few letters (or Ctrl+Space) for field names; type Owner. for the owner's fields. Arrow keys choose, Enter or Tab accepts, Escape closes.</p>
+    <div class="actions">
+      <button id="run" class="primary">Run (Ctrl+Enter)</button>
+      <button id="stop" hidden>Stop</button>
+      <span class="orgnear" id="orgNear"></span>
+    </div>
+    <p id="progress" role="status"></p>
+    <div id="error" class="error" role="alert" hidden></div>
+  </section>
+
+  <section id="results" hidden>
+    <div class="panel">
+      <p class="statusline" id="statusLine" role="status"></p>
+      <p class="hint" id="countNote" hidden></p>
+      <p class="more" id="moreRow" hidden><button id="readMore"></button></p>
+      <div class="toolbar">
+        <input type="search" id="filter" autocomplete="off" aria-label="Filter the rows shown" placeholder="Filter the rows shown: type part of any value">
+        <span class="statusbtns">
+          <button id="csv">Download CSV</button>
+          <button id="copyExcel">Copy for Excel</button>
+          <span id="copied" role="status"></span>
+        </span>
+      </div>
+      <p class="hint" id="exportNote"></p>
+      <div id="copyFallback" hidden>
+        <p class="hint">Your browser did not allow copying. Select all and copy it yourself.</p>
+        <textarea id="copyText" rows="8" readonly spellcheck="false" aria-label="Text to copy"></textarea>
+      </div>
+      <p id="empty" class="empty" hidden></p>
+      <div class="scroller" id="scroller" tabindex="0" aria-label="Query result">
+        <table id="table" hidden>
+          <colgroup id="cols"></colgroup>
+          <thead><tr id="headRow"></tr></thead>
+          <tbody id="rows"></tbody>
+        </table>
+      </div>
+      <div class="childpanel" id="childPanel" hidden>
+        <div class="childhead"><strong id="childTitle"></strong> <button id="childClose" type="button">Close</button></div>
+        <p class="hint" id="childNote"></p>
+        <div class="tablewrap"><table id="childTable"><thead id="childHead"></thead><tbody id="childBody"></tbody></table></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="panel" id="historyPanel">
+    <h2 class="step">Queries you ran in this page session</h2>
+    <p class="hint">The list lives only while this page is open. Nothing is saved: close the page and it is gone.</p>
+    <p class="hint" id="historyEmpty">No query run yet.</p>
+    <ul class="history" id="history"></ul>
+  </section>
+
+  <p class="footer"><b>What this page does not do:</b> it only reads. It cannot change, create or delete data, and it refuses clauses that would change "recently viewed" data. Nothing is saved. The session id is never kept.</p>
+</main>
+<script type="module" src="query.js"></script>
+</body>
+</html>
