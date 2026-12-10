@@ -11,10 +11,16 @@
     "Jordan Sample (inactive user), Access to an object, Account, Delete: covered by Modify All Data, and the page says the user is inactive.",
     "Jordan Sample, A system permission, View Setup and Configuration: the group is still being recalculated, so the page says it is not sure.",
     "Access to a field, Account: type rating in the Field box. Account Rating comes first and Operating Hours (which only contains the letters) last.",
+    "Access to an object: type event. Event is listed with the tag \"No object permissions\", and the page says which system permissions control it. Press Access Activities, then Find: Casey Sample gets it (Yes), Riley Sample does not (No).",
+    "Access to an object: type opportunity product (Opportunity Product, and Task) to see the note for an object that has no object permissions of its own.",
     "After an answer, change the Level (for example Read to Edit): the answer is redrawn at once with no new read."
   ],
+  "noObjectPermissions": ["Event", "OpportunityLineItem", "Task"],
   "systemPermissions": [
+    { "api": "PermissionsActivitiesAccess", "label": "Access Activities" },
     { "api": "PermissionsApiEnabled", "label": "API Enabled" },
+    { "api": "PermissionsEditEvent", "label": "Edit Events" },
+    { "api": "PermissionsEditTask", "label": "Edit Tasks" },
     { "api": "PermissionsExportReport", "label": "Export Reports" },
     { "api": "PermissionsManageUsers", "label": "Manage Users" },
     { "api": "PermissionsModifyAllData", "label": "Modify All Data" },
@@ -26,7 +32,10 @@
     { "api": "Account", "label": "Account" },
     { "api": "Case", "label": "Case" },
     { "api": "Contact", "label": "Contact" },
-    { "api": "Opportunity", "label": "Opportunity" }
+    { "api": "Event", "label": "Event", "noObjectPermissions": true },
+    { "api": "Opportunity", "label": "Opportunity" },
+    { "api": "OpportunityLineItem", "label": "Opportunity Product", "noObjectPermissions": true },
+    { "api": "Task", "label": "Task", "noObjectPermissions": true }
   ],
   "fields": {
     "Account": [
@@ -43,9 +52,18 @@
     "Contact": [
       { "api": "Contact.Birthdate", "label": "Birthdate" }
     ],
+    "Event": [
+      { "api": "Event.Subject", "label": "Subject" }
+    ],
     "Opportunity": [
       { "api": "Opportunity.Amount", "label": "Amount" },
       { "api": "Opportunity.StageName", "label": "Stage" }
+    ],
+    "OpportunityLineItem": [
+      { "api": "OpportunityLineItem.Quantity", "label": "Quantity" }
+    ],
+    "Task": [
+      { "api": "Task.Subject", "label": "Subject" }
     ]
   },
   "users": [
@@ -56,6 +74,7 @@
         { "kind": "set", "ref": "ps03" },
         { "kind": "set", "ref": "ps10" },
         { "kind": "set", "ref": "ps11" },
+        { "kind": "set", "ref": "ps14" },
         { "kind": "set", "ref": "ps08", "status": "needsActivation" },
         { "kind": "set", "ref": "ps09", "status": "expired", "expires": "2026-09-30T23:59:00Z" },
         { "kind": "group", "ref": "g1" },
@@ -96,6 +115,7 @@
     "ps10": { "label": "Read-Only Auditor", "apiName": "Read_Only_Auditor", "sys": { "PermissionsViewAllData": true } },
     "ps11": { "label": "Field Auditor", "apiName": "Field_Auditor", "sys": { "PermissionsViewAllFieldsGlobal": true } },
     "ps12": { "label": "Amount Editors", "apiName": "Amount_Editors", "fld": { "Opportunity.Amount": { "read": true, "edit": true } } },
+    "ps14": { "label": "Activity Managers", "apiName": "Activity_Managers", "sys": { "PermissionsActivitiesAccess": true, "PermissionsEditEvent": true } },
     "ps13": { "label": "System Admin Powers", "apiName": "System_Admin_Powers", "sys": { "PermissionsModifyAllData": true } },
     "agg1": { "label": "Sales Operations", "kind": "group", "sys": { "PermissionsExportReport": true },
       "obj": { "Account": { "read": true, "create": true, "edit": true } },

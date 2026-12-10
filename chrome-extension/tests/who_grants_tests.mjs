@@ -12,7 +12,7 @@ import { TOOLS } from "../shared/tool-list.js";
 import { FEEDBACK_TOOLS } from "../shared/feedback.js";
 import {
   analyze, sectionsOf, copyText, copyWithFallback, matchItems, systemItems, objectItems, fieldItems, factsFromModel, whenStamp, dateWords, expiryWords,
-  permissionWords, setupUrl, systemApiShort, fieldApiShort, NOT_CHECKED_NOTE, UNLISTED_FIELD_HINT, OBJECT_LEVELS, FIELD_LEVELS, KIND_CHOICES, PlainError, errorWords, notPassedText, connectErrorWords, SessionLookupError, andList,
+  permissionWords, setupUrl, systemApiShort, fieldApiShort, mergeObjectList, noObjectPermissionsNote, NOT_CHECKED_NOTE, UNLISTED_FIELD_HINT, OBJECT_LEVELS, FIELD_LEVELS, KIND_CHOICES, PlainError, errorWords, notPassedText, connectErrorWords, SessionLookupError, andList,
 } from "../tools/who-grants/who-grants-logic.js";
 import { readGrants, readSystemList, readObjectList, readFieldDescribe } from "../tools/who-grants/who-grants-read.js";
 
@@ -1112,7 +1112,7 @@ export async function run(test) {
     });
     const api = org.api();
     assert.deepEqual((await readSystemList(api)).map((i) => i.api), ["PermissionsApiEnabled"]);
-    assert.deepEqual((await readObjectList(api)).map((i) => i.api), ["Account"]);
+    assert.deepEqual((await readObjectList(api)).map((i) => i.api), ["Account", "Event", "Task"], "Event and Task are always offered");
     const fd = await readFieldDescribe(api);
     await readFieldDescribe(api);
     assert.deepEqual(fieldItems(fd, "Account").map((i) => i.api), ["Account.Industry"]);
@@ -1705,6 +1705,119 @@ export async function run(test) {
     for (const id of ["userInput", "systemInput", "find"]) assert.ok(html.indexOf(`id="${id}"`) > 0);
     assert.match(html, /<div class="actions org-only">/);
     assert.match(html, /<p class="hint org-only">/);
+  });
+
+
+  // ===== objects that take no object permissions (Event, Task, Opportunity Product ...) =====
+
+  const pl = (...vals) => vals.map(([value, label]) => ({ value, label }));
+  const fpDescribe = (objects, fields) => ({ fields: [{ name: "SobjectType", picklistValues: pl(...objects) }, { name: "Field", picklistValues: pl(...fields) }] });
+  const OP_LIST = [{ api: "Account", label: "Account" }];
+  const FP = fpDescribe(
+    [["Account", "Account"], ["Event", "Event"], ["OpportunityLineItem", "Opportunity Product"], ["Lonely", "Lonely Object"]],
+    [["Account.Industry", "Industry"], ["Event.Subject", "Subject"], ["OpportunityLineItem.Quantity", "Quantity"]],
+  );
+
+  await test("grants objects: only objects missing from the object list and having a field are added, flagged, once", () => {
+    const merged = mergeObjectList(OP_LIST, FP);
+    assert.deepEqual(merged.map((i) => i.api), ["Account", "Event", "OpportunityLineItem", "Task"]);
+    assert.deepEqual(merged.filter((i) => i.noObjectPermissions).map((i) => i.api), ["Event", "OpportunityLineItem", "Task"]);
+    assert.equal(merged.find((i) => i.api === "OpportunityLineItem").label, "Opportunity Product");
+    assert.ok(!merged.some((i) => i.api === "Lonely"), "an object with no listed field is not added");
+    assert.ok(!merged.find((i) => i.api === "Account").noObjectPermissions, "an object that has object permissions is never flagged");
+    const both = mergeObjectList([...OP_LIST, { api: "Event", label: "Event" }], FP);
+    assert.equal(both.filter((i) => i.api === "Event").length, 1);
+    assert.ok(!both.find((i) => i.api === "Event").noObjectPermissions);
+    assert.equal(new Set(merged.map((i) => i.api)).size, merged.length);
+  });
+
+  await test("grants objects: Event and Task are offered even when the field list could not be read; an empty object list claims nothing", () => {
+    assert.deepEqual(mergeObjectList(OP_LIST, null).map((i) => [i.api, i.label, !!i.noObjectPermissions]), [["Account", "Account", false], ["Event", "Event", true], ["Task", "Task", true]]);
+    assert.deepEqual(mergeObjectList([], FP), []);
+    assert.deepEqual(mergeObjectList([], null), []);
+  });
+
+  await test("grants objects: the reader survives a failed FieldPermissions describe and asks both describes once", async () => {
+    const op = { fields: [{ name: "SobjectType", picklistValues: pl(["Account", "Account"]) }] };
+    const org = makeOrg({ describes: { ObjectPermissions: op, FieldPermissions: FP } });
+    const list = await readObjectList(org.api());
+    assert.deepEqual(list.filter((i) => i.noObjectPermissions).map((i) => i.api), ["Event", "OpportunityLineItem", "Task"]);
+    const bad = makeOrg({ describes: { ObjectPermissions: op }, fail: { "describe:FieldPermissions": true } });
+    assert.deepEqual((await readObjectList(bad.api())).map((i) => i.api), ["Account", "Event", "Task"]);
+  });
+
+  await test('grants objects: "event" and "task" list Event and Task first, also next to similar names', () => {
+    const items = mergeObjectList([
+      { api: "EventFieldMapping", label: "Event Field Mapping" }, { api: "EventLogFile", label: "Event Log" }, { api: "Account", label: "Account" },
+      { api: "TaskRelation", label: "Task Relation" }, { api: "Prevent", label: "Prevent Tasks" },
+    ], null);
+    assert.equal(matchItems(items, "event").items[0].api, "Event");
+    assert.equal(matchItems(items, "task").items[0].api, "Task");
+    assert.equal(matchItems(items, "Event").total, 4, "Prevent Tasks matches too, but last");
+    assert.equal(matchItems(items, "event").items[3].api, "Prevent");
+  });
+
+  await test("grants objects: Event and Task offer the org's own permission labels; a missing one gets no button", () => {
+    const sys = [{ api: "PermissionsActivitiesAccess", label: "Access Activities" }, { api: "PermissionsEditEvent", label: "Edit Events" }, { api: "PermissionsEditTask", label: "Modify Tasks (org label)" }, { api: "PermissionsViewSetup", label: "View Setup" }];
+    const ev = noObjectPermissionsNote({ api: "Event", label: "Event", noObjectPermissions: true }, sys);
+    assert.deepEqual(ev.permissions.map((p) => p.label), ["Access Activities", "Edit Events"]);
+    assert.match(ev.lead, /no Read, Create, Edit or Delete object permissions for Event/);
+    assert.match(ev.after, /who it is assigned to and the record it relates to/);
+    assert.match(ev.after, /event/);
+    const task = noObjectPermissionsNote({ api: "Task", label: "Task" }, sys);
+    assert.deepEqual(task.permissions.map((p) => p.api), ["PermissionsActivitiesAccess", "PermissionsEditTask"]);
+    assert.equal(task.permissions[1].label, "Modify Tasks (org label)");
+    assert.match(task.after, /task/);
+    const partial = noObjectPermissionsNote({ api: "Event", label: "Event" }, [sys[0]]);
+    assert.deepEqual(partial.permissions.map((p) => p.api), ["PermissionsActivitiesAccess"]);
+  });
+
+  await test("grants objects: no system permission list (or none of them) shows words and no buttons", () => {
+    for (const list of [null, [], [{ api: "PermissionsViewSetup", label: "View Setup" }]]) {
+      const n = noObjectPermissionsNote({ api: "Task", label: "Task" }, list);
+      assert.deepEqual(n.permissions, []);
+      assert.match(n.lead, /Access Activities and Edit Tasks/);
+      assert.match(n.lead, /"A system permission"/);
+    }
+  });
+
+  await test("grants objects: any other flagged object says it has no object permissions and points to the field search, with no buttons", () => {
+    const n = noObjectPermissionsNote({ api: "OpportunityLineItem", label: "Opportunity Product", noObjectPermissions: true }, [{ api: "PermissionsActivitiesAccess", label: "Access Activities" }]);
+    assert.deepEqual(n.permissions, []);
+    assert.match(n.lead, /Opportunity Product has no object permissions of its own/);
+    assert.match(n.lead, /Read, Create, Edit or Delete/);
+    assert.match(n.after, /"Access to a field"/);
+    for (const t of [n.lead, n.after]) assert.ok(!/describe|picklist|sobject/i.test(t));
+  });
+
+  await test("grants objects: the page shows the tag and note, hides Level and Find, and its button only switches the choice (checked in the page code)", () => {
+    const js = read(ext("tools/who-grants/who-grants.js"));
+    const html = read(ext("tools/who-grants/who-grants.html"));
+    assert.match(html, /id="objectNote" role="status"/);
+    assert.match(js, /"No object permissions"/);
+    assert.match(js, /if \(!state\.object \|\| noObjectPerms\(\)\) return null/, "no spec, so Find stays off");
+    assert.match(js, /\$\("#objectNote"\)\.hidden = !note\.ready \|\| combos\.object\.isDirty\(\)/);
+    assert.match(js, /if \(token !== noteRun\) return;/, "a late system list does not draw");
+    const fn = js.slice(js.indexOf("function useSystemPermission"), js.indexOf("function useSystemPermission") + 700);
+    assert.ok(!/\brun\(|readGrants/.test(fn), "pressing the button reads nothing");
+    assert.match(fn, /\$\("#find"\)\.focus\(\)/);
+    assert.match(js, /\bkind === "object" && i\.noObjectPermissions/, "the tag is only for the object kind");
+  });
+
+  await test("grants demo: Event and Opportunity Product are found under object, and the pressed permission gives Yes for one user and No for another", () => {
+    const m = demo();
+    const objs = m.objects.filter((o) => o.noObjectPermissions).map((o) => o.api);
+    assert.deepEqual(objs.sort(), [...m.noObjectPermissions].sort());
+    assert.deepEqual(matchItems(m.objects, "event").items.map((i) => i.api), ["Event"]);
+    assert.equal(matchItems(m.objects, "opportunity product").items[0].api, "OpportunityLineItem");
+    const note = noObjectPermissionsNote(m.objects.find((o) => o.api === "Event"), m.systemPermissions);
+    assert.deepEqual(note.permissions.map((p) => p.label), ["Access Activities", "Edit Events"]);
+    assert.deepEqual(noObjectPermissionsNote(m.objects.find((o) => o.api === "Task"), m.systemPermissions).permissions.map((p) => p.label), ["Access Activities", "Edit Tasks"]);
+    const spec = { kind: "system", api: note.permissions[0].api, label: note.permissions[0].label };
+    const answer = (id) => analyze(factsFromModel(m, id, spec), spec).answer;
+    assert.equal(answer("005000000000001"), "yes");
+    assert.equal(answer("005000000000002"), "no");
+    assert.ok(m.hints.some((h) => /event/i.test(h)));
   });
 
 }

@@ -9,6 +9,10 @@ fieldset.kinds legend { padding: 0; }
 label.kind { display: flex; align-items: baseline; gap: 8px; cursor: pointer; flex-wrap: wrap; }
 label.kind span { font-weight: 600; }
 label.kind small { color: var(--muted); }
+.object-note { margin: 8px 0 0; background: var(--panel); border: 1px solid var(--line); border-left: 3px solid var(--warn); border-radius: var(--radius); padding: 4px 12px; font-size: 14px; }
+.object-note p { margin: 8px 0; }
+.note-actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0; }
+.tag-inactive.tag-note { color: var(--muted); background: transparent; border-color: var(--line); }
 .psg-list .dev.api { font: 12px var(--mono); }
 .psg-list li.none { color: var(--muted); cursor: default; }
 .demo-hints { margin: 0; padding-left: 20px; font-size: 14px; }

@@ -10,7 +10,7 @@
 // The PermissionSet columns the org does not have (older API versions) are left out, judged from describe.
 
 import { soqlString, chunk, useNewestVersion } from "../../shared/sfconn.js";
-import { FACTS_SCHEMA, systemItems, objectItems, PlainError } from "./who-grants-logic.js";
+import { FACTS_SCHEMA, systemItems, objectItems, mergeObjectList, PlainError } from "./who-grants-logic.js";
 
 const ID_CHUNK = 200;
 const ID_RE = /^[A-Za-z0-9]{15,18}$/;
@@ -62,7 +62,9 @@ export async function readSystemList(api) {
 }
 export async function readObjectList(api) {
   await useNewestVersion(api);
-  return objectItems(await api.describe("ObjectPermissions"));
+  // Both lists are asked for at once (each is cached). Failing to read the second one only means fewer extra objects.
+  const [objects, fields] = await Promise.all([api.describe("ObjectPermissions"), api.describe("FieldPermissions").catch(() => null)]);
+  return mergeObjectList(objectItems(objects), fields);
 }
 /** The FieldPermissions describe: its Field picklist has the fields that field permissions control; its SobjectType the objects. */
 export async function readFieldDescribe(api) {

@@ -6,7 +6,7 @@ import { readOrg } from "../../shared/sfread.js";
 import { searchUsers } from "../../shared/users-read.js";
 import { matchUsers } from "../../shared/users-logic.js";
 import {
-  analyze, sectionsOf, copyText, copyWithFallback, matchItems, objectItems, fieldItems, factsFromModel, whenStamp,
+  analyze, sectionsOf, copyText, copyWithFallback, matchItems, objectItems, fieldItems, noObjectPermissionsNote, factsFromModel, whenStamp,
   OBJECT_LEVELS, FIELD_LEVELS, UNLISTED_FIELD_HINT, setupUrl, systemApiShort, fieldApiShort, PlainError, errorWords, SessionLookupError, connectErrorWords,
 } from "./who-grants-logic.js";
 import { readGrants, readSystemList, readObjectList, readFieldDescribe } from "./who-grants-read.js";
@@ -101,7 +101,7 @@ function makeCombo({ input, list, search, render, text = (r) => r.label, onPick,
         role: "option", id: optId(i), "aria-selected": String(i === c.active),
         onmousedown: (e) => { e.preventDefault(); choose(row); },
         onmousemove: () => highlight(i),
-      }, el("span", { class: "nm", text: r.main }), r.tag ? el("span", { class: "tag-inactive", text: r.tag }) : null,
+      }, el("span", { class: "nm", text: r.main }), r.tag ? el("span", { class: `tag-inactive${r.tagClass ? " " + r.tagClass : ""}`, text: r.tag }) : null,
          r.small ? el("span", { class: `dev ${r.mono ? "api" : "plain"}`, text: r.small }) : null);
     });
     if (!rows.length) lis.push(el("li", { class: "none", text: res.empty || "Nothing found. Try a different word." }));
@@ -209,6 +209,8 @@ const lists = {
 
 const asRows = (items, text) => { const r = matchItems(items, text, LIST_CAP); return { rows: r.items, total: r.total }; };
 const itemRender = (i) => ({ main: i.label, small: i.api, mono: true });
+// In the object list, an object without object permissions says so (a quiet tag, not the red one for inactive users).
+const objectRender = (i) => ({ ...itemRender(i), tag: state.kind === "object" && i.noObjectPermissions ? "No object permissions" : "", tagClass: "tag-note" });
 const systemRender = (i) => ({ main: i.label, small: systemApiShort(i.api), mono: true }); // "ExportReport", not "PermissionsExportReport"
 
 // ---------- the combos ----------
@@ -244,10 +246,11 @@ combos.system = makeCombo({
 combos.object = makeCombo({
   input: $("#objectInput"), list: $("#objectList"),
   search: async (typed) => asRows(await (state.kind === "field" ? lists.fieldObjects() : lists.objects()), typed),
-  render: itemRender,
+  render: objectRender,
   onClear: () => {
     state.object = null;
     state.field = null;
+    showObjectNote();
     combos.field.set(null);
     combos.field.disable(true, "Pick the object first, then search for the field");
     clearResult();
@@ -260,6 +263,7 @@ combos.object = makeCombo({
     combos.field.set(null);
     combos.field.disable(state.kind !== "field", "Search for a field of this object");
     clearResult();
+    showObjectNote();
     updateFind();
     if (state.kind === "field") combos.field.input.focus();
   },
@@ -292,23 +296,63 @@ function showKind() {
   $("#systemBox").hidden = k !== "system";
   $("#objectBox").hidden = k === "system";
   $("#fieldBox").hidden = k !== "field";
-  $("#levelBox").hidden = k === "system";
+  $("#levelBox").hidden = k === "system" || !!noObjectPerms();
   const levels = k === "field" ? FIELD_LEVELS : OBJECT_LEVELS;
   $("#level").replaceChildren(...levels.map((l) => el("option", { value: l.key, text: l.label })));
   $("#level").value = state.level = "read";
 }
 
+/** The chosen object when it takes no object permissions (and the kind is "object"), else null. */
+const noObjectPerms = () => (state.kind === "object" && state.object?.noObjectPermissions ? state.object : null);
+
+function setKind(kind) {
+  state.kind = kind;
+  state.system = state.object = state.field = null;
+  for (const k of ["system", "object", "field"]) combos[k].set(null);
+  combos.field.disable(true, "Pick the object first, then search for the field");
+  clearResult();
+  showKind();
+  showObjectNote();
+  updateFind();
+}
+
 for (const r of document.querySelectorAll('input[name="kind"]')) {
-  r.addEventListener("change", () => {
-    if (!r.checked) return;
-    state.kind = r.value;
-    state.system = state.object = state.field = null;
-    for (const k of ["system", "object", "field"]) combos[k].set(null);
-    combos.field.disable(true, "Pick the object first, then search for the field");
-    clearResult();
-    showKind();
-    updateFind();
-  });
+  r.addEventListener("change", () => { if (r.checked) setKind(r.value); });
+}
+
+// The note under the Object box for an object that has no object permissions. It is drawn once the system permission list is known
+// (noteRun drops a late list), and only shown while the box still says the chosen object (syncView).
+let noteRun = 0;
+const note = { ready: false };
+async function showObjectNote() {
+  const box = $("#objectNote");
+  const token = ++noteRun;
+  note.ready = false;
+  box.replaceChildren();
+  $("#levelBox").hidden = state.kind === "system" || !!noObjectPerms();
+  const obj = noObjectPerms();
+  if (obj) {
+    let list = null;
+    try { list = await lists.system(); } catch { /* the note then names the permissions in words */ }
+    if (token !== noteRun) return;
+    const n = noObjectPermissionsNote(obj, list);
+    box.append(el("p", { text: n.lead }));
+    if (n.permissions.length) box.append(el("div", { class: "note-actions" }, n.permissions.map((p) => el("button", { type: "button", text: p.label, onclick: () => useSystemPermission(p) }))));
+    if (n.after) box.append(el("p", { text: n.after }));
+    note.ready = true;
+  }
+  syncView();
+}
+
+/** A button of the note: switch to "A system permission" with this one chosen. The user stays; nothing is read yet. */
+function useSystemPermission(p) {
+  $('input[name="kind"][value="system"]').checked = true;
+  setKind("system");
+  state.system = p;
+  combos.system.set(p);
+  updateFind();
+  if (state.user) $("#find").focus();
+  else { combos.user.input.focus(); combos.user.close(); } // focusing the box opens its list; typing opens it again
 }
 
 $("#level").addEventListener("change", () => {
@@ -318,7 +362,7 @@ $("#level").addEventListener("change", () => {
 
 function specNow() {
   if (state.kind === "system") return state.system ? { kind: "system", api: state.system.api, label: state.system.label } : null;
-  if (!state.object) return null;
+  if (!state.object || noObjectPerms()) return null; // an object with no object permissions has nothing to look up
   const base = { kind: state.kind, object: state.object.api, objectLabel: state.object.label };
   if (state.kind === "object") return base;
   return state.field ? { ...base, field: state.field.api, fieldLabel: state.field.label } : null;
@@ -334,6 +378,7 @@ function updateFind() {
 /** Show the answer only while the boxes match it; Find waits too. Nothing is read again: the facts stay. */
 function syncView() {
   $("#results").hidden = !state.facts || anyDirty();
+  $("#objectNote").hidden = !note.ready || combos.object.isDirty();
   updateFind();
 }
 
