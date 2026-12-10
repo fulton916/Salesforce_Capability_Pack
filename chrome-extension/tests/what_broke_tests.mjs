@@ -8,7 +8,8 @@ import { readFileSync, readdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 
-import { SalesforceError } from "../shared/sfconn.js";
+import { SalesforceError, SfApi, findSession } from "../shared/sfconn.js";
+import { createConnector, CONNECT_FAILED_TEXT } from "../tools/what-broke/what-broke-connect.js";
 import { toCsv } from "../shared/csv.js";
 import { TOOLS } from "../shared/tool-list.js";
 import { FEEDBACK_TOOLS } from "../shared/feedback.js";
@@ -726,7 +727,7 @@ export async function run(test) {
   await test("page: a refresh with a start that cannot be used clears the old reading instead of leaving it on screen", () => {
     const page = read("tools/what-broke/what-broke.js");
     const fn = /function clearReading\([\s\S]*?\r?\n}\r?\n/.exec(page)?.[0] || "";
-    for (const bit of ["state.run++", "state.states = new Map()", "state.bounds = null", '$("#periodLine").textContent = ""', '$("#sections").replaceChildren()', "showError(message)"]) assert.ok(fn.includes(bit), bit);
+    for (const bit of ["state.run++", "state.states = new Map()", "state.bounds = null", '$("#periodLine").textContent = ""', '$("#sections").replaceChildren()', "showError(message, raw)"]) assert.ok(fn.includes(bit), bit);
     assert.match(page, /if \(!bounds\.ok\) \{ clearReading\(bounds\.error\); return; \}/);
   });
 
@@ -971,6 +972,150 @@ export async function run(test) {
     const fine = mk([{ version: "66.0" }, { version: "68.0" }]);
     await runSections(fine, [sec], BOUNDS, { onVersion: (v) => seen.push(v) });
     assert.deepEqual(seen[2], { failed: false, login: false, version: "68.0" });
+  });
+
+  // ---------- a page left open: the connection is made again for every reading ----------
+
+  /** The page's reading, as refresh() does it: a new connection, then the sections. Returns what the page would show. */
+  async function pageReading(connector, sections, { isCurrent } = {}) {
+    const got = await connector.next();
+    if (got.problem) return { problem: got.problem.message };
+    const states = new Map();
+    const seen = {};
+    const out = await runSections(got.api, sections, BOUNDS, { isCurrent, onUpdate: (id, st) => states.set(id, st), onVersion: (v) => { seen.version = v; } });
+    const note = seen.version?.login ? SESSION_EXPIRED_TEXT : seen.version?.failed ? "version-failed" : "";
+    return { api: got.api, states, note, top: topSentence(sections, states, BOUNDS), loginLost: out.loginLost?.message || "" };
+  }
+
+  /** A fake browser: `login` is the session the cookies give (null: none); `alive` is the session id the org still accepts. */
+  function fakeBrowser() {
+    const b = {
+      login: { sid: "00DAAA000000001!old" }, alive: "old", versionDown: 0, calls: [], apis: [],
+      cookies: {
+        async get() { return b.login ? { value: b.login.sid } : null; },
+        async getAll() { return b.login ? [{ value: b.login.sid, domain: ".my.salesforce.com" }] : []; },
+      },
+    };
+    b.fetchFor = (session) => async (url) => {
+      b.calls.push(String(url));
+      const ok = session.sessionId.endsWith("!" + b.alive);
+      const respond = (status, body) => ({ ok: status < 400, status, text: async () => JSON.stringify(body) });
+      if (!ok) return respond(401, [{ errorCode: "INVALID_SESSION_ID", message: "Session expired or invalid" }]);
+      if (/\/services\/data\/?$/.test(url) && b.versionDown > 0) { b.versionDown--; return respond(503, { message: "down" }); }
+      if (/\/services\/data\/?$/.test(url)) return respond(200, [{ version: "68.0" }]);
+      return respond(200, { totalSize: 0, done: true, records: [] });
+    };
+    return b;
+  }
+
+  function browserConnector(b, host = "acme.my.salesforce.com") {
+    return createConnector({
+      host, cookies: b.cookies, findSession,
+      makeApi: (session) => { const a = new SfApi({ ...session, fetchImpl: b.fetchFor(session) }); b.apis.push(a); return a; },
+    });
+  }
+
+  const emptyResult = { things: 0, headline: "", groups: [], info: [], caps: [], notChecked: [], csvRows: [] };
+  const okSection = { id: "a", title: "A", short: "a", noun: ["a", "as"], checked: "x", cannotSee: [], read: async (api) => { await api.query("SELECT Id FROM Account"); return emptyResult; } };
+
+  await test("page left open: the login is lost, the person logs in again, Refresh gives a normal result with nothing left over", async () => {
+    const b = fakeBrowser();
+    const c = browserConnector(b);
+    const first = await pageReading(c, [okSection]);
+    assert.equal(first.note, "");
+    assert.equal(first.states.get("a").status, "ok");
+    b.alive = "other"; // the org no longer accepts the old session id
+    const lost = await pageReading(c, [okSection]);
+    assert.equal(lost.note, SESSION_EXPIRED_TEXT, "the top says the login is gone");
+    assert.equal(lost.top, SESSION_EXPIRED_TEXT);
+    assert.equal(lost.states.get("a").status, "login");
+    b.login = { sid: "00DAAA000000001!other" }; // logged in again in the browser
+    const again = await pageReading(c, [okSection]);
+    assert.equal(again.note, "", "no leftover message from the lost login");
+    assert.equal(again.loginLost, "");
+    assert.equal(again.states.get("a").status, "ok");
+    assert.notEqual(again.top, SESSION_EXPIRED_TEXT);
+    assert.notEqual(again.api, first.api, "a new SfApi for each reading");
+    assert.equal(again.api.sessionId, "00DAAA000000001!other", "the new session id was found");
+  });
+
+  await test("page left open: the same browser now logged in to another org is said, and nothing is read", async () => {
+    const b = fakeBrowser();
+    const c = browserConnector(b);
+    await pageReading(c, [okSection]);
+    const before = b.calls.length;
+    b.login = { sid: "00DBBB000000002!new" };
+    const r = await pageReading(c, [okSection]);
+    assert.match(r.problem, /different org/);
+    assert.match(r.problem, /press Refresh/);
+    assert.equal(b.calls.length, before, "no request was made with the other org's session");
+    assert.ok(!r.problem.includes("00DBBB"), "no id in the message");
+    b.login = { sid: "00DAAA000000001!old" }; // back in the first org
+    assert.equal((await pageReading(c, [okSection])).states.get("a").status, "ok");
+  });
+
+  await test("page left open: a version list that fails once is tried again by the next Refresh", async () => {
+    const b = fakeBrowser();
+    b.versionDown = 1;
+    const c = browserConnector(b);
+    const one = await pageReading(c, [okSection]);
+    assert.equal(one.note, "version-failed");
+    assert.equal(one.api.apiVersion, "67.0");
+    const two = await pageReading(c, [okSection]);
+    assert.equal(two.note, "", "the failure of one read does not stick");
+    assert.equal(two.api.apiVersion, "68.0");
+  });
+
+  await test("page left open: the first connection fails (no login), then Refresh works", async () => {
+    const b = fakeBrowser();
+    b.login = null;
+    const c = browserConnector(b);
+    const none = await pageReading(c, [okSection]);
+    assert.equal(none.problem, "No Salesforce session found for acme.my.salesforce.com. Log in to the org in this browser, then press Refresh.");
+    b.login = { sid: "00DAAA000000001!old" };
+    const r = await pageReading(c, [okSection]);
+    assert.equal(r.states.get("a").status, "ok");
+    const odd = createConnector({ host: "acme.my.salesforce.com", cookies: {}, findSession: async () => { throw new Error("boom"); }, makeApi: () => null });
+    const o = await odd.next();
+    assert.equal(o.problem.message, CONNECT_FAILED_TEXT);
+    assert.equal(o.problem.raw, "boom");
+    const nohost = createConnector({ host: "", cookies: null, findSession, makeApi: () => null });
+    assert.match((await nohost.next()).problem.message, /No org connected/);
+  });
+
+  await test("page left open: two readings close together each use their own api, and an older one shows nothing", async () => {
+    const b = fakeBrowser();
+    const c = browserConnector(b);
+    const shown = [];
+    const slow = { ...okSection, read: async (api) => { await new Promise((r) => setTimeout(r, 5)); await okSection.read(api); return emptyResult; } };
+    const run = async (who) => {
+      const got = await c.next();
+      return runSections(got.api, [slow], BOUNDS, { isCurrent: () => who === "2", onUpdate: (id, st) => shown.push([who, st.status]) });
+    };
+    await Promise.all([run("1"), run("2")]);
+    assert.ok(shown.length > 0 && shown.every(([who]) => who === "2"), "only the newest reading is shown");
+    assert.equal(b.apis.length, 2);
+    assert.notEqual(b.apis[0], b.apis[1]);
+    for (const a of b.apis) assert.equal(Object.prototype.hasOwnProperty.call(a, "get"), false, "nobody replaced get on the api");
+  });
+
+  await test("runSections: the api object is left as it was, and overlapping runs on one api agree", async () => {
+    const gone = fakeApi([[(u) => /^\/services\/data\/?$/.test(u), new SalesforceError("expired", { status: 401 })], [() => true, {}]]);
+    const getBefore = gone.get;
+    const sec = { id: "a", title: "A", short: "a", noun: ["a", "as"], read: async () => emptyResult };
+    const [x, y] = await Promise.all([runSections(gone, [sec], BOUNDS), runSections(gone, [sec], BOUNDS)]);
+    assert.equal(gone.get, getBefore, "get is the same function as before");
+    assert.equal(Object.prototype.hasOwnProperty.call(gone, "versionLogin"), false, "no login flag kept on the api");
+    assert.equal(x.versionLogin, true);
+    assert.ok(typeof y.versionLogin === "boolean");
+  });
+
+  await test("page: every refresh connects again, and Refresh stays usable after a failed connection", () => {
+    const page = read("tools/what-broke/what-broke.js").replace(/\/\/.*$/gm, "");
+    assert.ok(!/state\.api\b/.test(page), "no api kept for the life of the page");
+    assert.match(page, /await connector\.next\(\)/);
+    assert.match(page, /if \(got\.problem\) \{ clearReading\(/);
+    assert.ok(!/api\.versionLogin|versionLogin = true/.test(read("tools/what-broke/what-broke-read.js")));
   });
 
   await test("page: the version note sits near 'Read at', is cleared with the reading, and the files and the copy carry it", () => {

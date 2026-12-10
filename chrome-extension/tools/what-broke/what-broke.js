@@ -11,6 +11,7 @@ import {
   summaryText, sectionCsv, sectionNotes, csvFileName, csvButtonNote, apiVersionNote, whenText, readAtText, nf, SESSION_EXPIRED_TEXT,
 } from "./what-broke-logic.js";
 import { runSections } from "./what-broke-read.js";
+import { createConnector } from "./what-broke-connect.js";
 import { SECTIONS } from "./what-broke-sections.js";
 import { demoApi, DEMO_KINDS, DEMO_HINTS } from "./what-broke-demo.js";
 
@@ -43,7 +44,7 @@ try { manifestVersion = chrome.runtime.getManifest().version; } catch { /* dev s
 
 // Kept in memory for this page only.
 const state = {
-  api: null, orgName: "", bounds: null, readAt: null, run: 0, reading: false,
+  orgName: "", orgKnown: false, bounds: null, readAt: null, run: 0, reading: false,
   versionNote: "", // set when the list of API versions could not be read: said near "Read at", in the copy and in every CSV
   states: new Map(), // section id -> {status, result?, problem?}
   open: new Set(), // details the person opened, so a redraw keeps them open
@@ -162,7 +163,7 @@ function currentBounds() {
 
 /** The start is not usable: show why, and take the old reading off the screen (it was for another period). Any reading
  * still arriving is dropped. */
-function clearReading(message) {
+function clearReading(message, raw = "", readAtLine = "Nothing is read yet. Choose a start, or another period.") {
   state.run++;
   state.reading = false;
   state.bounds = null;
@@ -172,17 +173,16 @@ function clearReading(message) {
   state.states = new Map();
   state.shown = new Map();
   $("#periodLine").textContent = "";
-  $("#readAt").textContent = "Nothing is read yet. Choose a start, or another period.";
+  $("#readAt").textContent = readAtLine;
   $("#sections").replaceChildren();
   $("#sections").removeAttribute("aria-busy");
   $("#copy").disabled = true;
   $("#copyFallback").hidden = true;
-  showError(message);
+  showError(message, raw);
   drawAnswer();
 }
 
 async function refresh() {
-  if (!state.api) return;
   const bounds = currentBounds();
   if (!bounds.ok) { clearReading(bounds.error); return; }
   showError("");
@@ -198,7 +198,14 @@ async function refresh() {
   $("#readAt").textContent = "Reading...";
   $("#sections").setAttribute("aria-busy", "true");
   drawAll();
-  const { loginLost } = await runSections(state.api, SECTIONS, bounds, {
+  // A new connection for every reading: the page may have been open for a day, so the login is found again, and nothing
+  // about an earlier reading (a lost login, a failed version list) is carried over.
+  const got = DEMO ? { api: demoApi(state.demoKind, new Date(), { delayMs: 250 }) } : await connector.next();
+  if (token !== state.run) return; // a newer reading took over while connecting
+  if (got.problem) { clearReading(got.problem.message, got.problem.raw, "Nothing is read yet."); return; }
+  if (!state.orgKnown && !DEMO) await showOrg(got.api);
+  if (token !== state.run) return;
+  const { loginLost } = await runSections(got.api, SECTIONS, bounds, {
     isCurrent: () => token === state.run,
     onVersion: ({ failed, login, version }) => {
       state.versionNote = login ? SESSION_EXPIRED_TEXT : failed ? apiVersionNote({ versionListFailed: true }, version) : "";
@@ -278,45 +285,40 @@ $("#copy").addEventListener("click", copyNow);
 
 async function start() {
   if (DEMO) {
-    const connect = () => { state.api = demoApi(state.demoKind, new Date(), { delayMs: 250 }); };
-    connect();
     state.orgName = "Made-up demo org";
     $("#org").replaceChildren(el("span", { class: "badge demo", text: "DEMO" }), " Made-up failures, no org connected");
     $("#demoHints").hidden = false;
     $("#demoKind").replaceChildren(...DEMO_KINDS.map((k) => el("option", { value: k.value, text: k.label })));
     $("#demoKind").value = state.demoKind;
-    $("#demoKind").addEventListener("change", () => { state.demoKind = $("#demoKind").value; connect(); refresh(); });
+    $("#demoKind").addEventListener("change", () => { state.demoKind = $("#demoKind").value; refresh(); });
     $("#demoHintList").replaceChildren(...DEMO_HINTS.map((h) => el("li", { text: h })));
     return true;
   }
-  let session;
+  if (DEV) { $("#org").textContent = "Local dev server"; return true; }
+  if (HOST && typeof chrome !== "undefined" && chrome.cookies) { $("#org").textContent = HOST; return true; }
+  $("#org").textContent = "No org connected. Open this page from the Salesforce Capability Pack button on a Salesforce tab.";
+  $("#refresh").disabled = true;
+  $("#copy").disabled = true;
+  return false;
+}
+
+// The session is found again for every reading (see what-broke-connect.js), so Refresh works after a lost login or a
+// failed first connection. Refresh stays usable in both cases.
+const connector = createConnector({
+  dev: DEV, host: HOST || "", cookies: typeof chrome !== "undefined" ? chrome.cookies : null, findSession,
+  makeApi: (session) => new SfApi(session),
+  devSession: { apiHost: location.host, sessionId: "dev", base: `${location.origin}/sf` },
+});
+
+/** The org's name and kind in the header, once it could be read. A failure keeps the host and is tried again at the next Refresh. */
+async function showOrg(api) {
+  const host = HOST || "";
   try {
-    if (DEV) {
-      session = { apiHost: location.host, sessionId: "dev", base: `${location.origin}/sf` };
-    } else if (HOST && typeof chrome !== "undefined" && chrome.cookies) {
-      $("#org").textContent = `Connecting to ${HOST}...`;
-      session = await findSession(HOST, chrome.cookies);
-    } else {
-      $("#org").textContent = "No org connected. Open this page from the Salesforce Capability Pack button on a Salesforce tab.";
-      $("#refresh").disabled = true;
-      $("#copy").disabled = true;
-      return false;
-    }
-  } catch (e) {
-    $("#org").textContent = `Could not connect${HOST ? " to " + HOST : ""}.`;
-    $("#refresh").disabled = true;
-    showError(e?.status === 401 || /session/i.test(e?.message || "") ? e.message : "Could not connect to the org. If you have been away a while, reload the Salesforce tab and try again.", e?.message);
-    return false;
-  }
-  state.api = new SfApi(session);
-  const host = DEV ? (HOST || "") : (HOST || session.apiHost);
-  $("#org").textContent = DEV ? "Local dev server" : host;
-  try {
-    const org = await readOrg(state.api, host);
+    const org = await readOrg(api, host);
     state.orgName = org.name || host;
+    state.orgKnown = true;
     $("#org").replaceChildren(el("strong", { text: org.name || host }), " ", el("span", { class: `badge ${org.isSandbox ? "sbx" : "prod"}`, text: org.isSandbox ? "Sandbox" : "Production" }));
   } catch { /* the header keeps the host; the sections report their own problems */ }
-  return true;
 }
 
 drawAll();

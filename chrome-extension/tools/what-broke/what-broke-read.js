@@ -59,13 +59,15 @@ export async function runSections(api, sections, bounds, { onUpdate, onVersion, 
   // The org's newest API version, once, before any section reads: an older version silently leaves out rows about newer features.
   // useNewestVersion never throws and does not say why a read failed, so the one read of the version list is watched here:
   // a 401 means the login is gone, which the page says in words of its own.
+  // The api object itself is not changed while it is watched: a small stand-in whose `get` notes the status of the version
+  // read and passes everything on is used for that one read only; what useNewestVersion sets on it is copied back.
   let versionStatus = null;
-  const had = Object.prototype.hasOwnProperty.call(api, "get");
-  const original = api.get;
-  api.get = async function (...args) {
-    try { return await original.apply(this, args); } catch (e) { if (args[0] === "/services/data/") versionStatus = e?.status ?? null; throw e; }
+  const watched = Object.create(api);
+  watched.get = async function (...args) {
+    try { return await api.get(...args); } catch (e) { if (args[0] === "/services/data/") versionStatus = e?.status ?? null; throw e; }
   };
-  try { await useNewestVersion(api); } finally { if (had) api.get = original; else delete api.get; }
+  await useNewestVersion(watched);
+  for (const k of ["newestVersionPromise", "apiVersion", "versionListFailed"]) if (Object.prototype.hasOwnProperty.call(watched, k)) api[k] = watched[k];
   await Promise.all(sections.map(async (s) => {
     say(s.id, { status: "pending" });
     try {
@@ -76,7 +78,8 @@ export async function runSections(api, sections, bounds, { onUpdate, onVersion, 
       if (problem.login) { loginLost = problem; say(s.id, { status: "login", problem }); } else say(s.id, { status: "unreadable", problem });
     }
   }));
-  if (versionStatus === 401) api.versionLogin = true; // remembered: a later refresh does not read the list again
-  if (isCurrent()) onVersion?.({ failed: api.versionListFailed === true, login: api.versionLogin === true, version: api.apiVersion });
-  return { loginLost, versionLogin: api.versionLogin === true };
+  // Not remembered on the api: the page makes a new SfApi for every reading, so a lost login or a failed list is tried again.
+  const versionLogin = versionStatus === 401;
+  if (isCurrent()) onVersion?.({ failed: api.versionListFailed === true, login: versionLogin, version: api.apiVersion });
+  return { loginLost, versionLogin };
 }

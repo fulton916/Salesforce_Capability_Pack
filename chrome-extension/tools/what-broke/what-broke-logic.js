@@ -287,7 +287,7 @@ export function plainProblem(e, { what = "this", needs = "" } = {}) {
   const raw = String(e?.detail || e?.message || e || "");
   const status = e?.status;
   const code = String(e?.errorCode || "");
-  if (status === 401) return { message: e.message, raw, login: true };
+  if (status === 401) return { message: SESSION_EXPIRED_TEXT, raw, login: true };
   if (/REQUEST_LIMIT_EXCEEDED/i.test(`${code} ${raw}`)) return { message: REQUEST_LIMIT_TEXT, raw, login: false };
   if (status === 403 || /INSUFFICIENT_ACCESS|NO_ACCESS/i.test(code)) {
     return { message: `Salesforce did not let you read ${what}.${needs ? ` You need ${needs}.` : ""} Ask your Salesforce administrator.`, raw, login: false };
@@ -296,9 +296,9 @@ export function plainProblem(e, { what = "this", needs = "" } = {}) {
     return { message: `This org does not offer ${what} to this page.${needs ? ` It needs ${needs}.` : ""}`, raw, login: false };
   }
   if (status === undefined && (e instanceof TypeError || /fetch|network|Failed to fetch/i.test(raw))) {
-    return { message: "The connection to Salesforce was lost. Check your network, then try again.", raw, login: false };
+    return { message: "The connection to Salesforce was lost. Check your network, then press Refresh.", raw, login: false };
   }
-  return { message: `Could not read ${what}. Try again; if it keeps happening, open Technical details and share them.`, raw, login: false };
+  return { message: `Could not read ${what}. Press Refresh to try again; if it keeps happening, open Technical details and share them.`, raw, login: false };
 }
 
 // ---------- the answer at the top ----------
