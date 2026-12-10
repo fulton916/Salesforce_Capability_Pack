@@ -79,3 +79,4 @@ button.mini { padding: 2px 10px; font-size: 13px; }
 .guard { border-left-color: var(--risk); }
 .guard p { margin: 0 0 6px; }
 #changePanel:empty { display: none; }
+#error:focus { outline: none; }

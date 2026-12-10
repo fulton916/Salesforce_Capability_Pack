@@ -13,6 +13,9 @@
 .change-panel th { white-space: normal; }
 /* break between words where possible (never in the middle of a word, as "anywhere" would on a narrow screen); a long unbroken value makes the table scroll in its own box */
 .change-panel td { overflow-wrap: break-word; word-break: normal; max-width: 320px; }
+/* line breaks and repeated spaces in an old or new value show as they are (the browser would fold them); long words still break */
+.change-panel .cp-valtext { white-space: pre-wrap; overflow-wrap: break-word; word-break: normal; }
+.change-panel .cp-invisible { margin: 4px 0 0; }
 .change-panel .cp-full { display: block; white-space: pre-wrap; max-height: 20em; overflow: auto; } /* a long value shown whole (Show all) */
 .change-panel .cp-skipped { margin: 12px 0; }
 .change-panel .cp-skipped summary { cursor: pointer; color: var(--link); }
@@ -36,6 +39,7 @@
   .change-panel .cp-wrap thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   .change-panel .cp-wrap tr { border: 1px solid var(--line); border-radius: var(--radius); margin: 0 0 8px; padding: 4px 8px; }
   .change-panel .cp-wrap td { border: 0; padding: 3px 0; overflow-wrap: anywhere; }
+  .change-panel .cp-valtext { overflow-wrap: anywhere; }
   .change-panel .cp-wrap td:empty { display: none; }
   .change-panel .cp-wrap td::before { content: attr(data-label); display: block; font-size: 12px; font-weight: 600; color: var(--muted); }
 }

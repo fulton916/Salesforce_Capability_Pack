@@ -156,10 +156,16 @@ function render() {
 // ---------- reading ----------
 
 /** Start a lookup. The newest lookup wins: an older one that is still reading is dropped, whenever it answers. */
-function load(text, { keepSearch = false, keepResults = false } = {}) {
+/** `from`: the button the person pressed (Refresh or Show). While reading it may be disabled or hidden, and the focus then falls to the page;
+ *  when the read ends and nothing usable has the focus, it goes back to that button, or to the error when reading failed. */
+const usable = (n) => !!n && n.isConnected && !n.disabled && !n.inert && !n.closest("[inert]") && n.checkVisibility?.() !== false;
+const focusLost = () => { const a = document.activeElement; return !a || a === document.body || !usable(a); };
+function giveFocusBack(target) { if (focusLost() && usable(target)) target.focus(); }
+function load(text, { keepSearch = false, keepResults = false, from = null } = {}) {
   const p = parseInput(text);
   showError("");
   if (p.error) {
+    editor.readFailed();
     // Nothing is being looked up, so nothing of an earlier record may stay on screen next to this sentence.
     tracker.cancel();
     state.facts = null;
@@ -168,10 +174,11 @@ function load(text, { keepSearch = false, keepResults = false } = {}) {
     setProgress("");
     $("#refresh").disabled = false;
     showError(p.error);
+    giveFocusBack(from && $("#error"));
     return Promise.resolve(false);
   }
   $("#recordInput").value = p.id;
-  let read = false; // true once this record was read and drawn
+  let read = false, failed = false; // read: true once this record was read and drawn
   return runLookup(tracker, p.id, (progress) => readRecord(state.api, p.id, { progress }), {
     onStart() {
       $("#refresh").disabled = true;
@@ -186,15 +193,15 @@ function load(text, { keepSearch = false, keepResults = false } = {}) {
       await editor.prepare(facts); // may this object be changed, and are the pending changes for this record?
       if (state.facts === facts) { render(); read = true; } // not when another record was asked for meanwhile
     },
-    onError(e) { const w = errorWords(e); showError(w.message, w.raw); },
-    onDone() { setProgress(""); $("#refresh").disabled = false; },
+    onError(e) { failed = true; editor.readFailed(); const w = errorWords(e); showError(w.message, w.raw); },
+    onDone() { setProgress(""); $("#refresh").disabled = false; if (from) giveFocusBack(failed ? $("#error") : from); },
   }).then(() => read);
 }
 
 // Asking for another record, or Refresh, first asks about changes that are not saved (editor.guard).
-$("#show").addEventListener("click", () => editor.guard(() => load($("#recordInput").value)));
-$("#recordInput").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); editor.guard(() => load($("#recordInput").value)); } });
-$("#refresh").addEventListener("click", () => { if (state.id) editor.guard(() => load(state.id, { keepSearch: true })); });
+$("#show").addEventListener("click", () => editor.guard(() => load($("#recordInput").value, { from: $("#show") })));
+$("#recordInput").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); editor.guard(() => load($("#recordInput").value, { from: $("#show") })); } });
+$("#refresh").addEventListener("click", () => { if (state.id) editor.guard(() => load(state.id, { keepSearch: true, from: $("#refresh") })); });
 let timer;
 $("#search").addEventListener("input", () => { clearTimeout(timer); timer = setTimeout(applyFilter, 120); });
 $("#hideEmpty").addEventListener("change", applyFilter);

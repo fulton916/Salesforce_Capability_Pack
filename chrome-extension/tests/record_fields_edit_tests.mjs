@@ -10,8 +10,8 @@ import path from "node:path";
 
 import { SfApi } from "../shared/sfconn.js";
 import { useDevStorage } from "../shared/menu-settings.js";
-import { planUpdate, savePlan, WriteError, canChangeObject } from "../shared/org-write.js";
-import { valueShown, clipPair, RESTORE_TEXT, mountChangePanel } from "../shared/change-panel.js";
+import { planUpdate, savePlan, WriteError, canChangeObject, sameValue } from "../shared/org-write.js";
+import { valueShown, clipPair, sameBreaks, invisibleNote, INVISIBLE_TEXT, RESTORE_TEXT, mountChangePanel } from "../shared/change-panel.js";
 import { createFakeOrg } from "../dev/fake-org.js";
 import { readRecord } from "../tools/record-fields/record-fields-read.js";
 import { buildRows } from "../tools/record-fields/record-fields-logic.js";
@@ -20,7 +20,7 @@ import { readPicklistUi, readLookup } from "../tools/record-fields/record-fields
 import {
   whyNotEditable, inputKind, compoundParents, readInput, readNumber, initialInput, wallToInstant, instantToWall, zoneLabel, picklistChoices, dependentWarnings, recordTypeFor,
   changedSinceRead, changedSinceText, afterSave, refusalWords, lookupObjectOk, pendingLine, numberHint, sentFromPlan, ALTERED_NOTE,
-  timeText, labelsWithNames, TRIM_NOTE, SWITCHED_OFF_NOTE, SWITCHED_OFF_SAVING_NOTE, OFF_AFTER_SAVE_NOTE, OFF_NOTES,
+  longTextCount, timeText, labelsWithNames, TRIM_NOTE, statusAfterSwitchOff, SWITCHED_OFF_NOTE, SWITCHED_OFF_SAVING_NOTE, OFF_AFTER_SAVE_NOTE, OFF_NOTES,
 } from "../tools/record-fields/record-fields-edit-logic.js";
 import { createEditor } from "../tools/record-fields/record-fields-edit.js";
 
@@ -98,7 +98,7 @@ export async function run(test) {
     const long = readInput(F("string", { length: 5, label: "Code" }), "abcdef");
     assert.equal(long.ok, false);
     assert.match(long.why, /allows 5 characters, and this has 6\. This page never shortens text/);
-    assert.equal(readInput(F("textarea", { length: 20 }), "line 1\nline 2").value, "line 1\nline 2");
+    assert.equal(readInput(F("textarea", { length: 20 }), "line 1\nline 2").value, "line 1\r\nline 2", "no stored value: Salesforce's own kind of line break");
     assert.match(readInput(F("string", { label: "Name", nillable: false }), "   ").why, /needs a value/);
     assert.match(readInput(F("string", { label: "Fax" }), "").why, /Make empty/, "a field that may be empty points at Make empty");
     assert.equal(readInput(F("email"), "a@example.com").ok, true);
@@ -273,7 +273,7 @@ export async function run(test) {
     const run = (pending, record) => dependentWarnings({ pending, fields: [REGION, TIER], record, choicesFor });
     const w = run(p("NA"), { Region__c: "EMEA", Tier__c: "Bronze" });
     assert.equal(w.length, 1);
-    assert.match(w[0], /Tier holds "Bronze", which does not fit Region = NA\. Change Tier too\./);
+    assert.match(w[0], /Tier holds "Bronze", which does not fit Region = North America \(NA\)\. Change Tier too\./, "the label first, the stored code in brackets");
     assert.deepEqual(run(p("EMEA"), { Region__c: "NA", Tier__c: "Bronze" }), [], "Bronze fits EMEA");
     assert.deepEqual(run(p("NA"), { Region__c: "EMEA", Tier__c: null }), [], "an empty dependent field has nothing to fix");
     const both = p("NA");
@@ -282,6 +282,35 @@ export async function run(test) {
     both.set("Tier__c", { name: "Tier__c", value: "Bronze" });
     assert.equal(run(both, { Region__c: "EMEA", Tier__c: "Bronze" }).length, 1, "but not to a value that does not fit");
     assert.deepEqual(run(new Map(), { Region__c: "EMEA", Tier__c: "Bronze" }), [], "no pending controlling field, no warning");
+  });
+
+  await test("record-fields edit: the dependent value in the warning is shown by its label, with the code in brackets when they differ", () => {
+    const D = F("picklist", { name: "Tier__c", label: "Tier", controllerName: "Region__c", picklistValues: [{ value: "B1", label: "Bronze", active: true, validFor: "QA==" }] });
+    const R = F("picklist", { name: "Region__c", label: "Region", picklistValues: [{ value: "NA", label: "North America", active: true }, { value: "X", label: "X", active: true }] });
+    const none = () => [];
+    const w = dependentWarnings({ pending: new Map([["Region__c", { name: "Region__c", value: "NA" }]]), fields: [R, D], record: { Region__c: "X", Tier__c: "B1" }, choicesFor: none });
+    assert.match(w[0], /Tier holds "Bronze \(B1\)", which does not fit Region = North America \(NA\)\./);
+    const same = dependentWarnings({ pending: new Map([["Region__c", { name: "Region__c", value: "X" }]]), fields: [R, D], record: { Region__c: "NA", Tier__c: "B1" }, choicesFor: none });
+    assert.match(same[0], /Region = X\./, "label equal to the code: the code once");
+  });
+
+  await test("record-fields edit: a switch-off after a save keeps the result of that save, and a sentence about an object is not 'a Account'", () => {
+    const saved = "Saved 2 fields. The record was read again and shows what Salesforce has now.", also = "Also changed by Salesforce or your org's automation: Fax.";
+    assert.deepEqual(statusAfterSwitchOff([saved, also], saved), [saved, also, SWITCHED_OFF_NOTE], "the result stays, the switched-off sentence follows");
+    assert.deepEqual(statusAfterSwitchOff([saved, also, OFF_AFTER_SAVE_NOTE], saved), [saved, also, SWITCHED_OFF_NOTE], "no second sentence about the same thing");
+    const refused = "Salesforce did not save this. Your changes are kept below.";
+    assert.deepEqual(statusAfterSwitchOff([refused, "Phone: bad."], refused), ["Salesforce did not save this.", "Phone: bad.", SWITCHED_OFF_NOTE], "a refused save: kept, but nothing is kept below any more");
+    assert.deepEqual(statusAfterSwitchOff(["Not saved. Your changes are kept below: correct them and review again."], "Not saved. Your changes are kept below: correct them and review again."), ["Not saved.", SWITCHED_OFF_NOTE]);
+    assert.deepEqual(statusAfterSwitchOff(["The record was read again while the preview was being made."], saved), [SWITCHED_OFF_NOTE], "anything that is not a save result is replaced");
+    assert.deepEqual(statusAfterSwitchOff([], ""), [SWITCHED_OFF_NOTE]);
+    for (const f of ["tools/record-fields/record-fields-edit-logic.js", "tools/record-fields/record-fields-edit-read.js", "tools/record-fields/record-fields-edit.js", "tools/record-fields/record-fields.js"]) assert.ok(!/(a|an) \$\{/.test(code(read(ext(f)))), `${f}: no "a/an" in front of a label`);
+  });
+
+  await test("record-fields edit: the focus goes only to a target that can take it, after the last redraw", () => {
+    const src = code(read(ext("tools/record-fields/record-fields-edit.js")));
+    assert.ok(!/\$\("#editStatus"\)\.focus\(\)/.test(src), "never straight onto a status that may still be hidden");
+    assert.equal(src.match(/\.focus\(\)/g).length, 1, "the only .focus() is inside focusIf");
+    assert.ok(/await rerender\(\);[^}]*toStatus/.test(src), "the switch-off focus comes after the redraw");
   });
 
   // ===== lookups =====
@@ -311,7 +340,7 @@ export async function run(test) {
       const parent = facts.fields.find((f) => f.name === "ParentId");
       const wrong = await readLookup(api, parent, IDS.case);
       assert.equal(wrong.ok, false);
-      assert.match(wrong.why, /Parent Account ID can only point to Account, not to a Case record/);
+      assert.match(wrong.why, /Parent Account ID can only point to Account, not to this kind of record: Case/);
       const missing = await readLookup(api, parent, IDS.notFound);
       assert.deepEqual([missing.ok, missing.why], [false, "Salesforce found no Account record with that Id that you can see."]);
       assert.match((await readLookup(api, parent, "")).why, /Paste a record Id/);
@@ -320,7 +349,7 @@ export async function run(test) {
       assert.match((await readLookup(api, parent, IDS.noAccess)).why, /did not let this page read that Account record/);
       await assert.rejects(readLookup(api, parent, IDS.expired), /expired/i, "an expired login is not told as 'not found'");
       assert.deepEqual(lookupObjectOk(parent, "Account"), { ok: true });
-      assert.match(lookupObjectOk({ label: "Related To", referenceTo: ["Account", "Case"] }, "Contact", (n) => n).why, /Account or Case, not to a Contact record/);
+      assert.match(lookupObjectOk({ label: "Related To", referenceTo: ["Account", "Case"] }, "Contact", (n) => n).why, /Account or Case, not to this kind of record: Contact/);
     });
   });
 
@@ -555,6 +584,37 @@ export async function run(test) {
     assert.ok(/Show all/.test(src) && /textContent = all \? full : shown/.test(src), "a cut value has a Show all that puts in the whole text, as text");
   });
 
+  await test("record-fields edit: old and new are compared and shown with the same line breaks, and a change nobody can see is said in one line", () => {
+    assert.equal(sameBreaks("a\r\nb\rc\nd"), "a\nb\nc\nd");
+    const lines = Array.from({ length: 40 }, (_, i) => `line ${i} of the text`).join("\n");
+    const salesforce = (lines + "\nthe end is wrong").replace(/\n/g, "\r\n"), typed = lines + "\nthe end is right";
+    const [o, n] = clipPair(salesforce, typed);
+    assert.ok(!o.includes("\r") && !n.includes("\r"), "no carriage returns are shown");
+    assert.ok(o.includes("wrong") && n.includes("right") && o.startsWith("…") && n.startsWith("…"), "the real difference is in view, not the first line break");
+    assert.deepEqual(clipPair("a\r\nb", "a\nb"), ["a\nb", "a\nb"]);
+    assert.equal(invisibleNote("one two", "one  two"), INVISIBLE_TEXT, "repeated spaces");
+    assert.equal(invisibleNote("one two", "one two "), INVISIBLE_TEXT, "trailing space");
+    assert.equal(invisibleNote("one two", "one\ntwo"), INVISIBLE_TEXT, "only a line break");
+    assert.equal(invisibleNote("one\u00a0two", "one two"), INVISIBLE_TEXT, "kind of space");
+    assert.equal(invisibleNote("one two", "one three"), "");
+    assert.equal(invisibleNote("same", "same"), "");
+    const src = code(read(ext("shared/change-panel.js"))), css = read(ext("shared/change-panel.css"));
+    assert.ok(/class: "cp-valtext"/.test(src) && /\.cp-valtext \{[^}]*white-space: pre-wrap[^}]*overflow-wrap: break-word/.test(css), "values keep their line breaks and spaces, long words still break");
+    assert.ok(/@media \(max-width: 480px\)[\s\S]*\.cp-valtext \{ overflow-wrap: anywhere/.test(css), "and on a narrow screen");
+  });
+
+  await test("record-fields edit: the list of waiting changes, a row's 'Will change to' and the announcement are cut like the review; a failed read clears focusBack and gives the focus back (source checks)", () => {
+    const src = code(read(ext("tools/record-fields/record-fields-edit.js"))), page = code(read(ext("tools/record-fields/record-fields.js")));
+    assert.ok(/shortPair\(name, p\.display\)\[1\]/.test(src) && /shortPair\(p\.name, p\.display\)/.test(src) && /will change to \$\{shortPair\(name, res\.display\)\[1\]\}/.test(src));
+    const [co, cn] = clipPair("old", "x".repeat(32000));
+    assert.equal(co, "old"); assert.equal(cn.length, 201, "a 32,000 character value is shown as 200 characters and an ellipsis");
+    assert.ok(/readFailed: \(\) => \{ focusBack = ""; \}/.test(src), "the editor can forget where the focus was to go");
+    assert.ok((page.match(/editor\.readFailed\(\)/g) || []).length === 2, "a read that fails (or cannot start) clears it");
+    assert.ok(/from: \$\("#refresh"\)/.test(page) && /from: \$\("#show"\)/.test(page));
+    assert.ok(/if \(from\) giveFocusBack\(failed \? \$\("#error"\) : from\)/.test(page) && /function giveFocusBack\(target\) \{ if \(focusLost\(\) && usable\(target\)\)/.test(page), "only when nothing usable has the focus");
+    assert.ok(/id="error"[^>]*tabindex="-1"/.test(read(ext("tools/record-fields/record-fields.html"))), "the error can take focus");
+  });
+
   await test("record-fields edit: a save is judged by what the plan held, not by what is pending later", () => {
     const snap = [{ name: "Phone" }, { name: "Website" }];
     const plan = { rows: [{ fields: [{ field: "Phone" }] }] };
@@ -627,7 +687,7 @@ export async function run(test) {
 
   await test("record-fields edit: once the switch is on again, no panel or sentence about 'turned off' is left; an editor open during a save is locked, not lost", () => {
     const src = code(read(ext("tools/record-fields/record-fields-edit.js")));
-    assert.ok(/status\.every\(\(t\) => OFF_NOTES\.includes\(t\)\)\) status = \[\]/.test(src) && /if \(unused\) \{ mounted\?\.destroy\(\)/.test(src), "an unused panel goes with the switch, the off sentences go when it is on");
+    assert.ok(/status = status\.filter\(\(t\) => !OFF_NOTES\.includes\(t\)\)/.test(src) && /if \(unused\) \{ mounted\?\.destroy\(\)/.test(src), "an unused panel goes with the switch, the off sentences go when it is on");
     assert.ok(OFF_NOTES.includes(SWITCHED_OFF_NOTE) && OFF_NOTES.includes(SWITCHED_OFF_SAVING_NOTE));
     assert.ok(/open\.node\.inert = on/.test(src) && /what you typed stays in it/.test(src), "the open editor is locked with its text during a save");
   });
@@ -641,6 +701,47 @@ export async function run(test) {
   await test("record-fields edit: labels the page names twice carry the API name", () => {
     const fields = [{ name: "A__c", label: "Status" }, { name: "B__c", label: "Status" }, { name: "C__c", label: "Fax" }];
     assert.deepEqual(labelsWithNames(["A__c", "B__c", "C__c", "Gone__c"], fields), ["Status (A__c)", "Status (B__c)", "Fax", "Gone__c"]);
+  });
+
+  await test("record-fields edit: a long text is sent with the line breaks the stored value has, and counted as sent", () => {
+    const f = F("textarea", { length: 20, label: "Notes" });
+    const crlf = "one\r\ntwo\r\nthree", lf = "one\ntwo\nthree";
+    assert.equal(readInput(f, "one\ntwo\nfour", { current: crlf }).value, "one\r\ntwo\r\nfour", "stored with \\r\\n: sent with \\r\\n");
+    assert.equal(readInput(f, "one\ntwo\nfour", { current: lf }).value, "one\ntwo\nfour", "stored with only \\n: sent with \\n");
+    assert.equal(readInput(f, "a\nb", { current: "plain" }).value, "a\r\nb", "no line breaks stored: \\r\\n");
+    assert.equal(readInput(f, "a\nb", { current: null }).value, "a\r\nb", "empty: \\r\\n");
+    assert.equal(readInput(f, "one\ntwo\nfour", { current: "x\r\ny\nz" }).value, "one\r\ntwo\r\nfour", "any \\r\\n: \\r\\n");
+    // the only change is one word: every other byte is as stored
+    const old = "alpha\r\nbeta\r\n\r\ngamma delta", res = readInput(F("textarea", { length: 100 }), initialInput(F("textarea"), old).replace("delta", "omega"), { current: old });
+    assert.equal(res.value, old.replace("delta", "omega"));
+    assert.equal(res.note, "", "the kind of line break alone is no reason for a note about removed spaces");
+    assert.equal(res.display, "alpha\nbeta\n\ngamma omega", "shown with visible line breaks");
+    assert.equal(initialInput(F("textarea"), old), "alpha\nbeta\n\ngamma delta", "the box starts with \\n");
+    assert.equal(readInput(F("textarea", { length: 100 }), "x\n", { current: old }).note, TRIM_NOTE, "a real trim is still told");
+    assert.equal(readInput(F("textarea", { length: 100 }), "x\r\ny", { current: lf }).value, "x\ny", "a pasted \\r\\n follows the stored kind too");
+    // length: a \r\n is two characters
+    assert.equal(readInput(f, "123456789\n123456789", { current: crlf }).ok, true, "9 + 2 + 9 = 20");
+    const over = readInput(f, "123456789\n1234567890", { current: crlf });
+    assert.equal(over.ok, false);
+    assert.match(over.why, /allows 20 characters, and this has 21/);
+    assert.equal(readInput(f, "123456789\n1234567890", { current: lf }).ok, true, "with \\n it is 20");
+    // the count under the box
+    const c = longTextCount(f, "123456789\n123456789", crlf);
+    assert.equal(c.n, 20); assert.equal(c.over, false);
+    assert.match(c.text, /^20 of 20 characters\. Each line break counts as two characters\.$/);
+    assert.equal(longTextCount(f, "123456789\n1234567890", crlf).over, true);
+    assert.doesNotMatch(longTextCount(F("textarea", { length: 1000 }), "a\nb", crlf).text, /two/, "far from the limit: no hint");
+    assert.doesNotMatch(longTextCount(f, "123456789\n1234567890", lf).text, /two/, "\\n counts as one: no hint");
+    assert.doesNotMatch(longTextCount(f, "123456789012345678901", crlf).text, /two/, "no line break: no hint");
+    assert.match(longTextCount(f, " a\n", crlf).text, /removed/);
+  });
+
+  await test("record-fields edit: a long text with line breaks that did not change is not a change", () => {
+    const old = "a\r\nb";
+    assert.equal(sameValue("textarea", old, readInput(F("textarea", { length: 50 }), "a\nb", { current: old }).value), true);
+    const sent = [{ name: "N", type: "textarea", value: "a\r\nb2" }];
+    assert.equal(afterSave(sent, { N: old }, { N: "a\r\nb2" }, [{ name: "N", type: "textarea" }]).typed.get("N"), "same");
+    assert.equal(afterSave(sent, { N: old }, { N: "a\r\nb3" }, [{ name: "N", type: "textarea" }]).typed.get("N"), "different");
   });
 
   await test("record-fields edit: text with spaces or line breaks at its ends is told it was trimmed; a time reads 08:30", () => {

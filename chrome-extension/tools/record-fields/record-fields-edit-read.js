@@ -36,7 +36,7 @@ export async function readLookup(api, f, text) {
   };
   let nameField;
   try { nameField = ((await api.describe(target.name)).fields || []).find((x) => x.nameField)?.name; } catch (e) { return fail(e); }
-  if (!nameField || !NAME_RE.test(nameField)) return { ok: false, why: `This page cannot read the name of a ${target.label} record.` };
+  if (!nameField || !NAME_RE.test(nameField)) return { ok: false, why: `This page cannot read the name of this kind of record: ${target.label}.` };
   try {
     const { records } = await api.query(`SELECT Id, ${nameField} FROM ${target.name} WHERE Id = ${soqlString(p.id)} LIMIT 1`);
     if (!records[0]) return { ok: false, why: `Salesforce found no ${target.label} record with that Id that you can see.` };

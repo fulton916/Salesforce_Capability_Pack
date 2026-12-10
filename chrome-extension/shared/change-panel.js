@@ -40,10 +40,20 @@ export function confirmHint(plan, c, typed) {
 const plural = (n, one, many) => `${n.toLocaleString("en-US")} ${n === 1 ? one : many}`;
 const SHOWN_CHARS = 200;
 const clip = (s, n = SHOWN_CHARS) => (s.length > n ? s.slice(0, n) + "…" : s);
-/** The part of a long old and new value that the preview shows: [old, new]. Each is cut at SHOWN_CHARS; when both are the same for that
- *  long, both start a little before the first difference instead (with "…" on the side that was cut), so the difference is in view.
- *  A value that is not cut is shown whole; a cut one has its whole text behind "Show all". */
+/** The same line breaks for both sides when comparing and showing: Salesforce gives \r\n, a browser's text box gives \n. Display only; nothing sent or downloaded uses it. */
+export const sameBreaks = (s) => String(s ?? "").replace(/\r\n?/g, "\n");
+const looks = (s) => sameBreaks(s).replace(/\s+/g, " ").trim();
+export const INVISIBLE_TEXT = "Only spaces or line breaks are different.";
+/** One short sentence when the old and the new value differ only in something a person cannot see (trailing spaces, kinds of spaces, line breaks); "" otherwise. */
+export function invisibleNote(a, b) {
+  a = String(a ?? ""); b = String(b ?? "");
+  return a !== b && looks(a) === looks(b) ? INVISIBLE_TEXT : "";
+}
+/** The part of a long old and new value that the preview shows: [old, new]. Both get the same line breaks (\n) first. Each is cut at SHOWN_CHARS;
+ *  when both are the same for that long, both start a little before the first difference instead (with "…" on the side that was cut), so the
+ *  difference is in view. A value that is not cut is shown whole; a cut one has its whole text behind "Show all". */
 export function clipPair(a, b, n = SHOWN_CHARS) {
+  a = sameBreaks(a); b = sameBreaks(b);
   if ((a.length <= n && b.length <= n) || a.slice(0, n) !== b.slice(0, n)) return [clip(a, n), clip(b, n)];
   let d = n;
   while (d < a.length && d < b.length && a[d] === b[d]) d++;
@@ -100,7 +110,7 @@ function el(tag, attrs = {}, ...kids) {
 const table = (head, rows) => el("div", { class: "cp-wrap" }, el("table", { role: "table" }, el("thead", { role: "rowgroup" }, el("tr", { role: "row" }, head.map((h) => el("th", { role: "columnheader", text: h })))), el("tbody", { role: "rowgroup" }, rows.map((r) => el("tr", { role: "row" }, r.map((c, i) => (c instanceof Node ? el("td", { role: "cell", "data-label": head[i] }, c) : el("td", { role: "cell", "data-label": head[i], text: c }))))))));
 /** A table cell for a value that may have been cut: the shown part, and when it was cut a "Show all" button that swaps in the whole text (text only). */
 function valueCell(shown, full) {
-  if (shown === full) return full;
+  if (shown === full) return el("span", { class: "cp-valtext", text: full });
   const text = el("span", { class: "cp-valtext", text: shown }), more = el("button", { type: "button", class: "mini", "aria-expanded": "false", text: "Show all" });
   let all = false;
   more.addEventListener("click", () => { all = !all; text.textContent = all ? full : shown; text.classList.toggle("cp-full", all); more.setAttribute("aria-expanded", String(all)); more.textContent = all ? "Show less" : "Show all"; });
@@ -173,8 +183,9 @@ export async function mountChangePanel(container, plan, { onDone, onPress, onSta
 
   const shown = changing.slice(0, SHOWN_RECORDS);
   const previewRows = shown.flatMap((r) => r.fields.map((f, i) => {
-    const o = create ? "" : valueShown(describeValue, f, "old"), n = valueShown(describeValue, f, "new"), [co, cn] = create ? ["", clip(n)] : clipPair(o, n);
-    return [i === 0 ? r.name : "", f.label, ...(create ? [] : [valueCell(co, o)]), valueCell(cn, n)];
+    const o0 = create ? "" : valueShown(describeValue, f, "old"), n0 = valueShown(describeValue, f, "new"), o = sameBreaks(o0), n = sameBreaks(n0), [co, cn] = create ? ["", clip(n)] : clipPair(o, n);
+    const same = create ? "" : invisibleNote(o0, n0); // both sides have the same line breaks here, so a change of only a line break or a space is said in words
+    return [i === 0 ? r.name : "", f.label, ...(create ? [] : [valueCell(co, o)]), same ? el("div", {}, valueCell(cn, n), el("p", { class: "hint cp-invisible", text: same })) : valueCell(cn, n)];
   }));
   const preview = changing.length
     ? el("div", {}, table(["Record", "Field", ...(create ? [] : ["Old value"]), "New value"], previewRows),

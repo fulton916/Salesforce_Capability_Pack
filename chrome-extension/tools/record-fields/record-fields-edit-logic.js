@@ -18,6 +18,9 @@ export const REREAD_NOTE = "The record was read again while the preview was bein
 export const TRIM_NOTE = "Spaces or line breaks at the start or end were removed, as Salesforce does.";
 /** Every sentence the page writes only because the switch went off (a later switch-on clears these and nothing else). */
 export const OFF_NOTES = [SWITCHED_OFF_NOTE, SWITCHED_OFF_SAVING_NOTE, NOT_SENT_OFF_NOTE];
+/** The status after the switch went off with no save running. `status`: what is shown now; `lastSave`: the first sentence of the last save's result.
+ *  The result of a save (also a refused or unknown one) stays, with the switched-off sentence after it; anything else is replaced by that sentence. "Your changes are kept below" is dropped from it: they are not kept any more. */
+export const statusAfterSwitchOff = (status, lastSave) => (lastSave && status.includes(lastSave) ? [...status.filter((t) => !OFF_NOTES.includes(t) && t !== OFF_AFTER_SAVE_NOTE).map((t) => t.replace(/ ?Your changes are kept below(?:: correct them and review again)?\./, "")), SWITCHED_OFF_NOTE] : [SWITCHED_OFF_NOTE]);
 /** A time of day for reading: "08:30" (seconds only when they are not zero), from "08:30:00.000Z". */
 export const timeText = (s) => { const m = /^(\d\d):(\d\d)(?::(\d\d))?/.exec(String(s ?? "")); return m ? `${m[1]}:${m[2]}${+m[3] ? `:${m[3]}` : ""}` : String(s ?? ""); };
 /** The labels of fields that were changed too, each with its API name in brackets when another field has the same label. */
@@ -54,6 +57,20 @@ export function whyNotEditable(f, { isParent = false, returned = true } = {}) {
   if (!CAN.has(f.type)) return "This page does not change this kind of field.";
   if (!returned) return "Salesforce did not return its value, so it is not known.";
   return null;
+}
+
+/** The line break a long text is stored with: \r\n when the stored value has any (Salesforce's own pages write it), \n when it has only \n, \r\n when it has none or is empty. */
+export const lineBreakOf = (current) => { const t = String(current ?? ""); return /\r\n/.test(t) || !/\n/.test(t) ? "\r\n" : "\n"; };
+/** The long text as it is sent: the box's text without spaces and line breaks at the ends, its line breaks as the stored value has them. */
+export const sentLongText = (raw, current) => String(raw ?? "").replace(/\r\n?/g, "\n").trim().replace(/\n/g, lineBreakOf(current));
+/** Under the box of a long text: how many characters are sent (a \r\n counts as two), and the hint about line breaks when near or over the limit. */
+export function longTextCount(f, raw, current) {
+  const sent = sentLongText(raw, current), n = sent.length, two = sent.includes("\r\n"), near = f.length > 0 && n >= f.length * 0.9;
+  const typed = String(raw ?? "").replace(/\r\n?/g, "\n");
+  return {
+    n, over: f.length > 0 && n > f.length,
+    text: [f.length > 0 ? `${n.toLocaleString("en-US")} of ${f.length.toLocaleString("en-US")} characters.` : "", two && near ? "Each line break counts as two characters." : "", typed !== typed.trim() ? "Spaces or line breaks at the start or end will be removed, as Salesforce does." : ""].filter(Boolean).join(" "),
+  };
 }
 
 /** Which input a field gets. */
@@ -132,6 +149,9 @@ export function picklistLabels(f, value) {
   return String(value ?? "").split(";").filter(Boolean).map(label);
 }
 
+/** A stored picklist value as a person reads it: its label, and the stored code in brackets when the two differ. */
+const labelWithCode = (f, v) => { const label = (f?.picklistValues || []).find((p) => p.value === v)?.label; return label && label !== v ? `${label} (${v})` : v; };
+
 /** The dependent fields whose value no longer fits once the pending controlling fields change.
  *  `choicesFor(dependentField, controllerValue)` gives the allowed [{value}] (or null when unknown). Returns plain sentences. */
 export function dependentWarnings({ pending, fields, record, choicesFor }) {
@@ -146,7 +166,7 @@ export function dependentWarnings({ pending, fields, record, choicesFor }) {
     if (!allowed) continue;
     const misfit = held.filter((v) => !allowed.some((a) => a.value === v));
     const ctl = fields.find((x) => x.name === d.controllerName);
-    if (misfit.length) out.push(`${d.label} holds "${misfit.join('", "')}", which does not fit ${ctl?.label || d.controllerName} = ${ctlText(ctlNew) || "(empty)"}. Change ${d.label} too.`);
+    if (misfit.length) out.push(`${d.label} holds ${misfit.map((v) => `"${labelWithCode(d, v)}"`).join(", ")}, which does not fit ${ctl?.label || d.controllerName} = ${ctlText(ctlNew) ? labelWithCode(ctl, ctlText(ctlNew)) : "(empty)"}. Change ${d.label} too.`);
   }
   return out;
 }
@@ -221,11 +241,13 @@ export function readInput(f, raw, ctx = {}) {
     if (iso.slice(0, 10) < MIN_DAY || iso.slice(0, 10) > MAX_DAY) return bad(`${f.label} needs a date between ${MIN_DAY} and ${MAX_DAY}.`);
     return good(iso, formatDateTime(iso, ctx.locale, zone), iso, w.twice ? "This time happens twice that day (the clocks go back). The first one is used." : "");
   }
-  const s = typeof raw === "string" ? raw.trim() : "";
+  const long = kind === "longtext" && typeof raw === "string";
+  const s = long ? sentLongText(raw, ctx.current) : typeof raw === "string" ? raw.trim() : "";
+  const shown = long ? s.replace(/\r\n/g, "\n") : s; // what a person reads: the line breaks as the box has them
   if (f.length > 0 && s.length > f.length) return bad(`${f.label} allows ${f.length.toLocaleString("en-US")} characters, and this has ${s.length.toLocaleString("en-US")}. This page never shortens text.`);
   if (kind === "email" && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(s)) return bad(`${f.label} needs an email address such as name@example.com.`);
   if (kind === "url" && /\s/.test(s)) return bad(`${f.label} needs an address without spaces.`);
-  return good(s, s, "", typeof raw === "string" && raw !== s ? TRIM_NOTE : "");
+  return good(s, shown, "", typeof raw === "string" && (long ? raw.replace(/\r\n?/g, "\n") !== shown : raw !== s) ? TRIM_NOTE : "");
 }
 
 /** What the input starts with, from the stored value. */
@@ -236,7 +258,7 @@ export function initialInput(f, stored, ctx = {}) {
   if (kind === "multipicklist") return String(stored).split(";").filter(Boolean);
   if (kind === "datetime") { const ms = Date.parse(String(stored).replace(/([+-]\d\d)(\d\d)$/, "$1:$2")); return Number.isNaN(ms) ? "" : instantToWall(ms, ctx.timeZone || browserZone()); }
   if (kind === "time") return timeText(stored);
-  return String(stored);
+  return kind === "longtext" ? String(stored).replace(/\r\n?/g, "\n") : String(stored); // the box keeps \n; the stored kind of line break is put back when sending
 }
 
 /** A pending change as one line: "Phone: 555 -> 777". */
@@ -276,5 +298,5 @@ export function refusalWords(row) {
 export function lookupObjectOk(f, objectName, labelOf = (n) => n) {
   const to = f.referenceTo || [];
   if (to.includes(objectName)) return { ok: true };
-  return { ok: false, why: `${f.label} can only point to ${to.map(labelOf).join(" or ") || "another kind of record"}, not to a ${labelOf(objectName)} record.` };
+  return { ok: false, why: `${f.label} can only point to ${to.map(labelOf).join(" or ") || "another kind of record"}, not to this kind of record: ${labelOf(objectName)}.` };
 }
