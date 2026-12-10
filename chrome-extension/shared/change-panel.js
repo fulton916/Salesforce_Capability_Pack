@@ -30,6 +30,13 @@ export async function hideUnlessAllowed(...elements) {
   return allowed;
 }
 
+/** What is still to type before Save works (plain words; "" when nothing). A box with something in it, or an empty box while the other one is
+ *  right, is named; with both boxes empty, everything that is needed is named. `c` is checkConfirmation's answer, `typed` the two boxes' texts. */
+export function confirmHint(plan, c, typed) {
+  const none = typed.count === "" && typed.orgName === "";
+  return [!c.countOk && (none || typed.count !== "" || (c.nameOk && typed.orgName !== "")) ? `Type ${plan.confirm.count} (the number of records) to confirm.` : "", !c.nameOk && (none || typed.orgName !== "" || c.countOk) ? `Type the org's name (${plan.confirm.orgName}) to confirm.` : ""].filter(Boolean).join(" ");
+}
+
 const plural = (n, one, many) => `${n.toLocaleString("en-US")} ${n === 1 ? one : many}`;
 const clip = (s, n = 200) => (s.length > n ? s.slice(0, n) + "…" : s);
 const exact = (v) => (v === null || v === undefined ? "null" : JSON.stringify(String(v)));
@@ -175,9 +182,7 @@ export async function mountChangePanel(container, plan, { onDone, onStart, onAbo
   const refresh = () => {
     const c = checkConfirmation(plan, typed());
     if (!started) saveBtn.disabled = !c.ok;
-    // say what is still missing for a box that has something in it, and for a box that is empty while the other one is right
-    const todo = [!c.countOk && (countBox.value !== "" || (c.nameOk && nameBox.value !== "")) ? `Type ${plan.confirm.count} (the number of records) to confirm.` : "", !c.nameOk && (nameBox.value !== "" || c.countOk) ? `Type the org's name (${plan.confirm.orgName}) to confirm.` : ""].filter(Boolean);
-    help.textContent = c.ok ? "Ready. This will save to " + plan.org.name + "." : todo.join(" ");
+    help.textContent = c.ok ? "Ready. This will save to " + plan.org.name + "." : confirmHint(plan, c, typed());
   };
   countBox.addEventListener("input", refresh);
   nameBox.addEventListener("input", refresh);
@@ -223,6 +228,7 @@ export async function mountChangePanel(container, plan, { onDone, onStart, onAbo
     }
     window.removeEventListener("beforeunload", leave);
     progressBox.hidden = true;
+    saveBtn.hidden = true; help.textContent = ""; // a save that has ended is not offered again, whatever the switch says later
     showResult(result);
     try { onDone?.(result); } catch { /* the tool's listener must not break the panel */ }
   }

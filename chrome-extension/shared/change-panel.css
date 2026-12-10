@@ -11,7 +11,8 @@
 .change-panel .cp-wrap { overflow-x: auto; margin: 8px 0; border: 1px solid var(--line); border-radius: var(--radius); }
 .change-panel .cp-wrap table { min-width: 0; }
 .change-panel th { white-space: normal; }
-.change-panel td { overflow-wrap: anywhere; max-width: 320px; }
+/* break between words where possible (never in the middle of a word, as "anywhere" would on a narrow screen); a long unbroken value makes the table scroll in its own box */
+.change-panel td { overflow-wrap: break-word; word-break: normal; max-width: 320px; }
 .change-panel .cp-skipped { margin: 12px 0; }
 .change-panel .cp-skipped summary { cursor: pointer; color: var(--link); }
 .change-panel .cp-confirm { border: 1px solid var(--line); border-radius: var(--radius); margin: 16px 0 0; padding: 12px 16px; }

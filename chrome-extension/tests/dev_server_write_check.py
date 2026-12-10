@@ -149,6 +149,10 @@ check(json.loads(b) == upd, "flag: the body is forwarded unchanged")
 seen.clear()
 st, _ = call(port, "POST", GOOD, new)
 check(st == 200 and seen[0][0] == "POST", "flag: a valid create is forwarded")
+seen.clear()
+st, _ = call(port, "POST", GOOD, {"allOrNone": False, "records": [{"attributes": {"type": "Invoice__c"}, "Name": "ZZ Write 1"}]})
+check(st == 200 and len(seen) == 1, "flag: a custom object (__c) is forwarded")
+check("Account" in ds.WRITE_STANDARD and "User" not in ds.WRITE_STANDARD and len(ds.WRITE_STANDARD) > 30, "the standard list is read from shared/org-write.js")
 
 seen.clear()
 bad_cases = [
@@ -176,6 +180,9 @@ bad_cases = [
     ("bad type", "POST", GOOD, {"allOrNone": False, "records": [{"attributes": {"type": "Account; x"}, "Name": "a"}]}, {}),
     ("attributes with url", "POST", GOOD, {"allOrNone": False, "records": [{"attributes": {"type": "Account", "url": "/x"}, "Name": "a"}]}, {}),
     ("bad field name", "POST", GOOD, {"allOrNone": False, "records": [{"attributes": {"type": "Account"}, "Name; x": "a"}]}, {}),
+    ("setup object", "POST", GOOD, {"allOrNone": False, "records": [{"attributes": {"type": "User"}, "Name": "a"}]}, {}),
+    ("permission set assignment", "POST", GOOD, {"allOrNone": False, "records": [{"attributes": {"type": "PermissionSetAssignment"}, "Name": "a"}]}, {}),
+    ("external object", "POST", GOOD, {"allOrNone": False, "records": [{"attributes": {"type": "Thing__x"}, "Name": "a"}]}, {}),
     ("not json", "PATCH", GOOD, b"not json", {}),
     ("json list", "PATCH", GOOD, b"[]", {}),
     ("wrong content type", "PATCH", GOOD, upd, {"Content-Type": "text/plain"}),
@@ -188,6 +195,10 @@ bad_cases = [
 for name, m, p, b, h in bad_cases:
     st, _ = call(port, m, p, b, h)
     check(st in (403, 405, 413) and st != 200, f"flag: refused: {name} ({st})")
+# the refused body is read before the answer: the 403 arrives on the first try, without the retry of `call` (20 times, a 600 kB body)
+big_user = {"allOrNone": False, "records": [{"attributes": {"type": "User"}, "Name": "a" * 600_000}]}
+check(all(call_once(port, "POST", GOOD, big_user)[0] == 403 for _ in range(20)), "flag: a refused big body gets its 403 without a reset (20 times)")
+check(all(call_once(port, "PATCH", GOOD, upd, {"Sforce-Auto-Assign": "TRUE"})[0] == 403 for _ in range(20)), "flag: a refused header gets its 403 without a reset (20 times)")
 st, _ = call(port, "PATCH", GOOD, upd, host=False)
 check(st != 200, "flag: no Host header refused")
 st, _ = call(port, "PATCH", GOOD, upd, {"Host": "evil.example"}, host=False)

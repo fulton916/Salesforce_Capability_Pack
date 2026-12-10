@@ -52,6 +52,8 @@ export class WriteError extends Error {
 const NAME = /^[A-Za-z][A-Za-z0-9_]*$/;
 const ID = /^[a-zA-Z0-9]{15}(?:[a-zA-Z0-9]{3})?$/;
 const VERSION = /^\d{2}\.\d$/;
+const NEXT_PAGE = /^\/services\/data\/v\d{2}\.\d\/query\/[A-Za-z0-9-]+$/; // what Salesforce sends: /services/data/v59.0/query/01g...-2000
+const MAX_PAGES = 50; // a query here asks for at most 200 records, so one page is the rule; more than this is an error
 
 // ---------- which objects may be changed ----------
 // An allow list. A standard object may be changed only when its exact name is in this short frozen list of ordinary business
@@ -78,6 +80,7 @@ export function blockedReason(object, describe) {
   if (describe.custom === true && !/__c$/.test(object)) return "it is a custom object of an unusual kind";
   if (describe.custom !== true && /__c$/.test(object)) return "it is named like a custom object but is not one";
   if (!Array.isArray(describe.fields) || !describe.fields.length) return "its fields could not be read";
+  if (!describe.fields.every((f) => f && typeof f === "object" && !Array.isArray(f) && typeof f.name === "string")) return "its description could not be read, so it cannot be judged";
   return null;
 }
 
@@ -161,7 +164,7 @@ function prepareTime(f, v) {
 /** Works on the text, never on floating point: refuses more decimals than the field's scale, more whole digits than precision - scale,
  *  a decimal for a whole-number field, and "1,234" (a lone comma group is ambiguous). "1,234.56" and "1,234,567" are fine. */
 function prepareNumber(f, v) {
-  const bad = (why) => ({ ok: false, why: `${f.label} ${why}` });
+  const bad = (why, stored = false) => ({ ok: false, stored, why: `${f.label} ${why}` }); // `stored`: a record that already has this value is not refused for it
   let s = typeof v === "number" ? (Number.isFinite(v) ? String(v) : "") : typeof v === "string" ? v.trim() : "";
   const grouped = /^([+-]?\d{1,3}(?:,\d{3})+)(\.\d+)?$/.exec(s);
   if (grouped) {
@@ -173,16 +176,17 @@ function prepareNumber(f, v) {
   const whole = m[2].replace(/^0+(?=\d)/, ""), frac = (m[3] || "").replace(/0+$/, "");
   const whole0 = whole === "0" ? "" : whole;
   const scale = f.precision > 0 && f.scale > 0 ? f.scale : 0;
-  if (/^(int|long)$/.test(f.type) && frac) return bad(`needs a whole number, and "${shortText(v)}" has decimals. This tool never rounds a value`);
-  if (f.precision > 0 && frac.length > scale) return bad(`allows ${scale ? `${scale} decimal place${scale === 1 ? "" : "s"}` : "no decimals"}, and "${shortText(v)}" has ${frac.length}. This tool never rounds a value`);
-  if (f.precision > 0 && whole0.length > f.precision - scale) return bad(`allows ${f.precision - scale} digits before the decimal point, and "${shortText(v)}" has ${whole0.length}`);
-  if (whole0.length + frac.length > 15) return bad(`has more digits than this tool can send exactly ("${shortText(v)}")`);
+  if (/^(int|long)$/.test(f.type) && frac) return bad(`needs a whole number, and "${shortText(v)}" has decimals. This tool never rounds a value`, true);
+  if (f.precision > 0 && frac.length > scale) return bad(`allows ${scale ? `${scale} decimal place${scale === 1 ? "" : "s"}` : "no decimals"}, and "${shortText(v)}" has ${frac.length}. This tool never rounds a value`, true);
+  if (f.precision > 0 && whole0.length > f.precision - scale) return bad(`allows ${f.precision - scale} digits before the decimal point, and "${shortText(v)}" has ${whole0.length}`, true);
+  if (whole0.length + frac.length > 15) return bad(`has more digits than this tool can send exactly ("${shortText(v)}")`, true);
   return { ok: true, value: Number(`${m[1]}${whole}${frac ? "." + frac : ""}`) || 0 };
 }
 
 /** A value as the caller gave it, made ready to send for a field. {ok:true, value} or {ok:false, why}. */
 function prepare(f, v) {
   if (typeof v === "string" && TEXTY.test(f.type)) v = v.trim(); // Salesforce trims spaces at both ends when saving, so the plan says the trimmed value
+  if (isEmpty(v) && f.type === "boolean") return { ok: false, why: `${f.label} is a checkbox: it needs Yes or No, it cannot be empty` };
   if (isEmpty(v)) return f.nillable === false && f.type !== "boolean" ? { ok: false, why: `${f.label} cannot be empty` } : { ok: true, value: null };
   const t = f.type;
   if (Array.isArray(v) && t !== "multipicklist") return { ok: false, why: `${f.label} needs one value, not a list` };
@@ -214,7 +218,7 @@ const WORDS = {
   STORAGE_LIMIT_EXCEEDED: "Your org has run out of storage.",
   REQUEST_LIMIT_EXCEEDED: "Your org has reached its API limit for now.",
 };
-const wordsFor = (code) => WORDS[code] || "Salesforce refused this record.";
+const wordsFor = (code) => (typeof code === "string" && Object.hasOwn(WORDS, code) && WORDS[code]) || "Salesforce refused this record.";
 
 // ---------- the caller's input: copied once, before anything else ----------
 const refuse = (what) => new WriteError("BAD_DATA", `${what} could not be read as plain data (text, numbers, true or false, or empty), so nothing was done.`);
@@ -279,8 +283,9 @@ function connect(api) {
   const query = async (soql) => {
     let page = await get(`/services/data/v${apiVersion}/query/?q=${encodeURIComponent(soql)}`);
     const records = [...(page?.records || [])];
-    while (page?.nextRecordsUrl && !page.done) {
-      if (typeof page.nextRecordsUrl !== "string" || !page.nextRecordsUrl.startsWith("/services/data/")) throw new Error("Unexpected next page address");
+    for (let pages = 1; page?.nextRecordsUrl && !page.done; pages++) {
+      if (pages >= MAX_PAGES) throw new Error("Too many pages");
+      if (typeof page.nextRecordsUrl !== "string" || !NEXT_PAGE.test(page.nextRecordsUrl)) throw new Error("Unexpected next page address");
       page = await get(page.nextRecordsUrl);
       records.push(...(page?.records || []));
     }
@@ -406,7 +411,7 @@ export async function planUpdate(api, input) {
       for (const n of Object.keys(c.values)) {
         const f = fields.get(n);
         const p = prepare(f, c.values[n]);
-        if (!p.ok && sameValue(f.type, rec[n], c.values[n])) continue; // the value the record already has needs no new check (a stored value may have more decimals than the field now allows)
+        if (!p.ok && p.stored && sameValue(f.type, rec[n], c.values[n])) continue; // the value the record already has needs no new check (a stored value may have more decimals than the field now allows)
         if (!p.ok) { row.status = "blocked"; row.reason = p.why + "."; row.fields = []; break; }
         snap.values[n] = rec[n];
         if (!sameValue(f.type, rec[n], p.value)) row.fields.push({ field: n, label: f.label, type: f.type, old: rec[n] ?? null, new: p.value, oldText: showValue(rec[n]), newText: showValue(p.value) });
@@ -521,6 +526,16 @@ function classify(answer, n) {
   return { kind: "unknown" };
 }
 
+/** Whether the results are about what was sent. Updates: a result's id is the record sent at that place (first 15 characters); a failure
+ *  may have no id. Creates: a success carries a plausible new Id (with the object's key prefix). */
+function answerFits(kind, results, sentIds, prefix) {
+  return results.every((r, k) => {
+    if (kind === "update") return r.id === undefined || r.id === null ? !r.success : typeof r.id === "string" && key15(r.id) === key15(sentIds[k]);
+    if (!r.success) return true;
+    return typeof r.id === "string" && ID.test(r.id) && (typeof prefix !== "string" || prefix.length !== 3 || r.id.startsWith(prefix));
+  });
+}
+
 const blank = (st) => st.rows.map((r) => ({
   index: r.index, id: r.id, name: r.name, newId: null, fields: r.fields,
   status: r.status === "change" ? "notsent" : "skipped", reason: r.status === "change" ? "Not sent." : r.reason, message: "", salesforceFields: [], errors: [],
@@ -594,7 +609,8 @@ async function run(st, { onProgress, shouldStop, timeoutMs }) {
       sentTotal += send.length;
       try { answer = await sendBatch(st, send, before, timeoutMs); } catch { /* the answer never came or could not be read */ }
       if (answer?.blocked) { setRows(send, "notsent", "Not sent: the request did not match the preview."); stop("the request did not match the preview, so nothing was sent", gi + 1); settled += idxs.length; say(); break; }
-      const verdict = answer ? classify(answer, send.length) : { kind: "unknown" };
+      let verdict = answer ? classify(answer, send.length) : { kind: "unknown" };
+      if (verdict.kind === "results" && !answerFits(kind, verdict.results, send.map((i) => st.rows[i].id), desc.keyPrefix)) verdict = { kind: "unknown" }; // an answer about other records is not trusted
       if (verdict.kind === "results") {
         send.forEach((i, k) => {
           const res = verdict.results[k];

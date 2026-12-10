@@ -180,7 +180,7 @@ const allowStatus = document.getElementById("allow-status");
 const allow = createAllowSwitch(store, {
   show(on) { allowBox.checked = on === true; },
   say(text, bad) { allowStatus.textContent = text; allowStatus.className = bad ? "allow-status bad" : "allow-status"; },
-});
+}, () => store.getAllowChangesStrict()); // a read that fails is told apart from a real off
 if (!store.persistent) { allowBox.disabled = true; allowStatus.textContent = "This page is not running inside the extension, so this setting cannot be kept and stays off."; }
 allowBox.addEventListener("change", () => { allow.set(allowBox.checked); });
 

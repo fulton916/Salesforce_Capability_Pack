@@ -16,11 +16,18 @@ export const SAVE_ERROR = "Could not save this change. Try again.";
 // really stored (read again, strictly: a failed read shows OFF), so a save that failed never leaves the box looking on.
 export const ALLOW_SAVE_ERROR = "Could not save this setting. Changes to Salesforce stay as they were; the box shows what is stored now.";
 export const ALLOW_UNREADABLE = "Could not read this setting, so changes to Salesforce are treated as off.";
-export function createAllowSwitch(store, ui) {
+// `canRead` (optional): an async function that throws when the stored switch cannot be read; the store itself answers "off" for that
+// and cannot tell it from a real off. When it throws, the page opens with the box off and says ALLOW_UNREADABLE.
+export function createAllowSwitch(store, ui, canRead) {
   let latest = 0;
   const readNow = async () => { try { return await store.getAllowChanges(); } catch { return false; } };
   return {
-    async load() { ui.show(await readNow()); },
+    async load() {
+      let readable = true;
+      try { await canRead?.(); } catch { readable = false; }
+      ui.show(readable ? await readNow() : false);
+      if (!readable) ui.say(ALLOW_UNREADABLE, true);
+    },
     async set(on) {
       const mine = ++latest;
       let saved = true;
