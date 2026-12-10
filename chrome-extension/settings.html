@@ -8,18 +8,24 @@
 <link rel="stylesheet" href="shared/pack.css">
 <style>
   main { max-width: 640px; }
-  #tools { list-style: none; margin: 16px 0; padding: 0; border-top: 2px solid var(--rule); }
-  #tools li { display: flex; align-items: flex-start; gap: 8px; border-bottom: 1px solid var(--line); }
-  #tools li.dragging { opacity: .45; }
-  #tools li.drop-before { box-shadow: 0 -2px 0 var(--accent); }
-  #tools li.drop-after { box-shadow: 0 2px 0 var(--accent); }
-  #tools .grip { flex: none; padding: 12px 0 0 4px; color: var(--muted); cursor: grab; user-select: none; line-height: 1.5; }
-  #tools label { flex: 1; min-width: 0; display: flex; gap: 12px; align-items: flex-start; padding: 12px 4px; cursor: pointer; }
-  #tools .move { flex: none; display: flex; gap: 4px; padding: 8px 4px 0 0; }
-  #tools .move button { width: 32px; height: 32px; padding: 0; line-height: 1; font-family: var(--mono); }
-  #tools input { width: 20px; height: 20px; margin: 4px 0 0; flex: none; cursor: pointer; accent-color: var(--accent); }
-  #tools .tool-title { display: block; font-weight: 600; }
-  #tools .tool-desc { display: block; font-size: 13px; color: var(--muted); margin-top: 4px; }
+  .tool-list { list-style: none; margin: 16px 0; padding: 0; border-top: 2px solid var(--rule); }
+  .tool-list[hidden] { display: none; }
+  .tool-list li { display: flex; align-items: flex-start; gap: 8px; border-bottom: 1px solid var(--line); }
+  .tool-list li.dragging { opacity: .45; }
+  .tool-list li.drop-before { box-shadow: 0 -2px 0 var(--accent); }
+  .tool-list li.drop-after { box-shadow: 0 2px 0 var(--accent); }
+  .tool-list .grip { flex: none; padding: 12px 0 0 4px; color: var(--muted); cursor: grab; user-select: none; line-height: 1.5; }
+  .tool-list label { flex: 1; min-width: 0; display: flex; gap: 12px; align-items: flex-start; padding: 12px 4px; cursor: pointer; }
+  .tool-list .move { flex: none; display: flex; gap: 4px; padding: 8px 4px 0 0; }
+  .tool-list .move button { width: 32px; height: 32px; padding: 0; line-height: 1; font-family: var(--mono); }
+  .tool-list input { width: 20px; height: 20px; margin: 4px 0 0; flex: none; cursor: pointer; accent-color: var(--accent); }
+  .tool-list .tool-title { display: block; font-weight: 600; }
+  .tool-list .tool-desc { display: block; font-size: 13px; color: var(--muted); margin-top: 4px; }
+  #dev-section { margin-top: 24px; }
+  #dev-section[hidden] { display: none; }
+  #dev-section h2 { font-size: 16px; margin: 0 0 8px; }
+  #dev-section .switch { display: flex; gap: 12px; align-items: flex-start; cursor: pointer; font-weight: 600; }
+  #dev-section .switch input { width: 20px; height: 20px; margin: 2px 0 0; flex: none; cursor: pointer; accent-color: var(--accent); }
   .row { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; min-height: 40px; }
   #status { font: 500 13px var(--mono); color: var(--good); }
   #status.bad { color: var(--risk); }
@@ -31,7 +37,13 @@
     <h1>Settings</h1>
     <p class="hint">Choose which tools show in the Salesforce Capability Pack menu, and in what order. Use the arrow buttons, or drag a row, to move a tool. The menu shows the tools in this order.</p>
     <p id="notkept" hidden>This page is not running inside the extension, so your changes are not kept.</p>
-    <ul id="tools"></ul>
+    <ul id="tools" class="tool-list"></ul>
+    <section id="dev-section" hidden>
+      <h2>Developer tools</h2>
+      <label class="switch"><input type="checkbox" id="dev-switch"> Show developer tools in the menu</label>
+      <p class="hint">Extra tools for people who write queries or code. They are off until you turn this on. Show all tools below does not turn this on.</p>
+      <ul id="dev-tools" class="tool-list" hidden></ul>
+    </section>
     <div class="row">
       <button type="button" id="show-all">Show all tools</button>
       <button type="button" id="reset-order">Put tools back in the default order</button>

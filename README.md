@@ -18,7 +18,7 @@ Read-only Chrome tools for Salesforce admins (compare permission set groups, che
 
 To update: download the zip again, unzip it over the same folder, then click the reload arrow on the extension in `chrome://extensions`. Tool tabs left open from before the reload stop working, so open the tool again from the icon.
 
-### The eleven tools
+### The tools
 
 They use the Salesforce login you already have and never change anything in the org.
 
