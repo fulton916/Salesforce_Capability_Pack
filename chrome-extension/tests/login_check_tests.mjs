@@ -10,9 +10,10 @@ import path from "node:path";
 import { TOOLS } from "../shared/tool-list.js";
 import { FEEDBACK_TOOLS } from "../shared/feedback.js";
 import {
-  RECENT_DAYS, agoWords, statusInfo, howInfo, annotateLogins, hoursOf, dayWords, insideHours, ipInRanges, signInRule, analyze, copyText, copyWithFallback, demoModel,
+  RECENT_DAYS, agoWords, annotateLogins, hoursOf, dayWords, insideHours, ipInRanges, signInRule, analyze, copyText, copyWithFallback, demoModel,
   setupUrl, whenStamp, isSystemUserType, clock, zoneParts, errorWords, PlainError, connectErrorWords, SessionLookupError, FACTS_SCHEMA,
 } from "../tools/login-check/login-check-logic.js";
+import { statusInfo, howInfo } from "../shared/login-words.js";
 import { readLoginFacts, loginHistoryQuery, profileQuery, userLoginQuery, verificationQuery, assignmentQuery } from "../tools/login-check/login-check-read.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));

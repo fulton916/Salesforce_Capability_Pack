@@ -8,6 +8,11 @@
 // THE SECTION CONTRACT (so a section can be added as one small module, see what-broke-sections.js):
 //   section = {
 //     id, title,                    // "flows", "Flows"
+//     kind,                         // (optional) "failed" (the default: something that failed in the chosen period) or
+//                                   // "attention" (a state of the org NOW, or something that needs a look: approvals, limits).
+//                                   // The top sentence says "N things failed since ..." for the first and "N things need attention
+//                                   // now" for the second, so a limit at 86% is never called a failure. An attention section may
+//                                   // ignore the period (a fresh read gives the same answer whatever period is chosen).
 //     short,                        // "flows": used in the top sentence ("We could not check flows.")
 //     noun: [one, many],            // ["flow", "flows"]: what one thing is called, for "2 flows"
 //     checked,                      // one plain sentence: what was looked at (shown when nothing failed)
@@ -18,9 +23,19 @@
 //     read(api, bounds, ctx),       // async; resolves to a result, or throws (then the section is "could not be read")
 //   }
 //   result = {
-//     things,                       // how many THINGS failed (2 flows), not how many times
+//     things,                       // how many THINGS failed (2 flows), not how many times (for an "attention" section: how many need attention)
+//     phrase,                       // (optional, "attention" sections) what the top sentence says instead of "<things> <noun>":
+//                                   // "the data storage limit is 86% used"
+//     phrases: [string],            // (optional, "attention" sections) the same as a list, one piece per thing. The top sentence joins
+//                                   // ALL pieces of ALL sections in one flat list ("a, b and c"), so a piece never holds its own "and".
+//                                   // Used instead of `phrase` when there is one.
+//     stoppedText,                  // (optional) the one sentence about the stopped things ("1 load was stopped before it finished, not counted
+//                                   // as failed."): the frame adds it to the headline it writes itself for a cut-short answer
+//     stopped,                      // (optional) how many things were stopped before they finished (not counted in `things`): the
+//                                   // badge of a section with nothing failed then says "Nothing failed, 1 stopped" (see toneLabel)
 //     headline,                     // one plain sentence for the section ("2 flows failed, 5 times in all.")
-//     groups: [{ title, times, first, last, lines: [[label, text]] }],   // first/last in ms
+//     groups: [{ title, times, first, last, lines: [[label, text]], whenText }],   // first/last in ms; `whenText` (optional) replaces
+//                                   // "3 times: first ..., last ..." ("" says nothing: a limit has no time)
 //     info: [string],               // facts worth saying (where a name came from, who "recorded under" is)
 //     coverage,                     // (optional) what a cut-short answer covered, as a phrase: "the newest 100 of 400 data loads".
 //                                   // The page says "No failure found in <coverage>." and the top sentence "only <coverage> were checked".
@@ -251,6 +266,14 @@ export function joinWords(list) {
   return `${list.slice(0, -1).join(", ")} and ${list[list.length - 1]}`;
 }
 
+/** A section's kind: "failed" unless it says "attention". */
+export const kindOf = (section) => (section?.kind === "attention" ? "attention" : "failed");
+
+/** The words under a group's title: its own `whenText` when it has one (a limit, an approval waiting since ...), else "3 times ...". */
+export function groupWhen(g, tz) {
+  return typeof g.whenText === "string" ? g.whenText : whenText(g, tz);
+}
+
 /** "3 times", with the first and last time when it ran more than once. */
 export function whenText(g, tz) {
   if (!Number.isFinite(g.first)) return g.times > 1 ? `${nf(g.times)} times` : "once";
@@ -296,13 +319,25 @@ export function plainProblem(e, { what = "this", needs = "" } = {}) {
   if (status === 403 || /INSUFFICIENT_ACCESS|NO_ACCESS/i.test(code)) {
     return { message: `Salesforce did not let you read ${what}.${needs ? ` You need ${needs}.` : ""} Ask your Salesforce administrator.`, raw, login: false };
   }
-  if (status === 404 || (status === 400 && /INVALID_TYPE|sObject type|not supported|INVALID_FIELD|No such column/i.test(`${code} ${raw}`))) {
+  // An unknown field or object: either this login cannot see it or the API version in use is too old to know it. Not only a permission.
+  if (status === 400 && /INVALID_TYPE|INVALID_FIELD|No such column|sObject type/i.test(`${code} ${raw}`)) {
+    return { message: `Salesforce did not offer ${what} to this page: a field or list it needs is not available to this login or in this version of the Salesforce API.${needs ? ` One possible reason is a missing permission (${needs}).` : ""}`, raw, login: false };
+  }
+  // The page's own question was refused, or took longer than Salesforce allows: more than "no usable answer", and not the same advice.
+  if (/QUERY_TIMEOUT/i.test(`${code} ${raw}`)) {
+    return { message: `Salesforce took too long to answer the question about ${what}. A shorter period, or trying again with Refresh, can help; if it keeps happening, open Technical details and share them.`, raw, login: false };
+  }
+  if (/MALFORMED_QUERY/i.test(`${code} ${raw}`)) {
+    return { message: `Salesforce did not give an answer this page could use: it did not accept the question this page asked about ${what}. Trying again will probably not help; open Technical details and share them.`, raw, login: false };
+  }
+  if (status === 404 || (status === 400 && /not supported/i.test(`${code} ${raw}`))) {
     return { message: `This org does not offer ${what} to this page.${needs ? ` It needs ${needs}.` : ""}`, raw, login: false };
   }
   if (status === undefined && (e instanceof TypeError || /fetch|network|Failed to fetch/i.test(raw))) {
     return { message: "The connection to Salesforce was lost. Check your network, then press Refresh.", raw, login: false };
   }
-  return { message: `Could not read ${what}. Press Refresh to try again; if it keeps happening, open Technical details and share them.`, raw, login: false };
+  // The page already says "We could not check <section>." before this: the words here do not say it again.
+  return { message: "Salesforce did not give an answer this page could use. Press Refresh to try again; if it keeps happening, open Technical details and share them.", raw, login: false };
 }
 
 // ---------- the answer at the top ----------
@@ -316,6 +351,7 @@ export function isPartial(st) {
 }
 
 export const NEWER_FEATURES_TEXT = "Failures in newer features may be missing.";
+export const NEWER_FEATURES_ATTENTION_TEXT = "Things in newer features may be missing.";
 
 /** What the read of the API version list means for the whole answer, from ONE place for the page, the copy and the CSV.
  * `ver` is {failed, login, version} as runSections reports it, {pending: true} while it is not known, or null/undefined when
@@ -341,8 +377,13 @@ export function versionInfo(sections, states, ver) {
  * could not be read: that part is in `couldNot`); `loginShorts` are the sections that got a lost login.
  */
 export function tally(sections, states) {
-  const out = { total: 0, failing: [], clean: [], partial: [], couldNot: [], loginShorts: [], pending: 0, capped: false, login: false, done: 0 };
+  const out = { total: 0, attentionTotal: 0, failing: [], attention: [], clean: [], partial: [], couldNot: [], loginShorts: [], pending: 0, capped: false, login: false, done: 0,
+    // the same facts by kind, for the sentence: was the part that FAILED (and the part that NEEDS ATTENTION) looked at in full?
+    by: { failed: { has: 0, clean: [], partial: 0 }, attention: { has: 0, clean: [], partial: 0 } } };
   for (const s of sections) {
+    const kind = kindOf(s);
+    const k = out.by[kind];
+    k.has++;
     const st = states.get(s.id) || { status: "pending" };
     if (st.status === "pending") { out.pending++; continue; }
     out.done++;
@@ -350,15 +391,21 @@ export function tally(sections, states) {
     if (st.status === "unreadable") { out.couldNot.push(s.short); continue; }
     const r = st.result;
     // A section with no failure whose coverage phrase already says that some could not be read does not say it twice.
-    const saidByCoverage = !(r.things > 0) && !!r.coverage && (r.caps?.length || 0) > 0;
+    const saidByCoverage = !(r.things > 0) && !!r.coverage;
     if (!saidByCoverage) for (const p of r.notChecked || []) out.couldNot.push(p);
     if (r.things > 0) {
       if (r.caps?.length) out.capped = true;
-      out.total += r.things;
-      out.failing.push({ section: s, things: r.things });
+      if (kind === "attention") {
+        out.attentionTotal += r.things;
+        out.attention.push({ section: s, things: r.things, phrase: r.phrase || countOf(r.things, s.noun), phrases: r.phrases?.length ? r.phrases : [r.phrase || countOf(r.things, s.noun)] });
+      } else {
+        out.total += r.things;
+        out.failing.push({ section: s, things: r.things });
+      }
     } else if (isPartial(st)) {
-      out.partial.push({ section: s, text: r.caps?.length ? (r.coverage ? `only ${r.coverage} were checked` : `${s.short} were only partly checked`) : "" });
-    } else out.clean.push(s.short);
+      k.partial++;
+      out.partial.push({ section: s, kind, text: r.coverage ? `only ${r.coverage} were checked` : r.caps?.length ? `${s.short} were only partly checked` : "" });
+    } else { out.clean.push(s.short); k.clean.push(s.short); }
   }
   return out;
 }
@@ -366,7 +413,8 @@ export function tally(sections, states) {
 export const SESSION_EXPIRED_TEXT = "Your Salesforce session has expired. Reload the Salesforce tab, then press Refresh.";
 
 /** The answer in one sentence (or a few). Never calls a section clean that could not be read or was only partly read. When only
- * some sections lost the login, what the others found comes first and the expiry follows; when all did, only the expiry. */
+ * some sections lost the login, what the others found comes first and the expiry follows; when all did, only the expiry.
+ * Two kinds of finding are told apart: what FAILED in the period and what NEEDS ATTENTION now (see the section contract). */
 export function topSentence(sections, states, bounds, vi = { gap: false }) {
   const t = tally(sections, states);
   const since = bounds?.phrase || "in this period";
@@ -374,32 +422,47 @@ export function topSentence(sections, states, bounds, vi = { gap: false }) {
   const capTexts = t.partial.map((p) => p.text).filter(Boolean);
   const things = t.total === 1 ? "1 thing" : `${nf(t.total)} things`;
   const failed = t.failing.length ? `${things} failed ${since}: ${joinWords(t.failing.map((f) => countOf(f.things, f.section.noun)))}.` : "";
+  const attn = t.attention.length ? `${t.attentionTotal === 1 ? "1 thing needs" : `${nf(t.attentionTotal)} things need`} attention now: ${joinWords(t.attention.flatMap((f) => f.phrases))}.` : "";
   const expired = t.loginShorts.length ? `Your Salesforce session expired, so we could not check ${joinWords(t.loginShorts)}. Reload the Salesforce tab, then press Refresh.` : "";
   const bits = [];
   if (t.pending) {
     bits.push(`Still checking: ${t.done} of ${sections.length} done.`);
     if (failed) bits.push(`So far ${failed}`);
+    if (attn) bits.push(`${failed ? "Also" : "So far"} ${attn.charAt(0).toLowerCase()}${attn.slice(1)}`);
     if (capTexts.length) bits.push(`We have not checked everything so far: ${joinWords(capTexts)}.`);
     if (expired) bits.push(expired);
     return bits.join(" ");
   }
   const notFull = capTexts.length || t.partial.length || t.couldNot.length || t.loginShorts.length;
-  if (failed) {
-    bits.push(failed);
+  const fk = t.by.failed;
+  const ak = t.by.attention;
+  // A kind is "wholly looked at" when it has sections and every one was read in full with nothing found.
+  const whole = (k) => k.has > 0 && k.clean.length === k.has;
+  if (failed || attn) {
+    if (failed) bits.push(failed);
+    if (attn) bits.push(attn);
     if (capTexts.length) bits.push(`We did not check everything: ${joinWords(capTexts)}.`);
+    if (failed && !attn && whole(ak)) bits.push("Nothing needs attention now.");
+    if (attn && !failed && whole(fk)) bits.push(`Nothing failed ${since}.`);
   } else if (t.clean.length || t.partial.length) {
-    if (!notFull && vi.gap) bits.push(`We found nothing that failed ${since} in ${joinWords(t.clean)}, but ${NEWER_FEATURES_TEXT.charAt(0).toLowerCase()}${NEWER_FEATURES_TEXT.slice(1)}`);
-    else if (!notFull) bits.push(`Nothing failed ${since}. We checked ${joinWords(t.clean)}.`);
-    else if (!t.partial.length) bits.push(`We found nothing that failed ${since} in ${joinWords(t.clean)}.`);
+    const nothing = (needsClean) => {
+      const has = (k) => (needsClean ? k.clean.length > 0 : k.clean.length + k.partial > 0);
+      return joinWords([has(fk) && `nothing that failed ${since}`, has(ak) && "nothing that needs attention now"].filter(Boolean));
+    };
+    if (!notFull && vi.gap) bits.push(`We found ${nothing(true)} in ${joinWords(t.clean)}, but ${NEWER_FEATURES_TEXT.charAt(0).toLowerCase()}${NEWER_FEATURES_TEXT.slice(1)}`);
+    else if (!notFull) {
+      const both = fk.has > 0 && ak.has > 0;
+      bits.push(`${both ? `Nothing failed ${since} and nothing needs attention now` : fk.has > 0 ? `Nothing failed ${since}` : "Nothing needs attention now"}. We checked ${joinWords(t.clean)}.`);
+    } else if (!t.partial.length) bits.push(`We found ${nothing(true)} in ${joinWords(t.clean)}.`);
     else {
-      bits.push(`We found nothing that failed ${since}, but we did not check everything${capTexts.length ? `: ${joinWords(capTexts)}` : ""}.`);
+      bits.push(`We found ${nothing(false)}, but we did not check everything${capTexts.length ? `: ${joinWords(capTexts)}` : ""}.`);
       if (t.clean.length) bits.push(`We checked ${joinWords(t.clean)} in full.`);
     }
   }
   if (t.couldNot.length) bits.push(`We could not check ${joinWords([...new Set(t.couldNot)])}.`);
   if (expired) bits.push(expired);
   if (t.capped) bits.push("Some lists were cut short, so the real numbers may be higher.");
-  if (vi.gap && (failed || notFull)) bits.push(NEWER_FEATURES_TEXT);
+  if (vi.gap && (failed || attn || notFull)) bits.push(NEWER_FEATURES_TEXT);
   return bits.join(" ");
 }
 
@@ -414,6 +477,16 @@ export function sectionNotes(st, extra = []) {
     ...(r.gaps || []),
     ...extra,
   ];
+}
+
+/** True when the headline of a section with no failure already says which parts could not be checked ("..., but X could not be
+ * checked."): the note "We could not check X." and the copy's "Could not check: X" would only say it again. */
+const headlineSaysNotChecked = (st) => isPartial(st) && !st.result.coverage && !(st.result.caps?.length);
+
+/** The notes the page shows under a section's heading: `sectionNotes` without what the headline already says. (The CSV keeps all.) */
+export function pageNotes(st, extra = []) {
+  const said = headlineSaysNotChecked(st) ? new Set((st.result.notChecked || []).map((c) => `We could not check ${c}.`)) : new Set();
+  return sectionNotes(st, extra).filter((n) => !said.has(n));
 }
 
 /** True when the CSV of this section is the whole story. */
@@ -442,13 +515,17 @@ export function sectionHeadline(section, st, vi = { gap: false }) {
   if (!st || st.status === "pending") return "Checking...";
   if (st.status === "login") return "Not checked: the Salesforce session has expired.";
   if (st.status === "unreadable") return `We could not check ${section.short}. ${st.problem?.message || ""}`.trim();
+  const attention = kindOf(section) === "attention";
+  const none = attention ? "Nothing found that needs attention" : "No failure found";
+  const stoppedTail = st.result?.stoppedText ? ` ${st.result.stoppedText}` : ""; // said once, here, whatever else the headline says
   if (isPartial(st)) {
     const r = st.result;
-    if (r.coverage) return `No failure found in ${r.coverage}.`;
-    if (r.caps?.length) return "No failure found in what was read, but the list was cut short.";
-    return `No failure found, but ${joinWords(r.notChecked)} could not be checked.`;
+    if (r.coverage) return `${none} in ${r.coverage}.${stoppedTail}`;
+    if (r.caps?.length) return `${none} in what was read, but the list was cut short.${stoppedTail}`;
+    return `${none}, but ${joinWords(r.notChecked)} could not be checked.${stoppedTail}`;
   }
-  if (vi.gap && st.status === "ok" && !(st.result.things > 0)) return `No failure found, but ${NEWER_FEATURES_TEXT.charAt(0).toLowerCase()}${NEWER_FEATURES_TEXT.slice(1)}`;
+  const newer = attention ? NEWER_FEATURES_ATTENTION_TEXT : NEWER_FEATURES_TEXT;
+  if (vi.gap && st.status === "ok" && !(st.result.things > 0)) return `${none}, but ${newer.charAt(0).toLowerCase()}${newer.slice(1)}${stoppedTail}`;
   return st.result.headline;
 }
 
@@ -462,6 +539,15 @@ export function sectionTone(st, vi = { gap: false }) {
 }
 
 export const TONE_LABEL = { pending: "Checking", failed: "Failed", clean: "Nothing failed", partial: "Not fully checked", unreadable: "Could not check" };
+/** The words for a state section: a limit at 85% has not "Failed". */
+export const TONE_LABEL_ATTENTION = { ...TONE_LABEL, failed: "Needs attention", clean: "Nothing needs attention" };
+/** The badge words for this section in this tone. `st` (optional) is the section's state: a clean section that set something
+ * aside as "stopped" says so in the badge ("Nothing failed, 1 stopped"), so it is not read as "nothing to see". */
+export function toneLabel(section, tone, st) {
+  const label = (kindOf(section) === "attention" ? TONE_LABEL_ATTENTION : TONE_LABEL)[tone];
+  const stopped = tone === "clean" && st?.status === "ok" ? Number(st.result?.stopped) || 0 : 0;
+  return stopped > 0 ? `${label}, ${nf(stopped)} stopped` : label;
+}
 
 // ---------- copy and CSV ----------
 
@@ -482,11 +568,11 @@ export function summaryText(sections, states, bounds, { org = "", readAt = null,
     const r = st.result;
     if (!r.groups.length && sectionTone(st, vi) !== "partial") lines.push(`  ${s.checked}`);
     for (const g of r.groups) {
-      lines.push(`  - ${g.title} (${whenText(g, tz)})`);
+      { const w = groupWhen(g, tz); lines.push(`  - ${g.title}${w ? ` (${w})` : ""}`); }
       for (const [label, value] of g.summaryLines || g.lines) lines.push(`      ${label}: ${value}`);
     }
     for (const c of r.caps || []) lines.push(`  Cut short: ${c}`);
-    for (const c of r.notChecked || []) lines.push(`  Could not check: ${c}`);
+    if (!headlineSaysNotChecked(st)) for (const c of r.notChecked || []) lines.push(`  Could not check: ${c}`);
     for (const c of r.gaps || []) lines.push(`  Not complete: ${c}`);
     for (const c of r.caveats || []) lines.push(`  Note: ${c}`);
   }

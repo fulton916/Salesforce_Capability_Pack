@@ -8,7 +8,8 @@
 // detail. Row data and result files are never fetched. The list comes in no fixed order (checked in two larger orgs),
 // and it also holds exports (operation query / queryAll): those are not data loads and are left out.
 import { userNames, inBatches } from "./what-broke-read.js";
-import { cleanText, htmlToText, parseSfDate, formatUtc, countOf, nf } from "./what-broke-logic.js";
+import { STOPPED_STATE, stoppedSentence } from "./what-broke-stopped.js";
+import { cleanText, htmlToText, parseSfDate, formatUtc, formatClock, countOf, nf } from "./what-broke-logic.js";
 
 export const MAX_LIST_PAGES = 20; // pages of the job list read
 export const MAX_DETAILS = 100; // jobs whose detail is read (the newest in the period)
@@ -54,48 +55,65 @@ export async function listLoads(api, fromMs) {
 /** True when a load's detail says something went wrong: refused rows, or the whole job failed. */
 export const loadFailed = (d) => Number(d?.numberRecordsFailed) > 0 || d?.state === "Failed";
 
+/** True when a load was stopped before it finished and nothing was refused: often on purpose, so it is not a failure. It is
+ * shown on its own line (never counted, never hidden). A stopped load that also had refused rows is a failed one. */
+export const loadStopped = (d) => d?.state === "Aborted" && !loadFailed(d);
+
 /** Pure: the section's result. `details` are the job details that were read, `names` a Map of user Id (15) -> name. */
-export function buildLoadResult(details, names, { inPeriod = details.length, checked = details.length, listCapped = false, couldNotRead = 0, exports = 0 } = {}) {
+export function buildLoadResult(details, names, { inPeriod = details.length, checked = details.length, listCapped = false, couldNotRead = 0, exports = 0, tz } = {}) {
   const bad = details.filter(loadFailed).sort((a, b) => b._when - a._when);
-  const groups = bad.map((d) => {
+  const stopped = details.filter(loadStopped).sort((a, b) => b._when - a._when);
+  // One entry per load: a failed one, or (after them) a stopped one. A stopped load is listed exactly like a failed one,
+  // with its state in plain words; it is never counted in `things`.
+  const entry = (d, isStopped) => {
     const processed = Number(d.numberRecordsProcessed) || 0;
     const failed = Number(d.numberRecordsFailed) || 0;
     const op = OPERATION[d.operation] || cleanText(d.operation) || "Load";
+    const object = cleanText(d.object);
     const who = names.get(String(d.createdById || "").slice(0, 15)) || (d.createdById ? `a user whose name could not be read (${d.createdById})` : "not recorded");
+    const stateWords = isStopped ? STOPPED_STATE : STATE_WORDS[d.state] || cleanText(d.state) || "";
     const lines = [
-      ["Object", cleanText(d.object) || "not recorded"],
+      ["Object", object || "not recorded"],
       ["What it did", op],
       ["Started by", who],
       ["Rows processed", nf(processed)],
       ["Rows that failed", failed ? `${nf(failed)} of ${nf(processed)}` : "0"],
       ["Bulk API", apiOf(d)],
-      ["State", STATE_WORDS[d.state] || cleanText(d.state) || "not recorded"],
+      ["State", stateWords || "not recorded"],
     ];
     const msg = htmlToText(d.errorMessage);
     if (msg) lines.push(["Salesforce says", msg]);
-    return { title: `${op} ${cleanText(d.object) || "records"}`, times: 1, first: d._when, last: d._when, lines, failedRows: failed, who, processed, state: d.state, stateWords: STATE_WORDS[d.state] || cleanText(d.state) || "", api: apiOf(d), says: msg, op, object: cleanText(d.object) };
-  });
-  const rowsFailed = groups.reduce((a, g) => a + g.failedRows, 0);
+    return { title: `${op} ${object || "records"}${isStopped ? " (stopped)" : ""}`, times: 1, first: d._when, last: d._when, lines, failedRows: failed, who, processed, state: d.state, stateWords, api: apiOf(d), says: msg, op, object, stopped: isStopped };
+  };
+  const groups = [...bad.map((d) => entry(d, false)), ...stopped.map((d) => entry(d, true))];
+  const failedGroups = groups.filter((g) => !g.stopped);
+  const rowsFailed = failedGroups.reduce((a, g) => a + g.failedRows, 0);
   const caps = [];
   if (listCapped) caps.push(`The list of loads is long and was read only up to ${MAX_LIST_PAGES} pages, so some loads in this period may be missing.`);
   const looked = checked + couldNotRead; // the newest loads asked about
-  if (inPeriod > looked) caps.push(`${nf(inPeriod)} loads ran in this period. Only the newest ${nf(looked)} were ${couldNotRead ? "looked at" : "checked"}; the older ${nf(inPeriod - looked)} were not${couldNotRead ? " checked" : ""}.`);
-  if (couldNotRead) caps.push(`${nf(couldNotRead)} ${couldNotRead === 1 ? "load" : "loads"} could not be read, so ${couldNotRead === 1 ? "it is" : "they are"} not counted.`);
+  if (inPeriod > looked) caps.push(`${nf(inPeriod)} loads ran in this period. Only the newest ${looked === 1 ? "one was" : `${nf(looked)} were`} ${couldNotRead ? "looked at" : "checked"}; the older ${inPeriod - looked === 1 ? "one was" : `${nf(inPeriod - looked)} were`} not${couldNotRead ? " checked" : ""}.`);
+  // Loads that could not be read are not a cut of the list: they are said as what they are (a gap), not as "cut short".
+  const gaps = couldNotRead ? [`${nf(couldNotRead)} ${couldNotRead === 1 ? "load" : "loads"} could not be read, so ${couldNotRead === 1 ? "it is" : "they are"} not counted.`] : [];
+  const stoppedText = stopped.length ? stoppedSentence(stopped.length, ["load was", "loads were"]) : "";
   const total = `${listCapped ? "at least " : ""}${nf(inPeriod)}`;
   const coverage = inPeriod > looked
     ? (couldNotRead ? `${nf(checked)} of the newest ${nf(looked)} data loads (${total} in all)` : `the newest ${nf(looked)} of ${total} data loads`)
     : couldNotRead ? `${nf(checked)} of ${total} data loads`
       : listCapped ? `the ${nf(inPeriod)} data loads that were listed` : "";
   return {
-    things: groups.length,
+    things: failedGroups.length,
     coverage,
-    headline: groups.length
-      ? `${countOf(groups.length, ["data load", "data loads"])} had a problem${rowsFailed ? `, ${nf(rowsFailed)} ${rowsFailed === 1 ? "row" : "rows"} refused in all` : ""}. ${nf(checked)} ${checked === 1 ? "load was" : "loads were"} checked.`
-      : `No data load failed. ${nf(checked)} ${checked === 1 ? "load was" : "loads were"} checked.`,
+    headline: (failedGroups.length
+      ? `${countOf(failedGroups.length, ["data load", "data loads"])} had a problem${rowsFailed ? `, ${nf(rowsFailed)} ${rowsFailed === 1 ? "row" : "rows"} refused in all` : ""}. ${nf(checked)} ${checked === 1 ? "load was" : "loads were"} checked.`
+      : checked ? `No data load failed. ${nf(checked)} ${checked === 1 ? "load was" : "loads were"} checked.` : "No data load was started in this period.")
+      + (stoppedText ? ` ${stoppedText}` : ""),
+    stoppedText,
     groups,
-    info: ["The number of failed rows comes from each load's own detail. The rows themselves and the result files are not read.", ...(exports ? [`${nf(exports)} ${exports === 1 ? "export (a query)" : "exports (queries)"} in this period ${exports === 1 ? "was" : "were"} left out: ${exports === 1 ? "it is" : "they are"} not data loads.`] : [])],
+    info: ["The number of failed rows comes from each load's own detail. The rows themselves and the result files are not read."],
     caps,
-    caveats: exports ? [`${nf(exports)} ${exports === 1 ? "export (a query)" : "exports (queries)"} in this period ${exports === 1 ? "was" : "were"} left out: ${exports === 1 ? "it is" : "they are"} not data loads.`] : [],
+    gaps,
+    caveats: [...(exports ? [`${nf(exports)} ${exports === 1 ? "export (a query) in this period was" : "exports (queries) in this period were"} left out, because ${exports === 1 ? "it is not a data load" : "they are not data loads"}.`] : [])],
+    stopped: stopped.length,
     notChecked: couldNotRead ? ["some data loads"] : [],
     csvRows: groups.map((g) => [g.object, g.op, formatUtc(g.first), g.who, g.processed, g.failedRows, g.stateWords, g.api, g.says]),
   };
@@ -107,7 +125,7 @@ export const loadsSection = {
   short: "data loads",
   what: "data loads",
   noun: ["data load", "data loads"],
-  checked: "We checked data loads started in this period (Data Loader, Data Import and other Bulk API loads, 2.0 and the older 1.0) for refused rows or a failed load.",
+  checked: "We checked data loads started in this period (Data Loader, Data Import and other Bulk API loads, 2.0 and the older 1.0) for refused rows or a failed load. Loads that were stopped are listed on their own and not counted as failed.",
   cannotSee: [
     "Exports (queries run through the Bulk API) are not data loads and are not checked.",
     "Loads from the Data Import Wizard may not be listed.",
@@ -133,7 +151,7 @@ export const loadsSection = {
     });
     const details = got.filter(Boolean);
     if (wanted.length && !details.length) throw firstError; // none could be read: the section could not be checked
-    const names = await userNames(api, details.filter(loadFailed).map((d) => d.createdById));
-    return buildLoadResult(details, names, { inPeriod: jobs.length, checked: details.length, listCapped: capped, couldNotRead: wanted.length - details.length, exports });
+    const names = await userNames(api, details.filter((d) => loadFailed(d) || loadStopped(d)).map((d) => d.createdById));
+    return buildLoadResult(details, names, { inPeriod: jobs.length, checked: details.length, listCapped: capped, couldNotRead: wanted.length - details.length, exports, tz: bounds.tz });
   },
 };

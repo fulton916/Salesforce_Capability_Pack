@@ -5,6 +5,7 @@
 // Every area fails softly: it returns {data: null, problem: "plain words", raw: "..."} instead of throwing.
 
 import { soqlString } from "../../shared/sfconn.js";
+import { currentUserId } from "../../shared/current-user.js";
 import { parsePageUrl, looksLikeId, sandboxNameFromHost, localeLabel, setupDisplayName } from "./page-details-logic.js";
 
 const RECONNECT = "Check your connection, reload the Salesforce tab and try again.";
@@ -62,22 +63,6 @@ export function orgProblem(e) {
     denied: "Your user may not be allowed to read the organization record.",
     other: "The organization record could not be read.", what: "the org details",
   });
-}
-
-/** Id of the current user. Tries the Chatter "me" resource, then the OAuth userinfo address; both are GET only. */
-async function currentUserId(api) {
-  const tries = [], errors = [];
-  try {
-    const me = await api.get(`/services/data/v${api.apiVersion}/chatter/users/me`);
-    if (me?.id) return { id: me.id, chatter: me };
-    tries.push("chatter/users/me returned no id");
-  } catch (e) { errors.push(e); tries.push(`chatter/users/me: ${rawOf(e)}`); }
-  try {
-    const info = await api.get("/services/oauth2/userinfo");
-    if (info?.user_id) return { id: info.user_id, chatter: null };
-    tries.push("userinfo returned no user_id");
-  } catch (e) { errors.push(e); tries.push(`userinfo: ${rawOf(e)}`); }
-  throw Object.assign(new Error(tries.join("; ")), { tries, errors });
 }
 
 /** Words for the who-are-you step, from the causes of both tries: a session problem wins, then a dropped connection. */
