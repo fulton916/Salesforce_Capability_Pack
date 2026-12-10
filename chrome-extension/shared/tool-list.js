@@ -19,12 +19,6 @@ export const TOOLS = [
     description: "See what a user can access, compare two users or the same person in two orgs (also their email and calendar connection)",
   },
   {
-    id: "eac",
-    page: "tools/eac/eac.html",
-    title: "Einstein Activity Capture (email and calendar)",
-    description: "See who is in each configuration and who is not connected; prepare adds, moves and removes for Salesforce Inspector",
-  },
-  {
     id: "hierarchy",
     page: "tools/hierarchy/hierarchy.html",
     title: "Territory & role hierarchy",
@@ -66,6 +60,12 @@ export const TOOLS = [
     // Starts from the case open in this tab: its Id goes in the address of the page (a case number can also be typed there).
     needsRecord: true,
     noRecordDescription: "Open a case first, or type a case number on the page, to see why it has its owner",
+  },
+  {
+    id: "eac",
+    page: "tools/eac/eac.html",
+    title: "Einstein Activity Capture (email and calendar)",
+    description: "See who is in each configuration and who is not connected; prepare adds, moves and removes for Salesforce Inspector",
   },
   {
     id: "page-details",

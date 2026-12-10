@@ -51,12 +51,12 @@ export const CONFIG_ID_BAD = "That does not look like a configuration Id. It sta
 export const CHANGE_WARNING = "This changes who captures email and calendar activity. Check the preview first.";
 export const NOT_VERIFIED_NOTE = "We have not verified this load in a real org. Try it on one user first.";
 export const NO_UNDO_ADD = "To undo an add, read again and use Remove.";
-export const AFTER_STEP = "Then click Show everyone again here to check the result.";
+export const AFTER_STEP = "Then click Pull data again here to check the result.";
 export const INSPECTOR_UNVERIFIED = "The menu words are how Salesforce Inspector names them, as far as we know. We have not checked them in your version.";
 export const READ_ONLY_NOTE = "This page does not change anything in your org. You load the text yourself, in the step below.";
 export const HOW_REMOVE_WORKS = "A user in a configuration of more than 500 users leaves it when their Einstein Activity Capture permission is removed. So Remove deletes the permission assignments that give them that permission. Data Loader cannot remove the configuration row itself.";
 export const GIVE_BACK_NOTE = "Giving the permission back does not put them back in the configuration by itself. Add them to the configuration as well.";
-export const MOVE_ORDER_NOTE = "Load each step only after the one before has finished. After step 1, click Show everyone to check that they have left the old configuration.";
+export const MOVE_ORDER_NOTE = "Load each step only after the one before has finished. After step 1, click Pull data again to check that they have left the old configuration.";
 export const MOVE_UNDO_NOTE = "To undo a move, read again and use Move with their old configuration as the target.";
 export const PROFILE_ASSIGNMENT_NOTE = "A profile assigned to a configuration cannot be removed here. Change it in Setup > Einstein Activity Capture > Configurations.";
 export const PERMISSION_READ_FAILED = "Which permissions give these users Einstein Activity Capture could not be read. Your user may not have permission to see permission assignments.";
@@ -383,7 +383,7 @@ export function skipHelp(action, code) {
       : "They are in a configuration only through a profile's assignment, which cannot be removed here. Change it in Setup > Einstein Activity Capture > Configurations.",
     notIn: action === "move" ? "They are in no configuration. Use Add for them." : "They are in no configuration, so there is nothing to remove.",
     severalRows: "They are directly in more than one configuration. Removing the permission would take them out of all of them, so they were left out. Change them in Setup > Einstein Activity Capture > Configurations.",
-    noPermission: "No Einstein Activity Capture permission was found for them. It may already be removed; click Show everyone to read again.",
+    noPermission: "No Einstein Activity Capture permission was found for them. It may already be removed; click Pull data again to see the current list.",
     profilePermission: "Their profile gives them Einstein Activity Capture. Deleting assignments would not remove it: change it on the profile, or the user's profile, in Setup.",
     badId: "The Id is missing or does not look right.",
   };
