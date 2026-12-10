@@ -50,6 +50,12 @@ export const TOOLS = [
     description: "Find every profile, permission set and group that gives a user one permission",
   },
   {
+    id: "who-has",
+    page: "tools/who-has/who-has.html",
+    title: "Who has this permission?",
+    description: "List every active user who has one permission, and how each one gets it",
+  },
+  {
     id: "login-check",
     page: "tools/login-check/login-check.html",
     title: "Why can't this user log in?",
@@ -88,5 +94,13 @@ export const TOOLS = [
     page: "tools/error-tracer/error-tracer.html",
     title: "Error Tracer: read a debug log",
     description: "See what failed, where and for which user, from a debug log",
+  },
+  {
+    id: "query",
+    page: "tools/query/query.html",
+    title: "Run a query (SOQL)",
+    description: "Write a query with help, see the rows, and get them into Excel",
+    group: "developer",
+    context: true, // the page can start from the object of the Salesforce page that is open
   },
 ];

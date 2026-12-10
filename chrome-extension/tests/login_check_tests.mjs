@@ -10,7 +10,7 @@ import path from "node:path";
 import { TOOLS } from "../shared/tool-list.js";
 import { FEEDBACK_TOOLS } from "../shared/feedback.js";
 import {
-  statusInfo, howInfo, annotateLogins, hoursOf, dayWords, insideHours, ipInRanges, signInRule, analyze, copyText, copyWithFallback, demoModel,
+  RECENT_DAYS, agoWords, statusInfo, howInfo, annotateLogins, hoursOf, dayWords, insideHours, ipInRanges, signInRule, analyze, copyText, copyWithFallback, demoModel,
   setupUrl, whenStamp, isSystemUserType, clock, zoneParts, errorWords, PlainError, connectErrorWords, SessionLookupError, FACTS_SCHEMA,
 } from "../tools/login-check/login-check-logic.js";
 import { readLoginFacts, loginHistoryQuery, profileQuery, userLoginQuery, verificationQuery, assignmentQuery } from "../tools/login-check/login-check-read.js";
@@ -64,7 +64,7 @@ const FAIL_TEXT = {
   wrongPassword: "Invalid Password", locked: "Password Lockout", hours: "Restricted Time", ip: "Restricted IP", sso: "Failed: SAML assertion invalid",
   verification: "Failed: Computer activation required", inactive: "Failed: user inactive", frozen: "Failed: user frozen", noAccess: "Failed: No Salesforce.com access", other: "Failed: something odd",
 };
-const HISTORIES = ["none", "success", "recovered", ...Object.keys(FAIL_TEXT), "programOnly", "unreadable"];
+const HISTORIES = ["none", "success", "recovered", ...Object.keys(FAIL_TEXT), "programOnly", "programWrongPassword", "programSuccess", "oldWrongPassword", "oldHours", "unreadable"];
 const LOCKS = ["unreadable", "free", "frozen", "locked", "both"];
 const PROFILES = ["noHours", "inside", "outside", "unclearDay", "unreadable"];
 
@@ -75,6 +75,10 @@ function historyFacts(h) {
   else if (h === "recovered") rows = [mkRow(60), mkRow(2880, { statusText: "Invalid Password" })];
   else if (FAIL_TEXT[h]) rows = [mkRow(30, { statusText: FAIL_TEXT[h], ...(h === "sso" ? { type: "SAML Idp Initiated SSO" } : {}) }), mkRow(3000)];
   else if (h === "programOnly") rows = [mkRow(30, { type: "Other Apex API", subType: "SOAP API", statusText: "Failed: SOAP Login Disabled" })];
+  else if (h === "programWrongPassword") rows = [mkRow(30, { type: "Other Apex API", subType: "SOAP API", statusText: "Invalid Password" }), mkRow(90, { type: "Other Apex API", subType: "SOAP API", statusText: "Invalid Password" })];
+  else if (h === "programSuccess") rows = [mkRow(30, { type: "Remote Access 2.0", subType: "OAuth JWT Bearer" })];
+  else if (h === "oldWrongPassword") rows = [mkRow(8 * 1440, { statusText: "Invalid Password" }), mkRow(9 * 1440)];
+  else if (h === "oldHours") rows = [mkRow(40 * 1440, { statusText: FAIL_TEXT.hours }), mkRow(41 * 1440)];
   return { state: "read", rows, limit: 50 };
 }
 function profileFacts(p) {
@@ -166,6 +170,23 @@ export function checkCombo(c) {
   if (/undefined|null|NaN|\[object|\.\s*\.(?!\.)|\n- \n|\n-\s*$/.test(copy)) fail("broken copied text");
   // (5) What to do is never empty
   if (!r.todo.length || r.todo.some((t) => !String(t).trim())) fail("What to do is empty");
+  // (6) a program's sign-ins are never the person's: no last failure or success, no "their last sign-in worked"
+  if (c.hist.startsWith("program")) {
+    if (r.lastFailure || r.lastSuccess) fail("a program row became the person's last failure or success");
+    if (/Their last sign-in worked|last sign-in attempt failed/i.test(r.headline.text) || (["programOnly", "nothing"].includes(r.headline.key) && /wrong password/i.test(r.headline.text))) fail("a program row was blamed on the person");
+    if (r.headline.key === "recovered" || r.headline.key.startsWith("last-")) fail("a program row became the reason");
+    if (r.headline.key === "programOnly") {
+      if (!/No sign-in by this person was found in the \d+ sign-in rows? read/.test(r.headline.text)) fail("program-only headline lacks the plain statement");
+      if (/reset/i.test(r.todo.join(" "))) fail("advice to reset the user's password for a program's failure");
+      if (!/fix the password or token saved in that program/.test(r.todo.join(" ")) && c.hist === "programWrongPassword") fail("no advice for the program");
+    }
+  } else if (c.hist === "oldWrongPassword" || c.hist === "oldHours") {
+    const stale = r.headline.key.startsWith("last-");
+    if (stale && !/\d+ (days?|weeks?|months?) ago/.test(r.headline.text)) fail("an old failure without how long ago");
+    if (stale && !/no sign-in attempt by this person since, so this may not be the reason now/.test(r.headline.text)) fail("an old failure presented as current");
+    if (stale && !/^Ask them to try to sign in now/.test(r.todo[0])) fail("an old failure does not start with try now");
+    if (stale && r.headline.tone === "bad") fail("an old failure has the bad tone");
+  }
   return { r, copy };
 }
 
@@ -327,7 +348,7 @@ export async function run(test) {
   await test("headline: program sign-in refusals (security token, SOAP) are never the headline; they go under also found", () => {
     const r = A("Pete");
     assert.equal(r.headline.key, "nothing");
-    assert.ok(r.alsoFound.some((t) => /integration or API failed/.test(t)));
+    assert.ok(r.alsoFound.some((t) => /by a program .* failed/.test(t)));
     assert.ok(!r.alsoFound.some((t) => /wrong passwords/.test(t)), "no lock warning for refusals that are not wrong passwords");
     // Even when they are the newest rows and the person's sign-in is older.
     assert.ok(byName("Pete").logins.rows.length === 4);
@@ -505,7 +526,7 @@ export async function run(test) {
     ];
     const r = analyze(f, { now: NOW, timeZone: TZ });
     assert.equal(r.headline.key, "nothing");
-    assert.ok(r.alsoFound.some((t) => /integration or API failed/.test(t)));
+    assert.ok(r.alsoFound.some((t) => /by a program .* failed/.test(t)));
   });
 
   await test("headline: several reasons keep the most decisive first and list the rest", () => {
@@ -564,7 +585,7 @@ export async function run(test) {
   });
 
   await test("copy: no IP address unless the reason is the IP address", () => {
-    for (const n of ["Ines", "Frank", "Lena", "Walt", "Hana", "Vera", "Sam", "Fiona", "Nora", "Paul", "Una", "Automated", "Pete"]) {
+    for (const n of ["Ines", "Frank", "Lena", "Walt", "Hana", "Vera", "Sam", "Fiona", "Nora", "Paul", "Una", "Automated", "Pete", "Olga", "Pam"]) {
       assert.ok(!/\b\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}\b/.test(copy(n)), `${n}: no IP address in the copied text`);
     }
     assert.match(copy("Ivan"), /Address that was refused: 203\.0\.113\.9/);
@@ -720,12 +741,12 @@ export async function run(test) {
 
   await test("demo: covers every case in the brief, and every user answers", () => {
     const names = Object.values(demo.facts).map((f) => f.user.name);
-    for (const n of ["Ines", "Frank", "Lena", "Walt", "Hana", "Ivan", "Vera", "Sam", "Fiona", "Nora", "Paul", "Una", "Automated", "Pete"]) assert.ok(names.some((x) => x.startsWith(n)), n);
-    assert.equal(demo.users.length, 14);
+    for (const n of ["Ines", "Frank", "Lena", "Walt", "Hana", "Ivan", "Vera", "Sam", "Fiona", "Nora", "Paul", "Una", "Automated", "Pete", "Olga", "Pam"]) assert.ok(names.some((x) => x.startsWith(n)), n);
+    assert.equal(demo.users.length, 16);
     assert.equal(demo.users.filter((u) => !u.isActive).length, 1);
     const keys = Object.values(demo.facts).map((f) => analyze(f, { now: NOW, timeZone: TZ }).headline.key);
     for (const k of ["inactive", "frozen", "locked", "last-wrongPassword", "hoursNow", "last-ip", "last-verification", "last-sso", "recovered", "nothing", "system"]) assert.ok(keys.includes(k), k);
-    assert.equal(demo.hints.length, 14);
+    assert.equal(demo.hints.length, 16);
     const seen = new Set(Object.values(demo.facts).flatMap((f) => f.logins.rows.map((x) => x.statusText)));
     for (const t of ["Success", "Invalid Password", "Restricted Time", "Restricted IP", "Failed: Computer activation required", "Failed: API security token required", "Failed: SOAP Login Disabled"]) assert.ok(seen.has(t), `demo uses the real text ${t}`);
   });
@@ -740,10 +761,10 @@ export async function run(test) {
 
   // ===== registration, files and the read-only guards =====
 
-  await test("login-check: registered after 'Where does a user get this permission?' with the exact feedback label", () => {
+  await test("login-check: registered after 'Who has this permission?' with the exact feedback label", () => {
     const i = TOOLS.findIndex((t) => t.id === "login-check");
     assert.ok(i > 0);
-    assert.equal(TOOLS[i - 1].id, "who-grants");
+    assert.equal(TOOLS[i - 1].id, "who-has");
     assert.equal(TOOLS[i].page, "tools/login-check/login-check.html");
     assert.equal(TOOLS[i].title, "Why can't this user log in?");
     assert.ok(!TOOLS[i].group, "a normal tool, not a developer tool");
@@ -770,6 +791,181 @@ export async function run(test) {
   await test("login-check: the visible text is plain words (no PSG, no snapshot)", () => {
     const visible = [read(ext("tools/login-check/login-check.html")), read(ext("tools/login-check/login-check.js")), JSON.stringify(demo.hints)].join("\n");
     assert.ok(!/\bPSGs?\b/.test(visible) && !/snapshot/i.test(visible));
+  });
+
+  // ===== a program's sign-in is not the person's; an old failure is not today's problem =====
+
+  const DAY = 86400000;
+  const PROG = { type: "Other Apex API", subType: "SOAP API", application: "N/A", browser: "CURL", platform: "Unknown" };
+  const at = (ms, o = {}) => mkRow(0, { time: new Date(NOW.getTime() - ms).toISOString(), id: `0Yc${ms}`, ...o });
+  const withRows = (rows, over = {}) => {
+    const f = structuredClone(byName("Nora"));
+    f.logins = { state: "read", limit: 50, rows };
+    return Object.assign(f, over);
+  };
+  const an = (f, now = NOW) => analyze(f, { now, timeZone: TZ });
+
+  await test("login-check: only program rows failing is never blamed on the person, and the answer says so plainly", () => {
+    const f = withRows([at(20 * 60000, { ...PROG, statusText: "Invalid Password" }), at(50 * 60000, { ...PROG, statusText: "Invalid Password" })]);
+    const r = an(f);
+    assert.equal(r.headline.key, "programOnly");
+    assert.equal(r.lastFailure, null);
+    assert.equal(r.lastSuccess, null);
+    assert.equal(r.primaryRow, null);
+    assert.equal(r.headline.text, "No sign-in by this person was found in the 2 sign-in rows read (all are by a program), so we cannot say why they cannot log in. Programs signing in as this user did fail (2 of 2).");
+    assert.ok(!/wrong password|last sign-in attempt failed/i.test(r.headline.text));
+    assert.match(r.todo.join("\n"), /Ask the person exactly what they see/);
+    assert.match(r.todo.join("\n"), /fix the password or token saved in that program/);
+    assert.ok(!/reset/i.test(r.todo.join(" ")), "no advice to reset the user's password");
+    assert.ok(r.alsoFound.some((t) => /2 sign-ins by a program .* failed in the last 7 days/.test(t) && /Repeated wrong passwords from a program can lock this user too/.test(t)));
+    const copy = copyText(f, r, { now: NOW, timeZone: TZ, orgName: "O" });
+    assert.ok(copy.includes(r.headline.text) && copy.includes("fix the password or token saved in that program") && !/Salesforce's status text/.test(copy));
+    assert.equal(r.ips.state, "none");
+  });
+
+  await test("login-check: only program rows succeeding says no sign-in by the person was found, and that programs did not fail", () => {
+    const r = an(withRows([at(60000, { type: "Remote Access 2.0", subType: "OAuth JWT Bearer" })]));
+    assert.equal(r.headline.key, "programOnly");
+    assert.equal(r.headline.text, "No sign-in by this person was found in the 1 sign-in row read (it is by a program), so we cannot say why they cannot log in. Programs signing in as this user did not fail in these rows.");
+    assert.equal(r.lastSuccess, null);
+    assert.ok(!/worked/.test(r.headline.text) && !/fix the password or token/.test(r.todo.join(" ")));
+    assert.deepEqual(r.alsoFound, []);
+  });
+
+  await test("login-check: program rows at the list's limit say older sign-ins by the person may exist", () => {
+    const rows = Array.from({ length: 3 }, (_, i) => at((i + 1) * 60000, { ...PROG, statusText: "Failed: SOAP Login Disabled" }));
+    const f = withRows(rows);
+    f.logins.limit = 3;
+    assert.match(an(f).headline.text, /The list is at its limit of 3 rows, so older sign-ins by the person may exist\.$/);
+    f.logins.limit = 4;
+    assert.ok(!/limit/.test(an(f).headline.text));
+  });
+
+  await test("login-check: mixed rows, a program's newer failure never replaces the person's own history", () => {
+    // The person's last sign-in worked; a newer program failure is only "also found".
+    const ok = an(withRows([at(60000, { ...PROG, statusText: "Invalid Password" }), at(3600000)]));
+    assert.equal(ok.headline.key, "nothing");
+    assert.equal(ok.lastSuccess.id, `0Yc3600000`);
+    assert.ok(ok.alsoFound.some((t) => /by a program/.test(t)));
+    // The person's last sign-in failed; a newer program success does not hide it, and a program's failure is not theirs.
+    const bad = an(withRows([at(60000, { type: "Remote Access 2.0", subType: "OAuth JWT Bearer" }), at(3600000, { statusText: "Invalid Password" })]));
+    assert.equal(bad.headline.key, "last-wrongPassword");
+    assert.equal(bad.lastFailure.id, "0Yc3600000");
+    // A program's failure inside a person's recovered story is not "their last failure".
+    const rec = an(withRows([at(60000), at(2 * 3600000, { ...PROG, statusText: "Invalid Password" })]));
+    assert.equal(rec.headline.key, "nothing");
+    assert.equal(rec.lastFailure, null);
+  });
+
+  await test("login-check: a program's failure older than the limit is dated and not called recent", () => {
+    const old = an(withRows([at(3600000), at(20 * DAY, { ...PROG, statusText: "Invalid Password" })]));
+    const t = old.alsoFound.find((x) => /by a program/.test(x));
+    assert.ok(t && !/recently|in the last/.test(t), t);
+    assert.match(t, /the latest more than 7 days ago \(Wrong password \(Nov 19, 2026/);
+    const edge = an(withRows([at(3600000), at(7 * DAY, { ...PROG, statusText: "Invalid Password" })]));
+    assert.match(edge.alsoFound.find((x) => /by a program/.test(x)), /failed in the last 7 days/);
+    const justOver = an(withRows([at(3600000), at(7 * DAY + 60000, { ...PROG, statusText: "Invalid Password" })]));
+    assert.match(justOver.alsoFound.find((x) => /by a program/.test(x)), /the latest more than 7 days ago/);
+  });
+
+  await test("login-check: the person's failure 8 days, 7 days exactly and today ago (the limit is one named constant)", () => {
+    assert.equal(RECENT_DAYS, 7);
+    const row = (ms) => [at(ms, { statusText: "Invalid Password" }), at(ms + DAY)];
+    const today = an(withRows(row(30 * 60000)));
+    assert.equal(today.headline.key, "last-wrongPassword");
+    assert.match(today.headline.text, /^The last sign-in attempt failed \(/);
+    assert.ok(!/ago|may not be the reason/.test(today.headline.text));
+    assert.equal(today.todo[0], "Ask them to try their password again. If they have forgotten it, send a password reset (Setup > Users > the user > Reset Password).");
+    // exactly at the limit: still current
+    const edge = an(withRows(row(7 * DAY)));
+    assert.match(edge.headline.text, /^The last sign-in attempt failed \(/);
+    assert.ok(!/may not be the reason/.test(edge.headline.text));
+    // one minute over: old
+    const over = an(withRows(row(7 * DAY + 60000)));
+    assert.equal(over.headline.key, "last-wrongPassword");
+    assert.match(over.headline.text, /^The last sign-in attempt by this person failed 7 days ago \(Dec 2, 2026, 7:59 PM UTC\): wrong password\. There has been no sign-in attempt by this person since, so this may not be the reason now\.$/);
+    assert.notEqual(over.headline.tone, "bad");
+    assert.equal(over.todo[0], "Ask them to try to sign in now. Then press Refresh (or look again) here to see whether that attempt worked.");
+    assert.ok(over.todo.some((t) => /forgotten/.test(t)), "the advice for that kind of failure follows");
+    const eight = an(withRows(row(8 * DAY)));
+    assert.match(eight.headline.text, /failed 8 days ago \(Dec 1, 2026, 8:00 PM UTC\)/);
+    assert.equal(eight.link, "user");
+    // the demo case: five weeks
+    const olga = an(byName("Olga"));
+    assert.match(olga.headline.text, /failed 5 weeks ago \(Nov 4, 2026, /);
+    assert.equal(olga.headline.key, "last-wrongPassword");
+    // the old sign-in time is not read as old when it cannot be read
+    assert.equal(an(withRows([at(0, { statusText: "Invalid Password", time: "not a date" })])).headline.key, "last-wrongPassword");
+  });
+
+  await test("login-check: recovered needs a failure inside the limit (at it counts, past it does not)", () => {
+    const f = (ms) => withRows([at(60000), at(ms, { statusText: "Invalid Password" })]);
+    assert.equal(an(f(7 * DAY)).headline.key, "recovered");
+    assert.equal(an(f(7 * DAY + 60000)).headline.key, "nothing");
+  });
+
+  await test("login-check: agoWords says whole days, weeks, months and years", () => {
+    assert.equal(agoWords(8 * DAY), "8 days ago");
+    assert.equal(agoWords(13.9 * DAY), "13 days ago");
+    assert.equal(agoWords(14 * DAY), "2 weeks ago");
+    assert.equal(agoWords(35 * DAY), "5 weeks ago");
+    assert.equal(agoWords(90 * DAY), "2 months ago");
+    assert.equal(agoWords(800 * DAY), "2 years ago");
+  });
+
+  await test("login-check: what is true now still wins over an old failure, and the old failure is listed", () => {
+    const rows = [at(40 * DAY, { statusText: "Invalid Password" }), at(41 * DAY)];
+    const f = withRows(rows, { userLogin: { state: "read", isFrozen: true, isPasswordLocked: false } });
+    const r = an(f);
+    assert.equal(r.headline.key, "frozen");
+    assert.equal(r.headline.text, "This user is frozen, so they cannot sign in.");
+    assert.ok(r.alsoFound.some((t) => /failed 5 weeks ago/.test(t) && /may not be the reason now/.test(t)));
+    const i = withRows(rows); i.user.isActive = false;
+    assert.equal(an(i).headline.key, "inactive");
+    const h = withRows(rows, { profile: { state: "read", loginHours: week(60, 120), ipRanges: [] }, orgTimeZone: "UTC" });
+    assert.equal(an(h).headline.key, "hoursNow");
+    const l = withRows(rows, { userLogin: { state: "read", isFrozen: false, isPasswordLocked: true } });
+    assert.equal(an(l).headline.key, "locked");
+  });
+
+  await test("login-check: an unreadable part is still announced with each new case, in the headline, what to do and the copy", () => {
+    const lock = { userLogin: { state: "unreadable", raw: "denied" } };
+    const progF = withRows([at(60000, { ...PROG, statusText: "Invalid Password" })], lock);
+    const p = an(progF);
+    assert.equal(p.headline.key, "programOnly");
+    assert.ok(p.headline.text.endsWith("We could not read whether the user is frozen or locked out, so there may be a reason there."), p.headline.text);
+    assert.ok(p.todo.some((t) => /Check in Setup whether the user is frozen or locked out/.test(t)));
+    assert.ok(p.cannotSee.some((t) => /frozen or locked out/.test(t)));
+    assert.ok(copyText(progF, p, { now: NOW, timeZone: TZ }).includes(p.headline.text));
+    const oldF = withRows([at(8 * DAY, { statusText: "Invalid Password" }), at(9 * DAY)], lock);
+    const o = an(oldF);
+    assert.match(o.headline.text, /may not be the reason now\. We could not read whether the user is frozen or locked out, so there may be another reason\.$/);
+    assert.ok(o.todo.some((t) => /Check in Setup whether the user is frozen/.test(t)));
+    const c = copyText(oldF, o, { now: NOW, timeZone: TZ });
+    assert.ok(c.includes(o.headline.text) && o.todo.every((t) => c.includes(t)) && /Cannot be seen:[\s\S]*frozen or locked out/.test(c));
+    // login hours that cannot be judged are announced too
+    const noTz = withRows([at(8 * DAY, { statusText: "Invalid Password" })], { profile: { state: "read", loginHours: week(480, 1320), ipRanges: [] }, orgTimeZone: undefined });
+    assert.match(an(noTz).headline.text, /may not be the reason now\. We could not tell whether now is inside the profile's login hours/);
+  });
+
+  await test("login-check: the copied text for an old failure carries the age, the date and the try-now step", () => {
+    const f = withRows([at(35 * DAY, { statusText: "Restricted IP", ip: "203.0.113.9" }), at(36 * DAY)]);
+    const r = an(f);
+    const c = copyText(f, r, { now: NOW, timeZone: TZ, orgName: "O" });
+    assert.match(c, /Reason: The last sign-in attempt by this person failed 5 weeks ago \(Nov 4, 2026/);
+    assert.ok(c.includes("There has been no sign-in attempt by this person since, so this may not be the reason now."));
+    assert.ok(c.includes("- Ask them to try to sign in now."));
+    assert.ok(c.includes("Address that was refused: 203.0.113.9"), "the address belongs to the reason, which is the address");
+    assert.equal(r.ips.state, "none");
+  });
+
+  await test("login-check: the demo has an old-failure user and a program-only user, and the page-facing result agrees", () => {
+    const olga = an(byName("Olga"));
+    assert.equal(olga.headline.tone, "warn");
+    const pam = an(byName("Pam"));
+    assert.equal(pam.headline.key, "programOnly");
+    assert.match(pam.headline.text, /^No sign-in by this person was found in the 3 sign-in rows read \(all are by a program\)/);
+    assert.ok(!/example\.com/.test(JSON.stringify(pam.headline)));
   });
 
   // ===== the rule: never claim more than was read =====

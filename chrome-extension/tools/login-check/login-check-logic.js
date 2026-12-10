@@ -295,6 +295,30 @@ export function lockStateWords(ul) {
   return "The user is not frozen and not locked out.";
 }
 
+/**
+ * How old a sign-in may be and still count as "recent": a failed attempt older than this is not presented as today's
+ * problem, and "recovered" is only said for a failure inside it. Exactly this old still counts as recent.
+ */
+export const RECENT_DAYS = 7;
+const RECENT_MS = RECENT_DAYS * 86400000;
+
+/** Age of a sign-in in milliseconds, or null when its time cannot be read. */
+const ageMs = (iso, now) => { const t = new Date(iso).getTime(); return Number.isNaN(t) ? null : now.getTime() - t; };
+const isRecent = (iso, now) => { const a = ageMs(iso, now); return a !== null && a <= RECENT_MS; };
+const isOld = (iso, now) => { const a = ageMs(iso, now); return a !== null && a > RECENT_MS; };
+
+/** "8 days ago", "5 weeks ago", "3 months ago", "2 years ago": whole units, rounded down, for a time more than a week back. */
+export function agoWords(ms) {
+  const days = Math.floor(ms / 86400000);
+  const n = (v, w) => `${v} ${w}${v === 1 ? "" : "s"} ago`;
+  if (days < 14) return n(days, "day");
+  if (days < 60) return n(Math.floor(days / 7), "week");
+  if (days < 730) return n(Math.floor(days / 30.4375), "month");
+  return n(Math.floor(days / 365.25), "year");
+}
+
+const TRY_NOW_FIRST = ["Ask them to try to sign in now. Then press Refresh (or look again) here to see whether that attempt worked."];
+
 const failureReasonWords = (row, tz) => `${row.status.own === row.status.words ? row.status.own : row.status.words} (${stamp(row.time, tz)})`;
 
 /**
@@ -348,27 +372,32 @@ export function analyze(facts, ctx = {}) {
   else cannotSee.push("The profile's login hours and IP ranges (that part could not be read).");
   if (hoursUnclear) cannotSee.push(`Whether now is inside the profile's login hours (${hoursUnclear}).`);
 
-  // 4. The sign-in history: the newest person's attempt decides; integrations are told apart.
+  // 4. The sign-in history: only a person's sign-ins decide. A program's sign-ins (integration or API) are never the
+  // person's last failure or last success, and never "their last sign-in worked".
   let lastFailure = null;
   let lastSuccess = null;
   let newest = null;
-  let integrationFailures = [];
+  let programFailures = [];
+  let programOnly = false;
   if (facts.logins.state === "read") {
     const people = logins.filter((r) => !r.integration);
-    const relevant = people.length ? people : logins;
-    newest = relevant[0] || null;
-    if (newest?.status.program) newest = null; // a program's refusal is never the headline: it goes under "also found"
-    lastFailure = relevant.find((r) => !r.status.ok && !r.status.program) || null;
-    lastSuccess = relevant.find((r) => r.status.ok) || null;
-    integrationFailures = logins.filter((r) => r.integration && !r.status.ok);
+    const programs = logins.filter((r) => r.integration);
+    newest = people[0] || null;
+    lastFailure = people.find((r) => !r.status.ok) || null;
+    lastSuccess = people.find((r) => r.status.ok) || null;
+    programFailures = programs.filter((r) => !r.status.ok);
+    programOnly = !people.length && programs.length > 0;
     if (!logins.length) checked.push("Login History: no sign-ins of this user were found.");
     else checked.push(`Login History: the last ${logins.length} sign-in${logins.length === 1 ? "" : "s"} (${logins.filter((r) => !r.status.ok).length} failed).`);
     if (newest && !newest.status.ok) {
       const k = newest.status.kind;
       const when = stamp(newest.time, tz);
-      const past = (what) => `The last sign-in was refused because ${what} (${when}).`;
-      let text = `The last sign-in attempt failed (${when}): ${newest.status.words.charAt(0).toLowerCase()}${newest.status.words.slice(1)}.`;
-      if (k === "other") text = `The last sign-in attempt failed (${when}). Salesforce says: "${newest.status.own}".`;
+      const old = isOld(newest.time, now);
+      const ago = old ? agoWords(ageMs(newest.time, now)) : "";
+      const past = (what) => (old ? `The last sign-in was refused ${ago} because ${what} (${when}).` : `The last sign-in was refused because ${what} (${when}).`);
+      const failed = old ? `The last sign-in attempt by this person failed ${ago} (${when})` : `The last sign-in attempt failed (${when})`;
+      let text = `${failed}: ${newest.status.words.charAt(0).toLowerCase()}${newest.status.words.slice(1)}.`;
+      if (k === "other") text = `${failed}. Salesforce says: "${newest.status.own}".`;
       let todoK = KIND_TODO[k] || KIND_TODO.other;
       let tone = "bad";
       let key = `last-${k}`;
@@ -376,7 +405,7 @@ export function analyze(facts, ctx = {}) {
       const STILL = "If it still fails, ask what they see on screen and when.";
       if (k === "locked") {
         claim("locked", true, "then");
-        if (ul.state === "read" && ul.isPasswordLocked) text = `The last sign-in was refused because the account is locked out (${when}).`;
+        if (ul.state === "read" && ul.isPasswordLocked) text = past("the account is locked out");
         else if (ul.state === "read") {
           text = `${past("the account was locked out")} The lock has ended since.`;
           todoK = tryNow("If they have forgotten the password, send a password reset (Setup > Users > the user > Reset Password).");
@@ -402,8 +431,15 @@ export function analyze(facts, ctx = {}) {
           todoK = tryNow(STILL); tone = "warn"; key = "last-hours-ended";
         }
       }
+      if (old) {
+        // An old failure is not today's problem until someone tries again: the first step is to try now, then look again here.
+        text += " There has been no sign-in attempt by this person since, so this may not be the reason now.";
+        const TRY_AGAIN = "Ask them to try again now.";
+        todoK = [...TRY_NOW_FIRST, ...todoK.map((t) => (t.startsWith(TRY_AGAIN) ? t.slice(TRY_AGAIN.length).trim() : t)).filter(Boolean)];
+        tone = "warn";
+      }
       add({ key, tone, text, todo: todoK, link: k === "hours" ? "profile" : "user", row: newest, history: true });
-    } else if (newest && lastFailure && now.getTime() - new Date(lastFailure.time).getTime() < 7 * 86400000) {
+    } else if (newest && lastFailure && isRecent(lastFailure.time, now)) {
       add({
         key: "recovered", tone: "ok",
         text: `We found nothing blocking this user now. Their last sign-in worked (${stamp(newest.time, tz)}), after a failed attempt on ${stamp(lastFailure.time, tz)} (${lastFailure.status.words.charAt(0).toLowerCase()}${lastFailure.status.words.slice(1)}).`,
@@ -413,11 +449,34 @@ export function analyze(facts, ctx = {}) {
   } else {
     cannotSee.push("Login History (it could not be read, so failed sign-ins are not known).");
   }
-  if (integrationFailures.length) {
+  if (programFailures.length) {
+    const recent = programFailures.filter((r) => isRecent(r.time, now));
+    const plural = (n) => `sign-in${n === 1 ? "" : "s"}`;
+    const who = "by a program (an integration or API signing in as this user)";
+    const lead = recent.length
+      ? `${recent.length} ${plural(recent.length)} ${who} failed in the last ${RECENT_DAYS} days (latest: ${failureReasonWords(recent[0], tz)}).`
+      : `${programFailures.length} ${plural(programFailures.length)} ${who} failed in the rows read, the latest more than ${RECENT_DAYS} days ago (${failureReasonWords(programFailures[0], tz)}).`;
     add({
       key: "integration", tone: "warn", secondary: true,
-      text: `${integrationFailures.length} sign-in${integrationFailures.length === 1 ? "" : "s"} by an integration or API failed recently (latest: ${failureReasonWords(integrationFailures[0], tz)}).${integrationFailures.some((r) => r.status.kind === "wrongPassword") ? " Repeated wrong passwords from an integration can lock this user too." : ""}`,
+      text: `${lead}${programFailures.some((r) => r.status.kind === "wrongPassword") ? " Repeated wrong passwords from a program can lock this user too." : ""}`,
       todo: [], link: null,
+    });
+  }
+  // Only sign-ins by programs, and nothing else that blocks the user: say plainly that no sign-in by the person was seen.
+  if (programOnly && !reasons.some((r) => !r.secondary)) {
+    const n = logins.length;
+    const limit = facts.logins.limit;
+    const atLimit = Boolean(limit) && n >= limit;
+    add({
+      key: "programOnly", tone: "unsure", link: "user", meaning: "a reason there",
+      text: `No sign-in by this person was found in the ${n} sign-in row${n === 1 ? "" : "s"} read (${n === 1 ? "it is" : "all are"} by a program), so we cannot say why they cannot log in. `
+        + (programFailures.length ? `Programs signing in as this user did fail (${programFailures.length} of ${n}).` : "Programs signing in as this user did not fail in these rows.")
+        + (atLimit ? ` The list is at its limit of ${limit} rows, so older sign-ins by the person may exist.` : ""),
+      todo: [
+        "Ask the person exactly what they see (the message and the time). Then look for that time in Login History and in Setup's Identity Verification History.",
+        ...(programFailures.length ? ["If the program is the problem, fix the password or token saved in that program. Do not change this user's password for it: that would break the program."] : []),
+        "If they sign in with single sign-on, ask whoever runs your identity provider: some failures there never reach Salesforce.",
+      ],
     });
   }
 
@@ -467,7 +526,7 @@ export function analyze(facts, ctx = {}) {
     headline = { key: "recovered", tone: "unsure", text: `We found nothing blocking this user in what we could read${unread.length ? `, but ${readSentence.charAt(0).toLowerCase()}${readSentence.slice(1)}` : ""}. ${hoursSentence ? `${hoursSentence}. ` : ""}${t}` };
     todo = unreadTodo;
   } else if (primary) {
-    const more = !unreadCount ? "" : ` ${withMeaning(primary.history || primary.key === "system" ? "another reason" : "a second reason")}`;
+    const more = !unreadCount ? "" : ` ${withMeaning(primary.meaning || (primary.history || primary.key === "system" ? "another reason" : "a second reason"))}`;
     headline = { key: primary.key, tone: primary.tone, text: primary.text + more };
     if (unreadCount) todo = [...primary.todo, ...unreadTodo];
   } else if (unreadCount >= 2) {
@@ -580,6 +639,8 @@ const DEMO_HINTS = [
   "Una Unreadable: Login History and the user's lock state could not be read.",
   "Automated Process: a system user, so nobody signs in as it.",
   "Pete Program: a program was refused (security token, old SOAP sign-in); these go under what else was found, not the headline.",
+  "Olga Old: the last sign-in by the person failed five weeks ago and there has been none since, so the page says it may not be the reason now.",
+  "Pam Programonly: only programs signed in as this user (wrong passwords), so the page says no sign-in by the person was found.",
 ];
 
 const mins = (n, now) => new Date(now.getTime() - n * 60000).toISOString();
@@ -666,6 +727,15 @@ export function demoModel(now = new Date()) {
       row(now, 10, { type: "Other Apex API", subType: "SOAP API", statusText: "Failed: SOAP Login Disabled", application: "N/A", browser: "CURL", platform: "Unknown" }),
       row(now, 14, { type: "Other Apex API", subType: "SOAP API", statusText: "Failed: API security token required", application: "N/A", browser: "CURL", platform: "Unknown", ip: "203.0.113.50" }),
       row(now, 200), row(now, 3000)] },
+  });
+  put(15, "Olga Old", "olga.old@example.com", {
+    logins: { state: "read", limit: 50, rows: [row(now, 35 * 1440, { statusText: "Invalid Password" }), row(now, 36 * 1440), row(now, 40 * 1440)] },
+  });
+  put(16, "Pam Programonly", "pam.programonly@example.com", {
+    logins: { state: "read", limit: 50, rows: [
+      row(now, 25, { type: "Other Apex API", subType: "SOAP API", statusText: "Invalid Password", application: "N/A", browser: "CURL", platform: "Unknown", ip: "203.0.113.60" }),
+      row(now, 55, { type: "Other Apex API", subType: "SOAP API", statusText: "Invalid Password", application: "N/A", browser: "CURL", platform: "Unknown", ip: "203.0.113.60" }),
+      row(now, 300, { type: "Remote Access 2.0", subType: "OAuth JWT Bearer", application: "Nightly sync", browser: "", platform: "" })] },
   });
   const users = Object.values(facts).map((f) => ({ ...f.user, isActive: f.user.isActive }));
   return { org: { name: "Demo org (made up)" }, hints: DEMO_HINTS, users, facts };

@@ -43,8 +43,10 @@ await (await import("./page_details_tests.mjs")).run(test);
 await (await import("./error_tracer_tests.mjs")).run(test);
 await (await import("./who_grants_tests.mjs")).run(test);
 await (await import("./login_check_tests.mjs")).run(test);
+await (await import("./who_has_tests.mjs")).run(test);
 await (await import("./audit_trail_tests.mjs")).run(test);
 await (await import("./case_routing_tests.mjs")).run(test);
+await (await import("./query_tests.mjs")).run(test);
 await (await import("./settings_tests.mjs")).run(test);
 await (await import("./dev_server_tests.mjs")).run(test);
 await (await import("./release_tests.mjs")).run(test);
@@ -102,6 +104,20 @@ await test("recognises Salesforce hosts", () => {
     assert.ok(isSalesforceHost(h), h);
   }
   for (const h of ["example.com", "salesforce.com.evil.io", "", null]) assert.ok(!isSalesforceHost(h), String(h));
+});
+
+await test("isSalesforceHost accepts only a plain host name", () => {
+  const ok = ["acme.my.salesforce.com", "acme--dev.sandbox.my.salesforce.com", "acme.lightning.force.com", "acme.my.salesforce-setup.com",
+    "acme.my.salesforce.mil", "acme.sfcrmproducts.cn", "ACME.My.Salesforce.COM", "salesforce.com", "login.salesforce.com", "a.vf.force.com", "x.visualforce.com", "x.cloudforce.com"];
+  for (const h of ok) assert.ok(isSalesforceHost(h), h);
+  const bad = ["evil.com/.salesforce.com", "evil.com#.salesforce.com", "evil.com:443/.force.com", "evil.com?.salesforce.com", "user@evil.com.salesforce.com",
+    "evil.com\\.salesforce.com", "acme.salesforce.com:443", "acme.salesforce.com:", "acme%2eevil.salesforce.com", "acme .salesforce.com", "acme.salesforce.com ",
+    "acme.salesforce.com\n", "ac\tme.salesforce.com", "acme.salesforce.com\u0000", "acme.salesforce.com.", ".salesforce.com", "acme..salesforce.com",
+    "-acme.salesforce.com", "acme-.salesforce.com", "ac_me.salesforce.com", "acmé.salesforce.com", "acme.salesforcе.com", "https://acme.salesforce.com",
+    "a".repeat(64) + ".salesforce.com", ("a.".repeat(130)) + "salesforce.com"];
+  for (const h of bad) assert.ok(!isSalesforceHost(h), JSON.stringify(h));
+  for (const h of [undefined, 5, {}, [], ["a.salesforce.com"], true]) assert.ok(!isSalesforceHost(h), String(h));
+  assert.ok(isSalesforceHost("a".repeat(63) + ".salesforce.com"));
 });
 
 await test("finds the API session for a Lightning tab", async () => {
@@ -1292,7 +1308,7 @@ await test("layout: nothing in the extension folder starts with an underscore (C
 });
 
 await test("layout: every tool folder has its page, and the manifest and menu point at real files", () => {
-  const tools = TOOLS.map((t) => t.id); // derived: a new tool needs no edit here
+  const tools = TOOLS.map((t) => t.id); // derived: no hard-coded list to keep in step
   const files = walk(extRoot).filter((e) => !e.dir).map((e) => e.path);
   for (const t of tools) {
     for (const f of [`${t}.html`, `${t}.js`, `${t}-read.js`]) assert.ok(files.includes(`tools/${t}/${f}`), `tools/${t}/${f}`);

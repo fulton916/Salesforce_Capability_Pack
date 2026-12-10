@@ -4,8 +4,8 @@
 
 A Chrome extension with read-only tools: **Compare permission set groups**, **User access summary and
 comparison**, **Einstein Activity Capture (email and calendar)**, **Territory & role hierarchy**, **Why can a user see this record?**, **Where is it used?**,
-**Page details for a ticket**, **Error Tracer: read a debug log**, **Where does a user get this permission?**, **Why can't this user log in?** and
-**Search the Setup Audit Trail** and **Why does this case have this owner?**.
+**Page details for a ticket**, **Error Tracer: read a debug log**, **Where does a user get this permission?**, **Who has this permission?**, **Why can't this user log in?** and
+**Search the Setup Audit Trail** and **Why does this case have this owner?**. A developer tool, **Run a query (SOQL)**, is off until you turn on "Show developer tools in the menu" in Settings.
 
 It works in any org you can log in to. It uses the Salesforce login you already have in the
 browser, so there is nothing to set up in the org. It only reads; it never changes anything.
@@ -52,6 +52,10 @@ Where does a user get this permission?:
 
 Why can't this user log in?:
 - A user says "I can't log in": is the user inactive, frozen or locked out, was the last attempt refused for login hours, IP address, a wrong password, an unfinished verification or single sign-on, and what should I do?
+
+Who has this permission?:
+- Who can delete accounts, or has Modify All Data, and how did each of them get it (profile, permission set or group)?
+- Which profiles, permission sets and groups give it, and to how many active users?
 
 Search the Setup Audit Trail:
 - Who changed this permission set, field or user in Setup, and when, over the last few days or weeks, without downloading the Setup Audit Trail file?
@@ -302,6 +306,37 @@ Try it: `python dev/dev_server.py --no-org`, then open
 <http://127.0.0.1:8765/tools/error-tracer/error-tracer.html?demo=1> (five made-up logs: a trigger error, a
 validation rule, a failed flow, a clean log and a cut-off one). Not checked against a real org's logs.
 
+## Run a query (SOQL)
+
+A developer tool (turn on "Show developer tools in the menu" in Settings). For people who write SOQL: write a query with help, see the rows, and get them into Excel. It only reads.
+
+1. Open **Run a query (SOQL)** from the Salesforce Capability Pack button. On a page that shows an object or a record, the box starts with a query for that object (`SELECT FIELDS(STANDARD) FROM <object> LIMIT 100`); otherwise it holds a simple example. The org's name is at the top and next to **Run**.
+2. Choose **Ordinary data** or **Setup data (Tooling API)** (Apex classes, custom fields, flows and other setup objects).
+3. Type the query. Object names are suggested after `FROM`; field names (with label and type) for the object in the query as you type, also through relationships (type `Owner.` for the owner's fields, `Contacts` inside `(SELECT ... FROM` for child lists). Up and down arrows choose, Enter or Tab accepts (when the highlighted name is already typed in full, Enter is a new line), Escape closes, Ctrl+Space opens the list. If the names cannot be read, the box still works.
+4. Press **Run** (or Ctrl+Enter). **Stop** keeps the rows read so far.
+
+**Checked before anything is sent.** The query must be one statement that starts with `SELECT`. `FOR VIEW`, `FOR REFERENCE`, `FOR UPDATE`, `UPDATE TRACKING` and `UPDATE VIEWSTAT` are refused, because they change "recently viewed" data or lock rows, and so is anything else that is not a plain read. The page says why in plain words and marks the place. Words inside quotes do not count (`WHERE Name = 'For View'` is fine), and line breaks, extra spaces and comments do not hide a clause. Comments and a final semicolon are blanked out of what is sent.
+
+**The result.** A table with the columns in the order of the query. A related field (`Owner.Name`) is its own column; an aggregate shows its alias (or `expr0`, `expr1`); a child list shows its count and opens under the table, and says when Salesforce cut it off. Ids link to the record; empty values are blank; dates are as Salesforce sent them. Click a heading to sort (again for the other way, a third time for Salesforce's order). The filter box narrows the rows shown. Only the rows on screen are drawn, so a large result stays quick.
+
+**Large results.** Rows are read in steps with progress. At 10,000 rows the read pauses and **Read more** carries on; the page holds at most 200,000 rows. The line above the table always says "Showing X of Y rows" when not everything was read, and why (paused, stopped, failed). `SELECT COUNT()` shows the number; `FIELDS(ALL)` and `FIELDS(STANDARD)` work (Salesforce needs `LIMIT 200` or less for `FIELDS(ALL)`).
+
+**The API version.** The page asks the org for its newest API version before its first request (a query, the object list, a describe, Setup data alike) and says which one it used under the table ("Read with Salesforce API version 68.0."). This matters: through an older version Salesforce silently leaves out rows about objects that exist only in a newer one, and its own total is short by the same rows, so nothing looks wrong. If the list of versions cannot be read, the page uses version 67.0 and says so near the results: rows about newer features may be missing.
+
+**When Salesforce sends fewer rows than it announced.** If a read ends with fewer rows than Salesforce announced (for example 22,354 of 22,424), the page says "22,354 rows read, but Salesforce says there are 22,424." with a warning under it: "Salesforce announced 22,424 rows but sent 22,354. 70 are missing, and the page cannot tell which. Try splitting the query into smaller parts." The warning stays next to Download CSV and Copy for Excel. It is not checked for COUNT(), aggregates, GROUP BY or OFFSET, where the numbers can differ; more rows than the total is no warning.
+
+**An incomplete result looks incomplete everywhere.** After a pause, Stop, a failed Read more, the 200,000-row ceiling or a shortfall, the Download CSV button says "not all", the "Downloaded..." and "Copied..." messages say "Not complete: ...", the file name ends in `-not-all` (nothing is added inside the file), and the list of queries says "4,000 rows read, not all". A new query clears the filter, the sort, the copy-it-yourself box and those messages; so do a failed read and any change of the filter or sort.
+
+**Errors.** Salesforce's message in plain words, with the row and column marked on a copy of the line, and its own text under "Technical details". For a wrong field or object name the page offers the closest real name and a button to use it.
+
+**Download CSV** and **Copy for Excel** (tab separated) use the rows shown now, after the filter and sort, and every column. A child list becomes one cell with one line per child record, written `Field=value; Field=value`. A text value starting with `=`, `+`, `-` or `@` gets a `'` in front so Excel does not run it (the same rule as the other downloads).
+
+**Queries you ran** in this page session are listed to run again. Nothing is saved: closing the page clears the list.
+
+**What this page does not do:** it only reads. It cannot change, create or delete data, and it never stores anything.
+
+Try it without an org: <http://127.0.0.1:8765/tools/query/query.html?demo=1> (made-up accounts, 25,000 made-up contacts, a child list, an error and a refusal).
+
 ## Where does a user get this permission?
 
 Use it when you need to know **where one user gets one permission**: which profile, permission set or permission
@@ -348,8 +383,8 @@ text when we do not know it). A part that could not be read and could explain th
 and GET only); nothing is saved.
 
 1. Open **Why can't this user log in?** and pick the user (type part of a name or username; inactive users are tagged and found too), then press **Find out why**.
-2. Read the headline and "What to do". "Also found" lists any other reason (for example an integration whose wrong passwords may lock the user). A program's refusal ("Failed: API security token required", "Failed: SOAP Login Disabled") is only ever listed there: it is not a problem for a person's browser sign-in.
-3. **A successful sign-in after the last failure changes the story**, and the page says so. When nothing explains it, the page says what it checked and what it cannot see: some failed single sign-on attempts never reach Login History, so "no failed sign-ins" is never proof.
+2. Read the headline and "What to do". "Also found" lists any other reason (for example an integration whose wrong passwords may lock the user). A program's refusal ("Failed: API security token required", "Failed: SOAP Login Disabled") is only ever listed there: it is not a problem for a person's browser sign-in. A program's failed sign-in is never blamed on the person: when the rows read hold only program sign-ins, the answer says no sign-in by the person was found (and how many rows were read), so it cannot say why they cannot log in, and says to ask the person what they see; if the program is the problem, fix the password or token saved in that program (do not change the user's password, it would break the program).
+3. **A failed attempt more than 7 days old is not presented as today's problem.** The answer says how long ago it was ("5 weeks ago", with the date), that the person has not tried since, and that it may not be the reason now; the first step is to ask them to try now and press Refresh. (Inactive, frozen, locked and outside login hours are checked as of now and are unaffected.) **A successful sign-in after the last failure changes the story**, and the page says so. When nothing explains it, the page says what it checked and what it cannot see: some failed single sign-on attempts never reach Login History, so "no failed sign-ins" is never proof.
 4. **Recent sign-ins** (newest first, up to 50): the time with its time zone, the result in plain words with Salesforce's own text under it, how they signed in (integration and API logins are tagged), where from, and the app or browser. Tick "Show failed sign-ins only" to filter.
 5. **What this user must do at sign-in**: a user counts as privileged with the System Administrator profile, or the permission Modify All Data, View All Data, Customize Application or Author Apex, and the page names which profile, permission set or group gives it. Privileged users who sign in directly are asked to create a passkey and get no other choice, unless the org has an extension from Salesforce (we cannot see whether it does). With single sign-on, the identity provider must send an accepted signal, otherwise they are asked too (Salesforce help article 005388907). A profile cloned from System Administrator cannot be recognised by name, only by its permissions. No dates are stated.
 6. **Login hours and IP ranges** come from the profile and are shown only when set. Login hours are minutes after midnight in the org's time zone (Salesforce returns them as text such as "480"). A day whose start and end are equal (for example 0 and 0) is **closed**: sign-in is refused. A day with both empty has **no limit**, even when other days are set. 0 to 1440 is all day. Only a half-set or unreadable day is reported as unclear, never guessed.
@@ -360,7 +395,36 @@ What it reads (`SELECT` and GET only): `User`, `UserLogin`, `LoginHistory` (newe
 Not read: the org's own trusted IP ranges and lockout settings, whether the user has a passkey or other verification method (`TwoFactorInfo` is not available), and failed single sign-on attempts that never reach Login History. Checked with real sign-ins in a developer org: the login hours values above, the status texts "Success", "Invalid Password", "Restricted Time", "Restricted IP", "Failed: Computer activation required", "Failed: API security token required" and "Failed: SOAP Login Disabled", and that after 10 wrong passwords the user's lock state is set while Login History only says "Invalid Password" (the page's lock headline then wins). Other status texts are matched loosely. Not verified in a real org: the "Open in Setup" links.
 
 Try it: `python dev/dev_server.py --no-org`, then open
-<http://127.0.0.1:8765/tools/login-check/login-check.html?demo=1>. The demo has fourteen made-up users (inactive, frozen, locked, wrong password, outside login hours, IP not allowed, verification not finished, single sign-on, fixed since a failure, nothing found, privileged, unreadable, a system user, a program that was refused) and a list of things to try.
+<http://127.0.0.1:8765/tools/login-check/login-check.html?demo=1>. The demo has sixteen made-up users (inactive, frozen, locked, wrong password, outside login hours, IP not allowed, verification not finished, single sign-on, fixed since a failure, nothing found, privileged, unreadable, a system user, a program that was refused, a failure five weeks ago, only programs signing in) and a list of things to try.
+
+## Who has this permission?
+
+Use it when an auditor asks **who can do this, and how did they get it**: "who can delete accounts?", "who has Modify All Data?".
+It is the question of "Where does a user get this permission?" the other way round, and it follows the same rules, so the two
+agree for every user. The usual way is to open Setup, find each permission set that gives it and read its Manage Assignments list
+one by one; this page does that for every profile, permission set and group at once.
+
+1. Open **Who has this permission?** from the Salesforce Capability Pack button. Press one of the quick buttons (Modify All Data,
+   View All Data, Manage Users, Customize Application, Author Apex) or choose the kind yourself: **A system permission**,
+   **Access to an object** (then a level: Read, Create, Edit, Delete, View All or Modify All) or **Access to a field** (Read or Edit).
+2. Press **Find who has it**. For a large org the page shows its progress and has a **Stop** button; if you stop, or part of the org
+   could not be read, the answer says **"At least N"**.
+
+The answer starts with one sentence ("214 active users have Delete on Account."). Under it:
+
+- **The people**: name, username, profile and how each one gets it (the profile, a permission set assigned directly, or a group, naming the permission set inside the group). Only the rows on screen are drawn, so thousands of people stay quick. Search by name, username or profile, filter by profile or by where it comes from, or show only people who get it outside their profile. Users that are not people (automated process, integration and site guest users) are marked, not hidden. A row shows its first three places; the rest are named in the CSV and when you hover the row.
+- **Where it comes from**: each profile, permission set or group that gives it, how many users it gives it to, and a link to it in Setup (when the page was opened from a Salesforce tab).
+- **Not counted**: session-based permission sets and groups (they only count after the person activates them), assignments that ended or are not active, groups where muting removes it or that do not pass it on, and people who could not be checked.
+- **Include inactive users** counts inactive users too (they cannot log in, so they are left out by default).
+
+The rules are the ones of "Where does a user get this permission?": a group's combined permission set (with muting applied) is the truth for what a group gives; View All Data and Modify All Data cover object Read, View All, Create, Edit, Delete and Modify All as there, and View All Fields covers a field's Read, and the page names them ("which includes Modify All Data"). For a field, Read (or Edit) on its object is needed for the field access to work; **that was not checked for each person** here, and the page says so.
+
+**Download CSV** gives one row per person and place (the filters apply), with one line for each place a person gets it from, so a person can have several lines (the page says so). **Copy for a ticket** copies the org name, the permission, the answer, the counts by place and what was not counted; it lists the people only when there are 25 or fewer, and otherwise says to use the CSV.
+
+How it reads: from the permission side, not user by user. It reads every permission set, the groups and what is inside them, the object or field permissions of the one object or field, and then the assignments of only the profiles, permission sets and groups that have the permission or could cover it, 100 at a time, page after page. The people come with the assignments. Everything is a read (GET and SELECT); nothing is stored. A permission set or group you are not allowed to see cannot be found from this side. Not checked in this version: permission set licenses, sharing, and access to Apex classes and Visualforce pages.
+
+Try it: `python dev/dev_server.py --no-org`, then open
+<http://127.0.0.1:8765/tools/who-has/who-has.html?demo=1> (a made-up org with a few thousand made-up people, covering a profile, a direct permission set, a group, muting, a session-based set, an ended assignment, an inactive user, Modify All Data, and a part that could not be read). Not yet checked in the user's own Chrome against a real org.
 
 ## Search the Setup Audit Trail
 
@@ -492,7 +556,8 @@ push it by policy.
    **Page details for a ticket** ("Copy who you are, which org and which page, to paste into a
    ticket"), **Error Tracer: read a debug log** ("See what failed, where and for which user, from a
    debug log") and **Where does a user get this permission?** ("Find every profile, permission set and group that
-   gives a user one permission") and **Why can't this user log in?** ("Find out why a user cannot sign in (inactive, frozen, locked, login hours, IP address, verification) and what to do") and **Search the Setup Audit Trail** ("Find who changed what in Setup, without
+   gives a user one permission"), **Who has this permission?** ("List every active user who has one permission, and
+   how each one gets it"), **Why can't this user log in?** ("Find out why a user cannot sign in (inactive, frozen, locked, login hours, IP address, verification) and what to do") and **Search the Setup Audit Trail** ("Find who changed what in Setup, without
    downloading a file") and **Why does this case have this owner?** ("Find out why a case went to its owner or queue: owner history, assignment rule, flows and Omni-Channel"). On any other tab the buttons are greyed out; go to a Salesforce tab and click the icon again.
    The record button reads the record Id from the address of the tab. On a Salesforce tab with no
    record open it stays enabled, says "Open a record first", and the page opens with an empty record
@@ -897,8 +962,8 @@ one again, or press **Show all tools**, to bring it back. Each change saves at o
 **Change the order.** The menu lists the tools in the order Settings shows them. Moves stay inside a group: a developer tool moves only among developer tools, and the first and last tool of each group have that arrow switched off. Press the up or down arrow beside a tool to move it
 one place (the arrow stays under your keyboard focus, so you can press it again), or drag a row to a new place. The default order is:
 Compare permission set groups, User access summary and comparison, Territory & role hierarchy, Why can a user see this record?,
-Where is it used?, Where does a user get this permission?, Why can't this user log in?, Search the Setup Audit Trail, Why does this case have this owner?,
-Einstein Activity Capture (email and calendar), Page details for a ticket, Error Tracer: read a debug log. **Put tools back in the default order** returns both groups to it and does not change which tools are on
+Where is it used?, Where does a user get this permission?, Who has this permission?, Why can't this user log in?, Search the Setup Audit Trail, Why does this case have this owner?,
+Einstein Activity Capture (email and calendar), Page details for a ticket, Error Tracer: read a debug log. The developer group has one tool so far: Run a query (SOQL). **Put tools back in the default order** returns both groups to it and does not change which tools are on
 or off. Tools you have turned off still show in Settings, so you can move them and turn them back on.
 
 - Hiding a tool only removes it from the menu. It changes nothing in Salesforce and does not stop anyone opening the tool.
@@ -1017,6 +1082,16 @@ Each tool has its own folder under `tools/`: `<tool>.html/.js/.css` is the page,
 | `tools/login-check/login-check-logic.js` | Plain words for sign-in statuses, the headline order, login hours and IP ranges, the passkey rule, the copy text and the demo's made-up org. Pure, no browser APIs |
 | `tools/login-check/login-check-read.js` | The queries (`SELECT` only) for the user, lock state, Login History, Verification History, assignments, the org time zone and one profile's Tooling `Metadata`; each part fails on its own |
 | `tools/who-grants/who-grants-read.js` | Reads the user's assignments, groups, parts, muting sets and the object or field permissions for one permission (GET and `SELECT` only; the newest API version for this page only) |
+| `tools/who-has/who-has.*` | The "Who has this permission?" page (html, js, extra css on top of `shared/pack.css`, `shared/user-picker.css` and `shared/permission-pages.css`) |
+| `tools/who-has/who-has-logic.js` | Turns what was read into the people, the places, what is not counted, the counts, the "at least" / "up to" / "about" wording and the caveats (groups being recalculated, session activation not known), the CSV and the copy text. Pure, no browser APIs |
+| `tools/who-has/who-has-read.js` | Reads every permission set, the groups, the object or field permissions and then the assignments of the places that can give it, in chunks with progress and Stop (GET and `SELECT` only) |
+| `tools/who-has/who-has-list.js` | The list that draws only the rows on screen |
+| `shared/permission-logic.js`, `shared/permission-read.js` | What "Where does a user get this permission?" and "Who has this permission?" share: the pick lists, Setup links, which permissions cover which, muting, what one assignment gives, and the permission reads |
+| `shared/permission-picker.js`, `shared/combo.js`, `shared/permission-pages.css` | The "choose the permission" boxes, the search box helper and their styles, used by both pages |
+| `tools/query/query.*` | The "Run a query (SOQL)" page (html, js, extra css on top of `shared/pack.css` and `shared/user-picker.css`) |
+| `tools/query/query-logic.js` | The check before any request, suggestions at the cursor, rows to columns, sorting, filtering, CSV and Excel text, errors in plain words. Pure |
+| `tools/query/query-read.js` | Reads the query in steps (GET only, through `SfApi`) and the object and field lists for suggestions |
+| `tools/query/query-demo.js` | The made-up org behind `?demo=1` |
 | `tools/audit-trail/audit-trail.*` | The "Search the Setup Audit Trail" page (html, js, extra css on top of `shared/pack.css` and `shared/user-picker.css`) |
 | `tools/audit-trail/audit-trail-logic.js` | Period bounds, entries, the search words, the three pick lists and their counts, sorting, the "only part was read" wording, the copy text, the CSV rows and the demo's fake org. Pure, no browser APIs |
 | `tools/case-routing/case-routing.*` | The "Why does this case have this owner?" page (html, js, css on top of `shared/pack.css`) |
