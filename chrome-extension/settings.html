@@ -8,23 +8,22 @@
 <link rel="stylesheet" href="shared/pack.css">
 <style>
   main { max-width: 640px; }
-  #tools { list-style: none; margin: 16px 0; padding: 0; }
-  #tools li { display: flex; align-items: flex-start; gap: 8px; border-top: 1px solid var(--line); }
-  #tools li:last-child { border-bottom: 1px solid var(--line); }
+  #tools { list-style: none; margin: 16px 0; padding: 0; border-top: 2px solid var(--rule); }
+  #tools li { display: flex; align-items: flex-start; gap: 8px; border-bottom: 1px solid var(--line); }
   #tools li.dragging { opacity: .45; }
-  #tools li.drop-before { box-shadow: 0 -3px 0 var(--accent); }
-  #tools li.drop-after { box-shadow: 0 3px 0 var(--accent); }
+  #tools li.drop-before { box-shadow: 0 -2px 0 var(--accent); }
+  #tools li.drop-after { box-shadow: 0 2px 0 var(--accent); }
   #tools .grip { flex: none; padding: 12px 0 0 4px; color: var(--muted); cursor: grab; user-select: none; line-height: 1.5; }
   #tools label { flex: 1; min-width: 0; display: flex; gap: 12px; align-items: flex-start; padding: 12px 4px; cursor: pointer; }
-  #tools .move { flex: none; display: flex; gap: 4px; padding: 9px 4px 0 0; }
-  #tools .move button { width: 34px; height: 34px; padding: 0; line-height: 1; }
-  #tools input { width: 20px; height: 20px; margin: 2px 0 0; flex: none; cursor: pointer; }
+  #tools .move { flex: none; display: flex; gap: 4px; padding: 8px 4px 0 0; }
+  #tools .move button { width: 32px; height: 32px; padding: 0; line-height: 1; font-family: var(--mono); }
+  #tools input { width: 20px; height: 20px; margin: 4px 0 0; flex: none; cursor: pointer; accent-color: var(--accent); }
   #tools .tool-title { display: block; font-weight: 600; }
-  #tools .tool-desc { display: block; font-size: 13px; color: var(--muted); margin-top: 2px; }
-  .row { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; min-height: 2.4em; }
-  #status { font-size: 14px; color: var(--good); }
+  #tools .tool-desc { display: block; font-size: 13px; color: var(--muted); margin-top: 4px; }
+  .row { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; min-height: 40px; }
+  #status { font: 500 13px var(--mono); color: var(--good); }
   #status.bad { color: var(--risk); }
-  #notkept { color: var(--b); font-size: 14px; margin: 8px 0; }
+  #notkept { color: var(--warn); font-size: 14px; margin: 8px 0; padding-left: 12px; border-left: 3px solid var(--warn); }
 </style>
 </head>
 <body>

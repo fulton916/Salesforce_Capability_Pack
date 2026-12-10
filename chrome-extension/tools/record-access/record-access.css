@@ -2,7 +2,7 @@
    or distribute this software without written permission. */
 /* Additions for the "Why can a user see this record?" page. pack.css (shared) and user-access.css come first. */
 .reccard { font-size: 15px; line-height: 1.6; margin-bottom: 12px; }
-.reccard .rec-name { font-size: 18px; font-weight: 700; }
+.reccard .rec-name { font-size: 17px; font-weight: 600; }
 .reccard .rec-kind { color: var(--muted); }
 .reccard .rec-owd { color: var(--muted); margin-top: 4px; }
 .reccard button { margin-top: 8px; }
@@ -10,42 +10,45 @@
 .inputrow { display: flex; gap: 8px; }
 .inputrow input { flex: 1; font-size: 15px; }
 
-.resultactions { display: flex; gap: 12px; align-items: center; justify-content: center; margin-top: 12px; }
+/* the verdict can run to several lines, so it reads from the left like the rest of the page */
+.hero { text-align: left; }
+.hero .verdict { margin: 0; padding-top: 0; border-top: 0; font-size: 17px; font-weight: 600; text-align: left; }
+.resultactions { display: flex; gap: 12px; align-items: center; justify-content: flex-start; margin-top: 12px; }
 #copied { color: var(--good); font-size: 14px; }
 .verdict.bad { color: var(--risk); }
 
-.mismatch { background: var(--warn-bg); border-left: 3px solid var(--b); border-radius: 8px; padding: 10px 14px; margin-bottom: 12px; }
-.mismatch ul { margin: 6px 0 0; padding-left: 20px; color: var(--muted); font-size: 14px; }
+.mismatch { background: var(--panel); border: 1px solid var(--line); border-left: 3px solid var(--warn); border-radius: var(--radius); padding: 8px 12px; margin-bottom: 12px; }
+.mismatch ul { margin: 8px 0 0; padding-left: 20px; color: var(--muted); font-size: 14px; }
 
 .peopleGrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 16px; align-items: start; margin-bottom: 16px; }
 .peopleGrid .panel { margin-bottom: 0; }
-.person h2 { font-size: 17px; margin: 0 0 2px; }
-.person.a { border-top: 4px solid var(--a); }
-.person.b { border-top: 4px solid var(--b); }
+.person h2 { font-size: 17px; margin: 0 0 4px; }
+.person.a { border-top: 2px solid var(--a); }
+.person.b { border-top: 2px solid var(--b); }
 .person .answer { font-weight: 600; margin: 0 0 8px; }
 .person .answer.none { color: var(--risk); }
-.gate, .noroute { color: var(--muted); background: var(--diff-bg); border-radius: 8px; padding: 10px 12px; }
+.gate, .noroute { color: var(--muted); background: var(--panel); border: 1px solid var(--line); border-left: 3px solid var(--warn); border-radius: var(--radius); padding: 8px 12px; }
 
-.routes { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 10px; }
-.route { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; }
+.routes { list-style: none; margin: 12px 0 0; padding: 0; display: grid; gap: 12px; }
+.route { border: 1px solid var(--line); border-radius: var(--radius); padding: 8px 12px; }
 .route-head { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; font-weight: 600; }
-.gives { font-size: 12px; font-weight: 700; padding: 1px 8px; border-radius: 9px; background: var(--good-bg); color: var(--good); }
-.gives.unknown { background: var(--diff-bg); color: var(--muted); }
-.gives.limited { background: var(--warn-bg); color: var(--b); }
-.kept { font-size: 13px; margin: 0 0 10px; }
+.gives { font-size: 12px; line-height: 20px; font-weight: 500; padding: 0 8px; border-radius: var(--radius); background: var(--good-bg); color: var(--good); border: 1px solid var(--good); }
+.gives.unknown { background: none; color: var(--text); border: 1px dashed var(--muted); }
+.gives.limited { background: var(--warn-bg); color: var(--warn); border-color: var(--warn); }
+.kept { font-size: 13px; margin: 0 0 12px; }
 .sf-label { font-size: 12px; font-weight: 400; color: var(--muted); }
 .chain { list-style: none; margin: 8px 0 0; padding: 0; font-size: 14px; }
-.chain li { padding: 2px 0 2px 18px; position: relative; }
+.chain li { padding: 4px 0 4px 20px; position: relative; }
 .chain li + li::before { content: "\2192"; position: absolute; left: 0; color: var(--muted); }
 
-.diffitem { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; margin-bottom: 10px; }
-.diffitem .miss { margin: 6px 0 0; }
+.diffitem { border: 1px solid var(--line); border-radius: var(--radius); padding: 8px 12px; margin-bottom: 12px; }
+.diffitem .miss { margin: 8px 0 0; }
 .diffitem .change { margin: 4px 0 0; color: var(--muted); font-size: 14px; }
-details.notes details.tech { margin-top: 10px; font-size: 12px; }
+details.notes details.tech { margin-top: 12px; font-size: 12px; }
 details.notes details.tech div { font-family: var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; margin-top: 4px; }
 @media (max-width: 720px) { .inputrow { flex-direction: column; } }
-.person h3 { font-size: 14px; margin: 14px 0 4px; }
-.person ul.rules { margin: 6px 0 0; padding-left: 20px; font-size: 14px; }
-.person ul.rules li { padding: 2px 0; }
+.person h3 { font-size: 14px; margin: 16px 0 4px; }
+.person ul.rules { margin: 8px 0 0; padding-left: 20px; font-size: 14px; }
+.person ul.rules li { padding: 4px 0; }
 .person ul.rules li.rule-hides { font-weight: 600; color: var(--risk); }
 .person .gate { margin-top: 8px; }
