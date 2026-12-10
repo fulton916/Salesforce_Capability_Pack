@@ -4,7 +4,7 @@
 import { TOOLS } from "./shared/tool-list.js";
 import { createSettingsStore, moveInGroup, placeInGroup, groupEdges, dropIndexInGroup, groupOf, settingsSections } from "./shared/menu-settings.js";
 
-import { createSettingsPage } from "./settings-logic.js";
+import { createSettingsPage, createAllowSwitch } from "./settings-logic.js";
 
 const store = createSettingsStore(TOOLS);
 const lists = { main: document.getElementById("tools"), developer: document.getElementById("dev-tools") };
@@ -175,7 +175,17 @@ devBox.addEventListener("change", () => {
   page.setShowDeveloper(devBox.checked);
 });
 
+const allowBox = document.getElementById("allow-switch");
+const allowStatus = document.getElementById("allow-status");
+const allow = createAllowSwitch(store, {
+  show(on) { allowBox.checked = on === true; },
+  say(text, bad) { allowStatus.textContent = text; allowStatus.className = bad ? "allow-status bad" : "allow-status"; },
+});
+if (!store.persistent) { allowBox.disabled = true; allowStatus.textContent = "This page is not running inside the extension, so this setting cannot be kept and stays off."; }
+allowBox.addEventListener("change", () => { allow.set(allowBox.checked); });
+
 await page.load();
+await allow.load();
 
 document.getElementById("show-all").addEventListener("click", () => { page.showAll(); });
 document.getElementById("reset-order").addEventListener("click", () => {

@@ -1,0 +1,73 @@
+// Copyright (c) 2026 Sean R Fulton. All rights reserved. No permission is granted to use, copy, modify,
+// or distribute this software without written permission.
+
+// Development page for shared/change-panel.js. Not in the released extension (dev/ is left out of the zip).
+//   ?demo=1  a fake org in memory (dev/fake-org.js): each scenario shows one way a save can go.
+//   ?live=1  the real org behind a dev server started with --allow-changes (a throwaway Developer Edition org only).
+// The browser has no extension storage here, so the page stands in for the "Allow changes to Salesforce" switch with a box on
+// the page. That stand-in is refused inside the real extension (see useDevStorage in shared/menu-settings.js).
+import { useDevStorage } from "../shared/menu-settings.js";
+import { SfApi } from "../shared/sfconn.js";
+import { planUpdate, planCreate, WriteError } from "../shared/org-write.js";
+import { mountChangePanel } from "../shared/change-panel.js";
+import { createFakeOrg, fakeId } from "./fake-org.js";
+
+const params = new URLSearchParams(location.search);
+const LIVE = params.has("live");
+const $ = (id) => document.getElementById(id);
+const store = { on: true, async get() { return { allowChanges: store.on }; }, async set() {} };
+useDevStorage(store);
+$("switch").addEventListener("change", () => { store.on = $("switch").checked; if (current) show(current); }); // a panel already drawn is drawn again with the new switch
+$("m-demo").setAttribute("aria-current", LIVE ? "false" : "page");
+$("m-live").setAttribute("aria-current", LIVE ? "page" : "false");
+$("where").textContent = LIVE ? "Live: through this dev server" : "Demo: a fake org in memory";
+$("demo-controls").hidden = LIVE;
+$("live-controls").hidden = !LIVE;
+
+let mounted = null, current = null;
+const fail = (e) => { const b = $("error"); b.textContent = e instanceof WriteError ? e.plain : `Something went wrong: ${e?.message || e}`; b.hidden = false; };
+async function show(plan) {
+  $("error").hidden = true;
+  mounted?.destroy();
+  current = plan;
+  mounted = await mountChangePanel($("panel"), plan);
+}
+
+const n = (k, extra) => Array.from({ length: k }, (_, i) => ({ Name: `ZZ Write ${i + 1}`, Phone: `100${i}`, ...extra }));
+const phones = (org, to = "555") => [...org.records.keys()].map((id) => ({ id, values: { Phone: to, Industry: "Energy" } }));
+// Each scenario builds a fake org, makes the preview, and may then disturb the org (as another person would) before saving.
+const SCENARIOS = {
+  "Success (30 records, sandbox)": async () => { const o = createFakeOrg({ records: n(30) }); return [o, await planUpdate(o.api, { object: "Account", changes: phones(o) })]; },
+  "Validation rule refuses some records": async () => { const o = createFakeOrg({ records: n(6) }); const ids = [...o.records.keys()]; return [o, await planUpdate(o.api, { object: "Account", changes: ids.map((id, i) => ({ id, values: { Phone: i % 2 ? "BAD 1" : "555" } })) })]; },
+  "Required field refused": async () => { const o = createFakeOrg({ records: n(3), refuse: (r, v) => (v.Description === "x" ? { statusCode: "REQUIRED_FIELD_MISSING", message: "Required fields are missing: [Rating]", fields: ["Rating"] } : null) }); return [o, await planUpdate(o.api, { object: "Account", changes: [...o.records.keys()].map((id) => ({ id, values: { Description: "x" } })) })]; },
+  "A record is locked": async () => { const o = createFakeOrg({ records: [...n(3), { Name: "ZZ Write locked", locked: true }] }); return [o, await planUpdate(o.api, { object: "Account", changes: phones(o) })]; },
+  "Changed by someone since the preview": async () => { const o = createFakeOrg({ records: n(5) }); const p = await planUpdate(o.api, { object: "Account", changes: phones(o) }); const ids = [...o.records.keys()]; o.records.get(ids[1]).Phone = "someone else"; o.records.get(ids[3]).SystemModstamp = "2026-06-01T10:00:00.000+0000"; return [o, p]; },
+  "Salesforce's answer is lost": async () => { const o = createFakeOrg({ records: n(450), script: ["lose"] }); return [o, await planUpdate(o.api, { object: "Account", changes: phones(o) })]; },
+  "Three groups in a row fail (800 records)": async () => { const o = createFakeOrg({ records: n(800) }); return [o, await planUpdate(o.api, { object: "Account", changes: phones(o, "BAD 2") })]; },
+  "Production org (asks for its name)": async () => { const o = createFakeOrg({ records: n(12), sandbox: false, orgName: "Acme Corp" }); return [o, await planUpdate(o.api, { object: "Account", changes: phones(o) })]; },
+  "2,000 records": async () => { const o = createFakeOrg({ records: n(2000) }); return [o, await planUpdate(o.api, { object: "Account", changes: phones(o) })]; },
+  "More than 2,000 records (refused)": async () => { const o = createFakeOrg({ records: n(5) }); const c = phones(o); while (c.length < 2001) c.push({ id: fakeId("001", 5000 + c.length), values: { Phone: "1" } }); return [o, await planUpdate(o.api, { object: "Account", changes: c })]; },
+  "Create 5 records": async () => { const o = createFakeOrg({}); return [o, await planCreate(o.api, { object: "Account", records: [...n(4), { Phone: "no name" }] })]; },
+  "A blocked object (User)": async () => { const o = createFakeOrg({}); return [o, await planUpdate(o.api, { object: "User", changes: [{ id: fakeId("005", 1), values: { Name: "x" } }] })]; },
+};
+for (const name of Object.keys(SCENARIOS)) $("scenario").append(new Option(name, name));
+$("make").addEventListener("click", async () => {
+  try { const [, plan] = await SCENARIOS[$("scenario").value](); await show(plan); } catch (e) { mounted?.destroy(); fail(e); }
+});
+
+if (LIVE) {
+  const api = new SfApi({ apiHost: location.host, sessionId: "dev", base: `${location.origin}/sf` });
+  let on = false;
+  try { on = (await (await fetch("/__changes")).json()).allowChanges === true; } catch { /* not a dev server */ }
+  store.on = on && $("switch").checked;
+  $("switch").checked = store.on;
+  $("switch").disabled = !on;
+  $("live-status").textContent = on ? "" : "This dev server was not started with --allow-changes, so changes are off.";
+  $("live-make").addEventListener("click", async () => {
+    try {
+      const list = JSON.parse($("json").value);
+      const plan = await ($("kind").value === "create" ? planCreate(api, { object: $("object").value.trim(), records: list }) : planUpdate(api, { object: $("object").value.trim(), changes: list }));
+      await show(plan);
+    } catch (e) { mounted?.destroy(); fail(e instanceof SyntaxError ? new Error("That is not valid JSON.") : e); }
+  });
+}

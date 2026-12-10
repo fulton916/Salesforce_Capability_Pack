@@ -1,0 +1,212 @@
+# Copyright (c) 2026 Sean R Fulton. All rights reserved. No permission is granted to use, copy, modify,
+# or distribute this software without written permission.
+
+"""Offline check of dev/dev_server.py --allow-changes (run by tests/dev_server_tests.mjs; prints "OK ..." lines, exits 1 on a failure).
+
+Starts a fake org (a local HTTP server that records what reaches it) and the real dev server handler in front of it, on free
+local ports. No real org, no `sf`. Synthetic data only.
+"""
+import http.client
+import importlib.util
+import json
+import socket
+import sys
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+spec = importlib.util.spec_from_file_location("dev_server", HERE.parent / "dev" / "dev_server.py")
+ds = importlib.util.module_from_spec(spec)
+sys.dont_write_bytecode = True
+spec.loader.exec_module(ds)
+
+failures = []
+
+
+def check(cond, what):
+    if cond:
+        print("OK", what)
+    else:
+        failures.append(what)
+        print("FAIL", what)
+
+
+def free_port():
+    s = socket.socket()
+    s.bind(("127.0.0.1", 0))
+    port = s.getsockname()[1]
+    s.close()
+    return port
+
+
+seen = []  # what reached the fake org: (method, path, headers dict, body bytes)
+
+
+class FakeOrg(BaseHTTPRequestHandler):
+    def log_message(self, *a):
+        pass
+
+    def reply(self):
+        n = int(self.headers.get("Content-Length") or 0)
+        body = self.rfile.read(n) if n else b""
+        seen.append((self.command, self.path, dict(self.headers), body))
+        out = json.dumps([{"id": "001000000000001AAA", "success": True, "errors": []}]).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(out)))
+        self.end_headers()
+        self.wfile.write(out)
+
+    do_GET = do_POST = do_PATCH = do_PUT = do_DELETE = reply
+
+
+class FakeLogin:
+    def __init__(self, instance, edition="Developer Edition"):
+        self.instance, self.token, self.edition = instance, "tok-123", edition
+
+    def organization_type(self):
+        if isinstance(self.edition, Exception):
+            raise self.edition
+        return self.edition
+
+    def refresh(self):
+        pass
+
+
+org = ThreadingHTTPServer(("127.0.0.1", 0), FakeOrg)
+threading.Thread(target=org.serve_forever, daemon=True).start()
+instance = f"http://127.0.0.1:{org.server_address[1]}"
+
+
+def start(allow, login=True):
+    port = free_port()
+    srv = ThreadingHTTPServer(("127.0.0.1", port), ds.make_handler(FakeLogin(instance) if login else None, port, FakeLogin(instance), allow))
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    return srv, port
+
+
+def call(port, method, path, body=None, headers=None, host=True, raw_headers=None):
+    c = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+    c.putrequest(method, path, skip_host=True, skip_accept_encoding=True)
+    if host:
+        c.putheader("Host", f"127.0.0.1:{port}")
+    h = {"Content-Type": "application/json", "Sforce-Auto-Assign": "FALSE", **(headers or {})}
+    data = body if isinstance(body, (bytes, type(None))) else json.dumps(body).encode()
+    for k, v in h.items():
+        if v is not None:
+            c.putheader(k, v)
+    for k, v in raw_headers or []:
+        c.putheader(k, v)
+    if data is not None:
+        c.putheader("Content-Length", str(len(data)))
+    c.endheaders(data)
+    r = c.getresponse()
+    out = (r.status, r.read())
+    c.close()
+    return out
+
+
+GOOD = "/sf/services/data/v67.0/composite/sobjects"
+upd = {"allOrNone": False, "records": [{"attributes": {"type": "Account"}, "id": "001000000000001AAA", "Phone": "555"}]}
+new = {"allOrNone": False, "records": [{"attributes": {"type": "Account"}, "Name": "ZZ Write 1"}]}
+
+# 1. without the flag: everything except GET is refused, even a perfect request
+srv, port = start(False)
+before = len(seen)
+for m in ("PATCH", "POST", "PUT", "DELETE"):
+    check(call(port, m, GOOD, upd)[0] == 405, f"no flag: {m} refused")
+check(len(seen) == before, "no flag: nothing reached the org")
+st, body = call(port, "GET", "/__changes", None, {"Content-Type": None, "Sforce-Auto-Assign": None})
+check(st == 200 and json.loads(body) == {"allowChanges": False}, "no flag: /__changes says false")
+srv.shutdown()
+
+# 2. with the flag
+srv, port = start(True)
+st, body = call(port, "GET", "/__changes", None, {"Content-Type": None, "Sforce-Auto-Assign": None})
+check(st == 200 and json.loads(body) == {"allowChanges": True}, "flag: /__changes says true")
+seen.clear()
+st, _ = call(port, "PATCH", GOOD, upd, {"Cookie": "sid=secret", "Authorization": "Bearer from-the-page", "X-Other": "1"})
+check(st == 200 and len(seen) == 1, "flag: a valid update is forwarded")
+m, p, h, b = seen[0]
+check(m == "PATCH" and p == "/services/data/v67.0/composite/sobjects", "flag: method and path forwarded as given")
+check(h.get("Authorization") == "Bearer tok-123" and "Cookie" not in h and "X-Other" not in h, "flag: its own token, nothing else from the page")
+check(h.get("Sforce-Auto-Assign") == "FALSE", "flag: Sforce-Auto-Assign FALSE forwarded")
+check(json.loads(b) == upd, "flag: the body is forwarded unchanged")
+seen.clear()
+st, _ = call(port, "POST", GOOD, new)
+check(st == 200 and seen[0][0] == "POST", "flag: a valid create is forwarded")
+
+seen.clear()
+bad_cases = [
+    ("query string", "PATCH", GOOD + "?x=1", upd, {}),
+    ("trailing slash", "PATCH", GOOD + "/", upd, {}),
+    ("object path", "PATCH", GOOD + "/Account", upd, {}),
+    ("other path", "PATCH", "/sf/services/data/v67.0/sobjects/Account/001000000000001AAA", upd, {}),
+    ("query path", "POST", "/sf/services/data/v67.0/query", upd, {}),
+    ("tooling path", "POST", "/sf/services/data/v67.0/tooling/sobjects/ApexClass", new, {}),
+    ("version shape", "PATCH", "/sf/services/data/v67/composite/sobjects", upd, {}),
+    ("encoded", "PATCH", "/sf/services/data/v67.0/composite/sobjects%2f..", upd, {}),
+    ("dot segments", "PATCH", "/sf/services/data/v67.0/../v67.0/composite/sobjects", upd, {}),
+    ("second org", "PATCH", "/sf2/services/data/v67.0/composite/sobjects", upd, {}),
+    ("second org create", "POST", "/sf2/services/data/v67.0/composite/sobjects", new, {}),
+    ("delete", "DELETE", GOOD, upd, {}),
+    ("put", "PUT", GOOD, upd, {}),
+    ("all or none true", "PATCH", GOOD, {**upd, "allOrNone": True}, {}),
+    ("all or none missing", "PATCH", GOOD, {"records": upd["records"]}, {}),
+    ("extra key", "PATCH", GOOD, {**upd, "x": 1}, {}),
+    ("no records", "PATCH", GOOD, {"allOrNone": False, "records": []}, {}),
+    ("201 records", "POST", GOOD, {"allOrNone": False, "records": [new["records"][0]] * 201}, {}),
+    ("update without id", "PATCH", GOOD, new, {}),
+    ("create with id", "POST", GOOD, upd, {}),
+    ("bad id", "PATCH", GOOD, {"allOrNone": False, "records": [{"attributes": {"type": "Account"}, "id": "../x", "Phone": "1"}]}, {}),
+    ("bad type", "POST", GOOD, {"allOrNone": False, "records": [{"attributes": {"type": "Account; x"}, "Name": "a"}]}, {}),
+    ("attributes with url", "POST", GOOD, {"allOrNone": False, "records": [{"attributes": {"type": "Account", "url": "/x"}, "Name": "a"}]}, {}),
+    ("bad field name", "POST", GOOD, {"allOrNone": False, "records": [{"attributes": {"type": "Account"}, "Name; x": "a"}]}, {}),
+    ("not json", "PATCH", GOOD, b"not json", {}),
+    ("json list", "PATCH", GOOD, b"[]", {}),
+    ("wrong content type", "PATCH", GOOD, upd, {"Content-Type": "text/plain"}),
+    ("no auto-assign header", "PATCH", GOOD, upd, {"Sforce-Auto-Assign": None}),
+    ("auto-assign TRUE", "PATCH", GOOD, upd, {"Sforce-Auto-Assign": "TRUE"}),
+    ("cross-site", "PATCH", GOOD, upd, {"Sec-Fetch-Site": "cross-site"}),
+    ("foreign origin", "PATCH", GOOD, upd, {"Origin": "https://evil.example"}),
+    ("big body", "PATCH", GOOD, b"x" * (ds.WRITE_MAX_BODY + 1), {}),
+]
+for name, m, p, b, h in bad_cases:
+    st, _ = call(port, m, p, b, h)
+    check(st in (403, 405, 413) and st != 200, f"flag: refused: {name} ({st})")
+st, _ = call(port, "PATCH", GOOD, upd, host=False)
+check(st != 200, "flag: no Host header refused")
+st, _ = call(port, "PATCH", GOOD, upd, {"Host": "evil.example"}, host=False)
+check(st == 403, "flag: a Host that is not this server refused")
+st, _ = call(port, "PATCH", GOOD, upd, raw_headers=[("Transfer-Encoding", "chunked")])
+check(st in (411, 400, 403), "flag: chunked refused")
+check(len(seen) == 0, "flag: none of the refused requests reached the org")
+srv.shutdown()
+
+# 3. with the flag but no org: nothing is forwarded
+srv, port = start(True, login=False)
+check(call(port, "PATCH", GOOD, upd)[0] == 405, "flag with no login: refused")
+srv.shutdown()
+
+# 4. the edition check and the combinations that refuse to start
+def exits(fn):
+    try:
+        fn()
+    except SystemExit as e:
+        return str(e.code)
+    return None
+
+
+check(exits(lambda: ds.require_developer_org(FakeLogin(instance, "Developer Edition"))) is None, "edition: Developer Edition passes")
+for ed in ("Enterprise Edition", "Unlimited Edition", "Team Edition", "Professional Edition", "", None, "developer edition", "Developer Edition "):
+    out = exits(lambda ed=ed: ds.require_developer_org(FakeLogin(instance, ed)))
+    check(out is not None and "Developer Edition" in out, f"edition: {ed!r} refused")
+check(exits(lambda: ds.require_developer_org(FakeLogin(instance, RuntimeError("no")))) is not None, "edition: unreadable refused")
+sys.argv = ["dev_server.py", "--allow-changes", "--no-org"]
+out = exits(ds.main)
+check(out is not None and "needs an org" in out, "--allow-changes with --no-org refused")
+
+org.shutdown()
+print("DONE" if not failures else f"{len(failures)} FAILED")
+sys.exit(1 if failures else 0)
