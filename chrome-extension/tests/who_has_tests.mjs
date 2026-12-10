@@ -12,7 +12,7 @@ import { TOOLS } from "../shared/tool-list.js";
 import { FEEDBACK_TOOLS } from "../shared/feedback.js";
 import {
   analyzeOrg, summarize, filterPeople, profileChoices, sourceRows, howWords, personTags, personKind, csvRows, csvText, csvName, copyText, unitsOf,
-  factsFromOrgModel, apartCountWords, apartItemWords, placeCaveat, CSV_NOT_COMPLETE_NOTE, CSV_NOTE, QUICK_PICKS, COPY_PEOPLE_LIMIT, FACTS_SCHEMA, CSV_HEADER,
+  factsFromOrgModel, apartCountWords, apartItemWords, placeCaveat, csvNotCompleteNote, CSV_NOTE, QUICK_PICKS, COPY_PEOPLE_LIMIT, FACTS_SCHEMA, CSV_HEADER,
 } from "../tools/who-has/who-has-logic.js";
 import { readOrgGrants, ASSIGNMENT_CHUNK, SOQL_LIMIT } from "../tools/who-has/who-has-read.js";
 import { estimateHeight, buildOffsets, rowAt, windowRange, applyMeasured } from "../tools/who-has/who-has-list.js";
@@ -854,7 +854,7 @@ export async function run(test) {
       assert.deepEqual(names(r), ["Ann Only", "Bob Both", "Cy Inactive"], `${status}: everyone stays counted`);
       const s = summarize(r, {});
       assert.equal(s.answer, "upTo");
-      assert.equal(s.headline, "Up to 2 active users have Delete on Account. Some people are counted only through something that may not count (see below), so there may be fewer.");
+      assert.equal(s.headline, "Up to 2 active users have Delete on Account. Some of it is not certain (see below), so there may be fewer.");
       assert.deepEqual(s.caveats, [`1 permission set group is being recalculated: "Crew" (status ${status}). 1 person is counted only through it, so the list can be out of date.`]);
       assert.equal(summarize(r, { includeInactive: true }).caveats[0], `1 permission set group is being recalculated: "Crew" (status ${status}). 2 people are counted only through it, so the list can be out of date.`);
       assert.equal(r.uncertain, true);
@@ -868,7 +868,8 @@ export async function run(test) {
       assert.ok(text.includes(`- 1 permission set group is being recalculated: "Crew" (status ${status}).`));
       assert.ok(text.includes(`[group being recalculated, status ${status}: can be out of date]`));
       assert.ok(text.includes("    Caveat: Counted through the group \"Crew\""));
-      assert.ok(text.includes('named "-not-complete"'));
+      assert.ok(!text.includes("-not-complete") && !text.includes("CSV file"), "the copied text has no file, so it says nothing about one");
+      assert.equal(csvNotCompleteNote(r), "This file is not complete or not certain: a group is being recalculated. The Caveat column says which lines.");
       const rows = csvRows(filterPeople(r, { includeInactive: true }), { timeZone: "UTC" });
       assert.equal(rows[0][12], "Caveat");
       assert.ok(rows.find((x) => x[0] === "Ann Only")[12].includes("being recalculated"));
@@ -913,7 +914,7 @@ export async function run(test) {
     const r = analyzeOrg(f, OBJ("delete"));
     const s = summarize(r, {});
     assert.equal(s.answer, "upTo");
-    assert.equal(s.headline, "Up to 2 active users have Delete on Account. Some people are counted only through something that may not count (see below), so there may be fewer.");
+    assert.equal(s.headline, "Up to 2 active users have Delete on Account. Some of it is not certain (see below), so there may be fewer.");
     assert.deepEqual(s.caveats, ['We could not read whether permission set "Maybe Session" is session-based. 1 person is counted only through it; if it is session-based, that person only has it after activating it.']);
     assert.match(r.people.find((p) => p.name === "Bob Both").caveats[0].text, /^We could not read whether the permission set "Maybe Session" is session-based\. If it is, it only counts after the person activates it\.$/);
     assert.equal(r.sources.find((x) => x.label === "Maybe Session").activationUnknown, true);
@@ -921,7 +922,32 @@ export async function run(test) {
     assert.match(csvRows(filterPeople(r, {}), {}).find((x) => x[0] === "Ann Only")[12], /session-based/);
     const gap = analyzeOrg({ ...f, stopped: true }, OBJ("delete"));
     assert.equal(summarize(gap, {}).answer, "about");
-    assert.equal(summarize(gap, {}).headline, "About 2 active users have Delete on Account. Some of it could not be read, and some people are counted only through something that may not count (see below), so the real number can be higher or lower.");
+    assert.equal(summarize(gap, {}).headline, "About 2 active users have Delete on Account. Some of it could not be read and some of it is not certain (see below), so the real number can be higher or lower.");
+  });
+
+  await test("who-has: no text of the page or of the copied text names another kind of headline than the one shown (exact, At least, Up to, About)", () => {
+    const set = { ...S("d1", "Maybe Session", { obj: { read: true, delete: true } }), activationUnknown: true };
+    const sess = facts({ sets: [set, S("d2", "Cleanup", { obj: { read: true, delete: true } })], users: [U("a", "Ann Only"), U("b", "Bob Both")], assignments: [row("a", "d1"), row("b", "d1"), row("b", "d2")] });
+    const cases = {
+      exact: smallOrg(),
+      atLeast: smallOrg({ facts: { stopped: true } }),
+      upTo: sess,
+      about: { ...sess, stopped: true },
+    };
+    const marks = { atLeast: /at least|there may be more/i, upTo: /up to [\d,]|there may be fewer/i, about: /about [\d,]|higher or lower/i };
+    for (const [kind, f] of Object.entries(cases)) {
+      for (const inc of [false, true]) {
+        const r = analyzeOrg(f, OBJ("delete"));
+        const sum = summarize(r, { includeInactive: inc });
+        assert.equal(sum.answer, kind === "exact" ? "yes" : kind);
+        const texts = [sum.headline, sum.detail, ...sum.reasons, ...sum.caveats, ...r.notes, ...r.apart.map((a) => a.hint), ...r.apart.map((a) => a.title), copyText(r, { includeInactive: inc }), csvNotCompleteNote(r), ...r.people.flatMap((p) => (p.caveats || []).map((k) => k.text)), ...r.sources.map((x) => placeCaveat(x))].join(" | ");
+        for (const [other, re] of Object.entries(marks)) {
+          if (other === kind) continue;
+          assert.ok(!re.test(texts), `${kind}: names '${other}': ${(texts.match(re) || [])[0]}`);
+        }
+      }
+    }
+    assert.ok(!/at least/i.test(read(ext("samples/who_has_demo.json")).split('"hints"')[1].split('"noObjectPermissions"')[0].replace(/'At least'/g, "")), "demo hints do not say 'at least' for an answer");
   });
 
   await test("who-has: a place the reasons already name is not said twice after a failed read (the reasons, not also the notes)", () => {
@@ -943,9 +969,9 @@ export async function run(test) {
     assert.equal(csvName(stopped.spec, { complete: !stopped.uncertain }), "who-has_Account_delete-not-complete.csv");
     assert.equal(csvName(SYS, { complete: false }), "who-has_ModifyAllData-not-complete.csv");
     assert.ok(summarize(stopped, {}).uncertain);
-    assert.match(CSV_NOT_COMPLETE_NOTE, /^This file is not complete or not certain/);
+    assert.equal(csvNotCompleteNote(stopped), "This file is not complete or not certain: something could not be read. The Caveat column says which lines.");
     const js = read(ext("tools/who-has/who-has.js"));
-    assert.ok(js.includes("CSV_NOT_COMPLETE_NOTE") && js.includes("complete: !state.result.uncertain"));
+    assert.ok(js.includes("csvNotCompleteNote(state.result)") && js.includes("complete: !state.result.uncertain"));
     assert.ok(read(ext("tools/who-has/who-has.html")).includes('id="csvWarn"') && read(ext("tools/who-has/who-has.html")).includes('id="caveats"'));
   });
 

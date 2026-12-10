@@ -107,7 +107,7 @@ const APART = [
   { key: "notActive", title: "Not active", hint: "The assignment has ended or is not active. Not counted." },
   { key: "muted", title: "Removed by muting", hint: "The group would give it, but a muting permission set takes it away. Not counted." },
   { key: "notPassed", title: "In a group but not passed on", hint: "A permission set inside the group has it, but the group's combined permissions do not. Not counted." },
-  { key: "notSure", title: "Could not be checked", hint: "These people may have it, but something needed could not be read. They are not counted, so the total is \"at least\"." },
+  { key: "notSure", title: "Could not be checked", hint: "These people may have it, but something needed could not be read. They are not counted, so the real number can be higher." },
 ];
 const APART_MAY_LEAVE_OUT = ["muted", "notPassed", "notSure"]; // a group being recalculated can wrongly put people here
 
@@ -304,13 +304,13 @@ export function summarize(result, opts = {}) {
     headline = `We found no ${inc ? "user" : "active user"} who has ${perm}, but ${lowWhy}, so there may be some.`;
   } else if (low && high) {
     answer = "about";
-    headline = `About ${fmt(n)} ${who} ${perm}. ${cap(lowWhy)}, and some people are counted only through something that may not count (see below), so the real number can be higher or lower.`;
+    headline = `About ${fmt(n)} ${who} ${perm}. ${cap(lowWhy)} and some of it is not certain (see below), so the real number can be higher or lower.`;
   } else if (low) {
     answer = "atLeast";
     headline = `At least ${fmt(n)} ${who} ${perm}. ${cap(lowWhy)}, so there may be more.`;
   } else {
     answer = "upTo";
-    headline = `Up to ${fmt(n)} ${who} ${perm}. Some people are counted only through something that may not count (see below), so there may be fewer.`;
+    headline = `Up to ${fmt(n)} ${who} ${perm}. Some of it is not certain (see below), so there may be fewer.`;
   }
   const parts = [];
   if (inc && c.inactive) parts.push(`${fmt(c.inactive)} of them ${plural(c.inactive, "is", "are")} inactive.`);
@@ -423,8 +423,15 @@ export function personTags(p) {
 
 export const CSV_NOTE = "One line for each place a person gets it from, so a person can have several lines.";
 export const CSV_HEADER = ["Name", "Username", "Profile", "Active", "Type", "Comes from", "Name of that place", "API name", "How", "Through", "Covered by", "Expires", "Caveat"];
-/** Said next to the download button (and in the copied text) when the file is not a complete, certain list. */
-export const CSV_NOT_COMPLETE_NOTE = "This file is not complete or not certain: something could not be read, or some people are counted through a group being recalculated or a place whose session activation is not known. The Caveat column names it for each line it applies to.";
+/** Said next to the download button when the file is not a complete, certain list: names only the causes that apply to this answer. */
+export function csvNotCompleteNote(result) {
+  const causes = [];
+  if (result.incomplete?.is) causes.push("something could not be read");
+  if (result.caveats?.recalc?.length) causes.push("a group is being recalculated");
+  if (result.caveats?.unknownActivation?.length) causes.push("session activation could not be read for a place");
+  if (!causes.length) causes.push("some people could not be checked");
+  return `This file is not complete or not certain: ${andList(causes)}. The Caveat column says which lines.`;
+}
 
 /** One row per person and place. `people` is what the page shows (the filters apply); the header row comes first. */
 export function csvRows(people, opts = {}) {
@@ -493,7 +500,6 @@ export function copyText(result, ctx = {}) {
   } else if (counted.length) {
     lines.push("", `The ${fmt(counted.length)} people are not listed here. Use "Download CSV" on the page for the full list.`);
   }
-  if (sum.uncertain) lines.push("", `A CSV file of this answer is named "-not-complete". ${CSV_NOT_COMPLETE_NOTE}`);
   if (result.notes.length) {
     lines.push("", "NOTES");
     for (const n of result.notes) lines.push(`- ${n}`);

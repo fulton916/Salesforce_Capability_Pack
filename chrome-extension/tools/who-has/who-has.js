@@ -7,7 +7,7 @@ import { el } from "../../shared/combo.js";
 import { createPermissionPicker } from "../../shared/permission-picker.js";
 import { copyWithFallback, errorWords, SessionLookupError, connectErrorWords, setupUrl as sharedSetupUrl } from "../../shared/permission-logic.js";
 import {
-  analyzeOrg, summarize, filterPeople, profileChoices, sourceRows, howWords, personTags, csvText, csvName, apartItemWords, placeCaveat, CSV_NOTE, CSV_NOT_COMPLETE_NOTE, copyText, whenStamp, factsFromOrgModel, QUICK_PICKS,
+  analyzeOrg, summarize, filterPeople, profileChoices, sourceRows, howWords, personTags, csvText, csvName, apartItemWords, placeCaveat, CSV_NOTE, csvNotCompleteNote, copyText, whenStamp, factsFromOrgModel, QUICK_PICKS,
 } from "./who-has-logic.js";
 import { readOrgGrants } from "./who-has-read.js";
 import { createVirtualList } from "./who-has-list.js";
@@ -178,7 +178,7 @@ function renderSummary() {
   caveats.replaceChildren(...sum.caveats.map((t) => el("li", { text: t })));
   const warn = $("#csvWarn");
   warn.hidden = !sum.uncertain;
-  warn.textContent = sum.uncertain ? CSV_NOT_COMPLETE_NOTE : "";
+  warn.textContent = sum.uncertain ? csvNotCompleteNote(state.result) : "";
 }
 
 /** The profile and source choices of the filters (the chosen one stays when it is still there). */
