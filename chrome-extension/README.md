@@ -344,7 +344,7 @@ Use it when a user says "I can't log in". It reads the user's record, lock state
 profile, and gives one headline with the reason in plain words, most decisive first: the user is inactive; frozen; locked
 out by wrong passwords; right now is outside the profile's login hours; or the last failed sign-in and why (outside login
 hours, IP address not allowed, wrong password, verification not finished, single sign-on problem, or Salesforce's own
-text when we do not know it). If the user is a system user (for example Automated Process, which has no sign-in record) it says so: nobody signs in as it. Then what to do, with a link to the user's (or profile's) Setup page. Read-only (`SELECT`
+text when we do not know it). A part that could not be read and could explain the problem (the lock state, Login History, the profile, or login hours that cannot be judged, for example because the org's time zone is missing) is named in the headline, even when a reason was found ("so there may be another reason"). A refused sign-in that the present state contradicts is said so ("The lock has ended since"). If the user is a system user (for example Automated Process, which has no sign-in record) it says so: nobody signs in as it. Then what to do, with a link to the user's (or profile's) Setup page. Read-only (`SELECT`
 and GET only); nothing is saved.
 
 1. Open **Why can't this user log in?** and pick the user (type part of a name or username; inactive users are tagged and found too), then press **Find out why**.

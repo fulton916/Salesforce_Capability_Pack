@@ -56,6 +56,119 @@ function fakeApi(over = {}) {
 }
 const PICK = { id: UID, name: "Test Person" };
 
+// ---------- every combination of what could be read ----------
+
+const ROW_TIME = (min) => new Date(NOW.getTime() - min * 60000).toISOString();
+const mkRow = (min, o = {}) => ({ id: `0Yb${String(min).padStart(12, "0")}`, time: ROW_TIME(min), type: "Application", subType: "", statusText: "Success", ip: "192.0.2.10", application: "Browser", browser: "Chrome", platform: "Windows", country: "US", authMethod: "", ...o });
+const FAIL_TEXT = {
+  wrongPassword: "Invalid Password", locked: "Password Lockout", hours: "Restricted Time", ip: "Restricted IP", sso: "Failed: SAML assertion invalid",
+  verification: "Failed: Computer activation required", inactive: "Failed: user inactive", frozen: "Failed: user frozen", noAccess: "Failed: No Salesforce.com access", other: "Failed: something odd",
+};
+const HISTORIES = ["none", "success", "recovered", ...Object.keys(FAIL_TEXT), "programOnly", "unreadable"];
+const LOCKS = ["unreadable", "free", "frozen", "locked", "both"];
+const PROFILES = ["noHours", "inside", "outside", "unclearDay", "unreadable"];
+
+function historyFacts(h) {
+  if (h === "unreadable") return { state: "unreadable", rows: [], raw: "denied" };
+  let rows = [];
+  if (h === "success") rows = [mkRow(60)];
+  else if (h === "recovered") rows = [mkRow(60), mkRow(2880, { statusText: "Invalid Password" })];
+  else if (FAIL_TEXT[h]) rows = [mkRow(30, { statusText: FAIL_TEXT[h], ...(h === "sso" ? { type: "SAML Idp Initiated SSO" } : {}) }), mkRow(3000)];
+  else if (h === "programOnly") rows = [mkRow(30, { type: "Other Apex API", subType: "SOAP API", statusText: "Failed: SOAP Login Disabled" })];
+  return { state: "read", rows, limit: 50 };
+}
+function profileFacts(p) {
+  if (p === "unreadable") return { state: "unreadable", loginHours: null, ipRanges: [], raw: "denied" };
+  const hours = p === "inside" ? week(480, 1320) : p === "outside" ? week(60, 120) : p === "unclearDay" ? { ...week(480, 1320), wednesdayStart: 480, wednesdayEnd: null } : null;
+  return { state: "read", loginHours: hours, ipRanges: [] };
+}
+
+/** Every combination as {name, facts, unread, ...}. Exported so the outputs can be read by eye. */
+export function loginCombos() {
+  const out = [];
+  for (const active of [true, false]) for (const lock of LOCKS) for (const prof of PROFILES) for (const tzKnown of [true, false]) for (const hist of HISTORIES) {
+    const facts = {
+      schema: FACTS_SCHEMA, readAt: NOW.toISOString(), ...(tzKnown ? { orgTimeZone: "UTC" } : {}),
+      user: { id: UID, name: "Test Person", username: "test.person@example.com", isActive: active, userType: "Standard", profile: "Standard User", profileId: "00e000000000009AAA" },
+      userLogin: lock === "unreadable" ? { state: "unreadable", raw: "denied" } : { state: "read", isFrozen: lock === "frozen" || lock === "both", isPasswordLocked: lock === "locked" || lock === "both" },
+      logins: historyFacts(hist), verifications: { state: "read", rows: [] }, profile: profileFacts(prof),
+      grants: { state: "read", sysAdminProfile: false, items: [] }, problems: [],
+    };
+    const hoursSet = prof === "inside" || prof === "outside" || prof === "unclearDay";
+    const unread = [];
+    if (lock === "unreadable") unread.push("lock");
+    if (hist === "unreadable") unread.push("logins");
+    if (prof === "unreadable") unread.push("profile");
+    if (prof === "unclearDay" || (hoursSet && !tzKnown)) unread.push("hoursNow");
+    out.push({ name: `${active ? "active" : "inactive"}/${lock}/${prof}/${tzKnown ? "tz" : "no-tz"}/${hist}`, facts, unread, active, lock, prof, tzKnown, hist });
+  }
+  return out;
+}
+
+const UNREAD_WORDS = { lock: /frozen or locked out/, logins: /Login History/, profile: /login hours and IP ranges/, hoursNow: /whether now is inside the profile's login hours/ };
+const CANNOT_SEE = { lock: /frozen or locked out/, logins: /Login History/, profile: /login hours and IP ranges/, hoursNow: /Whether now is inside/ };
+
+export function checkCombo(c) {
+  const r = analyze(c.facts, { now: NOW, timeZone: TZ });
+  const copy = copyText(c.facts, r, { now: NOW, timeZone: TZ, orgName: "Test org" });
+  const top = [r.headline.text, ...r.alsoFound].join(" ").replace(/whether the user is frozen or locked out/g, "the lock state");
+  const fail = (m) => assert.fail(`${c.name}: ${m}\n${r.headline.text}`);
+  // (1) every unreadable or unclear part is named in the headline block, in Cannot be seen and in the copy
+  assert.deepEqual([...r.unread].sort(), [...c.unread].sort(), `${c.name}: unread parts`);
+  for (const k of c.unread) {
+    if (!UNREAD_WORDS[k].test(r.headline.text)) fail(`headline does not name ${k}`);
+    if (!r.cannotSee.some((t) => CANNOT_SEE[k].test(t))) fail(`Cannot be seen does not name ${k}`);
+  }
+  if (!copy.includes(r.headline.text)) fail("the copy lacks the headline");
+  for (const t of [...r.alsoFound, ...r.todo]) if (!copy.includes(t)) fail(`the copy lacks: ${t}`);
+  if (!c.unread.length && /could not (read|tell)/.test(r.headline.text)) fail("says something could not be read, but everything was");
+  // (2) never says frozen, locked, inactive or outside hours NOW unless the state read says so
+  const lockRead = c.lock !== "unreadable";
+  const frozen = lockRead && (c.lock === "frozen" || c.lock === "both");
+  const locked = lockRead && (c.lock === "locked" || c.lock === "both");
+  const hoursOutside = c.prof === "outside" && c.tzKnown;
+  const hoursInside = c.prof === "inside" && c.tzKnown;
+  if (/\bis inactive|user is inactive/.test(top) && c.active) fail("says inactive now");
+  if (/\bis frozen\b/.test(top) && !frozen) fail("says frozen now");
+  if (/\bis locked out\b/.test(top) && !locked) fail("says locked now");
+  if (/Right now is outside|so a sign-in now is refused/.test(top) && !hoursOutside) fail("says outside the hours now");
+  if (/The user is active now/.test(top) && !c.active) fail("says active now");
+  if (/not frozen now/.test(top) && frozen) fail("says not frozen now");
+  if (/lock has ended/.test(top) && locked) fail("says the lock ended");
+  if (/Right now is inside/.test(top) && !hoursInside) fail("says inside the hours now");
+  if (c.active === false && !r.claims.some((x) => x.topic === "active" && x.value === false && x.when === "now")) fail("lost the inactive claim");
+  // (3) no two statements about the present contradict, and every one matches what was read
+  const now = {};
+  for (const x of r.claims.filter((y) => y.when === "now")) {
+    if (x.topic in now && now[x.topic] !== x.value) fail(`two opposite statements about ${x.topic} now`);
+    now[x.topic] = x.value;
+  }
+  if (now.active !== undefined && now.active !== c.active) fail("claim about active is wrong");
+  if (now.frozen !== undefined && (!lockRead || now.frozen !== frozen)) fail("claim about frozen is wrong");
+  if (now.locked !== undefined && (!lockRead || now.locked !== locked)) fail("claim about locked is wrong");
+  if (now.hoursOpen !== undefined && !(c.prof === "noHours" || hoursInside || hoursOutside)) fail("claim about the hours is wrong");
+  if (now.hoursOpen !== undefined && c.prof !== "noHours" && now.hoursOpen !== hoursInside) fail("claim about the hours is wrong");
+  // history that the present state contradicts is said so, in the same breath
+  const lastKind = FAIL_TEXT[c.hist] ? c.hist : null;
+  const need = [];
+  if (lastKind === "locked" && lockRead && !locked) need.push(/The lock has ended since/);
+  if (lastKind === "inactive" && c.active) need.push(/The user is active now/);
+  if (lastKind === "frozen" && lockRead && !frozen) need.push(/The user is not frozen now/);
+  if (lastKind === "hours" && (hoursInside || c.prof === "noHours")) need.push(/outside the login hours then/);
+  for (const re of need) if (!re.test(top)) fail(`history contradicted by the present state, but the text does not say so (${re})`);
+  // (4) no broken text anywhere
+  const texts = [r.headline.text, ...r.todo, ...r.alsoFound, ...r.checked, ...r.cannotSee, r.hours.text, r.ips.text];
+  for (const t of texts) {
+    if (typeof t !== "string" || !t.trim()) fail("an empty sentence");
+    if (/undefined|null|NaN|\[object/.test(t)) fail(`broken word in: ${t}`);
+    if (/\.\s*\.(?!\.)|,\s*,|\(\s*\)|\s{2,}/.test(t)) fail(`doubled punctuation or space in: ${t}`);
+  }
+  if (/undefined|null|NaN|\[object|\.\s*\.(?!\.)|\n- \n|\n-\s*$/.test(copy)) fail("broken copied text");
+  // (5) What to do is never empty
+  if (!r.todo.length || r.todo.some((t) => !String(t).trim())) fail("What to do is empty");
+  return { r, copy };
+}
+
 export async function run(test) {
   // ===== plain words for statuses and sign-in types =====
 
@@ -242,12 +355,13 @@ export async function run(test) {
     assert.match(r.hours.text, /outside the login hours/);
   });
 
-  await test("headline: a failed sign-in for login hours is named even when now is inside the hours", () => {
+  await test("headline: a failed sign-in for login hours is named even when now is inside the hours, and says it was then", () => {
     const f = structuredClone(byName("Hana"));
     f.profile.loginHours = week(0, 1440);
     const r = analyze(f, { now: NOW, timeZone: TZ });
-    assert.equal(r.headline.key, "last-hours");
-    assert.match(r.headline.text, /login hours/);
+    assert.equal(r.headline.key, "last-hours-ended");
+    assert.match(r.headline.text, /outside the login hours then/);
+    assert.match(r.headline.text, /Right now is inside the login hours\.$/);
   });
 
   await test("headline: IP address not allowed, with the ranges and a comparison for the refused address", () => {
@@ -656,5 +770,42 @@ export async function run(test) {
   await test("login-check: the visible text is plain words (no PSG, no snapshot)", () => {
     const visible = [read(ext("tools/login-check/login-check.html")), read(ext("tools/login-check/login-check.js")), JSON.stringify(demo.hints)].join("\n");
     assert.ok(!/\bPSGs?\b/.test(visible) && !/snapshot/i.test(visible));
+  });
+
+  // ===== the rule: never claim more than was read =====
+
+  await test(`login-check: every combination of what could be read keeps the rule (${loginCombos().length} combinations)`, () => {
+    const all = loginCombos();
+    assert.equal(all.length, 2 * LOCKS.length * PROFILES.length * 2 * HISTORIES.length);
+    const seen = new Set();
+    for (const c of all) seen.add(checkCombo(c).r.headline.key);
+    for (const k of ["inactive", "frozen", "locked", "hoursNow", "last-wrongPassword", "last-locked-ended", "last-inactive-ended", "last-frozen-ended", "last-hours-ended", "recovered", "unreadable", "nothing"]) assert.ok(seen.has(k), `no combination reached ${k}`);
+    console.log(`       (${all.length} combinations checked)`);
+  });
+
+  await test("login-check: a reason from the history does not hide an unreadable lock state, and a definite reason names it too", () => {
+    const { r, copy: text } = checkCombo(loginCombos().find((x) => x.name === "active/unreadable/noHours/tz/wrongPassword"));
+    assert.match(r.headline.text, /We could not read whether the user is frozen or locked out, so there may be another reason\.$/);
+    assert.match(r.todo.join(" "), /Setup whether the user is frozen or locked out/);
+    assert.ok(text.includes("so there may be another reason"));
+    const d = checkCombo(loginCombos().find((x) => x.name === "inactive/unreadable/noHours/tz/success")).r;
+    assert.match(d.headline.text, /This user is inactive, so they cannot sign in\. We could not read whether the user is frozen or locked out, so there may be a second reason\./);
+  });
+
+  await test("login-check: login hours that cannot be judged are a part that could not be read", () => {
+    const r = checkCombo(loginCombos().find((x) => x.name === "active/free/inside/no-tz/success")).r;
+    assert.match(r.headline.text, /We could not tell whether now is inside the profile's login hours, because the org's time zone could not be read\./);
+    assert.ok(r.cannotSee.some((t) => /Whether now is inside the profile's login hours/.test(t)));
+    assert.ok(!r.checked.some((t) => /not clear/.test(t)));
+  });
+
+  await test("login-check: a lock or a restriction that has ended since the last refused sign-in is said so", () => {
+    const { r, copy: text } = checkCombo(loginCombos().find((x) => x.name === "active/free/noHours/tz/locked"));
+    assert.match(r.headline.text, /^The last sign-in was refused because the account was locked out \(.+\)\. The lock has ended since\.$/);
+    assert.match(r.todo.join(" "), /try again now/);
+    assert.match(r.todo.join(" "), /Reset Password/);
+    assert.ok(text.includes("The lock has ended since."));
+    const h = checkCombo(loginCombos().find((x) => x.name === "active/free/inside/tz/hours")).r;
+    assert.match(h.headline.text, /outside the login hours then .*Right now is inside the login hours\.$/);
   });
 }
