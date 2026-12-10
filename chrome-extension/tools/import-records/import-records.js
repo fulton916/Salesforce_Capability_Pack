@@ -16,7 +16,7 @@ import { issueUrl, FEEDBACK_TOOLS, versionText } from "../../shared/feedback.js"
 import {
   MAX_BYTES, DELIMITER_NAMES, decodeBytes, readTable, tableFromRows, listFields, idLabel, matchColumns, mappingProblems, questionsFor, needsZone, browserZone, zoneList, zoneLabel,
   checkRows, summarizeCheck, checkSentence, rowsToSend, mayPreview, rowOutcomes, outcomeCounts, OUTCOME_WORDS, NOT_SAVED, resultsCsv, notSavedCsv, problemsCsv,
-  tableFromNotSaved, resolveObject, previewRows, problemText,
+  tableFromNotSaved, resolveObject, previewRows, problemText, checkFixed, tableToText, idOnlyMapping, RICH_NOTE,
 } from "./import-records-logic.js";
 import { readObjectList, readDescribe, readExisting } from "./import-records-read.js";
 import { demoApi, DEMO_ORG, DEMO_HINTS, sampleText } from "./import-records-demo.js";
@@ -48,7 +48,7 @@ try { manifestVersion = chrome.runtime.getManifest().version; } catch { /* dev s
 const S = {
   api: null, orgName: "", isSandbox: null, allowed: false,
   objects: [], prefixes: new Map(), object: "", describe: null, fields: [], fieldsByName: new Map(), idFieldLabel: "",
-  table: null, source: "", mapping: null, choices: { blanks: "leave", dates: {}, numbers: {}, zone: browserZone() },
+  table: null, source: "", mapping: null, choices: { blanks: "leave", dates: {}, numbers: {}, zone: browserZone(), fixed: [] }, fixedDone: null, held: null, boxText: null, boxFromRows: false,
   rev: 0, checked: null, summary: null, leftOut: false, checking: false, problemsShown: PROBLEMS_PAGE,
   preview: null, previewing: false, phase: "setup", outcomes: null, resultFilter: "all", resultsShown: RESULTS_PAGE,
 };
@@ -91,12 +91,14 @@ function objNote(text, tone = "") { say($("#objectNote"), text, tone); }
 /** Clears the rows and everything made from them (not the object). */
 function clearRows() {
   S.table = null; S.source = ""; S.mapping = null; S.outcomes = null; S.phase = "setup";
-  S.choices = { blanks: "leave", dates: {}, numbers: {}, zone: S.choices.zone };
+  S.choices = { blanks: "leave", dates: {}, numbers: {}, zone: S.choices.zone, fixed: [] };
+  S.held = null; S.boxText = null; S.boxFromRows = false;
   readSeq++;
   $("#paste").value = ""; $("#file").value = "";
   for (const r of document.querySelectorAll('input[name="blanks"]')) r.checked = r.value === "leave";
   invalidate("");
   $("#readNote").textContent = ""; showError($("#readError"), "");
+  $("#boxNote").hidden = true; $("#boxDiff").hidden = true; $("#fixedNote").textContent = "";
   $("#firstRowsBox").hidden = true; $("#stepMatch").hidden = true; $("#stepCheck").hidden = true; $("#stepSave").hidden = true; $("#stepResults").hidden = true;
 }
 
@@ -125,15 +127,32 @@ async function useObject(text) {
 function clearObject() { clearRows(); S.object = ""; S.describe = null; S.fields = []; S.fieldsByName = new Map(); $("#stepRows").hidden = true; }
 
 // ---------- the rows ----------
-function loadTable(table, source, { keep = false } = {}) {
+/** `box`: where the rows came from. "box" = the paste box (what it holds is the rows), "rows" = rows nobody can edit on the page (a query, a take-back): they are put into the
+ *  box too, so they can be changed there, "file" = a file (the box is emptied). `idOnly`: match only the Id column (rows read from the org earlier). */
+function loadTable(table, source, { keep = false, box = "box", idOnly = false } = {}) {
   const sameHeader = keep && S.table && S.table.header.length === table.header.length && S.table.header.every((h, i) => h === table.header[i]);
-  const mapping = sameHeader && S.mapping ? S.mapping : matchColumns(table.header, S.fields, S.idFieldLabel);
+  let mapping = sameHeader && S.mapping ? S.mapping : matchColumns(table.header, S.fields, S.idFieldLabel);
+  if (!(sameHeader && S.mapping)) {
+    if (idOnly) { const r = idOnlyMapping(mapping); mapping = r.mapping; S.held = r.held; } else S.held = null;
+  }
   if (!sameHeader) S.choices = { ...S.choices, dates: {}, numbers: {} };
+  if (box === "rows") $("#paste").value = tableToText(table.header, table.rows.map((r) => r.cells.slice(0, table.header.length)));
+  else if (box === "file") $("#paste").value = "";
+  S.boxText = box === "file" ? null : $("#paste").value; S.boxFromRows = box === "rows";
   S.table = table; S.source = source; S.mapping = mapping; S.outcomes = null; S.phase = "setup";
   invalidate("");
-  renderRows(); renderMatch(); renderResults();
+  renderRows(); renderMatch(); renderResults(); renderBoxNote();
   $("#stepMatch").hidden = false; $("#stepCheck").hidden = false; $("#stepSave").hidden = false;
   gates();
+}
+
+const boxDiffers = () => S.boxText !== null && $("#paste").value !== S.boxText;
+function renderBoxNote() {
+  $("#boxNote").hidden = !S.boxFromRows;
+  $("#boxNote").textContent = S.boxFromRows ? "These rows did not come from this box, so there was nothing to edit them in. They are in the box now: change them here, or copy them to Excel and paste them back, then press \"Read the pasted rows\"." : "";
+  const d = boxDiffers();
+  $("#boxDiff").hidden = !d;
+  $("#boxDiff").textContent = d ? "The text in the box is not the rows used below. Press \"Read the pasted rows\" to use it. Until then the preview cannot start, so what you see in the box is never different from what is saved." : "";
 }
 
 function renderRows() {
@@ -155,7 +174,7 @@ function readPasted() {
   const r = readTable(text);
   if (my !== readSeq) return;
   if (!r.ok) { showError($("#readError"), r.error); return; }
-  loadTable(r.table, `Read from the pasted text (${DELIMITER_NAMES[r.table.delimiter] || "comma"} separated)`);
+  loadTable(r.table, `Read from the pasted text (${DELIMITER_NAMES[r.table.delimiter] || "comma"} separated)`, { idOnly: S.held !== null });
 }
 
 async function readFile(file) {
@@ -169,7 +188,7 @@ async function readFile(file) {
   const d = decodeBytes(bytes);
   const r = readTable(d.text);
   if (!r.ok) { showError($("#readError"), r.error); return; }
-  loadTable(r.table, `Read from ${file.name} (${DELIMITER_NAMES[r.table.delimiter] || "comma"} separated, ${d.encoding})${d.note ? ". " + d.note : ""}`);
+  loadTable(r.table, `Read from ${file.name} (${DELIMITER_NAMES[r.table.delimiter] || "comma"} separated, ${d.encoding})${d.note ? ". " + d.note : ""}`, { box: "file" });
 }
 
 // ---------- matching ----------
@@ -189,6 +208,7 @@ function renderMatch() {
       el("p", { class: "mnote", id: `mnote-${i}` }));
   }));
   syncMap();
+  renderFixed();
   renderQuestions();
 }
 
@@ -196,13 +216,18 @@ const fixed = (i) => ["dotted", "attributes", "unnamed"].includes(S.mapping.kind
 function syncMap() {
   const m = S.mapping, fieldCount = new Map();
   m.fieldOf.forEach((n, i) => { if (n && i !== m.idCol) fieldCount.set(n, (fieldCount.get(n) || 0) + 1); });
+  for (const x of S.choices.fixed) if (fieldCount.has(x.field)) fieldCount.set(x.field, fieldCount.get(x.field) + 1);
+  $("#idOnlyBox").hidden = !S.held;
   S.table.header.forEach((h, i) => {
     const sel = $(`#map-${i}`), note = $(`#mnote-${i}`);
     sel.value = i === m.idCol ? "__id__" : m.fieldOf[i] || "";
     sel.disabled = fixed(i);
     let text = "", bad = false;
     if (i === m.idCol) text = "This column holds the record Id.";
-    else if (m.fieldOf[i]) { if (fieldCount.get(m.fieldOf[i]) > 1) { text = "Another column is set to the same field. Use only one of them."; bad = true; } else if (m.kinds[i] === "label") text = m.notes[i]; }
+    else if (m.fieldOf[i]) {
+      if (fieldCount.get(m.fieldOf[i]) > 1) { text = "Another column, or \"Set one value for every row\" below, is set to the same field. Use only one of them."; bad = true; } else if (m.kinds[i] === "label") text = m.notes[i];
+      if (S.fieldsByName.get(m.fieldOf[i])?.rich) text = [text, RICH_NOTE].filter(Boolean).join(" ");
+    }
     else text = m.notes[i] || "Not used.";
     note.textContent = text; note.classList.toggle("bad", bad);
   });
@@ -216,7 +241,40 @@ function onMap(i, value) {
   syncMap(); renderQuestions(); invalidate();
 }
 
-function matchProblemsNow() { return mappingProblems(S.mapping, S.table.header, S.fieldsByName); }
+function matchProblemsNow() { return [...mappingProblems(S.mapping, S.table.header, S.fieldsByName, S.choices.fixed), ...checkFixed(S.choices.fixed, S.fieldsByName, { zone: S.choices.zone, refPrefixes: S.prefixes }).problems]; }
+
+function useAllMatched() {
+  const m = S.mapping, from = matchColumns(S.table.header, S.fields, S.idFieldLabel);
+  S.table.header.forEach((_, i) => { if (m.kinds[i] === "held" && !m.fieldOf[i] && i !== m.idCol) { m.fieldOf[i] = from.fieldOf[i]; m.kinds[i] = from.kinds[i]; m.notes[i] = from.notes[i]; } });
+  S.held = null;
+  syncMap(); renderQuestions(); invalidate();
+}
+
+// ---------- one value for every row ----------
+function renderFixed() {
+  const sel = $("#fixedField");
+  sel.replaceChildren(el("option", { value: "", text: "Choose a field" }), ...optionTexts().map((o) => el("option", { value: o.value, disabled: o.disabled, text: o.text })));
+  $("#fixedList").replaceChildren(...S.choices.fixed.map((x) => {
+    const f = S.fieldsByName.get(x.field), shown = x.empty ? "(empty)" : x.text;
+    return el("li", {}, el("span", { text: `${f?.label || x.field} = ${clip(shown, 60)}` }), " ", f?.rich ? el("span", { class: "hint", text: RICH_NOTE }) : null, " ",
+      el("button", { type: "button", class: "mini", text: "Remove", "aria-label": `Remove the value for ${f?.label || x.field}`, onclick: () => { S.choices.fixed = S.choices.fixed.filter((y) => y !== x); renderFixed(); renderQuestions(); syncMap(); invalidate(); } }));
+  }));
+}
+function addFixed() {
+  const note = $("#fixedNote"), name = $("#fixedField").value, empty = $("#fixedEmpty").checked, text = $("#fixedText").value;
+  const f = S.fieldsByName.get(name);
+  if (!f) return say(note, "Choose the field first.", "bad");
+  const col = S.mapping.fieldOf.findIndex((n, i) => n === name && i !== S.mapping.idCol);
+  if (col >= 0) return say(note, `${f.label} is matched to the column "${S.table.header[col] || `column ${col + 1}`}". Set it with the column or here, not both: choose "Do not use" for that column first.`, "bad");
+  if (S.choices.fixed.some((x) => x.field === name)) return say(note, `${f.label} already has a value for every row. Remove it first to give another.`, "bad");
+  const x = { field: name, text: empty ? "" : text, empty };
+  const c = checkFixed([x], S.fieldsByName, { zone: S.choices.zone, refPrefixes: S.prefixes });
+  if (c.problems.length) return say(note, c.problems.join(" "), "bad");
+  S.choices.fixed = [...S.choices.fixed, x];
+  say(note, `${f.label} will be ${empty ? "emptied" : `set to ${clip(c.lines[0].shown, 60)}`} on every row.`, "good");
+  $("#fixedField").value = ""; $("#fixedText").value = ""; $("#fixedEmpty").checked = false; $("#fixedText").disabled = false;
+  renderFixed(); renderQuestions(); syncMap(); invalidate();
+}
 
 // ---------- the questions ----------
 function renderQuestions() {
@@ -238,7 +296,7 @@ function renderQuestions() {
     paint();
     return fs;
   });
-  if (needsZone(S.table, S.mapping, S.fieldsByName)) {
+  if (needsZone(S.table, S.mapping, S.fieldsByName, S.choices.fixed)) {
     const zones = zoneList(), label = el("p", { class: "examples" });
     const sel = el("select", { id: "zone" }, zones.map((z) => el("option", { value: z, text: z })));
     sel.value = zones.includes(S.choices.zone) ? S.choices.zone : browserZone();
@@ -265,15 +323,16 @@ function gates() {
   $("#check").disabled = saving || S.checking || why.length > 0;
   $("#checkWhy").textContent = why.length ? "Not yet: finish step 3 first." : "";
   const may = S.summary ? mayPreview(S.summary, S.leftOut) : { ok: false, why: "Check the rows first (step 4)." };
-  const canPreview = !saving && may.ok && !S.previewing && !!S.checked && S.allowed;
+  const boxDiff = boxDiffers();
+  const canPreview = !saving && may.ok && !S.previewing && !!S.checked && S.allowed && !boxDiff;
   $("#preview").disabled = !canPreview;
-  $("#previewWhy").textContent = saving || S.previewing ? "" : !S.allowed ? "Changes are turned off in Settings (see the note at the top of the page)." : may.ok ? "" : may.why;
+  $("#previewWhy").textContent = saving || S.previewing ? "" : !S.allowed ? "Changes are turned off in Settings (see the note at the top of the page)." : boxDiff ? "The text in the box in step 2 is not the rows used here. Press \"Read the pasted rows\" first." : may.ok ? "" : may.why;
 }
 
 /** Something the preview depends on changed (the rows, the matching, a choice). The check and the preview no longer fit: both are dropped. */
 function invalidate(note) {
   S.rev++;
-  S.checked = null; S.summary = null; S.leftOut = false; checkSeq++; S.checking = false;
+  S.checked = null; S.fixedDone = null; S.summary = null; S.leftOut = false; checkSeq++; S.checking = false;
   showError($("#checkError"), ""); $("#checkProgress").textContent = "";
   closePreview(note === undefined ? "You changed the rows, the matching or a choice after the preview, so the preview was closed. Nothing was saved. Check and preview again." : note);
   renderCheck();
@@ -311,7 +370,8 @@ async function runCheck() {
     gates(); return;
   }
   if (my !== checkSeq || rev !== S.rev || !existing) { return; } // a newer check, or a change, came first: that one decides
-  S.checked = checkRows(S.table, { fieldsByName: S.fieldsByName, mapping: S.mapping, choices: S.choices, keyPrefix: S.describe.keyPrefix, objectLabel: S.describe.label || S.object, existing, refPrefixes: S.prefixes });
+  S.fixedDone = checkFixed(S.choices.fixed, S.fieldsByName, { zone: S.choices.zone, refPrefixes: S.prefixes });
+  S.checked = checkRows(S.table, { fixed: S.fixedDone, fieldsByName: S.fieldsByName, mapping: S.mapping, choices: S.choices, keyPrefix: S.describe.keyPrefix, objectLabel: S.describe.label || S.object, existing, refPrefixes: S.prefixes });
   S.summary = summarizeCheck(S.checked);
   S.leftOut = false; S.problemsShown = PROBLEMS_PAGE; S.checking = false;
   $("#checkProgress").textContent = "";
@@ -325,6 +385,9 @@ function renderCheck() {
   box.hidden = !S.checked;
   if (!S.checked) return;
   $("#checkSummary").textContent = checkSentence(S.summary);
+  const fl = S.fixedDone?.lines || [];
+  $("#fixedLine").hidden = !fl.length;
+  $("#fixedLine").textContent = fl.length ? `Set for every row: ${fl.map((l) => `${l.label} = ${clip(l.shown, 60)}`).join("; ")}.` : "";
   const notes = S.checked.flatMap((r) => r.notes.map((n) => `Row ${rowName(r.no)}, ${n}`));
   $("#converted").hidden = !notes.length;
   $("#convertedSummary").textContent = `${plural(notes.length, "value was", "values were")} written differently in your file and changed to what Salesforce stores`;
@@ -353,7 +416,7 @@ function describeValue(f, side) {
 }
 
 async function runPreview() {
-  if (!S.checked || S.previewing || S.phase !== "setup") return;
+  if (!S.checked || S.previewing || S.phase !== "setup" || boxDiffers()) return;
   if (!(await readAllowChanges())) { await readSwitch(); return; }
   const my = ++prevSeq, rev = S.rev;
   S.previewing = true;
@@ -425,7 +488,7 @@ function takeBack() {
   if (!t.rows.length) return;
   S.phase = "setup"; S.outcomes = null;
   $("#lockable").disabled = false;
-  loadTable(t, `The ${nf(t.dataRows)} rows that were not saved, taken back from the last save (numbered again from 2; the old numbers are in brackets)`, { keep: true });
+  loadTable(t, `The ${nf(t.dataRows)} rows that were not saved, taken back from the last save (numbered again from 2; the numbers in the first file are in brackets)`, { keep: true, box: "rows" });
   $("#stepMatch").scrollIntoView?.({ block: "start" });
 }
 
@@ -482,7 +545,7 @@ async function start() {
     if (!(await useObject(r.object))) return;
     const t = tableFromRows(r.header, r.rows);
     if (!t.ok) { showError($("#readError"), t.error); return; }
-    loadTable(t.table, `Taken over from the query page (${nf(r.rows.length)} rows)`);
+    loadTable(t.table, `Taken over from the query page (${nf(r.rows.length)} rows)`, { box: "rows", idOnly: true });
   } else if (key !== null) objNote("The address has a key for taking over rows that is not valid, so no rows were taken over. Go back to the query page and press the button again.", "bad");
 }
 
@@ -504,6 +567,14 @@ for (const r of document.querySelectorAll('input[name="blanks"]')) {
     invalidate();
   });
 }
+$("#paste").addEventListener("input", () => {
+  renderBoxNote();
+  if (boxDiffers()) closePreview("The text in the box changed after the preview, so the preview was closed. Nothing was saved.");
+  if (S.table) gates();
+});
+$("#useAllMatched").addEventListener("click", useAllMatched);
+$("#fixedAdd").addEventListener("click", addFixed);
+$("#fixedEmpty").addEventListener("change", () => { $("#fixedText").disabled = $("#fixedEmpty").checked; });
 $("#check").addEventListener("click", runCheck);
 $("#problemsShowMore").addEventListener("click", () => { S.problemsShown += PROBLEMS_PAGE; renderCheck(); });
 $("#problemsDownload").addEventListener("click", () => { if (S.checked) download(`rows-with-problems-${S.object}-${stamp()}.csv`, problemsCsv(S.table, S.checked)); });
@@ -511,7 +582,7 @@ $("#leaveOut").addEventListener("change", () => { S.leftOut = $("#leaveOut").che
 $("#preview").addEventListener("click", runPreview);
 $("#resultFilter").addEventListener("change", () => { S.resultFilter = $("#resultFilter").value; S.resultsShown = RESULTS_PAGE; renderResults(); });
 $("#resultsShowMore").addEventListener("click", () => { S.resultsShown += RESULTS_PAGE; renderResults(); });
-$("#resultsDownload").addEventListener("click", () => { if (S.outcomes) download(`import-results-${S.object}-${stamp()}.csv`, resultsCsv(S.table, S.outcomes)); });
+$("#resultsDownload").addEventListener("click", () => { if (S.outcomes) download(`import-results-${S.object}-${stamp()}.csv`, resultsCsv(S.table, S.outcomes, S.fixedDone?.lines || [])); });
 $("#notSavedDownload").addEventListener("click", () => { if (S.outcomes) download(`not-saved-${S.object}-${stamp()}.csv`, notSavedCsv(S.table, S.outcomes)); });
 $("#takeBack").addEventListener("click", takeBack);
 $("#startOver").addEventListener("click", startOver);

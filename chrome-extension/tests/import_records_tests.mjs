@@ -11,12 +11,13 @@ import path from "node:path";
 import { ALLOW_KEY, useDevStorage } from "../shared/menu-settings.js";
 import { TOOLS } from "../shared/tool-list.js";
 import { FEEDBACK_TOOLS } from "../shared/feedback.js";
-import { planUpdate, savePlan } from "../shared/org-write.js";
+import { planUpdate, savePlan, sameValue } from "../shared/org-write.js";
 import { createFakeOrg, fakeDescribe, fakeId } from "../dev/fake-org.js";
 import {
   MAX_ROWS, decodeBytes, detectDelimiter, parseDelimited, readTable, tableFromRows, listFields, whyNotChangeable, matchColumns, mappingProblems, idProblem, id18,
   convertDate, convertTime, convertDateTime, convertNumber, convertCell, resolvePicklistValue, questionsFor, needsZone, checkRows, summarizeCheck, checkSentence,
   rowsToSend, mayPreview, rowOutcomes, outcomeCounts, resultsCsv, notSavedCsv, problemsCsv, tableFromNotSaved, resolveObject, looksLikeLooseNumber, looksLikeLooseDate,
+  checkFixed, tableToText, idOnlyMapping, sentLongText,
 } from "../tools/import-records/import-records-logic.js";
 import { readExisting, readObjectList } from "../tools/import-records/import-records-read.js";
 import { demoApi, sampleText, DEMO_HINTS, demoId, SPECIAL } from "../tools/import-records/import-records-demo.js";
@@ -541,5 +542,116 @@ export async function run(test) {
     assert.ok(/function invalidate[\s\S]*?S\.rev\+\+[\s\S]*?S\.checked = null[\s\S]*?closePreview\(/.test(page));
     assert.ok(/if \(rev !== S\.rev\)/.test(page) && /rev !== S\.rev\) \{ panel\.destroy\(\)/.test(page), "a preview that was made while something changed is dropped, also while the panel is being drawn");
     assert.ok(/addEventListener\("beforeunload"/.test(page) && /confirm\(/.test(page), "leaving, and changing the object, with rows not saved warns");
+  });
+  // ---------- rows that did not come from the box, one value for every row, line breaks, wrong sentences ----------
+  const NOTE = field("Description", "Account Description", "textarea", { length: 30 });
+  await test("import: rows that did not come from the box go into the box with correct quoting, and reading the box again gives exactly the same cells", () => {
+    const header = ["Id", "Note", "Name", "Other"];
+    const cells = [[A(1), 'a\ttab, a "quote"\nand; a break', "X", ""], [A(2), "", "", ""], [A(3), "=cmd", " lead", 'ends "']];
+    const back = readTable(tableToText(header, cells));
+    assert.ok(back.ok, back.error);
+    assert.deepEqual(back.table.header, header);
+    assert.deepEqual(back.table.rows.map((r) => r.cells), cells);
+    const one = readTable(tableToText(["Id"], [[A(4)], ["a,b"], ["c;d"]]));
+    assert.deepEqual(one.table.rows.map((r) => r.cells), [[A(4)], ["a,b"], ["c;d"]], "a single column holding commas is not split");
+    const taken = tableFromRows(["Id", "Note"], [[A(5), "one\r\ntwo"]]);
+    assert.equal(taken.table.rows[0].cells[1], "one\ntwo", "line breaks are kept as \\n, the way a text box holds them");
+    assert.deepEqual(readTable(tableToText(taken.table.header, taken.table.rows.map((r) => r.cells))).table.rows[0].cells, taken.table.rows[0].cells);
+  });
+
+  await test("import: a row taken back twice keeps its number from the first file", () => {
+    const t = tableOf([["Id", "Name"], [A(1), "a"], [A(2), "b"], [A(3), "c"]]);
+    const first = tableFromNotSaved(t, [{ no: 3, status: "refused" }, { no: 4, status: "salesforce" }, { no: 2, status: "saved" }]);
+    assert.deepEqual(first.rows.map((r) => [r.no, r.was]), [[2, 3], [3, 4]]);
+    const second = tableFromNotSaved(first, [{ no: 3, status: "refused" }]);
+    assert.deepEqual(second.rows.map((r) => [r.no, r.was]), [[2, 4]], "was stays the number in the first file, not 3");
+  });
+
+  await test("import: rows from a query match only the Id column, and what was matched is kept for 'Use all matched columns'", () => {
+    const m = matchColumns(["Id", "Account Name", "Phone", "Owner.Name"], FIELDS, "account id");
+    const r = idOnlyMapping(m);
+    assert.equal(r.mapping.idCol, 0);
+    assert.deepEqual(r.mapping.fieldOf, ["", "", "", ""]);
+    assert.deepEqual(r.held, ["", "Name", "Phone", ""]);
+    assert.match(r.mapping.notes[1], /read from your org earlier/);
+    assert.equal(r.mapping.kinds[1], "held");
+    assert.equal(r.mapping.kinds[3], "dotted");
+  });
+
+  await test("import: one value for every row is checked like a cell, applied to every row, refused when the field has a column, and may empty", () => {
+    const fixed = [{ field: "Rating", text: "Hot", empty: false }, { field: "Region__c", text: "", empty: true }, { field: "Renewal__c", text: "2026-09-12", empty: false }];
+    const c = checkFixed(fixed, BY, { zone: "UTC" });
+    assert.deepEqual(c.problems, []);
+    assert.deepEqual(c.values, { Rating: "H", Region__c: null, Renewal__c: "2026-09-12" });
+    assert.deepEqual(c.lines.map((l) => l.shown), ["H", "(emptied)", "2026-09-12"]);
+    const t = tableOf([["Id", "Account Name"], [A(1), "One"], [A(2), "Two"]]), { ctx } = ctxFor(t, t.header);
+    const checked = checkRows(t, { ...ctx, fixed: c });
+    assert.deepEqual(checked.map((r) => r.status), ["ready", "ready"]);
+    assert.deepEqual(checked[1].values, { Name: "Two", Rating: "H", Region__c: null, Renewal__c: "2026-09-12" });
+    const bad = (x) => checkFixed([x], BY, { zone: "UTC" }).problems.join(" ");
+    assert.match(bad({ field: "Rating", text: "Lukewarm", empty: false }), /not one of the active values/);
+    assert.match(bad({ field: "Partner__c", text: "", empty: true }), /checkbox cannot be emptied/);
+    assert.match(bad({ field: "Name", text: "", empty: true }), /cannot be emptied/);
+    assert.match(bad({ field: "Name", text: "  ", empty: false }), /type the value, or choose "Make empty"/);
+    assert.match(bad({ field: "Renewal__c", text: "12/9/2026", empty: false }), /YYYY-MM-DD/);
+    assert.match(bad({ field: "AnnualRevenue", text: "1.234,5", empty: false }), /digits with a dot/);
+    assert.match(bad({ field: "Locked__c", text: "x", empty: false }), /cannot be changed/);
+    const mp = matchColumns(["Id", "Account Rating"], FIELDS, "account id");
+    assert.match(mappingProblems(mp, ["Id", "Account Rating"], BY, [{ field: "Rating" }]).join(" "), /Account Rating is set to one value for every row and is also matched to the column "Account Rating"/);
+    assert.deepEqual(mappingProblems(matchColumns(["Id"], FIELDS, "account id"), ["Id"], BY, [{ field: "Rating" }]), [], "a value for every row is enough, no column is needed");
+    assert.ok(needsZone(t, ctx.mapping, BY, [{ field: "Call__c", text: "2026-09-12 10:00", empty: false }]));
+    const lines = checkFixed([{ field: "Rating", text: "Hot", empty: false }], BY).lines;
+    const csv = resultsCsv(t, [{ no: 2, status: "saved", reason: "ok", says: "" }, { no: 3, status: "saved", reason: "ok", says: "" }], lines);
+    assert.match(csv.split("\n")[0], /Set for every row: Account Rating \(Rating\)/);
+    assert.match(csv.split("\n")[1].trim(), /,H$/);
+  });
+
+  await test("import: line breaks: long text is sent with \\r\\n, the length counts the sent text, and a text that differs only in the kind of line break is unchanged", () => {
+    assert.equal(sentLongText("a\nb\r\nc\rd\n"), "a\r\nb\r\nc\r\nd");
+    assert.equal(convertCell(NOTE, "one\ntwo").value, "one\r\ntwo");
+    assert.equal(convertCell(NOTE, "12345678901234\n12345678901234").ok, true, "29 typed, 30 sent: fits");
+    const over = convertCell(NOTE, "123456789012345\n12345678901234"); // 30 typed, 31 sent
+    assert.equal(over.ok, false);
+    assert.match(over.why, /31 characters as sent \(each line break counts as two\)/);
+    assert.ok(sameValue("textarea", "a\nb", "a\r\nb"));
+    assert.ok(sameValue("textarea", "a\r\nb", convertCell(NOTE, "a\nb").value));
+  });
+
+  await test("import: a text that is not a number or a date says so, with an example, instead of 'not said which sign'", () => {
+    for (const t of ["abc", "15%", "$5", ""]) { const r = convertNumber(t, ""); assert.equal(r.ok, false); assert.match(r.why, /is not a plain number.*1234\.5/, t); assert.doesNotMatch(r.why, /not said/); }
+    assert.match(convertNumber("1.234,5", "").why, /is a number, but it is not said which sign/, "a real loose number still asks");
+    assert.match(convertDate("99/99/2026", "").why, /is not a date\. Write it YYYY-MM-DD/);
+    assert.match(convertDate("12/9/2026", "").why, /is a date, but it is not said how dates are written/);
+  });
+
+  await test("import: the samples for a date and time column show the date and time of the cell, not the converted moment", () => {
+    const t = tableOf([["Id", "Last Call"], [A(1), "12/9/2026 23:00"], [A(2), "13/9/2026 9:05"]]);
+    const mapping = matchColumns(t.header, FIELDS, "account id");
+    const q = questionsFor(t, mapping, BY, { dates: {}, numbers: {} })[0];
+    assert.equal(q.options.find((o) => o.id === "mdy").sample, "12/9/2026 23:00 would be 2026-12-09 23:00");
+    assert.equal(q.options.find((o) => o.id === "dmy").sample, "12/9/2026 23:00 would be 2026-09-12 23:00");
+    const done = questionsFor(t, mapping, BY, { dates: { 1: "dmy" }, numbers: {} })[0];
+    assert.deepEqual(done.examples, ["12/9/2026 23:00 becomes 2026-09-12 23:00", "13/9/2026 9:05 becomes 2026-09-13 09:05"]);
+    const odd = questionsFor(tableOf([["Id", "Last Call"], [A(1), "13/9/2026 9:05"]]), mapping, BY, { dates: {}, numbers: {} })[0];
+    assert.match(odd.options.find((o) => o.id === "mdy").sample, /would not work/);
+  });
+
+  await test("import: encrypted text is refused, rich text is allowed with a note", () => {
+    const d = { fields: [{ name: "Id", label: "ID", type: "id" }, { name: "Vault__c", label: "Vault", type: "encryptedstring", updateable: true, length: 40 },
+      { name: "Doc__c", label: "Doc", type: "textarea", updateable: true, length: 500, htmlFormatted: true }, { name: "Doc2__c", label: "Doc2", type: "textarea", updateable: true, extraTypeInfo: "richtextarea" }, { name: "Plain__c", label: "Plain", type: "textarea", updateable: true }] };
+    const f = new Map(listFields(d).map((x) => [x.name, x]));
+    assert.equal(f.get("Vault__c").changeable, false);
+    assert.match(f.get("Vault__c").why, /encrypted text.*masked.*destroy/);
+    assert.deepEqual(["Doc__c", "Doc2__c", "Plain__c"].map((n) => [f.get(n).changeable, f.get(n).rich]), [[true, true], [true, true], [true, false]]);
+    assert.ok(/RICH_NOTE/.test(read("tools/import-records/import-records.js")) && /saved as HTML/.test(read("tools/import-records/import-records-logic.js")));
+  });
+
+  await test("import: what is in the box must not silently differ from what is saved (the page blocks the preview, and closes an open one)", () => {
+    const page = read("tools/import-records/import-records.js");
+    assert.ok(/const boxDiffers = \(\) => S\.boxText !== null && \$\("#paste"\)\.value !== S\.boxText/.test(page));
+    assert.ok(/&& !boxDiff;/.test(page) && /S\.phase !== "setup" \|\| boxDiffers\(\)\) return;/.test(page), "the button is off, and runPreview refuses too");
+    assert.ok(/\$\("#paste"\)\.addEventListener\("input"[\s\S]*?closePreview\(/.test(page));
+    assert.ok(/box: "rows", idOnly: true/.test(page) && /keep: true, box: "rows"/.test(page), "a query and a take-back both put their rows into the box");
+    for (const [name, re] of [["adding a value", /function addFixed[\s\S]*?invalidate\(\)/], ["removing a value", /Remove the value for[\s\S]*?invalidate\(\)/], ["use all matched columns", /function useAllMatched[\s\S]*?invalidate\(\)/]]) assert.ok(re.test(page), name);
   });
 }

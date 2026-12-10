@@ -44,6 +44,8 @@
       <p class="hint">Paste rows copied from Excel, or choose a CSV file. The first row holds the column names; every row after it is one record. The rows are read in this page only: nothing is uploaded, and nothing is kept when you close the page.</p>
       <label class="pick-label" for="paste">Paste rows here</label>
       <textarea id="paste" rows="6" spellcheck="false" autocomplete="off" autocapitalize="off" placeholder="Id&#9;Phone&#10;001...&#9;+1 555 0100"></textarea>
+      <p class="hint" id="boxNote" role="status" hidden></p>
+      <div class="alert-soft" id="boxDiff" role="status" hidden></div>
       <div class="actions tight">
         <button type="button" id="readPaste">Read the pasted rows</button>
         <span class="or">or</span>
@@ -61,9 +63,27 @@
     <section class="panel" id="stepMatch" hidden>
       <h2 class="step">3. Which column goes where?</h2>
       <p class="hint">One column must be the record Id. Every other column can go to one field, or be left out with "Do not use". Matching by API name or label is done for you; check it.</p>
+      <div class="note-soft" id="idOnlyBox" role="status" hidden>
+        <p>These rows were read from your org a moment ago, so only the Id column is matched and the other columns are on "Do not use". Otherwise a value read earlier could be written back over a newer one by accident (someone may have changed the record since). Choose the columns you want to write, or take them all:</p>
+        <button type="button" id="useAllMatched">Use all matched columns</button>
+      </div>
       <ul class="maplist" id="mapList"></ul>
       <div class="alert-soft" id="matchProblems" role="status" hidden></div>
       <div id="questions"></div>
+      <fieldset class="choice" id="fixedBox">
+        <legend>Set one value for every row</legend>
+        <p class="hint">Optional. Give a field the same value on every record, without a column for it. The value is checked like a cell (dates as YYYY-MM-DD, numbers as digits with a dot) and appears in the check, the preview and the results file. A field that has a column above cannot be set here too.</p>
+        <ul class="fixedlist" id="fixedList"></ul>
+        <div class="inputrow">
+          <label class="pick-label inline" for="fixedField">Field</label>
+          <select id="fixedField"></select>
+          <label class="pick-label inline" for="fixedText">Value</label>
+          <input type="text" id="fixedText" spellcheck="false" autocomplete="off">
+          <label class="check"><input type="checkbox" id="fixedEmpty"> Make empty</label>
+          <button type="button" id="fixedAdd">Add</button>
+        </div>
+        <p class="objnote" id="fixedNote" role="status"></p>
+      </fieldset>
       <fieldset class="choice" id="blankChoice">
         <legend>Blank cells</legend>
         <label class="check"><input type="radio" name="blanks" value="leave" checked> Leave the field as it is (usual choice)</label>
@@ -81,6 +101,7 @@
       <div class="error" id="checkError" role="alert" hidden></div>
       <div id="checkResult" hidden>
         <p class="statusline" id="checkSummary" role="status" tabindex="-1"></p>
+        <p class="hint" id="fixedLine" hidden></p>
         <details class="notes" id="converted" hidden><summary id="convertedSummary"></summary><ul id="convertedList"></ul></details>
         <div id="problemsBox" hidden>
           <h3 class="sub-h">Rows with problems</h3>

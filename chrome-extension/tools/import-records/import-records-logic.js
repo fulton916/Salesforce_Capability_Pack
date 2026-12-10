@@ -99,10 +99,10 @@ export function readTable(text, delimiter = detectDelimiter(text)) {
 
 // ---------------------------------------------------------------- fields
 
-const SUPPORTED = new Set(["string", "textarea", "url", "email", "phone", "picklist", "multipicklist", "combobox", "encryptedstring", "boolean", "int", "long", "double", "currency", "percent", "date", "datetime", "time", "reference"]);
+const SUPPORTED = new Set(["string", "textarea", "url", "email", "phone", "picklist", "multipicklist", "combobox", "boolean", "int", "long", "double", "currency", "percent", "date", "datetime", "time", "reference"]);
 const NUMERIC = new Set(["int", "long", "double", "currency", "percent"]);
-const TEXTY = new Set(["string", "textarea", "url", "email", "phone", "combobox", "encryptedstring"]);
-const KIND_WORDS = { base64: "a file", address: "an address (change its parts instead)", location: "a location (change its latitude and longitude instead)", anyType: "a mixed kind", complexvalue: "a compound value" };
+const TEXTY = new Set(["string", "textarea", "url", "email", "phone", "combobox"]);
+const KIND_WORDS = { encryptedstring: "encrypted text (a query can show it masked, and writing that back would destroy it)", base64: "a file", address: "an address (change its parts instead)", location: "a location (change its latitude and longitude instead)", anyType: "a mixed kind", complexvalue: "a compound value" };
 
 /** Why a field cannot be changed with this tool (plain words), or "" when it can. */
 export function whyNotChangeable(f) {
@@ -122,12 +122,14 @@ export function listFields(describe) {
     const why = whyNotChangeable(f);
     out.push({
       name: f.name, label: f.label || f.name, type: f.type, changeable: !why, why, length: f.length || 0, precision: f.precision || 0, scale: f.scale || 0, digits: f.digits || 0,
-      nillable: f.nillable !== false, referenceTo: Array.isArray(f.referenceTo) ? f.referenceTo.filter((x) => typeof x === "string") : [],
+      rich: f.type === "textarea" && (f.htmlFormatted === true || f.extraTypeInfo === "richtextarea"), nillable: f.nillable !== false, referenceTo: Array.isArray(f.referenceTo) ? f.referenceTo.filter((x) => typeof x === "string") : [],
       values: Array.isArray(f.picklistValues) ? f.picklistValues.filter((v) => v && typeof v.value === "string").map((v) => ({ value: v.value, label: typeof v.label === "string" && v.label ? v.label : v.value, active: v.active !== false })) : [],
     });
   }
   return out.sort((a, b) => a.label.localeCompare(b.label) || a.name.localeCompare(b.name));
 }
+
+export const RICH_NOTE = "This field holds rich text and is saved as HTML. Formatting that is not in the cell (bold, links, pictures) is lost.";
 
 /** The label of the Id field ("Account ID"), for matching a column by it. */
 export const idLabel = (describe) => String(describe?.fields?.find((f) => f?.name === "Id")?.label || "").toLowerCase();
@@ -172,7 +174,7 @@ export function matchColumns(header, fields, idFieldLabel = "") {
 }
 
 /** What stops the check, as plain sentences ([] when the matching is fine). */
-export function mappingProblems(mapping, header, fieldsByName) {
+export function mappingProblems(mapping, header, fieldsByName, fixed = []) {
   const out = [];
   if (!(mapping.idCol >= 0)) out.push("Choose the column that holds the record Id.");
   const used = new Map();
@@ -182,7 +184,8 @@ export function mappingProblems(mapping, header, fieldsByName) {
     used.set(n, [...(used.get(n) || []), i]);
   });
   for (const [n, cols] of used) if (cols.length > 1) out.push(`Two columns are set to the field ${fieldsByName.get(n).label}: ${cols.map((c) => `"${header[c] || `column ${c + 1}`}"`).join(" and ")}. Use only one of them.`);
-  if (!used.size) out.push("Choose at least one column to change, besides the Id.");
+  for (const x of fixed) if (used.has(x.field)) out.push(`${fieldsByName.get(x.field)?.label || x.field} is set to one value for every row and is also matched to the column "${header[used.get(x.field)[0]] || `column ${used.get(x.field)[0] + 1}`}". Remove one of the two.`);
+  if (!used.size && !fixed.length) out.push("Choose at least one column to change, besides the Id, or set one value for every row.");
   return out;
 }
 
@@ -280,7 +283,7 @@ export function convertDate(text, format) {
     const f = DATE_FORMATS.find((x) => x.id === format);
     const p = SLASH_DATE.exec(t);
     if (!p) return bad(`"${t.slice(0, 40)}" is not a date. Write it YYYY-MM-DD (for example 2026-09-12)${f ? `, or as you said: ${f.label.split(":")[0].toLowerCase()}` : ""}`);
-    if (!f) return bad(`"${t.slice(0, 40)}" is a date, but it is not said how dates are written in this column`);
+    if (!f) return DATE_FORMATS.some((o) => convertDate(t, o.id).ok) ? bad(`"${t.slice(0, 40)}" is a date, but it is not said how dates are written in this column`) : bad(`"${t.slice(0, 40)}" is not a date. Write it YYYY-MM-DD (for example 2026-09-12)`);
     if (p[1].length === 4) return bad(`"${t.slice(0, 40)}" starts with the year. Write it YYYY-MM-DD with dashes (for example 2026-09-12)`);
     if (!f.sep.test(p[2])) return bad(`"${t.slice(0, 40)}" does not fit "${f.label.split(":")[0]}" (it uses "${p[2]}" between the parts)`);
     if (p[4].length !== 4) return bad(`"${t.slice(0, 40)}" has a year that is not four digits. Write the whole year`);
@@ -346,7 +349,7 @@ export const looksLikeLooseNumber = (t) => (!PLAIN_NUMBER.test(t) && /^[+-]?\d[\
 /** A number cell to plain digits ("1234.5"). `format`: "dot" | "comma" | "" (no question was needed: only plain numbers with a dot are accepted). */
 export function convertNumber(text, format) {
   const t = String(text).trim(), bad = (why) => ({ ok: false, why });
-  if (!format) return PLAIN_NUMBER.test(t) ? { ok: true, value: t.replace(/^\+/, ""), converted: false } : bad(`"${t.slice(0, 40)}" is a number, but it is not said which sign is the decimal sign in this column`);
+  if (!format) return PLAIN_NUMBER.test(t) ? { ok: true, value: t.replace(/^\+/, ""), converted: false } : bad(looksLikeLooseNumber(t) ? `"${t.slice(0, 40)}" is a number, but it is not said which sign is the decimal sign in this column` : `"${t.slice(0, 40)}" is not a plain number. Write only digits, with a dot for decimals (for example 1234.5), and no sign such as % or $`);
   const group = format === "comma" ? "[.\u00a0\u202f ']" : "[,\u00a0\u202f ']";
   const dec = format === "comma" ? "," : "\\.";
   const m = new RegExp(`^([+-]?)(\\d{1,3}(?:${group}\\d{3})+|\\d+)(?:${dec}(\\d+))?$`).exec(t);
@@ -393,6 +396,9 @@ export function resolvePicklistValue(f, text) {
 }
 
 // ---------------------------------------------------------------- one cell
+
+/** A long text as it is sent: line breaks as \r\n (what Salesforce stores), spaces and line breaks at both ends removed. */
+export const sentLongText = (raw) => String(raw ?? "").replace(/\r\n?/g, "\n").trim().replace(/\n/g, "\r\n");
 
 const BOOL_WORDS = new Map([["true", true], ["yes", true], ["1", true], ["false", false], ["no", false], ["0", false]]);
 const say = (f, what) => `${f.label}: ${what}`;
@@ -443,6 +449,10 @@ export function convertCell(f, raw, ctx = {}) {
       if (t.length === 18 && id18(t.slice(0, 15)) !== t) return fail(`${t} looks damaged: its last three characters do not fit the first fifteen`);
       return { ok: true, value: t };
     }
+    case f.type === "textarea": { // Excel gives \n inside a cell, Salesforce stores \r\n and counts it as two characters
+      const sent = sentLongText(t);
+      return f.length > 0 && sent.length > f.length ? fail(`is too long: ${nf(sent.length)} characters as sent (each line break counts as two), and the field takes ${nf(f.length)}. This tool never shortens a value`) : { ok: true, value: sent };
+    }
     default: {
       if (f.length > 0 && TEXTY.has(f.type) && t.length > f.length) return fail(`is too long: ${nf(t.length)} characters, and the field takes ${nf(f.length)}. This tool never shortens a value`);
       return { ok: true, value: t };
@@ -451,6 +461,19 @@ export function convertCell(f, raw, ctx = {}) {
 }
 
 // ---------------------------------------------------------------- the questions
+
+/** How one loose cell reads in one way of writing, for the samples: "would be 2026-12-09 23:00" / "would not work". A date and time is shown as the
+ *  date and time the cell says, never as the converted moment (the time zone moves that to another day). `becomes`: the wording of the examples. */
+function looseAs(kind, c, format, becomes = false) {
+  let r;
+  if (kind === "number") r = convertNumber(c, format);
+  else if (kind === "date") r = convertDate(c, format);
+  else {
+    const m = DATETIME.exec(c), day = m && convertDate(m[1], format), tm = m && convertTime(`${m[2]} ${m[3] || ""}`.trim());
+    r = day?.ok && tm?.ok ? { ok: true, value: `${day.value} ${tm.value.replace(/:00$/, "")}` } : { ok: false };
+  }
+  return r.ok ? `${becomes ? "becomes" : "would be"} ${r.value}` : becomes ? "is not valid like this" : "would not work";
+}
 
 /** The questions still to answer, from the columns in use: [{ id, kind: "date" | "number", col, field, label, options, examples, answered }].
  *  A column that holds only yyyy-mm-dd dates, or plain numbers, needs none. `choices`: { dates: {col: id}, numbers: {col: id} }. */
@@ -465,29 +488,49 @@ export function questionsFor(table, mapping, fieldsByName, choices) {
     const loose = kind === "number" ? cells.filter(looksLikeLooseNumber) : cells.filter((c) => looksLikeLooseDate(dateOf(c)));
     if (!loose.length) return;
     const dq = kind === "number" ? choices.numbers?.[col] || "" : choices.dates?.[col] || "";
-    const options = (kind === "number" ? NUMBER_FORMATS : DATE_FORMATS).map((o) => {
-      const sample = loose.slice(0, 1).map((c) => {
-        const r = kind === "number" ? convertNumber(c, o.id) : kind === "date" ? convertDate(c, o.id) : convertDateTime(c, o.id, browserZone());
-        return r.ok ? `${c} would be ${kind === "datetime" ? r.value.slice(0, 10) : r.value}` : `${c} would not work`;
-      });
-      return { id: o.id, label: o.label, sample: sample[0] || "" };
-    });
+    const options = (kind === "number" ? NUMBER_FORMATS : DATE_FORMATS).map((o) => ({ id: o.id, label: o.label, sample: loose[0] === undefined ? "" : `${loose[0]} ${looseAs(kind, loose[0], o.id)}` }));
     const chosen = dq && options.some((o) => o.id === dq) ? dq : "";
-    const examples = chosen ? [...new Set(loose)].slice(0, 2).map((c) => {
-      const r = kind === "number" ? convertNumber(c, chosen) : kind === "date" ? convertDate(c, chosen) : convertDateTime(c, chosen, browserZone());
-      return r.ok ? `${c} becomes ${kind === "datetime" ? r.value.slice(0, 10) : r.value}` : `${c} is not valid like this`;
-    }) : [];
+    const examples = chosen ? [...new Set(loose)].slice(0, 2).map((c) => `${c} ${looseAs(kind, c, chosen, true)}`) : [];
     out.push({ id: `${kind === "number" ? "n" : "d"}${col}`, kind: kind === "number" ? "number" : "date", col, field: f.label, label: `Column "${table.header[col] || col + 1}" (${f.label})`, options, examples, answered: !!chosen, chosen, count: loose.length });
   });
   return out;
 }
 
 /** Whether any column in use is a date and time (the time zone is then shown). */
-export const needsZone = (table, mapping, fieldsByName) => mapping.fieldOf.some((n, c) => c !== mapping.idCol && fieldsByName.get(n)?.type === "datetime");
+export const needsZone = (table, mapping, fieldsByName, fixed = []) => mapping.fieldOf.some((n, c) => c !== mapping.idCol && fieldsByName.get(n)?.type === "datetime") || fixed.some((x) => !x.empty && fieldsByName.get(x.field)?.type === "datetime");
+
+// ---------------------------------------------------------------- one value for every row
+
+/** The "one value for every row" choices, each checked and converted like a cell (strictly: a date is YYYY-MM-DD, a number plain digits with a dot, since there is no column to
+ *  ask about). `fixed`: [{ field, text, empty }]. { values: { name: value | null }, problems: [text], lines: [{ name, label, shown, value }] } */
+export function checkFixed(fixed, fieldsByName, ctx = {}) {
+  const out = { values: {}, problems: [], lines: [] };
+  for (const x of fixed || []) {
+    const f = fieldsByName.get(x.field);
+    if (!f?.changeable) { out.problems.push(`The field ${x.field} cannot be changed.`); continue; }
+    const t = String(x.text ?? "").trim();
+    const bad = (why) => out.problems.push(why);
+    if (x.empty) {
+      if (f.type === "boolean") bad(`${f.label}: a checkbox cannot be emptied. Set it to true or false.`);
+      else if (!f.nillable) bad(`${f.label}: cannot be emptied, Salesforce needs a value there.`);
+      else { out.values[f.name] = null; out.lines.push({ name: f.name, label: f.label, shown: "(emptied)", value: null }); }
+      continue;
+    }
+    if (!t) { bad(`${f.label}: type the value, or choose "Make empty".`); continue; }
+    const kind = questionKind(f);
+    const day = kind === "datetime" ? (DATETIME.exec(t)?.[1] ?? t) : t;
+    if ((kind === "number" && looksLikeLooseNumber(t)) || ((kind === "date" || kind === "datetime") && looksLikeLooseDate(day))) { bad(`${f.label}: "${t.slice(0, 40)}" must be written plainly here: dates as YYYY-MM-DD (2026-09-12), numbers as digits with a dot (1234.5).`); continue; }
+    const c = convertCell(f, t, { zone: ctx.zone, refPrefixes: ctx.refPrefixes });
+    if (!c.ok) { bad(c.why); continue; }
+    out.values[f.name] = c.value;
+    out.lines.push({ name: f.name, label: f.label, shown: Array.isArray(c.value) ? c.value.join(";") : String(c.value), value: c.value, note: c.note || "" });
+  }
+  return out;
+}
 
 // ---------------------------------------------------------------- checking every row
 
-/** Every row to a verdict. `ctx`: { fieldsByName, mapping, choices ({blanks, dates, numbers, zone}), keyPrefix, objectLabel, existing (Set of 15 character Ids that exist, or null when not read), refPrefixes }.
+/** Every row to a verdict. `ctx`: { fieldsByName, mapping, choices ({blanks, dates, numbers, zone}), keyPrefix, objectLabel, existing (Set of 15 character Ids that exist, or null when not read), refPrefixes, fixed (checkFixed's answer) }.
  *  Result rows: { no, empty, id, status: "empty" | "ready" | "nothing" | "problem", values, problems: [text], notes: [text] }. */
 export function checkRows(table, ctx) {
   const { fieldsByName, mapping, choices } = ctx;
@@ -518,6 +561,7 @@ export function checkRows(table, ctx) {
       if (!c.ok) row.problems.push(c.why);
       else { row.values[f.name] = c.value; if (c.note) row.notes.push(`${f.label}: ${c.note}`); }
     });
+    Object.assign(row.values, ctx.fixed?.values || {}); // one value for every row (already checked once, see checkFixed)
     return row;
   });
   for (const rows of seen.values()) {
@@ -603,11 +647,14 @@ export function outcomeCounts(outcomes) {
 /** The statuses whose rows are given back to be corrected: everything that was not saved, except rows that were already right (unchanged) and empty rows. */
 export const NOT_SAVED = new Set(["refused", "salesforce", "changed", "unknown", "notsent", "leftout", "problem"]);
 
+const plainBreaks = (c) => String(c ?? "").replace(/\r\n?/g, "\n");
 const original = (table, no) => table.rows.find((r) => r.no === no)?.cells || [];
 
-/** All rows with their result, as CSV text: Row, Result, Reason, Salesforce says, then the columns as they came. */
-export function resultsCsv(table, outcomes) {
-  return toCsv([["Row", "Result", "Reason", "Salesforce says", ...table.header], ...outcomes.map((o) => [o.no, OUTCOME_WORDS[o.status], o.reason, o.says, ...original(table, o.no)])]);
+/** All rows with their result, as CSV text: Row, Result, Reason, Salesforce says, then the columns as they came, then one column for each value set for every row
+ *  (`fixedLines` from checkFixed; the value as it was sent). */
+export function resultsCsv(table, outcomes, fixedLines = []) {
+  const extra = (o) => fixedLines.map((l) => (o.status === "empty" ? "" : l.shown));
+  return toCsv([["Row", "Result", "Reason", "Salesforce says", ...table.header, ...fixedLines.map((l) => `Set for every row: ${l.label} (${l.name})`)], ...outcomes.map((o) => [o.no, OUTCOME_WORDS[o.status], o.reason, o.says, ...original(table, o.no), ...extra(o)])]);
 }
 /** Only the rows that were not saved, with the original columns as they came (ready to correct and use again). */
 export function notSavedCsv(table, outcomes) {
@@ -620,7 +667,7 @@ export function problemsCsv(table, checked) {
 /** The not-saved rows as a table of their own (for step 3 again): rows keep their number in the first file, so a person can find them. */
 export function tableFromNotSaved(table, outcomes) {
   const keep = new Set(outcomes.filter((o) => NOT_SAVED.has(o.status)).map((o) => o.no));
-  const rows = table.rows.filter((r) => keep.has(r.no)).map((r, i) => ({ no: i + 2, cells: [...r.cells], empty: false, was: r.no }));
+  const rows = table.rows.filter((r) => keep.has(r.no)).map((r, i) => ({ no: i + 2, cells: r.cells.slice(0, table.header.length).map(plainBreaks), empty: false, was: r.was || r.no })); // `was`: the number in the first file, kept when taken back twice
   return { ...table, rows, dataRows: rows.length, emptyRows: 0 };
 }
 
@@ -641,11 +688,27 @@ export function resolveObject(text, list) {
 
 /** A table from rows that are already cells (rows taken over from the query page): the same limits as readTable. `header` is the column names. */
 export function tableFromRows(header, cellRows) {
-  const rows = cellRows.map((cells, i) => ({ no: i + 2, cells: header.map((_, c) => String(cells[c] ?? "")), empty: cells.every((c) => String(c ?? "").trim() === "") }));
+  const rows = cellRows.map((cells, i) => ({ no: i + 2, cells: header.map((_, c) => plainBreaks(cells[c])), empty: cells.every((c) => String(c ?? "").trim() === "") }));
   const data = rows.filter((r) => !r.empty).length;
   if (data > MAX_ROWS) return { ok: false, error: `The query gave ${nf(data)} rows. At most ${nf(MAX_ROWS)} rows can be changed in one go. Narrow the query (for example with WHERE or LIMIT ${nf(MAX_ROWS)}) and take the rows over again, or work in parts.` };
   if (!data) return { ok: false, error: "There are no rows to take over." };
   return { ok: true, table: { header: header.map((h) => String(h).trim()), rows, delimiter: "", dataRows: data, emptyRows: rows.length - data } };
+}
+
+/** Rows that did not come from the box, as the text of the box: tab separated, a cell with a tab, quote, line break, comma or semicolon in quotes ("" for a quote).
+ *  Reading it again with readTable gives exactly the same cells (line breaks inside a cell are \n, as a textarea keeps them). */
+export function tableToText(header, rows) {
+  const q = (c) => { const t = plainBreaks(c); return /[\t"\n,;]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t; };
+  return [header, ...rows].map((r) => r.map(q).join("\t")).join("\n");
+}
+
+/** The matching for rows taken over from a query: only the Id column is used, so values read earlier are not written over newer ones by accident.
+ *  `from` is matchColumns' answer; the columns it had matched are listed in `held` (for "Use all matched columns"). */
+export function idOnlyMapping(from) {
+  const held = from.fieldOf.map((n) => n || "");
+  const fieldOf = held.map(() => ""), notes = [...from.notes], kinds = [...from.kinds];
+  held.forEach((n, i) => { if (n) { kinds[i] = "held"; notes[i] = `Not used yet: these rows were read from your org earlier, so ${n} is not written back unless you choose it here.`; } });
+  return { mapping: { idCol: from.idCol, fieldOf, notes, kinds }, held };
 }
 
 /** The first rows of a table, for showing: up to `n` rows, text only. */

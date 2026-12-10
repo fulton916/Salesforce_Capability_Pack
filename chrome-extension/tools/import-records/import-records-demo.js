@@ -31,6 +31,7 @@ const DESCRIBES = {
       F("AnnualRevenue", "Annual Revenue", "currency", { precision: 18, scale: 2 }), F("NumberOfEmployees", "Employees", "int", { digits: 8 }),
       F("Renewal__c", "Renewal Date", "date"), F("Last_Call__c", "Last Call", "datetime"), F("Opening__c", "Opening Time", "time"),
       F("Partner__c", "Partner", "boolean", { nillable: false }), F("Description", "Account Description", "textarea", { length: 2000 }),
+      F("Notes__c", "Handbook", "textarea", { length: 2000, htmlFormatted: true, extraTypeInfo: "richtextarea" }), F("Vault_Key__c", "Vault Key", "encryptedstring", { length: 40 }),
       F("OwnerId", "Owner ID", "reference", { referenceTo: ["User"], nillable: false }), F("Margin__c", "Margin", "double", { calculated: true, updateable: false, precision: 5, scale: 2 }),
       F("AccountNumber", "Account Number", "string", { autoNumber: true, updateable: false }), F("Logo__c", "Logo", "base64"), ...STAMPS],
   },

@@ -40,6 +40,13 @@ input[type="file"] { max-width: 100%; font: inherit; }
 .alert-soft { color: var(--risk); background: var(--risk-bg); border: 1px solid var(--risk); border-radius: var(--radius); padding: 8px 12px; margin: 12px 0; }
 .alert-soft ul { margin: 4px 0 0; padding-left: 20px; }
 
+.note-soft { background: var(--panel); border: 1px solid var(--line); border-left: 3px solid var(--warn); border-radius: var(--radius); padding: 8px 12px; margin: 12px 0; }
+.note-soft p { margin: 0 0 8px; }
+.inputrow input[type="checkbox"] { flex: none; }
+#fixedText { flex: 1 1 200px; }
+#fixedField { max-width: 100%; }
+.fixedlist { list-style: none; margin: 8px 0; padding: 0; }
+.fixedlist li { margin: 6px 0; overflow-wrap: anywhere; }
 fieldset.choice { border: 1px solid var(--line); border-radius: var(--radius); padding: 8px 16px 12px; margin: 12px 0; min-width: 0; }
 fieldset.choice legend { font-weight: 600; padding: 0 4px; }
 fieldset.choice .check { display: flex; align-items: flex-start; margin: 4px 0; color: var(--text); }
