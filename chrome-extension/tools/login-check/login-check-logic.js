@@ -355,7 +355,7 @@ const OLD_TODO = {
   ip: ["If it is refused again, ask them to sign in from an allowed network, or add their address to the profile's login IP ranges or the org's trusted IP ranges."],
 };
 
-const TRY_NOW_FIRST = ["Ask them to try to sign in now. Then press Refresh (or look again) here to see whether that attempt worked."];
+const TRY_NOW_FIRST = ["Ask them to try to sign in now. Then press \"Find out why\" here again to see whether that attempt worked."];
 
 const isRefresh = (row) => /refresh token/i.test(String(row.subType || ""));
 const failureReasonWords = (row, tz) => {

@@ -907,7 +907,7 @@ export async function run(test) {
     assert.equal(over.headline.key, "last-wrongPassword");
     assert.match(over.headline.text, /^The last sign-in attempt by this person failed 7 days ago \(Dec 2, 2026, 7:59 PM UTC\): wrong password\. Login History shows no sign-in attempt by this person since, so this may not be the reason now\.$/);
     assert.notEqual(over.headline.tone, "bad");
-    assert.equal(over.todo[0], "Ask them to try to sign in now. Then press Refresh (or look again) here to see whether that attempt worked.");
+    assert.equal(over.todo[0], "Ask them to try to sign in now. Then press \"Find out why\" here again to see whether that attempt worked.");
     assert.ok(over.todo.some((t) => /forgotten/.test(t)), "the advice for that kind of failure follows");
     const eight = an(withRows(row(8 * DAY)));
     assert.match(eight.headline.text, /failed 8 days ago \(Dec 1, 2026, 8:00 PM UTC\)/);
@@ -1135,7 +1135,7 @@ export async function run(test) {
       assert.equal(tries.length, 1, `${kind}: ${r.todo.join(" / ")}`);
     }
     const wp = an(withRows([at(20 * DAY, { statusText: "Invalid Password" }), at(21 * DAY)]));
-    assert.deepEqual(wp.todo, ["Ask them to try to sign in now. Then press Refresh (or look again) here to see whether that attempt worked.",
+    assert.deepEqual(wp.todo, ["Ask them to try to sign in now. Then press \"Find out why\" here again to see whether that attempt worked.",
       "If they have forgotten their password, send a password reset (Setup > Users > the user > Reset Password).", "Several wrong passwords in a row can lock the account."]);
     // a recent failure keeps the plain advice
     assert.equal(an(withRows([at(60000, { statusText: "Invalid Password" }), at(3600000)])).todo[0], "Ask them to try their password again. If they have forgotten it, send a password reset (Setup > Users > the user > Reset Password).");
@@ -1185,5 +1185,14 @@ export async function run(test) {
     assert.ok(text.includes("The lock has ended since."));
     const h = checkCombo(loginCombos().find((x) => x.name === "active/free/inside/tz/hours")).r;
     assert.match(h.headline.text, /outside the login hours then .*Right now is inside the login hours\.$/);
+  });
+  await test("login-check: every button named in the advice exists on the page", () => {
+    const html = read(path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "tools", "login-check", "login-check.html"));
+    const buttons = [...html.matchAll(/<button[^>]*>([^<]*)<\/button>/g)].map((m) => m[1].trim());
+    const src = read(path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "tools", "login-check", "login-check-logic.js"));
+    const quoted = new Set([...src.matchAll(/press \\"(.+?)\\"/g)].map((m) => m[1]));
+    assert.ok(quoted.has("Find out why"), "the advice names a button");
+    for (const q of quoted) assert.ok(buttons.includes(q), `no button "${q}" on the page`);
+    assert.ok(!/press Refresh/i.test(src), "no Refresh button on this page");
   });
 }
