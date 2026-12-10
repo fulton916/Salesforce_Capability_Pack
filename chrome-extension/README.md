@@ -605,7 +605,9 @@ push it by policy.
 
 The result starts with a sentence saying who has what, for example "Sales Rep has 4 things Sales
 Manager doesn't. Sales Manager has 21 things Sales Rep doesn't." or "Sales Manager has everything
-Sales Rep has, and 21 more." (or "Both groups have exactly the same access."). A muted line under it
+Sales Rep has, and 21 more." (or "Both groups have exactly the same access." when nothing differs at all; when neither group has extra but
+some things are set up differently, "Both groups give the same access, but 2 things are set up differently.",
+or, for a difference only in What's inside, "...but they are built from different permission sets or muting."). A muted line under it
 says what is counted: system permissions, objects, fields, apps and other access, and tabs, not
 permission sets. Under that:
 
@@ -631,7 +633,7 @@ The tabs, one list each:
 
 | Tab | Shows |
 |---|---|
-| Summary | org, name, API name, description, status, users assigned, permission sets in the group, muting permission set, and how many system permissions, objects, fields, apps and other access items, and tabs each group has. A row where the two groups differ is labelled **Different** |
+| Summary | org, name, API name, description, status, users assigned, permission sets in the group, muting permission set, and how many system permissions, objects, fields, apps and other access items, and tabs each group has. A row where the two groups differ is labelled: a count row says who has more ("Sales Manager has 5 more"); Org, Status and Muting permission set say **Different**; Name, API name and Description have no label. Search on this tab also matches the values of both groups (searching "sales" finds the Name row). A saved file with no status shows "Not recorded in the saved file" |
 | System permissions | every system permission (Export Reports, View All Data…). Powerful ones are tagged, with a short sentence on what they allow |
 | Objects | Read, Create, Edit, Delete, View All Fields, View All, Modify All per object |
 | Fields | No access / Read / Edit per field, in one collapsible block per object |

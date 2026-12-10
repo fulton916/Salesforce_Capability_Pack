@@ -1039,6 +1039,7 @@ await test("group status wording: Updated is Up to date, anything else says what
   assert.equal(groupStatus("Updated"), "Up to date");
   assert.equal(groupStatus("Outdated"), "Not up to date (Outdated). In Setup, open this group and wait for its status to say Updated.");
   assert.ok(groupStatus(null).startsWith("Not up to date (unknown)"));
+  assert.equal(groupStatus(null, { saved: true }), "Not recorded in the saved file");
   assert.equal(R.sections.overview.find((r) => r.key === "Status").a, "Up to date");
 });
 

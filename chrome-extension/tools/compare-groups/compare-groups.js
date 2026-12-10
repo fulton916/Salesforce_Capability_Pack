@@ -869,13 +869,15 @@ document.addEventListener("keydown", (e) => { if (e.key === "Escape" && menus().
 // ---------- downloads ----------
 
 function download(name, text, type) {
+  // Close the menu and give focus back to its button first: the temporary link's own click would reach the document
+  // handler above, which closes the menus without focus, and a menu that is already closed is skipped.
+  closeMenus({ focus: true });
   const url = URL.createObjectURL(new Blob([text], { type }));
   const a = el("a", { href: url, download: name });
   document.body.append(a);
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
-  closeMenus({ focus: true });
 }
 
 const safe = (s) => String(s || "").replace(/[^\w.-]+/g, "_").slice(0, 60);
@@ -929,6 +931,7 @@ async function printReport() {
     note.hidden = true;
     document.body.classList.remove("print-report");
     document.title = title;
+    if (document.activeElement === document.body || !document.activeElement) $("summary", $(".report-menu")).focus(); // back on the button, as after Escape
   };
   window.addEventListener("afterprint", done);
   document.title = baseName(); // the name the print dialog suggests for the PDF

@@ -11,7 +11,7 @@ import path from "node:path";
 import {
   compareSnapshots, extraOf, givesCounts, areaSummary, AREA_ORDER, COUNTED_AREAS, powerfulAccess, VIEW_ONLY, HIGH_RISK, HIGH_RISK_DOES,
   filterRows, showCounts, narrowOptions, shownRows, tabCount, toRows, summaryInfo, summaryLabel, tabDiffText,
-  cellInfo, mutedIntro, diffLines, reportModel, SHOW_MODES, NARROW_SETS, NARROW_MUTED,
+  cellInfo, mutedIntro, diffLines, reportModel, groupStatus, SHOW_MODES, NARROW_SETS, NARROW_MUTED,
 } from "../tools/compare-groups/compare-groups-logic.js";
 import { buildReport, reportFileText, serializeNode, REPORT_CSS, REPORT_CSP } from "../tools/compare-groups/compare-groups-report.js";
 
@@ -848,5 +848,77 @@ export async function run(test) {
     assert.ok(/<td class="r-[ab] r-parts">/.test(html) && /<td class="r-[ab] r-parts">[^]*?<b>[A-Z]/.test(html));
     assert.ok(!cell.parts.some((p) => p.bold && p.text === ", "), "separators are not bold");
     assert.ok(REPORT_CSS.includes("td.r-parts { font-weight: 400; }"));
+  });
+  // ---------- last corrections (issue 160) ----------
+
+  const verdictOf = (res) => res.highlights.find((h) => h.kind === "verdict");
+
+  await test("status: a saved file with no status says it was not recorded; known statuses keep their words; live callers still say unknown", () => {
+    for (const st of [undefined, null, "", "   "]) {
+      const b = structuredClone(SA);
+      b.psg.status = st;
+      const res = compareSnapshots(SA, b);
+      assert.equal(res.sections.overview.find((r) => r.key === "Status").b, "Not recorded in the saved file", String(st));
+      const m = reportModel(res);
+      assert.equal(m.sides[1].status, "Not recorded in the saved file");
+      assert.ok(!/recalculating|unknown/.test(m.sides[1].status));
+    }
+    const o = structuredClone(SA);
+    o.psg.status = "Outdated";
+    const m = reportModel(compareSnapshots(SA, o));
+    assert.equal(m.sides[0].status, "Up to date");
+    assert.ok(m.sides[1].status.startsWith("Not up to date (Outdated). Salesforce may still be recalculating it"));
+    assert.ok(groupStatus(null).startsWith("Not up to date (unknown)"), "the live group list and reader keep their words");
+    assert.equal(groupStatus(null, { saved: true }), "Not recorded in the saved file");
+  });
+
+  await test("verdict: same access but set up differently says how many; only What's inside differing says so; identical keeps the old sentence", () => {
+    assert.equal(verdictOf(compareSnapshots(SA, structuredClone(SA))).text, "Both groups have exactly the same access.");
+    assert.equal(verdictOf(compareSnapshots(SA, structuredClone(SA))).level, "good");
+    const b = structuredClone(SA);
+    b.tabSettings.NewTab__c = "Hidden"; // Hidden against no setting: extra for neither
+    const one = compareSnapshots(SA, b);
+    assert.equal(givesCounts(one.sections).a + givesCounts(one.sections).b, 0);
+    assert.equal(verdictOf(one).text, "Both groups give the same access, but 1 thing is set up differently.");
+    assert.equal(verdictOf(one).level, "info");
+    b.tabSettings.OtherTab__c = "Hidden";
+    assert.equal(verdictOf(compareSnapshots(SA, b)).text, "Both groups give the same access, but 2 things are set up differently.");
+    // only What's inside: another permission set that adds no access
+    const c = structuredClone(SA);
+    c.components.push({ id: "0PSExtra000000000", name: "Extra_Empty", label: "Extra Empty", type: "Regular", isMuting: false, licence: "Salesforce", description: null });
+    const inside = compareSnapshots(SA, c);
+    assert.equal(verdictOf(inside).text, "Both groups give the same access, but they are built from different permission sets or muting.");
+    // summary rows (name, users) never count
+    const d = structuredClone(SA);
+    d.psg.label = "Other name";
+    d.assignments = { active: 1, total: 2 };
+    assert.equal(verdictOf(compareSnapshots(SA, d)).text, "Both groups have exactly the same access.");
+    // the report says the same sentence
+    assert.equal(reportModel(one).verdict.text, verdictOf(one).text);
+    // groups that really differ keep their sentences
+    assert.ok(/ has everything | doesn't\./.test(verdictOf(R).text));
+  });
+
+  await test("search on the Summary tab also matches the values of both groups; other tabs match names only", () => {
+    const rows = R.sections.overview;
+    const found = (q) => filterRows(rows, { section: "overview", search: q }).map((r) => r.key);
+    assert.ok(found("sales").includes("Name"), "searching sales finds the Name row");
+    assert.ok(found("Sales Manager").includes("Name"));
+    assert.ok(found("Day-to-day").includes("Description"));
+    assert.deepEqual(found("zzzz"), []);
+    assert.ok(found("users").includes("Users assigned"), "row names still match");
+    assert.equal(showCounts(rows, "overview", { search: "sales" }).all, found("sales").length);
+    // another tab: a value alone does not match
+    const perms = R.sections.userPermissions;
+    assert.equal(filterRows(perms, { section: "userPermissions", show: "all", search: "Yes" }).length, 0);
+  });
+
+  await test("menus: a download gives focus back to its menu button before the temporary link is clicked; printing too; print keeps headings with the table", () => {
+    const js = src("compare-groups.js");
+    const fn = js.slice(js.indexOf("function download("), js.indexOf("const safe ="));
+    assert.ok(fn.indexOf("closeMenus({ focus: true })") > -1 && fn.indexOf("closeMenus({ focus: true })") < fn.indexOf("a.click()"), "focus is set before a.click() closes the menus without it");
+    const pr = js.slice(js.indexOf("async function printReport"), js.indexOf("function saveReportFile"));
+    assert.ok(/closeMenus\(\{ focus: true \}\)/.test(pr) && /\$\("summary", \$\("\.report-menu"\)\)\.focus\(\)/.test(pr), "after printing, focus goes back to Export report");
+    assert.ok(/@media print[^]*\.report h2, \.report h3, \.report p\.r-small \{ break-after: avoid/.test(REPORT_CSS), "headings and intro stay with the table");
   });
 }

@@ -78,7 +78,7 @@ export const REPORT_CSS = `
 @media print {
   @page { margin: 14mm; }
   .report { max-width: none; padding: 0; font-size: 10pt; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
-  .report h2 { break-after: avoid; }
+  .report h2, .report h3, .report p.r-small { break-after: avoid; page-break-after: avoid; }
 }
 `;
 

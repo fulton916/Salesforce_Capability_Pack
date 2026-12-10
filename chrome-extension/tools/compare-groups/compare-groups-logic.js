@@ -387,12 +387,16 @@ function compareTabs(a, b, labels) {
   }).sort(byLabel);
 }
 
+export const NOT_RECORDED_STATUS = "Not recorded in the saved file";
+
 /**
  * Plain words for a group's Status. "Updated" is fine; anything else means Salesforce is still
  * recalculating the group, so what the page shows may be out of date.
  */
-export function groupStatus(status) {
+export function groupStatus(status, { saved = false } = {}) {
   if (status === "Updated") return "Up to date";
+  // A saved file with no status says nothing about it: do not claim the group is being recalculated.
+  if (saved && !(typeof status === "string" && status.trim())) return NOT_RECORDED_STATUS;
   return `Not up to date (${status || "unknown"}). In Setup, open this group and wait for its status to say Updated.`;
 }
 
@@ -426,7 +430,7 @@ function overview(a, b, sections) {
   add("Name", a.psg.label, b.psg.label);
   add("API name", a.psg.developerName, b.psg.developerName);
   add("Description", a.psg.description, b.psg.description);
-  add("Status", groupStatus(a.psg.status), groupStatus(b.psg.status));
+  add("Status", groupStatus(a.psg.status, { saved: true }), groupStatus(b.psg.status, { saved: true }));
   const nActive = (s) => (typeof s.assignments?.active === "number" ? s.assignments.active : null);
   add("Users assigned", assigned(a), assigned(b), [nActive(a), nActive(b)]);
   const nSets = (s) => (s.components || []).filter((c) => !c.isMuting).length;
@@ -499,6 +503,19 @@ export function givesCounts(sections) {
     }
   }
   return t;
+}
+
+/** Rows in the five counted areas that differ without either group having extra (the verdict's "set up differently"). */
+function setUpDifferently(sections) {
+  let n = 0;
+  for (const k of COUNTED_AREAS) {
+    for (const r of sections[k]) {
+      if (r.status === "same") continue;
+      const x = extraOf(k, r);
+      if (!x.a && !x.b) n++;
+    }
+  }
+  return n;
 }
 
 const isPowerRight = (f) => f === "ViewAllRecords" || f === "ModifyAllRecords";
@@ -818,7 +835,14 @@ function highlights(a, b, sections) {
   const gives = givesCounts(sections);
   const num = (n) => n.toLocaleString("en-US");
   const things = (n) => `${num(n)} ${n === 1 ? "thing" : "things"}`;
-  if (!gives.a && !gives.b) push("verdict", "good", "Both groups have exactly the same access.");
+  if (!gives.a && !gives.b) {
+    // Nothing extra on either side, but rows can still be set up differently (a tab Hidden against no setting, muting that differs).
+    const n = setUpDifferently(sections);
+    const inside = sections.components.some((r) => r.status !== "same");
+    if (n) push("verdict", "info", `Both groups give the same access, but ${things(n)} ${n === 1 ? "is" : "are"} set up differently.`);
+    else if (inside) push("verdict", "info", "Both groups give the same access, but they are built from different permission sets or muting.");
+    else push("verdict", "good", "Both groups have exactly the same access.");
+  }
   else if (gives.a && !gives.b) push("verdict", "info", `${A} has everything ${B} has, and ${num(gives.a)} more.`);
   else if (gives.b && !gives.a) push("verdict", "info", `${B} has everything ${A} has, and ${num(gives.b)} more.`);
   else push("verdict", "info", `${A} has ${things(gives.a)} ${B} doesn't. ${B} has ${things(gives.b)} ${A} doesn't.`);
@@ -1020,10 +1044,12 @@ function powerOk(section, mode, r, powerful) {
 }
 
 const HAY = new WeakMap();
-function hayOf(r) {
+function hayOf(r, withValues = false) {
   let h = HAY.get(r);
   if (h === undefined) {
-    h = searchWords([r.key, r.label, r.group].filter(Boolean).join(" ")).join(" ");
+    // Summary rows also match what each group says ("sales" finds the Name row); other tabs match names only.
+    const vals = withValues ? [r.a, r.b].filter((v) => v !== null && v !== undefined && v !== "").map(String) : [];
+    h = searchWords([r.key, r.label, r.group, ...vals].filter((v) => v).join(" ")).join(" ");
     HAY.set(r, h);
   }
   return h;
@@ -1039,7 +1065,7 @@ export function filterRows(rows, f = {}) {
   const words = searchWords(f.search);
   const plain = section === "overview";
   return rows.filter((r) => {
-    if (words.length) { const h = hayOf(r); if (!words.every((w) => h.includes(w))) return false; }
+    if (words.length) { const h = hayOf(r, plain); if (!words.every((w) => h.includes(w))) return false; }
     if (plain) return true;
     return modeHas(mode, r, extraOf(section, r)) && narrowOk(section, mode, r, f.narrow) && powerOk(section, mode, r, f.powerful);
   });
@@ -1054,7 +1080,7 @@ export function showCounts(rows, section, f = {}) {
   const words = searchWords(f.search);
   const modes = Object.keys(out);
   for (const r of rows) {
-    if (words.length) { const h = hayOf(r); if (!words.every((w) => h.includes(w))) continue; }
+    if (words.length) { const h = hayOf(r, section === "overview"); if (!words.every((w) => h.includes(w))) continue; }
     const x = extraOf(section, r);
     for (const m of modes) if (modeHas(m, r, x) && narrowOk(section, m, r, f.narrow) && powerOk(section, m, r, f.powerful)) out[m]++;
   }
@@ -1077,7 +1103,7 @@ export function narrowOptions(rows, section, f = {}) {
     if (o) o.count += n; else found.set(value, { value, label, count: n });
   };
   for (const r of rows) {
-    if (words.length) { const h = hayOf(r); if (!words.every((w) => h.includes(w))) continue; }
+    if (words.length) { const h = hayOf(r, section === "overview"); if (!words.every((w) => h.includes(w))) continue; }
     if (!modeHas(mode, r, extraOf(section, r)) || !powerOk(section, mode, r, f.powerful)) continue;
     if (kind === "object") add(objectOf(r), r.group || objectOf(r));
     else if (kind === "type") {
@@ -1272,7 +1298,7 @@ export function reportModel(result, { now = new Date(), timeZone = "UTC", fromFi
       readAt: whenText(s.takenAt, timeZone),
       fromFile: !!fromFile[side],
       users: n && typeof n.active === "number" ? `${n.active.toLocaleString("en-US")} active ${n.active === 1 ? "user" : "users"} (${typeof n.total === "number" ? n.total.toLocaleString("en-US") : "?"} in total)` : "Not recorded",
-      status: s.psg.status === "Updated" ? "Up to date" : `Not up to date (${s.psg.status || "unknown"}). Salesforce may still be recalculating it, so the access shown could be out of date.`,
+      status: s.psg.status === "Updated" ? "Up to date" : !(typeof s.psg.status === "string" && s.psg.status.trim()) ? NOT_RECORDED_STATUS : `Not up to date (${s.psg.status}). Salesforce may still be recalculating it, so the access shown could be out of date.`,
     };
   });
   const notes = result.highlights.filter((h) => h.kind === "note");
