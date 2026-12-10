@@ -3,7 +3,7 @@
 
 // Offline tests for "All fields of this record". Called from run_tests.mjs with its shared `test` function.
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 
@@ -13,9 +13,9 @@ import { SfApi } from "../shared/sfconn.js";
 import { toCsv } from "../shared/csv.js";
 import {
   parseInput, errorWords, PlainError, formatValue, formatDate, formatDateTime, formatTime, plainFromHtml, typeWords, buildRows, filterRows, countText,
-  topFacts, copyText, csvRows, lookupTargets, linkProblemText, EMPTY_WORD, NOT_RETURNED, HIDDEN_NOTE,
+  topFacts, copyText, csvRows, lookupTargets, linkProblemText, notReturnedText, NO_RECORD_TYPE, EMPTY_WORD, NOT_RETURNED, HIDDEN_NOTE,
 } from "../tools/record-fields/record-fields-logic.js";
-import { readRecord } from "../tools/record-fields/record-fields-read.js";
+import { readRecord, splitFields } from "../tools/record-fields/record-fields-read.js";
 import { demoFetch, IDS, DEMO_HINTS, OBJECTS } from "../tools/record-fields/record-fields-demo.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -252,6 +252,122 @@ export async function run(test) {
     }
   });
 
+  await test("record-fields: the record is read with a query only; no request goes to /sobjects/<Object>/<Id> (that sets LastViewedDate)", async () => {
+    for (const id of [IDS.account, IDS.contact, IDS.case, IDS.task, IDS.opportunity, IDS.big, IDS.notFound, IDS.deleted]) {
+      const log = [];
+      try { await readRecord(demoApi(log), id); } catch (e) { assert.ok(e instanceof PlainError, e.message); }
+      assert.ok(log.length >= 3);
+      for (const { url } of log) {
+        const p = new URL(url).pathname.replace(/^\/services\/data\/v[\d.]+/, "");
+        assert.ok(p === "/sobjects/" || /^\/sobjects\/\w+\/describe\/$/.test(p) || p === "/query/" || p === "/queryAll/", `${id}: ${p}`);
+      }
+    }
+    const log = [];
+    await readRecord(demoApi(log), IDS.account);
+    const q = log.map((x) => decodeURIComponent(x.url)).find((u) => u.includes("FIELDS(ALL)"));
+    assert.match(q, /SELECT FIELDS\(ALL\) FROM Account WHERE Id = '001\w+' LIMIT 1$/);
+  });
+
+  await test("record-fields: when FIELDS(ALL) is refused the fields are asked for by name in several short queries and merged", async () => {
+    const log = [];
+    const facts = await readRecord(demoApi(log), IDS.big);
+    const urls = log.map((x) => x.url).filter((u) => u.includes("/query/") && /FROM%20Wide__c/.test(u));
+    assert.ok(urls.length >= 3, "the refused query and at least two named-field queries");
+    assert.ok(decodeURIComponent(urls[0]).includes("FIELDS(ALL)"));
+    for (const u of urls) assert.ok(u.length < 10000 && u.length < 16384, `${u.length} characters`);
+    assert.equal(facts.notReturned.length, 0);
+    for (const n of ["Name", "Note_002__c", "Measure_001__c", "Level_006__c", "CreatedDate"]) assert.ok(n in facts.record, n);
+    const rows = buildRows(facts, FMT);
+    assert.equal(rows.filter((r) => r.state === "notReturned").length, 0, "every field of the object came back");
+    assert.equal(facts.record.Id, IDS.big);
+  });
+
+  await test("record-fields: splitFields keeps every query address under the limit, in order, with no field lost", () => {
+    const api = demoApi();
+    const names = Array.from({ length: 2000 }, (_, i) => `A_Long_Custom_Field_Name_${String(i).padStart(4, "0")}__c`);
+    const parts = splitFields(api, "Wide__c", IDS.big, names);
+    assert.ok(parts.length > 3);
+    assert.deepEqual(parts.flat(), names);
+    for (const p of parts) assert.ok(`/services/data/v${api.apiVersion}/query/?q=${encodeURIComponent(`SELECT ${["Id", ...p].join(", ")} FROM Wide__c WHERE Id = '${IDS.big}' LIMIT 1`)}`.length <= 9000);
+    assert.deepEqual(splitFields(api, "Account", IDS.account, []), []);
+  });
+
+  await test("record-fields: a part that fails marks its fields 'Not returned by Salesforce' with a sentence that counts them, never empty", async () => {
+    const api = demoApi();
+    const real = api.fetch;
+    let n = 0;
+    api.fetch = async (url, init) => {
+      const q = decodeURIComponent(url);
+      if (/^.*SELECT Id, /.test(q) && /FROM Wide__c/.test(q) && ++n === 2) return { ok: false, status: 400, text: async () => JSON.stringify([{ message: "bad field", errorCode: "INVALID_FIELD" }]) };
+      return real(url, init);
+    };
+    const facts = await readRecord(api, IDS.big);
+    assert.ok(facts.notReturned.length > 0);
+    const rows = buildRows(facts, FMT);
+    const missing = rows.filter((r) => r.state === "notReturned");
+    assert.deepEqual(missing.map((r) => r.name).sort(), [...facts.notReturned].sort());
+    for (const r of missing) assert.equal(r.shown, NOT_RETURNED);
+    assert.ok(rows.some((r) => r.state === "value"), "the other parts are shown");
+    const s = notReturnedText(facts.notReturned);
+    assert.ok(s.startsWith(`${facts.notReturned.length} fields could not be read`) && s.includes(NOT_RETURNED));
+    assert.equal(notReturnedText([]), "");
+    assert.match(notReturnedText(["A"]), /^1 field could not be read from Salesforce this time, so it is marked/);
+    // every part failing is the plain "cannot be read this way" sentence, not an empty record
+    api.fetch = async (url, init) => (/FROM Wide__c/.test(decodeURIComponent(url)) ? { ok: false, status: 400, text: async () => JSON.stringify([{ message: "no", errorCode: "INVALID_FIELD" }]) } : real(url, init));
+    await assert.rejects(readRecord(api, IDS.big), (e) => e instanceof PlainError && /Wide Object \(Wide__c\) records cannot be read this way/.test(e.message));
+  });
+
+  await test("record-fields: a login that expires, or a lost connection, during a part stops the read", async () => {
+    for (const [res, check] of [[{ ok: false, status: 401, text: async () => "[]" }, (e) => e.status === 401], [null, (e) => /failed to fetch/i.test(e.message)]]) {
+      const api = demoApi();
+      const real = api.fetch;
+      let n = 0;
+      api.fetch = async (url, init) => {
+        if (/FROM Wide__c/.test(decodeURIComponent(url)) && ++n === 3) { if (res) return res; throw new TypeError("Failed to fetch"); }
+        return real(url, init);
+      };
+      await assert.rejects(readRecord(api, IDS.big), check);
+    }
+  });
+
+  await test("record-fields: the master record type means 'No record type', and its name is never looked up", async () => {
+    const log = [];
+    const facts = await readRecord(demoApi(log), IDS.contact);
+    assert.equal(facts.record.RecordTypeId, "012000000000000AAA");
+    assert.equal(topFacts(facts, FMT).find((x) => x.label === "Record type").text, NO_RECORD_TYPE);
+    const row = buildRows(facts, FMT).find((r) => r.name === "RecordTypeId");
+    assert.equal(row.shown, NO_RECORD_TYPE);
+    assert.equal(row.note, "");
+    assert.ok(!Object.keys(facts.links).includes("012000000000000AAA"));
+    assert.ok(!log.some((x) => decodeURIComponent(x.url).includes("FROM RecordType")), "no query for the record type");
+    assert.equal(linkProblemText(facts.links), "", "no 'could not be read' sentence for it");
+    const real = await load(IDS.account); // a real record type still gets its name
+    assert.equal(topFacts(real.facts, FMT).find((x) => x.label === "Record type").text, "Enterprise");
+  });
+
+  await test("record-fields: no file in tools/record-fields requests /sobjects/<Object>/<Id>", () => {
+    for (const f of readdirSync(ext("tools/record-fields"))) {
+      const s = read(ext("tools/record-fields", f)).replace(/\/\/.*$/gm, "");
+      assert.ok(!/sobjects\/(?!describe)[^/\s"'`]+\/(?!describe\b)[^/\s"'`]+/.test(s), `${f} builds a record GET`);
+      assert.ok(!/\bapi\.get\(\s*`[^`]*sobjects/.test(s.replace(/\/sobjects\/`/g, "")) || f.endsWith("-demo.js"), f);
+    }
+  });
+
+  await test("a record GET by Id (/sobjects/<Object>/<Id>) sets LastViewedDate: no file in tools/ or shared/ may request one", () => {
+    const EXCEPTIONS = [
+      "tools/error-tracer/error-tracer-read.js", // the debug log body (ApexLog/<Id>/Body): a log is not a record a person views
+      "tools/query/query-demo.js", // a made-up "attributes.url" in fake query rows, not a request
+    ];
+    const walk = (dir) => readdirSync(dir, { withFileTypes: true }).flatMap((d) => (d.isDirectory() ? walk(path.join(dir, d.name)) : d.name.endsWith(".js") ? [path.join(dir, d.name)] : []));
+    const found = [];
+    for (const file of [...walk(ext("tools")), ...walk(ext("shared"))]) {
+      const rel = path.relative(ext("."), file).split(path.sep).join("/");
+      const s = read(file).replace(/\/\/.*$/gm, "");
+      if (/sobjects\/(?!describe)[^/\s"'`]+\/(?!describe\b)[^/\s"'`]+/.test(s) && !EXCEPTIONS.includes(rel)) found.push(rel);
+    }
+    assert.deepEqual(found, [], "read a record with a query (SELECT ... WHERE Id = ...), which does not change Recently viewed");
+  });
+
   await test("record-fields: an malformed Id, an unknown Id prefix, an unreadable object, no access, deleted, not found each get their own sentence", async () => {
     const say = async (id) => {
       try { await readRecord(demoApi(), id); } catch (e) { assert.ok(e instanceof PlainError, `${id}: ${e.message}`); return e.message; }
@@ -262,6 +378,7 @@ export async function run(test) {
     assert.match(await say(IDS.noAccess), /did not let you read this Account record/);
     assert.match(await say(IDS.deleted), /Case record was deleted/);
     assert.match(await say(IDS.malformed), /not a valid record Id/);
+    assert.match(await say(IDS.notFound), /found no Account record/);
     assert.match(await say(IDS.notFound), /found no Account record with this Id that you can see/);
     assert.equal(new Set([IDS.unknownPrefix, IDS.noRead, IDS.noAccess, IDS.deleted, IDS.notFound, IDS.malformed]).size, 6);
   });

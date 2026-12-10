@@ -11,6 +11,10 @@ export const NAME_RE = /^[A-Za-z][A-Za-z0-9_]*$/; // an object or field API name
 export const EMPTY_WORD = "(empty)";
 export const NOT_RETURNED = "Not returned by Salesforce";
 export const HIDDEN_NOTE = "Salesforce only returns the fields you are allowed to see. A field that is not in this list may be hidden from you by field-level security.";
+/** The "master" record type: what Salesforce puts in RecordTypeId when the record has no record type of its own. */
+export const MASTER_RECORD_TYPE_ID = "012000000000000AAA";
+export const NO_RECORD_TYPE = "No record type";
+const isMasterType = (v) => typeof v === "string" && v.slice(0, 15) === MASTER_RECORD_TYPE_ID.slice(0, 15);
 const NAME_UNREAD = "The name of this record could not be read, so its Id is shown.";
 
 /** An error whose message is already plain words for the person; `raw` goes under "Technical details". */
@@ -125,6 +129,7 @@ export function formatValue(f, v, { locale, timeZone, record = {}, link } = {}) 
       return out(labels.join("; "), String(v));
     }
     case "reference":
+      if (f.name === "RecordTypeId" && isMasterType(v)) return out(NO_RECORD_TYPE, String(v));
       if (link && link.state === "read" && link.name) return out(f.referenceTo?.length > 1 && link.objectLabel ? `${link.name} (${link.objectLabel})` : link.name, String(v));
       return out(String(v), "", link && link.state === "blank" ? "" : NAME_UNREAD);
     case "base64": return out("File content (not downloaded)");
@@ -180,7 +185,7 @@ export function topFacts(facts, opts = {}) {
   if (nameField && !isBlank(record[nameField.name])) out.push({ label: "Record name", text: String(record[nameField.name]) });
   out.push({ label: "Record Id", text: facts.id, copy: facts.id });
   const who = (id) => (links[id]?.state === "read" && links[id].name ? links[id].name : `${id} (name could not be read)`);
-  if (!isBlank(record.RecordTypeId)) out.push({ label: "Record type", text: who(record.RecordTypeId) });
+  if (!isBlank(record.RecordTypeId)) out.push({ label: "Record type", text: isMasterType(record.RecordTypeId) ? NO_RECORD_TYPE : who(record.RecordTypeId) });
   for (const [label, by, at] of [["Created", "CreatedById", "CreatedDate"], ["Last modified", "LastModifiedById", "LastModifiedDate"]]) {
     const text = [isBlank(record[by]) ? "" : `by ${who(record[by])}`, isBlank(record[at]) ? "" : `on ${formatDateTime(record[at], opts.locale, opts.timeZone)}`].filter(Boolean).join(" ");
     if (text) out.push({ label, text });
@@ -209,6 +214,7 @@ export function lookupTargets(fields, record, objectOfPrefix) {
   for (const f of fields) {
     const v = record[f.name];
     if (f.type !== "reference" || typeof v !== "string" || !looksLikeId(v) || seen.has(v)) continue;
+    if (f.name === "RecordTypeId" && isMasterType(v)) continue; // no record type: nothing to name
     seen.add(v);
     const obj = objectOfPrefix(v.slice(0, 3)) || (f.referenceTo?.length === 1 ? f.referenceTo[0] : null);
     if (!obj || !NAME_RE.test(obj)) { unresolved.push(v); continue; }
@@ -222,4 +228,10 @@ export function lookupTargets(fields, record, objectOfPrefix) {
 export function linkProblemText(links) {
   const n = Object.values(links).filter((l) => l.state === "failed" || l.state === "missing").length;
   return n ? `The names of ${n} linked record${n === 1 ? "" : "s"} could not be read, so ${n === 1 ? "its Id is" : "their Ids are"} shown instead. They are marked on the rows.` : "";
+}
+
+/** One sentence about the fields Salesforce did not return (their queries failed), or "". Says how many. */
+export function notReturnedText(names = []) {
+  const n = names.length;
+  return n ? `${n} field${n === 1 ? "" : "s"} could not be read from Salesforce this time, so ${n === 1 ? "it is" : "they are"} marked "${NOT_RETURNED}" and ${n === 1 ? "is" : "are"} not empty. Try again, or ask your administrator if it keeps happening.` : "";
 }

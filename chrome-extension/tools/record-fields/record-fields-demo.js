@@ -2,7 +2,7 @@
 // or distribute this software without written permission.
 
 // "All fields of this record": made-up data for the demo (?demo=1) and the tests. A fake org that answers the same
-// GET requests the page sends, so the real reader runs on it. Nothing here comes from a real org.
+// GET requests the page sends (queries only: a record GET would change "Recently viewed"), so the real reader runs on it. Nothing here comes from a real org.
 
 const mk = (prefix, n) => `${prefix}${String(n).padStart(9, "0")}DEMOAA`; // an 18 character Id
 export const IDS = {
@@ -63,7 +63,7 @@ const DESCRIBE = {
     F("Former_Contact__c", "Former Contact", "reference", { referenceTo: ["Contact"] }), F("Not_Visible__c", "Extra Note", "string"), ...STAMPS],
   Contact: [ID, F("Name", "Full Name", "string", { nameField: true }), F("FirstName", "First Name", "string", { compoundFieldName: "Name" }), F("LastName", "Last Name", "string", { compoundFieldName: "Name" }),
     F("AccountId", "Account ID", "reference", { referenceTo: ["Account"] }), F("ReportsToId", "Reports To ID", "reference", { referenceTo: ["Contact"] }), OWNER,
-    F("Email", "Email", "email"), F("Birthdate", "Birthdate", "date"), ...STAMPS],
+    F("RecordTypeId", "Record Type ID", "reference", { referenceTo: ["RecordType"] }), F("Email", "Email", "email"), F("Birthdate", "Birthdate", "date"), ...STAMPS],
   Case: [ID, F("CaseNumber", "Case Number", "string", { nameField: true, autoNumber: true, updateable: false }), F("Subject", "Subject", "string"),
     F("Status", "Status", "picklist", { picklistValues: PL(["New", "New"], ["Esc", "Escalated"]) }), F("Priority", "Priority", "picklist", { picklistValues: PL(["High", "High"]) }),
     F("ContactId", "Contact ID", "reference", { referenceTo: ["Contact"] }), F("AccountId", "Account ID", "reference", { referenceTo: ["Account"] }), OWNER,
@@ -87,9 +87,9 @@ const RECORDS = {
     Founded__c: "2024-03-01", Last_Review__c: "2026-03-01T00:30:00.000+0000", Opening_Time__c: "08:30:00.000Z",
     Description: "First line of a long note.\nSecond line.\n\nFourth line after a blank one.\n" + "More words to make this note long enough to fold. ".repeat(6),
     Handbook__c: "<p>Read the <b>handbook</b> first.</p><p>Then call us &amp; confirm.</p>", Website: "https://example.com", Phone: "+1 555 0100", Fax: null,
-    Brochure__c: `/services/data/v67.0/sobjects/Account/${IDS.account}/Brochure__c`, Account_Code__c: "AC-0042", Age_Text__c: "1", Vault_Key__c: "XXXXXXXX",
+    Brochure__c: "/services/data/v67.0/sobjects/Account/" + IDS.account + "/Brochure__c", Account_Code__c: "AC-0042", Age_Text__c: "1", Vault_Key__c: "XXXXXXXX",
     Campaign__c: CAMP, Former_Contact__c: GONE_CONTACT, ...STAMP_VALUES }],
-  [IDS.contact]: ["Contact", { Id: IDS.contact, Name: "Maria Example", FirstName: "Maria", LastName: "Example", AccountId: IDS.account, ReportsToId: null, OwnerId: U1, Email: "maria@example.com", Birthdate: "1990-12-31", ...STAMP_VALUES }],
+  [IDS.contact]: ["Contact", { Id: IDS.contact, Name: "Maria Example", FirstName: "Maria", LastName: "Example", AccountId: IDS.account, ReportsToId: null, OwnerId: U1, RecordTypeId: "012000000000000AAA", Email: "maria@example.com", Birthdate: "1990-12-31", ...STAMP_VALUES }],
   [IDS.case]: ["Case", { Id: IDS.case, CaseNumber: "00001027", Subject: "Printer will not start", Status: "Esc", Priority: "High", ContactId: IDS.contact, AccountId: IDS.account, OwnerId: G1, Description: "Steps:\n1. Press start\n2. Nothing happens", IsEscalated: true, ...STAMP_VALUES }],
   [IDS.task]: ["Task", { Id: IDS.task, Subject: "Call back", WhoId: IDS.contact, WhatId: OPP2, ActivityDate: "2026-12-31", OwnerId: U2, ...STAMP_VALUES }],
   [IDS.opportunity]: ["Opportunity", { Id: IDS.opportunity, Name: "Renewal 2027", Amount: 5000, Probability: 60, CloseDate: "2027-01-15", AccountId: IDS.account, ...STAMP_VALUES }],
@@ -100,13 +100,15 @@ const NAMES = { // Ids of linked records and their names (the account and contac
   [C2]: ["Contact", "Pat Placeholder"], [OPP2]: ["Opportunity", "Big Deal"], [IDS.account]: ["Account", "Example Trading Co"], [IDS.contact]: ["Contact", "Maria Example"],
 };
 const SAME_ID = new Set([IDS.deleted]);
+const WIDE_OBJECT = "Wide__c"; // Salesforce refuses FIELDS(ALL) for this one, so the reader names its fields
 
 /** What to try in the demo: the Id to paste and what it shows. */
 export const DEMO_HINTS = [
   [IDS.account, "An Account with every kind of value: picklists, a multi-select, lookups, an address, a time near midnight, a file and a lookup whose name cannot be read."],
   [IDS.case, "A Case: its name is the case number, and its owner may be a queue."],
   [IDS.task, "A Task: the name and the related record can each point to more than one kind of record."],
-  [IDS.big, "An object with 650 fields: search and the empty-fields box stay quick."],
+  [IDS.contact, "A Contact with no record type (Salesforce gives it the \"master\" record type)."],
+  [IDS.big, "An object with 650 fields, which Salesforce will not read in one go: read in several queries; search and the empty-fields box stay quick."],
   [IDS.deleted, "A deleted record."],
   [IDS.notFound, "An Id that no visible record has."],
   [IDS.noAccess, "A record Salesforce will not let you read."],
@@ -127,15 +129,27 @@ export async function demoFetch(url) {
   if (p === "/sobjects/") return reply(200, { sobjects: OBJECTS });
   let m = /^\/sobjects\/([^/]+)\/describe\/$/.exec(p);
   if (m) return DESCRIBE[m[1]] ? reply(200, { name: m[1], label: OBJECTS.find((o) => o.name === m[1])?.label, fields: DESCRIBE[m[1]] }) : fail(403, "You do not have access to this object.", "INSUFFICIENT_ACCESS");
-  m = /^\/sobjects\/([^/]+)\/([^/]+)$/.exec(p);
-  if (m) {
-    const id = decodeURIComponent(m[2]);
-    if (id === IDS.expired) return fail(401, "Session expired or invalid", "INVALID_SESSION_ID");
-    if (id === IDS.offline) throw new TypeError("Failed to fetch");
-    if (id === IDS.malformed) return fail(400, `malformed id ${id}`, "MALFORMED_ID");
-    if (id === IDS.noAccess) return fail(403, "You do not have access to this record.", "INSUFFICIENT_ACCESS");
-    const rec = RECORDS[id];
-    return rec && rec[0] === m[1] ? reply(200, { attributes: { type: m[1] }, ...rec[1] }) : fail(404, "The requested resource does not exist", "NOT_FOUND");
+  if (p === "/query/") {
+    // The record itself: a query, never a record GET (that would set LastViewedDate).
+    m = /^SELECT (FIELDS\(ALL\)|Id(?:, \w+)*) FROM (\w+) WHERE Id = '([A-Za-z0-9]+)' LIMIT 1$/.exec(u.searchParams.get("q") || "");
+    if (m) {
+      const [, select, obj, id] = m;
+      if (id === IDS.expired) return fail(401, "Session expired or invalid", "INVALID_SESSION_ID");
+      if (id === IDS.offline) throw new TypeError("Failed to fetch");
+      if (id === IDS.malformed) return fail(400, `\nSELECT Id FROM ${obj} WHERE Id = '${id}'\n                             ^\nERROR at Row:1:Column:30\ninvalid ID field: ${id}`, "INVALID_QUERY_FILTER_OPERATOR");
+      if (id === IDS.noAccess) return fail(403, "You do not have access to this record.", "INSUFFICIENT_ACCESS");
+      if (!DESCRIBE[obj]) return fail(400, `sObject type '${obj}' is not supported.`, "INVALID_TYPE");
+      const rec = RECORDS[id];
+      const row = rec && rec[0] === obj ? rec[1] : null;
+      if (select === "FIELDS(ALL)") {
+        if (obj === WIDE_OBJECT) return fail(400, "The SOQL FIELDS function is not allowed for this object.", "MALFORMED_QUERY");
+        return reply(200, { done: true, totalSize: row ? 1 : 0, records: row ? [{ attributes: { type: obj }, ...row }] : [] });
+      }
+      const names = select.split(", ");
+      const unknown = names.find((n) => !DESCRIBE[obj].some((f) => f.name === n));
+      if (unknown) return fail(400, `No such column '${unknown}' on entity '${obj}'.`, "INVALID_FIELD");
+      return reply(200, { done: true, totalSize: row ? 1 : 0, records: row ? [{ attributes: { type: obj }, ...Object.fromEntries(names.filter((n) => n in row).map((n) => [n, row[n]])) }] : [] });
+    }
   }
   if (p === "/query/" || p === "/queryAll/") {
     const q = u.searchParams.get("q") || "";

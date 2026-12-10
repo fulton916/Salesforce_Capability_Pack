@@ -8,7 +8,7 @@ import { startLiveReload } from "../../shared/livereload.js";
 import { issueUrl, FEEDBACK_TOOLS, versionText } from "../../shared/feedback.js";
 import { readRecord } from "./record-fields-read.js";
 import { DEMO_HINTS, IDS, demoFetch } from "./record-fields-demo.js";
-import { buildRows, filterRows, countText, topFacts, copyText, csvRows, parseInput, errorWords, linkProblemText, EMPTY_WORD, HIDDEN_NOTE } from "./record-fields-logic.js";
+import { buildRows, filterRows, countText, topFacts, copyText, csvRows, parseInput, errorWords, linkProblemText, notReturnedText, EMPTY_WORD, HIDDEN_NOTE } from "./record-fields-logic.js";
 
 const params = new URLSearchParams(location.search);
 const DEMO = params.has("demo");
@@ -126,7 +126,7 @@ function render() {
   $("#facts").replaceChildren(...topFacts(f, FORMAT).flatMap((x) => [el("dt", { text: x.label }),
     el("dd", {}, el("span", { class: x.copy ? "id" : "", text: x.text }), x.copy ? el("button", { class: "mini", type: "button", "aria-label": "Copy the record Id", text: "Copy", onclick: () => copy(x.copy, "record Id", null, "#copiedId") }) : null)]));
   $("#hiddenNote").textContent = HIDDEN_NOTE;
-  const lp = linkProblemText(f.links);
+  const lp = [linkProblemText(f.links), notReturnedText(f.notReturned)].filter(Boolean).join(" ");
   $("#linkProblem").hidden = !lp;
   $("#linkProblem").textContent = lp;
   $("#readAt").textContent = `Read at ${f.readAt.toLocaleTimeString(LOCALE)}.`;
