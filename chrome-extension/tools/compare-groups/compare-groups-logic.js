@@ -51,6 +51,43 @@ export const HIGH_RISK = {
   PermissionsFreezeUsers: "Freeze Users",
 };
 
+// What each powerful permission lets people do, in plain words, for the "Powerful access" panel and the System permissions list.
+export const HIGH_RISK_DOES = {
+  PermissionsModifyAllData: "See, change and delete every record in the org, whatever the sharing rules say.",
+  PermissionsViewAllData: "See every record in the org, whatever the sharing rules say.",
+  PermissionsManageUsers: "Create, edit and deactivate users, and change their access.",
+  PermissionsManageInternalUsers: "Create and edit internal users.",
+  PermissionsResetPasswords: "Reset other users' passwords and unlock their accounts.",
+  PermissionsAssignPermissionSets: "Give permission sets to users, so they can hand out access.",
+  PermissionsManageProfilesPermissionsets: "Change what profiles and permission sets allow.",
+  PermissionsCustomizeApplication: "Change how the org is set up: objects, fields, page layouts and much more.",
+  PermissionsAuthorApex: "Write and run Apex code, which can read and change data without the usual limits.",
+  PermissionsModifyMetadata: "Change the org's setup with deployment tools.",
+  PermissionsManageSharing: "Change the sharing settings that decide who sees which records.",
+  PermissionsManageRoles: "Change the role hierarchy, which affects who sees whose records.",
+  PermissionsViewSetup: "Open Setup and see how the org is configured.",
+  PermissionsApiEnabled: "Connect outside tools such as Data Loader, and read or change in bulk the data they already have access to.",
+  PermissionsExportReport: "Download report results to a file, so data can leave Salesforce.",
+  PermissionsManageDataIntegrations: "Monitor and stop bulk data jobs.",
+  PermissionsBulkApiHardDelete: "Delete records in bulk without the Recycle Bin, so they can't be restored.",
+  PermissionsTransferAnyEntity: "Change the owner of records they can see, even ones they don't own.",
+  PermissionsViewAllUsers: "See every user, whatever user sharing says.",
+  PermissionsManageEncryptionKeys: "Manage the keys that protect encrypted data.",
+  PermissionsViewEncryptedData: "See the real values in encrypted text fields instead of masked ones.",
+  PermissionsManageAuthProviders: "Change how people sign in through outside services.",
+  PermissionsManageIpAddresses: "Change the trusted IP address ranges for signing in.",
+  PermissionsManageLoginAccessPolicies: "Change who may log in as other users.",
+  PermissionsManagePasswordPolicies: "Change the org's password rules.",
+  PermissionsManageSessionPermissionSets: "Turn session-based permission sets on or off for users.",
+  PermissionsViewEventLogFiles: "Read event logs, which show what users did in the org.",
+  PermissionsInstallPackaging: "Install packages in the org.",
+  PermissionsDataExport: "Export the org's data to files.",
+  PermissionsManageCustomPermissions: "Create and change custom permissions.",
+  PermissionsManageTranslation: "Change translated labels and text.",
+  PermissionsEditReadonlyFields: "Change fields that page layouts make read-only.",
+  PermissionsFreezeUsers: "Freeze users, so they can't log in.",
+};
+
 // Object flags, weakest first, with readable labels.
 export const OBJECT_FLAGS = ["Read", "Create", "Edit", "Delete", "ViewAllFields", "ViewAllRecords", "ModifyAllRecords"];
 export const FLAG_LABELS = {
@@ -361,8 +398,14 @@ export function groupStatus(status) {
 
 const TAB_PHRASES = { [TAB_LABELS.DefaultOn]: "shown by default", [TAB_LABELS.DefaultOff]: "available but hidden by default", [TAB_LABELS.Hidden]: "hidden" };
 
-/** For a tab set differently in the two groups: "Different: shown by default in A, hidden in B". Otherwise null. */
+/**
+ * For a tab set differently in the two groups: "Different: shown by default in A, hidden in B".
+ * A tab hidden in one group and not set in the other says so ("hidden in A, no setting in B"): it looks the same to users.
+ * Otherwise null.
+ */
 export function tabDiffText(r, nameA = "A", nameB = "B") {
+  if (r.status === "onlyA" && r.a === TAB_LABELS.Hidden && r.b == null) return `Different: hidden in ${nameA}, no setting in ${nameB}`;
+  if (r.status === "onlyB" && r.b === TAB_LABELS.Hidden && r.a == null) return `Different: no setting in ${nameA}, hidden in ${nameB}`;
   if (r.status !== "differ" || !(r.a in TAB_PHRASES) || !(r.b in TAB_PHRASES)) return null;
   return `Different: ${TAB_PHRASES[r.a]} in ${nameA}, ${TAB_PHRASES[r.b]} in ${nameB}`;
 }
@@ -374,8 +417,9 @@ function orgLabel(o) {
 
 function overview(a, b, sections) {
   const rows = [];
-  const add = (label, va, vb, key = label) =>
-    rows.push({ key, label, a: va ?? "", b: vb ?? "", status: String(va ?? "") === String(vb ?? "") ? "same" : "differ" });
+  // `na` / `nb` are the plain numbers behind a count row, so the Summary can say who has more.
+  const add = (label, va, vb, num = null) =>
+    rows.push({ key: label, label, a: va ?? "", b: vb ?? "", status: String(va ?? "") === String(vb ?? "") ? "same" : "differ", ...(num ? { na: num[0], nb: num[1] } : {}) });
   const has = (list, side) => list.filter((r) => (side === "a" ? r.status !== "onlyB" : r.status !== "onlyA")).length;
   const assigned = (s) => (s.assignments ? `${s.assignments.active ?? "?"} active (${s.assignments.total ?? "?"} in total)` : "");
   add("Org", orgLabel(a.org), orgLabel(b.org));
@@ -383,137 +427,235 @@ function overview(a, b, sections) {
   add("API name", a.psg.developerName, b.psg.developerName);
   add("Description", a.psg.description, b.psg.description);
   add("Status", groupStatus(a.psg.status), groupStatus(b.psg.status));
-  add("Users assigned", assigned(a), assigned(b));
-  add("Permission sets in the group", (a.components || []).filter((c) => !c.isMuting).length, (b.components || []).filter((c) => !c.isMuting).length);
+  const nActive = (s) => (typeof s.assignments?.active === "number" ? s.assignments.active : null);
+  add("Users assigned", assigned(a), assigned(b), [nActive(a), nActive(b)]);
+  const nSets = (s) => (s.components || []).filter((c) => !c.isMuting).length;
+  add("Permission sets in the group", nSets(a), nSets(b), [nSets(a), nSets(b)]);
   add("Muting permission set", a.muting?.label || a.muting?.name || "None", b.muting?.label || b.muting?.name || "None");
-  add("System permissions turned on", has(sections.userPermissions, "a"), has(sections.userPermissions, "b"));
-  add("Objects with access", has(sections.objectPermissions, "a"), has(sections.objectPermissions, "b"));
-  add("Fields with access", has(sections.fieldPermissions, "a"), has(sections.fieldPermissions, "b"));
-  add("Apps and other access items", has(sections.setupAccess, "a"), has(sections.setupAccess, "b"));
-  add("Tabs with a setting", has(sections.tabs, "a"), has(sections.tabs, "b"));
+  add("System permissions turned on", has(sections.userPermissions, "a"), has(sections.userPermissions, "b"), [has(sections.userPermissions, "a"), has(sections.userPermissions, "b")]);
+  add("Objects with access", has(sections.objectPermissions, "a"), has(sections.objectPermissions, "b"), [has(sections.objectPermissions, "a"), has(sections.objectPermissions, "b")]);
+  add("Fields with access", has(sections.fieldPermissions, "a"), has(sections.fieldPermissions, "b"), [has(sections.fieldPermissions, "a"), has(sections.fieldPermissions, "b")]);
+  add("Apps and other access items", has(sections.setupAccess, "a"), has(sections.setupAccess, "b"), [has(sections.setupAccess, "a"), has(sections.setupAccess, "b")]);
+  add("Tabs with a setting", has(sections.tabs, "a"), has(sections.tabs, "b"), [has(sections.tabs, "a"), has(sections.tabs, "b")]);
   return rows;
 }
 
 const plural = (n, one, many = one + "s") => `${n} ${n === 1 ? one : many}`;
 
+// ---------- who has extra: the one definition ----------
+
+// The areas that count in the verdict sentence, in the order the page shows them. What's inside comes last and is not counted.
+export const COUNTED_AREAS = ["userPermissions", "objectPermissions", "fieldPermissions", "setupAccess", "tabs"];
+export const AREA_ORDER = [...COUNTED_AREAS, "components"];
+export const AREA_TITLES = { ...SECTION_TITLES, components: "What's inside (permission sets and muting)" };
+
+const hasTab = (v) => !!v && v !== TAB_LABELS.Hidden;
+// What users see of a tab: Shown, then Available. Hidden and no setting both see nothing.
+const TAB_SEEN = { [TAB_LABELS.DefaultOn]: 2, [TAB_LABELS.DefaultOff]: 1 };
+
 /**
- * How many things each group gives that the other does not, as { a, b }.
- * Counts rows in permissions, objects, fields, apps/pages/code and tabs. A row counts once for a
- * side when only that side has it, or when that side has more of it (for example Edit where the
- * other has Read). A tab shown differently counts for both sides.
+ * Which group has extra in one row of a section, as { a, b } (both can be true, both can be false).
+ * This is the only place that decides it: the verdict, the "What each group has extra" panel, the
+ * list filters and the tab numbers all use it, so they cannot disagree.
+ *  - permissions, apps and other access, What's inside: the group that has it alone (presence only);
+ *  - objects: whoever has rights the other lacks;
+ *  - fields: the side with more access (Edit over Read);
+ *  - tabs: the side that shows the tab more (Shown over Available); Hidden and no setting are equal.
+ * A row that is the same on both sides, or differs without either side having more, gives { a: false, b: false }.
+ */
+export function extraOf(section, r) {
+  if (!r || r.status === "same") return { a: false, b: false };
+  switch (section) {
+    case "objectPermissions":
+      return { a: r.status === "onlyA" || !!r.aExtra?.length, b: r.status === "onlyB" || !!r.bExtra?.length };
+    case "fieldPermissions": {
+      const side = r.status === "onlyA" ? "a" : r.status === "onlyB" ? "b" : r.more;
+      return { a: side === "a", b: side === "b" };
+    }
+    case "tabs": {
+      const d = (TAB_SEEN[r.a] || 0) - (TAB_SEEN[r.b] || 0);
+      return { a: d > 0, b: d < 0 };
+    }
+    case "userPermissions":
+    case "setupAccess":
+    case "components":
+      return { a: r.status === "onlyA", b: r.status === "onlyB" };
+    default:
+      return { a: false, b: false };
+  }
+}
+
+/**
+ * How many things each group has that the other does not, as { a, b }: rows in permissions, objects,
+ * fields, apps/pages/code and tabs where `extraOf` says that side has extra. A row can count for both sides.
  */
 export function givesCounts(sections) {
   const t = { a: 0, b: 0 };
-  for (const k of ["userPermissions", "objectPermissions", "fieldPermissions", "setupAccess", "tabs"]) {
+  for (const k of COUNTED_AREAS) {
     for (const r of sections[k]) {
-      if (r.status === "same") continue;
-      const tabDiffers = k === "tabs" && r.status === "differ";
-      if (r.status === "onlyA" || r.aExtra?.length || tabDiffers) t.a++;
-      if (r.status === "onlyB" || r.bExtra?.length || tabDiffers) t.b++;
+      const x = extraOf(k, r);
+      if (x.a) t.a++;
+      if (x.b) t.b++;
     }
   }
   return t;
 }
 
+const isPowerRight = (f) => f === "ViewAllRecords" || f === "ModifyAllRecords";
 
-// ---------- summary cards ----------
+/** The rights (or access) a side has extra in a row, as words in brackets for the panel. */
+function extraWords(section, r, side) {
+  if (section === "objectPermissions") {
+    const extra = (side === "a" ? r.aExtra : r.bExtra) || [];
+    return (extra.length ? extra : r[side] || []).map((f) => FLAG_LABELS[f] || f).join(", ");
+  }
+  if (section === "fieldPermissions") return String(r[side] || "");
+  if (section === "tabs") return TAB_PHRASES[r[side]] || String(r[side] || "");
+  if (section === "setupAccess") return String(r.group || "");
+  if (section === "components") {
+    if (r.part === "muted") return /^Removed/.test(r[side]) ? "" : String(r[side] || ""); // "Delete, Edit removed"; the cell already says "removed"
+    return r.group === MUTING_SET_GROUP ? "muting permission set" : "permission set";
+  }
+  return "";
+}
 
-const pl = (n, one, many = one + "s") => (n === 1 ? one : many);
-const hasTab = (v) => !!v && v !== TAB_LABELS.Hidden;
+function extraItem(section, r, side) {
+  const words = extraWords(section, r, side);
+  const label = section === "fieldPermissions" ? `${r.group || ""} › ${r.label}` : r.label;
+  const list = (side === "a" ? r.aExtra : r.bExtra) || [];
+  const powerful = section === "userPermissions" ? !!r.highRisk : section === "objectPermissions" && list.some(isPowerRight);
+  return { key: r.key, text: words ? `${label} (${words})` : label, label, powerful };
+}
+
+/** Totals for the quiet "5 vs 6": how many items each group has in an area (not only the extra ones). `part` is "sets" or "muted" on What's inside. */
+function totalsOf(key, rows, part = "") {
+  const has = {
+    userPermissions: (v) => !!v,
+    setupAccess: (v) => !!v,
+    objectPermissions: (v) => Array.isArray(v) && v.length > 0,
+    fieldPermissions: (v) => v === "Read" || v === "Edit",
+    tabs: hasTab,
+    components: (v) => !!v,
+  }[key];
+  const list = part === "sets" ? rows.filter((r) => r.group !== MUTING_SET_GROUP) : rows;
+  return { a: list.filter((r) => has(r.a)).length, b: list.filter((r) => has(r.b)).length };
+}
+
+/** Items shown in a cell: powerful first, then alphabetical. */
+const byPower = (x, y) => (y.powerful - x.powerful) || COLLATOR.compare(x.label, y.label);
+
+/** The values of the What's inside "Type" narrowing that mean one whole part of that list. */
+export const NARROW_SETS = "@sets";
+export const NARROW_MUTED = "@muted";
+const NARROW_PART_LABELS = { [NARROW_SETS]: "All permission sets", [NARROW_MUTED]: "All removed by muting" };
+const PART_NARROW = { sets: NARROW_SETS, muted: NARROW_MUTED };
+const PART_TITLES = { sets: "Permission sets in the group", muted: "Removed by muting" };
 
 /**
- * Numbers for the six summary cards. "X has" counts rows where side X has the item, whether the
- * other side has it too or not; `only` is what exactly one group has; `differ` is both with
- * different settings. What's inside leaves out the muting permission set itself.
+ * The "What each group has extra" panel, one entry per row of the table: the five counted areas in `COUNTED_AREAS`,
+ * then What's inside as two rows ("Permission sets in the group", and "Removed by muting" only when some group has
+ * something removed by muting). Each entry is
+ * { key, part, title, counted, differences, same, totals {a, b}, a, b, neither, narrow } where `a` and `b` are
+ * { count, items (first `shown`, as { key, text, powerful }), more } and `neither` is how many differences
+ * are extra for neither group. `count` equals the rows that `showMode` "a" / "b" (plus `narrow`) lists for that area.
+ * Removed by muting is not "extra": those people have less, so its count is how many items only that group's muting removes.
  */
-export function cardCounts(result) {
-  const S = result.sections;
-  const side = (rows, has) => ({
-    a: rows.filter((r) => r.status !== "onlyB" && has(r.a)).length,
-    b: rows.filter((r) => r.status !== "onlyA" && has(r.b)).length,
-    only: rows.filter((r) => r.status === "onlyA" || r.status === "onlyB").length,
-    differ: rows.filter((r) => r.status === "differ").length,
-  });
-  const present = (v) => !!v;
-  const sets = S.components.filter((r) => r.part === "sets" && r.group !== MUTING_SET_GROUP);
-  const muted = S.components.filter((r) => r.part === "muted");
+export function areaSummary(result, shown = 4) {
+  const entry = (key, part = "") => {
+    const all = result.sections[key];
+    const rows = part ? all.filter((r) => r.part === part) : all;
+    if (part === "muted" && !rows.length) return null;
+    const mine = { a: [], b: [] };
+    let neither = 0;
+    let differences = 0;
+    for (const r of rows) {
+      if (r.status === "same") continue;
+      differences++;
+      const x = extraOf(key, r);
+      if (x.a) mine.a.push(extraItem(key, r, "a"));
+      if (x.b) mine.b.push(extraItem(key, r, "b"));
+      if (!x.a && !x.b) neither++;
+    }
+    const side = (list) => {
+      list.sort(byPower);
+      return { count: list.length, items: list.slice(0, shown), more: Math.max(0, list.length - shown) };
+    };
+    return {
+      key, part, title: part ? PART_TITLES[part] : AREA_TITLES[key], counted: key !== "components", differences, same: differences === 0,
+      totals: totalsOf(key, rows, part), a: side(mine.a), b: side(mine.b), neither, narrow: part ? PART_NARROW[part] : "",
+    };
+  };
+  return AREA_ORDER.flatMap((key) => (key === "components" ? [entry(key, "sets"), entry(key, "muted")] : [entry(key)])).filter(Boolean);
+}
+
+/**
+ * What one box of the panel says: { count, headline, empty, label }. `headline` is the number ("12") or, on the
+ * removed-by-muting row, "5 removed"; `empty` is the quiet text when the group has none; `label` is the box's accessible name.
+ */
+export function cellInfo(area, side, name) {
+  const c = area[side];
+  const muted = area.part === "muted";
+  if (!c.count) return { count: 0, headline: "", empty: muted ? "Nothing only here" : "Nothing extra", label: "" };
+  const n = c.count.toLocaleString("en-US");
   return {
-    userPermissions: side(S.userPermissions, present),
-    objectPermissions: side(S.objectPermissions, (v) => Array.isArray(v) && v.length > 0),
-    fieldPermissions: side(S.fieldPermissions, (v) => v === "Read" || v === "Edit"),
-    setupAccess: side(S.setupAccess, present),
-    // A Hidden tab cannot be seen, so judge by what each side can see, not by the row status.
-    tabs: {
-      a: S.tabs.filter((r) => hasTab(r.a)).length,
-      b: S.tabs.filter((r) => hasTab(r.b)).length,
-      only: S.tabs.filter((r) => hasTab(r.a) !== hasTab(r.b)).length,
-      differ: S.tabs.filter((r) => hasTab(r.a) && hasTab(r.b) && r.a !== r.b).length,
-    },
-    components: {
-      a: sets.filter((r) => r.status !== "onlyB").length,
-      b: sets.filter((r) => r.status !== "onlyA").length,
-      only: sets.filter((r) => r.status === "onlyA" || r.status === "onlyB").length,
-      mutedOnly: muted.filter((r) => r.status === "onlyA" || r.status === "onlyB").length,
-      mutedDiffer: muted.filter((r) => r.status === "differ").length,
-    },
+    count: c.count,
+    headline: muted ? `${n} removed` : n,
+    empty: "",
+    label: muted ? `${area.title}: ${n} only in ${name}. Show them` : `${area.title}: ${name} has ${n} extra. Show them`,
   };
 }
 
-/**
- * The number on a tab: the sum of that card's difference lines (what only one group has, plus what
- * is set up differently; for What's inside also what muting takes away). The Summary tab has none.
- */
-export function tabDiffCount(result, key) {
-  const c = cardCounts(result)[key];
-  if (!c) return 0;
-  if (key === "components") return c.only + c.mutedOnly + c.mutedDiffer;
-  return c.only + (c.differ || 0);
+// ---------- powerful access only one group has ----------
+
+/** A list of names for a sentence: "A", "A and B", "A, B and C", and "A, B, C and 2 more" past three. */
+function nameList(names, max = 3) {
+  const num = (n) => n.toLocaleString("en-US");
+  if (names.length <= max) return names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}` : names.join("");
+  return `${names.slice(0, max).join(", ")} and ${num(names.length - max)} more`;
 }
 
+/** The two filter values the panel's object links use (see `filterRows`): Modify All, or View All without Modify All. */
+export const VIEW_ONLY = "ViewAllRecords-only";
+const VIEW_ONLY_LABEL = "View All, without Modify All";
+
 /**
- * One card, in the words shown on the page: `{ totals, lines, same }`.
- * `totals` is { noun, a, b }: how many each group has, for a small muted line.
- * `lines` are only the differences, each { n, side, before, after }: the page prints
- * "{n} {before} {group name for side} {after}" (`side` is null on every line today).
- * When the groups are the same for that card `lines` is empty and `same` is true.
+ * Powerful access only one group has: { a, b, quiet } where a and b are { name, items, objectCount } and each item is
+ * { kind: "objects" | "system", name, does, count?, link? }. An object with Modify All extra is listed only under
+ * "Change every record". `link` is { show, narrow } for filterRows on the Objects list, and it holds exactly `count` rows.
+ * `quiet` is the one plain line for a group that has none, or for both.
  */
-export function cardLines(result, key) {
-  const c = cardCounts(result)[key];
-  const L = (n, before, side = null, after = "") => ({ n, side, before, after });
-  let noun;
-  let lines;
-  let same;
-  if (key === "userPermissions") {
-    noun = "system permissions";
-    lines = [L(c.only, `system ${pl(c.only, "permission")} only one group has`)];
-    same = !c.only;
-  } else if (key === "objectPermissions") {
-    noun = "objects";
-    lines = [L(c.only, `${pl(c.only, "object")} only one group can access`),
-      L(c.differ, `${pl(c.differ, "object")} with different rights`)];
-    same = !c.only && !c.differ;
-  } else if (key === "fieldPermissions") {
-    noun = "fields";
-    lines = [L(c.only, `${pl(c.only, "field")} only one group can see`),
-      L(c.differ, `${pl(c.differ, "field")} where one group can edit and the other can only read`)];
-    same = !c.only && !c.differ;
-  } else if (key === "setupAccess") {
-    noun = "items";
-    lines = [L(c.only, `${pl(c.only, "item")} only one group can use`)];
-    same = !c.only;
-  } else if (key === "tabs") {
-    noun = "tabs";
-    lines = [L(c.only, `${pl(c.only, "tab")} only one group can see`),
-      L(c.differ, `${pl(c.differ, "tab")} set up differently (shown or hidden by default)`)];
-    same = !c.only && !c.differ;
-  } else {
-    noun = "permission sets";
-    lines = [L(c.only, `${pl(c.only, "permission set")} in only one group`),
-      L(c.mutedOnly, `${pl(c.mutedOnly, "item")} removed by muting in only one group`),
-      L(c.mutedDiffer, `${pl(c.mutedDiffer, "item")} removed by muting in both, but differently`)];
-    same = !c.only && !c.mutedOnly && !c.mutedDiffer;
+export function powerfulAccess(result) {
+  const A = result.a.psg.label || result.a.psg.developerName;
+  const B = result.b.psg.label || result.b.psg.developerName;
+  const out = {};
+  for (const side of ["a", "b"]) {
+    const items = [];
+    const extra = (r) => (side === "a" ? r.aExtra : r.bExtra) || [];
+    const objs = result.sections.objectPermissions.filter((r) => extraOf("objectPermissions", r)[side]);
+    const modify = objs.filter((r) => extra(r).includes("ModifyAllRecords"));
+    const view = objs.filter((r) => extra(r).includes("ViewAllRecords") && !(r[side] || []).includes("ModifyAllRecords"));
+    const order = (list) => [...list].sort((x, y) => /__/.test(x.key) - /__/.test(y.key) || COLLATOR.compare(x.label, y.label)).map((r) => r.label);
+    if (modify.length) {
+      items.push({ kind: "objects", name: "Change every record", count: modify.length,
+        does: `Modify All on ${nameList(order(modify))}: people can change or delete every record of ${modify.length === 1 ? "this object" : "these objects"}, whatever the sharing rules say.`,
+        objects: order(modify), link: { show: side, narrow: "ModifyAllRecords" } });
+    }
+    if (view.length) {
+      items.push({ kind: "objects", name: "See every record", count: view.length,
+        does: `View All on ${nameList(order(view))}: people can see every record of ${view.length === 1 ? "this object" : "these objects"}, whatever the sharing rules say.`,
+        objects: order(view), link: { show: side, narrow: VIEW_ONLY } });
+    }
+    for (const r of result.sections.userPermissions) {
+      if (!r.highRisk || !extraOf("userPermissions", r)[side]) continue;
+      items.push({ kind: "system", name: r.label, key: r.key, does: HIGH_RISK_DOES[r.key] || "" });
+    }
+    out[side] = { name: side === "a" ? A : B, items };
   }
-  return { totals: { noun, a: c.a, b: c.b }, lines: same ? [] : lines, same };
+  const none = { a: !out.a.items.length, b: !out.b.items.length };
+  out.quiet = none.a && none.b ? "Neither group has powerful access the other lacks."
+    : none.a ? `${A} has no powerful access that ${B} lacks.`
+      : none.b ? `${B} has no powerful access that ${A} lacks.` : "";
+  return out;
 }
 
 // ---------- sorting ----------
@@ -681,7 +823,7 @@ function highlights(a, b, sections) {
   else if (gives.b && !gives.a) push("verdict", "info", `${B} has everything ${A} has, and ${num(gives.b)} more.`);
   else push("verdict", "info", `${A} has ${things(gives.a)} ${B} doesn't. ${B} has ${things(gives.b)} ${A} doesn't.`);
   // Second, muted line under the verdict: what the numbers count (they do not match one card).
-  out.at(-1).detail = "Counts system permissions, objects, fields, apps and other access, and tabs (not permission sets). If both groups have an item but one has more, such as Edit instead of Read, it counts for that group.";
+  out.at(-1).detail = "Counts system permissions, objects, fields, apps and other access, and tabs (not permission sets). If both groups have an item but one has more, such as Edit instead of Read, it counts for that group. A tab shown differently counts for the group that shows it more.";
 
   // System permissions first, one line each.
   for (const r of sections.userPermissions.filter((x) => x.highRisk && x.status !== "same")) {
@@ -726,7 +868,13 @@ function highlights(a, b, sections) {
   const note = versionNote(a, b, A, B);
   if (note) push("note", "warn", note);
   for (const [s, name] of [[a, A], [b, B]]) {
-    for (const w of s.warnings || []) push("note", "warn", `${name}: ${w}${/^Could not/.test(w) ? " These results may be incomplete. Try Compare again." : ""}`);
+    const st = s.psg.status;
+    if (st !== "Updated") {
+      const said = typeof st === "string" && st.trim() ? ` (status: ${st.trim()})` : "";
+      push("note", "warn", `${name}: Salesforce has not finished updating this group${said}, so what is shown for it may be out of date.${said ? "" : " The saved file does not say which status it had."} In Setup, open the group, wait for its status to say Updated, then compare again.`);
+    }
+    // Older reads put their own "Not up to date" warning here; the note above says it, so it is not said twice.
+    for (const w of (s.warnings || []).filter((x) => !/^Not up to date/.test(x))) push("note", "warn", `${name}: ${w}${/^Could not/.test(w) ? " These results may be incomplete. Try Compare again." : ""}`);
   }
   return out;
 }
@@ -756,9 +904,26 @@ export function statusText(status, nameA = "A", nameB = "B") {
   return { same: "Same", onlyA: `Only ${nameA}`, onlyB: `Only ${nameB}`, differ: "Different" }[status];
 }
 
-/** Summary tab: the label shown next to a row's name. "Different" for a row that differs, "" for one that is the same (no label at all). */
-export function summaryLabel(row) {
-  return row && row.status === "differ" ? statusText("differ") : "";
+/** Rows on the Summary tab that are never labelled: they always differ, the label would say nothing. */
+const SUMMARY_UNLABELLED = new Set(["Name", "API name", "Description"]);
+
+/**
+ * Summary tab: the label shown next to a row's name, as { text, side }.
+ * Name, API name and Description get none (they always differ). A count row says who has more
+ * ("Sales Manager has 5 more", `side` "a" or "b"). Org, Status, Muting permission set, and a count
+ * row with no clear winner, say "Different". A row that is the same gets no label.
+ */
+export function summaryInfo(row, nameA = "A", nameB = "B") {
+  if (!row || row.status !== "differ" || SUMMARY_UNLABELLED.has(row.key)) return { text: "", side: null };
+  if (Number.isFinite(row.na) && Number.isFinite(row.nb) && row.na !== row.nb) {
+    const side = row.na > row.nb ? "a" : "b";
+    return { text: `${side === "a" ? nameA : nameB} has ${Math.abs(row.na - row.nb).toLocaleString("en-US")} more`, side };
+  }
+  return { text: statusText("differ"), side: null };
+}
+
+export function summaryLabel(row, nameA = "A", nameB = "B") {
+  return summaryInfo(row, nameA, nameB).text;
 }
 
 function cell(v) {
@@ -769,25 +934,205 @@ function cell(v) {
   return String(v);
 }
 
+// ---------- filters: which rows a list shows ----------
+
 /**
- * Rows of one section as shown on screen: optionally only differences, and only those matching
- * every word of `search` (punctuation such as "›" counts as a separator). The Summary list always
- * keeps its rows when differences-only is on.
+ * The filter object the page and the CSV share:
+ *   show      "diff" (all differences) | "a" (A has extra) | "b" (B has extra) | "same" | "all" (everything)
+ *             | "neither" (differences that are extra for neither group; only the panel's link uses it)
+ *   search    words; every word must be in the row's key, label or group (punctuation is a separator)
+ *   narrow    one value of the list's own narrowing: an object (Fields), a type (Apps and other access, What's inside),
+ *             a right (Objects, or `VIEW_ONLY`)
+ *   powerful  only powerful rows (System permissions, Objects)
+ * `diffOnly: true` (older callers) means show "diff"; no `show` at all means every row.
  */
-export function filterRows(rows, { section = "", diffOnly = false, search = "" } = {}) {
-  const words = searchWords(search);
+export const SHOW_MODES = ["diff", "a", "b", "same", "all"];
+
+function showOf(f) {
+  return f.show || (f.diffOnly ? "diff" : "all");
+}
+
+/** What kind of narrowing a section has: "right" (Objects), "object" (Fields), "type" (Apps and other access, What's inside) or null. */
+export function narrowKind(section) {
+  return { objectPermissions: "right", fieldPermissions: "object", setupAccess: "type", components: "type" }[section] || null;
+}
+
+const objectOf = (r) => (r.key.indexOf(".") > 0 ? r.key.slice(0, r.key.indexOf(".")) : r.key);
+const typeOf = (r) => String((r.part === "muted" ? r.kind : r.group) || "");
+
+function modeHas(mode, r, x) {
+  switch (mode) {
+    case "diff": return r.status !== "same";
+    case "a": return x.a;
+    case "b": return x.b;
+    case "same": return r.status === "same";
+    case "neither": return r.status !== "same" && !x.a && !x.b;
+    default: return true;
+  }
+}
+
+/**
+ * Does an object row have this right in play, for this Show choice? (Differing rows: the right is part of the difference.)
+ * `VIEW_ONLY` is "View All without Modify All": a group that has View All and, in its own full list, not Modify All.
+ * In a difference it must also be View All that this group has extra, so a row never matches here
+ * without also matching under "Everything".
+ */
+function rightIn(mode, r, right) {
+  const aE = r.aExtra || [];
+  const bE = r.bExtra || [];
+  const a = r.a || [];
+  const b = r.b || [];
+  const viewOnly = (full) => full.includes("ViewAllRecords") && !full.includes("ModifyAllRecords");
+  if (right === VIEW_ONLY) {
+    const sideA = aE.includes("ViewAllRecords") && viewOnly(a);
+    const sideB = bE.includes("ViewAllRecords") && viewOnly(b);
+    if (mode === "a") return sideA;
+    if (mode === "b") return sideB;
+    if (mode === "diff" || mode === "neither") return sideA || sideB;
+    return viewOnly(a) || viewOnly(b);
+  }
+  if (mode === "a") return aE.includes(right);
+  if (mode === "b") return bE.includes(right);
+  if (mode === "diff" || mode === "neither") return aE.includes(right) || bE.includes(right);
+  return a.includes(right) || b.includes(right);
+}
+
+function narrowOk(section, mode, r, narrow) {
+  if (!narrow) return true;
+  switch (narrowKind(section)) {
+    case "right": return rightIn(mode, r, narrow);
+    case "object": return objectOf(r) === narrow;
+    case "type":
+      if (narrow === NARROW_SETS || narrow === NARROW_MUTED) return r.part === (narrow === NARROW_SETS ? "sets" : "muted");
+      return typeOf(r) === narrow;
+    default: return true;
+  }
+}
+
+function powerOk(section, mode, r, powerful) {
+  if (!powerful) return true;
+  if (section === "userPermissions") return !!r.highRisk;
+  if (section !== "objectPermissions") return true;
+  return rightIn(mode, r, "ViewAllRecords") || rightIn(mode, r, "ModifyAllRecords");
+}
+
+const HAY = new WeakMap();
+function hayOf(r) {
+  let h = HAY.get(r);
+  if (h === undefined) {
+    h = searchWords([r.key, r.label, r.group].filter(Boolean).join(" ")).join(" ");
+    HAY.set(r, h);
+  }
+  return h;
+}
+
+/**
+ * Rows of one section as the list shows them, by the filter object (see above). The Summary list keeps
+ * every row whatever `show` says, and only the search applies there.
+ */
+export function filterRows(rows, f = {}) {
+  const { section = "" } = f;
+  const mode = showOf(f);
+  const words = searchWords(f.search);
+  const plain = section === "overview";
   return rows.filter((r) => {
-    if (diffOnly && section !== "overview" && r.status === "same") return false;
-    if (!words.length) return true;
-    return matchesWords([r.key, r.label, r.group].filter(Boolean).join(" "), words);
+    if (words.length) { const h = hayOf(r); if (!words.every((w) => h.includes(w))) return false; }
+    if (plain) return true;
+    return modeHas(mode, r, extraOf(section, r)) && narrowOk(section, mode, r, f.narrow) && powerOk(section, mode, r, f.powerful);
   });
 }
 
 /**
- * Flatten a comparison (or one section of it) into rows for CSV export.
- * `diffOnly` and `search` narrow the rows the same way the page does; `sort` ({ col, dir }) orders one section.
+ * How many rows each Show choice would list, in one pass: { diff, a, b, same, all, neither }.
+ * The search, the narrowing and "powerful only" in `f` are applied (`f.show` is not used).
  */
-export function toRows(result, onlySection = null, { diffOnly = false, search = "", sort = null } = {}) {
+export function showCounts(rows, section, f = {}) {
+  const out = { diff: 0, a: 0, b: 0, same: 0, all: 0, neither: 0 };
+  const words = searchWords(f.search);
+  const modes = Object.keys(out);
+  for (const r of rows) {
+    if (words.length) { const h = hayOf(r); if (!words.every((w) => h.includes(w))) continue; }
+    const x = extraOf(section, r);
+    for (const m of modes) if (modeHas(m, r, x) && narrowOk(section, m, r, f.narrow) && powerOk(section, m, r, f.powerful)) out[m]++;
+  }
+  return out;
+}
+
+/**
+ * The choices for a list's narrow select: [{ value, label, count }] for values that exist, counted under the
+ * current Show choice, search and "powerful only" (not the narrowing itself), in one pass. The value in use stays
+ * in the list even when it matches nothing now.
+ */
+export function narrowOptions(rows, section, f = {}) {
+  const kind = narrowKind(section);
+  if (!kind) return [];
+  const mode = showOf(f);
+  const words = searchWords(f.search);
+  const found = new Map();
+  const add = (value, label, n = 1) => {
+    const o = found.get(value);
+    if (o) o.count += n; else found.set(value, { value, label, count: n });
+  };
+  for (const r of rows) {
+    if (words.length) { const h = hayOf(r); if (!words.every((w) => h.includes(w))) continue; }
+    if (!modeHas(mode, r, extraOf(section, r)) || !powerOk(section, mode, r, f.powerful)) continue;
+    if (kind === "object") add(objectOf(r), r.group || objectOf(r));
+    else if (kind === "type") {
+      add(typeOf(r), typeOf(r) || "Other");
+      if (section === "components") { const v = r.part === "muted" ? NARROW_MUTED : NARROW_SETS; add(v, NARROW_PART_LABELS[v]); }
+    }
+    else {
+      for (const flag of OBJECT_FLAGS) if (rightIn(mode, r, flag)) add(flag, FLAG_LABELS[flag]);
+      // "View All, without Modify All" is not a choice of its own; while it is the narrowing in use, it shows its real count.
+      if (f.narrow === VIEW_ONLY && rightIn(mode, r, VIEW_ONLY)) add(VIEW_ONLY, VIEW_ONLY_LABEL);
+    }
+  }
+  if (f.narrow && !found.has(f.narrow)) add(f.narrow, f.narrow === VIEW_ONLY ? VIEW_ONLY_LABEL : NARROW_PART_LABELS[f.narrow] || FLAG_LABELS[f.narrow] || f.narrow, 0);
+  const list = [...found.values()];
+  if (kind === "right") return list.sort((x, y) => (OBJECT_FLAGS.indexOf(x.value) + 1 || 99) - (OBJECT_FLAGS.indexOf(y.value) + 1 || 99));
+  // The two "whole part" choices come first on What's inside, then the types.
+  const whole = (o) => (o.value in NARROW_PART_LABELS ? 0 : 1);
+  return list.sort((x, y) => whole(x) - whole(y) || COLLATOR.compare(x.label, y.label));
+}
+
+/** One section's rows as its list shows them: filtered, then sorted (What's inside keeps its two parts, Fields keep their objects). */
+export function shownRows(rows, section, f = {}, sort = null, nameA = "A", nameB = "B") {
+  return sortSection(filterRows(rows, { ...f, section }), section, sort, nameA, nameB);
+}
+
+/**
+ * The number on a tab. With no search it is the number of differences. With a search it is how many rows
+ * match there under the current Show choice, so people can see where the matches are.
+ */
+export function tabCount(result, key, { show = "diff", search = "" } = {}) {
+  const rows = result.sections[key];
+  if (!searchWords(search).length) return rows.reduce((n, r) => n + (r.status !== "same" ? 1 : 0), 0);
+  return showCounts(rows, key, { search })[show] ?? 0;
+}
+
+/** Plain words for a Show choice. On What's inside "has extra" reads "Only in". */
+export function showLabel(mode, section, nameA = "A", nameB = "B") {
+  const only = section === "components";
+  return {
+    diff: "All differences",
+    a: only ? `Only in ${nameA}` : `${nameA} has extra`,
+    b: only ? `Only in ${nameB}` : `${nameB} has extra`,
+    same: "Same in both",
+    all: "Everything",
+    neither: "Set up differently",
+  }[mode];
+}
+
+/** Plain words for the narrow control's label and its "no narrowing" choice. */
+export const NARROW_WORDS = { right: ["Right", "Any right"], object: ["Object", "All objects"], type: ["Type", "All types"] };
+
+/**
+ * Flatten a comparison (or one section of it) into rows for CSV export. The options are the page's filter
+ * object (`show`, `search`, `narrow`, `powerful`; `diffOnly` still works) plus `sort` ({ col, dir }) for one section,
+ * and `summary: false` to leave the Summary section out of a whole-comparison export (the differences file does).
+ */
+export function toRows(result, onlySection = null, opts = {}) {
+  const { sort = null, summary = true, ...filter } = opts;
   const A = result.a.psg.label || result.a.psg.developerName;
   const B = result.b.psg.label || result.b.psg.developerName;
   const header = ["Section", "Group", "Item", "API name", "Difference", A, B, `Only ${A}`, `Only ${B}`, "Kind of item"];
@@ -795,7 +1140,9 @@ export function toRows(result, onlySection = null, { diffOnly = false, search = 
   const withSub = (v, sub) => (v === null ? "No" : sub ? `${cell(v)} · ${sub}` : cell(v));
   for (const [k, all] of Object.entries(result.sections)) {
     if (onlySection && k !== onlySection) continue;
-    for (const r of sortSection(filterRows(all, { section: k, diffOnly, search }), k, onlySection ? sort : null, A, B)) {
+    if (!onlySection && !summary && k === "overview") continue;
+    const f = onlySection ? filter : { ...filter, narrow: "", powerful: false };
+    for (const r of shownRows(all, k, f, onlySection ? sort : null, A, B)) {
       const muted = r.part === "muted";
       rows.push([
         SECTION_TITLES[k],
@@ -854,4 +1201,193 @@ export function connectFailureText(stage, e) {
     return `Connected, but could not read the list of permission set groups: ${e?.message || "unknown reason"}.`;
   }
   return "Could not connect to the org. If you have been away a while, reload the Salesforce tab and try again.";
+}
+
+// ---------- the report ----------
+
+/** The sentence over the "Removed by muting" list. Said the same on the page and in the report. */
+export function mutedIntro(result, nameA = "A", nameB = "B") {
+  const old = ["a", "b"].filter((k) => result.mutedLegacy?.[k]).map((k) => (k === "a" ? nameA : nameB));
+  return "People in this group do not have these, even though a permission set in the group allows them."
+    + (old.length ? ` For ${old.join(" and ")} (an older saved group file) it is not known whether a permission set in the group really allowed them, so those items say "not confirmed".` : "");
+}
+
+/**
+ * The Difference column of one row in words, as a list of lines. Objects say which rights each group has extra;
+ * the other lists say who has more, or who has it alone. Same as what the list on the page shows.
+ */
+export function diffLines(section, r, nameA = "A", nameB = "B") {
+  if (r.status === "same") return ["Same"];
+  const words = (list) => list.map((f) => FLAG_LABELS[f] || f).join(", ");
+  if (section === "objectPermissions" && (r.aExtra?.length || r.bExtra?.length)) {
+    return [r.aExtra?.length ? `Only ${nameA}: ${words(r.aExtra)}` : "", r.bExtra?.length ? `Only ${nameB}: ${words(r.bExtra)}` : ""].filter(Boolean);
+  }
+  const tabText = tabDiffText(r, nameA, nameB);
+  if (tabText) return [tabText];
+  if (r.status === "differ" && r.more) return [`Different: ${r.more === "a" ? nameA : nameB} has more`];
+  if (r.part === "muted" && r.status === "differ") return ["Removed in both groups, but differently"];
+  return [statusText(r.status, nameA, nameB)];
+}
+
+export const REPORT_TITLE = "Permission set group comparison";
+export const REPORT_HOW_TO = [
+  "Access is what a user in the group ends up with: everything its permission sets allow, minus what its muting permission set removes.",
+  "Items are matched by their API names, not by their labels or Ids. An item that was renamed shows up as two separate items.",
+  "This report lists differences only, not what is the same in both groups.",
+  "The filters on the page do not change this report. It always covers all differences.",
+  "A tinted cell marks the group that has more. The Difference column says the same in words.",
+  "The report was made by reading the org. Nothing was changed.",
+];
+
+const REPORT_AREAS = ["userPermissions", "objectPermissions", "fieldPermissions", "setupAccess", "tabs", "components"];
+
+function whenText(iso, timeZone) {
+  const d = new Date(iso);
+  if (!iso || Number.isNaN(d.getTime())) return "Not recorded";
+  const fmt = (tz) => new Intl.DateTimeFormat("en-US", { year: "numeric", month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZoneName: "short", timeZone: tz }).format(d);
+  try { return fmt(timeZone); } catch { return fmt("UTC"); }
+}
+
+/**
+ * Everything the report says, as plain data (no DOM, no org host, no Ids of the groups or the org).
+ * Built from the same functions the page uses (verdict, `areaSummary`, `powerfulAccess`, `extraOf`, `shownRows`), so the page and the
+ * report cannot disagree. It holds every difference: no cut at 2,000 rows, no "Show more". `now` is when the report is made;
+ * `timeZone` an IANA zone for the dates (UTC when not given); `fromFile` says which side was loaded from a saved file.
+ */
+export function reportModel(result, { now = new Date(), timeZone = "UTC", fromFile = {} } = {}) {
+  const nameOf = (s) => s.psg.label || s.psg.developerName;
+  const A = nameOf(result.a);
+  const B = nameOf(result.b);
+  const names = { a: A, b: B };
+  const sides = ["a", "b"].map((side) => {
+    const s = result[side];
+    const n = s.assignments;
+    return {
+      side, letter: side.toUpperCase(), name: names[side], apiName: s.psg.developerName || "",
+      org: s.org ? s.org.name || "Name not recorded" : "Not recorded",
+      orgKind: s.org && typeof s.org.isSandbox === "boolean" ? (s.org.isSandbox ? "Sandbox" : "Not a sandbox") : "",
+      readAt: whenText(s.takenAt, timeZone),
+      fromFile: !!fromFile[side],
+      users: n && typeof n.active === "number" ? `${n.active.toLocaleString("en-US")} active ${n.active === 1 ? "user" : "users"} (${typeof n.total === "number" ? n.total.toLocaleString("en-US") : "?"} in total)` : "Not recorded",
+      status: s.psg.status === "Updated" ? "Up to date" : `Not up to date (${s.psg.status || "unknown"}). Salesforce may still be recalculating it, so the access shown could be out of date.`,
+    };
+  });
+  const notes = result.highlights.filter((h) => h.kind === "note");
+  const verdict = result.highlights.find((h) => h.kind === "verdict");
+
+  const summary = areaSummary(result).map((area) => ({
+    title: area.title, removed: area.part === "muted", totals: `${area.totals.a.toLocaleString("en-US")} vs ${area.totals.b.toLocaleString("en-US")}`,
+    same: area.same, neither: area.neither, counted: area.counted,
+    a: sideCell(area, "a", A), b: sideCell(area, "b", B),
+  }));
+
+  const p = powerfulAccess(result);
+  const powerful = {
+    groups: ["a", "b"].map((side) => ({ side, name: p[side].name, items: p[side].items.map((i) => ({ name: i.name, does: i.does, objects: i.objects || null })) })),
+    quiet: p.quiet,
+  };
+
+  const areas = REPORT_AREAS.map((key) => areaModel(result, key, A, B));
+  const differences = areas.reduce((n, a) => n + a.count, 0);
+  const d = now instanceof Date ? now : new Date(now);
+  return {
+    title: REPORT_TITLE,
+    madeAt: whenText(d.toISOString(), timeZone),
+    names: { a: A, b: B },
+    sides,
+    warnings: notes.filter((h) => h.level === "warn").map((h) => h.text),
+    notes: notes.filter((h) => h.level !== "warn").map((h) => h.text),
+    verdict: { text: verdict?.text || "", detail: verdict?.detail || "" },
+    summary,
+    powerful,
+    areas,
+    differences,
+    howTo: REPORT_HOW_TO,
+  };
+}
+
+function sideCell(area, side, name) {
+  const info = cellInfo(area, side, name);
+  const c = area[side];
+  return { count: c.count, headline: info.headline, empty: info.empty, items: c.items.map((i) => ({ text: i.text, powerful: !!i.powerful })), more: c.more };
+}
+
+const yesNo = (v) => (v ? "Yes" : "No");
+
+/** One area of the report: its heading, count, columns and every difference. */
+function areaModel(result, key, A, B) {
+  const all = result.sections[key];
+  const rows = shownRows(all, key, { show: "diff" }, null, A, B);
+  const side = (label, s) => ({ kind: "side", side: s, label });
+  const diffCol = { kind: "diff", label: "Difference" };
+  const row = (r, cells, extra = {}) => {
+    const muted = r.part === "muted";
+    const x = extraOf(key, r);
+    return {
+      name: r.label, api: r.key || "",
+      ...extra,
+      cells: cells.map((text, i) => {
+        const tint = !muted && (i === 0 ? x.a : x.b) ? (i === 0 ? "a" : "b") : "";
+        const cell = { text, tint };
+        // Objects: only the rights this group has extra are bold, as on the page ("Read, Create, Edit, **Delete, View All**").
+        if (tint && key === "objectPermissions") {
+          const rights = (i === 0 ? r.a : r.b) || [];
+          const more = (i === 0 ? r.aExtra : r.bExtra) || [];
+          if (rights.length) cell.parts = rights.flatMap((f, n) => [...(n ? [{ text: ", ", bold: false }] : []), { text: FLAG_LABELS[f] || f, bold: more.includes(f) }]);
+        }
+        return cell;
+      }),
+      diff: diffLines(key, r, A, B),
+    };
+  };
+  const cellsOf = {
+    userPermissions: (r) => [yesNo(r.a), yesNo(r.b)],
+    setupAccess: (r) => [yesNo(r.a), yesNo(r.b)],
+    objectPermissions: (r) => [r.a.length ? r.a.map((f) => FLAG_LABELS[f] || f).join(", ") : "No access", r.b.length ? r.b.map((f) => FLAG_LABELS[f] || f).join(", ") : "No access"],
+    fieldPermissions: (r) => [r.a, r.b],
+    tabs: (r) => [r.a ?? "No setting", r.b ?? "No setting"],
+  };
+  const out = { key, title: SECTION_TITLES[key], count: rows.length, parts: [] };
+  if (key === "components") {
+    const sets = rows.filter((r) => r.part === "sets");
+    const muted = rows.filter((r) => r.part === "muted");
+    const lg = result.mutedLegacy || {};
+    if (sets.length) {
+      out.parts.push({
+        title: PART_SETS, count: sets.length, intro: PART_SETS_HELP,
+        columns: [{ kind: "type", label: "Type" }, { kind: "name", label: "Permission set" }, side(A, "a"), side(B, "b"), diffCol],
+        groups: [{ title: "", rows: sets.map((r) => row(r, [r.a ? `In the group${r.aSub ? ` (${r.aSub})` : ""}` : "Not in the group", r.b ? `In the group${r.bSub ? ` (${r.bSub})` : ""}` : "Not in the group"], { type: r.group })) }],
+      });
+    }
+    if (muted.length) {
+      out.parts.push({
+        title: PART_MUTED, count: muted.length, intro: mutedIntro(result, A, B),
+        columns: [{ kind: "type", label: "Type" }, { kind: "name", label: "Name" }, side(A, "a"), side(B, "b"), diffCol],
+        groups: [{ title: "", rows: muted.map((r) => row(r, [r.a ? `${r.a}${lg.a ? " (not confirmed, older saved file)" : ""}` : "Not removed", r.b ? `${r.b}${lg.b ? " (not confirmed, older saved file)" : ""}` : "Not removed"], { type: r.kind })) }],
+      });
+    }
+    return out;
+  }
+  if (!rows.length) return out;
+  const first = { userPermissions: "Permission", objectPermissions: "Object", fieldPermissions: "Field", setupAccess: "Name", tabs: "Tab" }[key];
+  const columns = [...(key === "setupAccess" ? [{ kind: "type", label: "Type" }] : []), { kind: "name", label: first }, side(A, "a"), side(B, "b"), diffCol];
+  const extra = (r) => ({
+    ...(key === "setupAccess" ? { type: r.group } : {}),
+    ...(key === "userPermissions" && r.highRisk ? { tag: "Powerful", note: HIGH_RISK_DOES[r.key] || "" } : {}),
+  });
+  const mk = (r) => row(r, cellsOf[key](r), extra(r));
+  let groups;
+  if (key === "fieldPermissions") {
+    groups = [];
+    for (const r of rows) {
+      const g = r.group || "Other";
+      if (!groups.length || groups.at(-1).name !== g) groups.push({ name: g, rows: [] });
+      groups.at(-1).rows.push(mk(r));
+    }
+    groups = groups.map((g) => ({ title: `${g.name}: ${g.rows.length.toLocaleString("en-US")} ${g.rows.length === 1 ? "difference" : "differences"}`, rows: g.rows }));
+  } else {
+    groups = [{ title: "", rows: rows.map(mk) }];
+  }
+  out.parts.push({ title: "", count: rows.length, intro: "", columns, groups });
+  return out;
 }

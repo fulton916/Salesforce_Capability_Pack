@@ -609,11 +609,22 @@ Sales Rep has, and 21 more." (or "Both groups have exactly the same access."). A
 says what is counted: system permissions, objects, fields, apps and other access, and tabs, not
 permission sets. Under that:
 
-- **Where the groups differ:** one card per area, each with totals for both groups and the number of
-  things only one group has or that are set up differently. A card with no differences says
-  "✓ Same in both". Click a card to open its list.
-- **Worth a closer look:** broad access that only one group has (powerful system permissions, View
-  All / Modify All on objects). Check these first.
+- **What each group has extra:** a table with one row per area and one column per group. Each box
+  says how many things only that group has (or has more of) and names the first four in plain words,
+  for example "Account (Delete, View All)" or "Forecasts (shown by default)", then "and 12 more". Click
+  a box to open that list, showing exactly those rows. The area column shows the totals ("5 vs 6"),
+  "1 set up differently" for differences that are extra for neither group (a link to them), or
+  "✓ Same in both". What's inside is the last two rows, set apart by a thick line, and neither is
+  counted in the sentence above ("Not counted in the sentence above."): "Permission sets in the group"
+  (the permission sets only that group has) and "Removed by muting". The five rows above add up to the
+  numbers in that sentence. Removed by muting is not "extra": those people have less. Its box reads
+  "5 removed" with the names, has no group colour, and says "Nothing only here" when a group has none;
+  the row is left out when neither group has anything removed by muting. Items removed in both groups
+  but differently show "set up differently". Each box opens the What's inside list with exactly its rows.
+- **Powerful access that only one group has:** one block per group (powerful system permissions with a
+  plain sentence on what each lets people do, "Change every record" and "See every record" for objects,
+  with a link to those objects). It says so in one line when a group, or both, has none.
+- **Export report** (the button under the sentence at the top): see "The report" below.
 - **Notes** (folded away): anything the tool could not read, with what to do.
 
 The tabs, one list each:
@@ -621,7 +632,7 @@ The tabs, one list each:
 | Tab | Shows |
 |---|---|
 | Summary | org, name, API name, description, status, users assigned, permission sets in the group, muting permission set, and how many system permissions, objects, fields, apps and other access items, and tabs each group has. A row where the two groups differ is labelled **Different** |
-| System permissions | every system permission (Export Reports, View All Data…). Powerful ones are tagged |
+| System permissions | every system permission (Export Reports, View All Data…). Powerful ones are tagged, with a short sentence on what they allow |
 | Objects | Read, Create, Edit, Delete, View All Fields, View All, Modify All per object |
 | Fields | No access / Read / Edit per field, in one collapsible block per object |
 | Apps and other access | apps, Visualforce pages, Apex classes, custom permissions, connected apps, named and external credentials, custom settings / metadata types, flows |
@@ -629,22 +640,38 @@ The tabs, one list each:
 | What's inside | "Permission sets in each group" (with license, and the muting permission set too), and "Removed by muting" (what muting removes, by kind) |
 
 Working with a list:
-- Each list shows **Only differences** until you choose **Everything**. Status words are "Only
-  <group name>", "Different" and "Same".
+- **Show** picks the rows: All differences (the start), "<group> has extra", Same in both, or
+  Everything, each with its count. On What's inside the two middle choices read "Only in <group>". The
+  choice is kept when you switch tabs. The tint and bold type in a row show which group has extra; the
+  Difference column says the same in words.
+- Most lists have one more control: Fields by **Object**, Apps and other access and What's inside by
+  **Type**, Objects by **Right** (Read ... Modify All). On What's inside the Type choices start with
+  "All permission sets" and "All removed by muting". System permissions and Objects have **Powerful
+  only**. Every number in these lists is the number of rows you get by choosing it, and Everything is never smaller than another Show choice. These start again when you switch tabs. Removed-by-muting rows are not tinted as "has extra".
+- **Search all lists** works on every tab and is kept when you switch; while it has text, the number on
+  each tab is how many rows match there. "Showing 12 of 340" and **Clear filters** appear when
+  anything is narrowed.
 - Click a column heading to sort (A to Z; click again for Z to A). Text ignores case, numbers sort by
   value, empty cells come last, and access columns sort from least to most access. The sort is
   remembered per list and is kept when you switch views or search.
 - Search ignores punctuation ("Account › Annual" finds Account's Annual Revenue) and opens matching
   objects in Fields.
 - "Show API names" prints the API name under every row. Labels are shown by default.
-- The number on each tab matches its card: things only one group has, plus things set up
-  differently.
+- The number on each tab is the number under All differences.
 
-**Download** saves a CSV that opens in Excel (it has a "Kind of item" column):
-- "This list, as shown (CSV for Excel)": the current view, with search and sort applied
-- "All differences (CSV for Excel)": the whole comparison, differences only
-- "Everything (CSV for Excel)": the whole comparison
+**Download** (above the list) has:
+- "This list, as shown (CSV for Excel)": the current view, with Show, search, narrowing and sort applied
 - "Save <group name> to a file": saves a group so you can load it later
+
+**The report** (button **Export report**, under the sentence at the top) is for handing the answer to a
+manager, an auditor or a colleague who cannot open the org and was not there. It is the whole comparison,
+whatever filters are on below ("Covers all differences, whatever filters are on below."):
+- "Print or save as PDF": opens your browser's print window with only the report (choose "Save as PDF" there). The suggested file name is the same as the other downloads. A report with more than 3,000 differences says so first, because it can take several seconds.
+- "Web page file, to send or keep (.html)": one file that opens in any browser, with no internet needed, no script and no outside links (`compare_<A>_vs_<B>_<date>.html`).
+- "All differences (CSV for Excel)": the whole comparison, differences only, without the Summary rows, so it has as many rows as the report's "All differences (n)" (it has a "Kind of item" column)
+- "Everything (CSV for Excel)": the whole comparison
+
+The report has, in order: the title and the two groups (API name, org and whether it is a sandbox, when it was read, users assigned, status; never the org address or Ids; "Loaded from a saved file" only for a side loaded from one); a red box "These results may be incomplete" with the full warnings (including one for each group that Salesforce has not finished updating), when there are any; the sentence and its explanation; "What each group has extra"; the powerful access only one group has (all of it, with the sentences); every difference, one section per area with the count in the heading, the Difference in words and the API name under each name (fields grouped by object, no cut at 2,000); the other notes; and "How to read this". It is on white paper with dark text whatever your browser's dark mode says, tables repeat their headings on each printed page, rows do not split across pages, and it fits A4 and Letter portrait. The two group colours are never the only sign.
 
 **Compare across orgs (sandbox vs production).** Save a group to a file, then load that saved group
 file on either side later, in another org or with no org at all. Items are matched by API name
