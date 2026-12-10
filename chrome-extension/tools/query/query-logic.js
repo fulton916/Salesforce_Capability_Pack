@@ -533,6 +533,32 @@ export function statusLine({ read, total, status, shownRows, filtered }) {
   return line;
 }
 
+/**
+ * Did the read end with fewer rows than Salesforce announced? Only an answer that ended on its own (status "complete") is
+ * checked, and only for a plain list of records. Not checked, because the two numbers legitimately differ there: COUNT(),
+ * aggregates and GROUP BY (the total counts groups or is the number itself), OFFSET (the total is not the rows after the
+ * skipped ones). A pause, Stop, a failure and the 200,000 ceiling already say "Showing X of Y". More rows than the total is
+ * never a warning. Returns null, or {read, total, missing, line, warning}.
+ */
+export function shortRead({ read, total, status, soql, items }) {
+  if (status !== "complete" || !Number.isFinite(total) || !Number.isFinite(read) || read >= total) return null;
+  if ((items || []).some((it) => it.kind === "count" || it.kind === "aggregate")) return null;
+  const words = tokenize(String(soql || "")).filter((t) => t.type === "word").map((t) => t.text.toUpperCase());
+  if (words.includes("OFFSET") || (words.includes("GROUP") && words.includes("BY"))) return null;
+  const missing = total - read;
+  return {
+    read, total, missing,
+    line: `${nf(read)} ${read === 1 ? "row" : "rows"} read, but Salesforce says there ${total === 1 ? "is" : "are"} ${nf(total)}.`,
+    warning: `Salesforce left ${nf(missing)} out while sending them in steps. To get them all, split the query into smaller parts, for example with a WHERE on the date or the first letters of a name. A download or copy holds only the ${nf(read)} rows read.`,
+  };
+}
+
+/** True when the highlighted suggestion is what was typed already (not case sensitive), so Enter should be an ordinary new line. */
+export function suggestionIsTyped(item, partial) {
+  if (!item || !partial) return false;
+  return String(item.insert ?? item.name).toLowerCase() === String(partial).toLowerCase();
+}
+
 // ---------- suggestions while typing ----------
 
 const NO_SUGGEST_AFTER = new Set(["LIMIT", "OFFSET", "USING", "SCOPE", "WITH", "WHEN", "ELSE", "LIKE", "INCLUDES", "EXCLUDES", "AS", "ALL", "ROWS", "NULLS", "FOR"]);

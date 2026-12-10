@@ -10,7 +10,7 @@ import { issueUrl, FEEDBACK_TOOLS, versionText } from "../../shared/feedback.js"
 import {
   PAUSE_AT, MAX_ROWS, starterQuery, checkQuery, newResult, addRecords, addCountAnswer, columnsOf, cellText, recordLink, sortIndices, nextSort,
   filterIndices, columnWidths, progressText, statusLine, suggestionContext, filterSuggestions, fieldSuggestions, applySuggestion, nearMatches,
-  explainError, didYouMean, fixName, exportRows, toTsv, rememberQuery, historyLabel,
+  explainError, didYouMean, fixName, exportRows, toTsv, rememberQuery, historyLabel, shortRead, suggestionIsTyped,
 } from "./query-logic.js";
 import { createReader, readObjects, readObjectFields, followPath, resolveChain } from "./query-read.js";
 import { demoApi, DEMO_ORG, DEMO_HINTS } from "./query-demo.js";
@@ -193,13 +193,21 @@ function renderStatus() {
   const more = state.reader && state.reader.hasMore;
   const filtered = !!state.filter.trim();
   const note = $("#countNote");
+  const short = res && !state.running && !res.countOnly ? shortRead({ read: res.rows.length, total: res.total, status: state.status, soql: state.sql, items: res.items }) : null;
+  state.short = short;
   if (res && res.countOnly) {
     $("#statusLine").textContent = `Salesforce counted ${nf(res.total ?? res.rows[0]["COUNT()"])} rows.`;
   } else if (state.running) {
     $("#statusLine").textContent = `Reading... ${nf(res.rows.length)}${Number.isFinite(res.total) ? ` of ${nf(res.total)}` : ""} rows so far.`;
+  } else if (res && state.status === "failed" && !res.rows.length) {
+    $("#statusLine").textContent = ""; // nothing was read: the error above says it all
   } else if (res) {
-    $("#statusLine").textContent = statusLine({ read: res.rows.length, total: res.total, status: state.status, shownRows: state.view.length, filtered });
+    const line = statusLine({ read: res.rows.length, total: res.total, status: state.status, shownRows: state.view.length, filtered });
+    $("#statusLine").textContent = short ? line.replace(/^[^.]*\.\s?/, `${short.line} `).trim() : line;
   }
+  const warn = $("#shortWarn");
+  warn.hidden = !short;
+  warn.textContent = short ? `Warning: ${short.warning}` : "";
   note.hidden = true;
   const btn = $("#readMore");
   const canMore = !state.running && more && (state.status === "paused" || state.status === "stopped");
@@ -210,7 +218,10 @@ function renderStatus() {
   }
   if (state.status === "ceiling" && !state.running) { note.hidden = false; note.textContent = `This page holds at most ${nf(MAX_ROWS)} rows. To see more, narrow the query with WHERE, or split it with LIMIT and OFFSET.`; }
   const n = state.view.length;
-  $("#csv").textContent = `Download CSV (${nf(n)} ${n === 1 ? "row" : "rows"})`;
+  $("#csv").textContent = `Download CSV (${nf(n)} ${n === 1 ? "row" : "rows"}${short ? ", not all" : ""})`;
+  const nothingToExport = !res || !res.rows.length || n === 0; // never a header-only file, never the rows of an older query
+  $("#csv").disabled = nothingToExport;
+  $("#copyExcel").disabled = nothingToExport;
   $("#exportNote").textContent = `Download and Copy use the rows shown now (after the filter and sort) and every column. ${res && res.rows.some((r) => Object.values(r).some((v) => v && v.child)) || (res && columnsOf(res).some((c) => c.kind === "child")) ? "A child list becomes one cell: one line per child record, written Field=value; Field=value, and a last line when the list was cut off. " : ""}Ids stay as text; a text value that starts with = + - or @ gets a ' in front so Excel does not run it.`;
 }
 
@@ -326,8 +337,10 @@ function flash(text) {
   setTimeout(() => { if ($("#copied").textContent === text) $("#copied").textContent = ""; }, 3000);
 }
 
+const shortNote = () => (state.short ? ` Not complete: Salesforce says there are ${nf(state.short.total)} rows and only ${nf(state.short.read)} were read.` : "");
+
 function download() {
-  if (!state.res) return;
+  if (!state.res || !state.view.length) return;
   const blob = new Blob([toCsv(currentRows())], { type: "text/csv;charset=utf-8" });
   const d = new Date();
   const p = (n) => String(n).padStart(2, "0");
@@ -336,16 +349,16 @@ function download() {
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 10000);
-  flash(`Downloaded ${nf(state.view.length)} rows.`);
+  flash(`Downloaded ${nf(state.view.length)} rows.${shortNote()}`);
 }
 
 async function copyForExcel() {
-  if (!state.res) return;
+  if (!state.res || !state.view.length) return;
   const text = toTsv(currentRows());
   try {
     await navigator.clipboard.writeText(text);
     $("#copyFallback").hidden = true;
-    flash(`Copied ${nf(state.view.length)} rows. Paste into Excel.`);
+    flash(`Copied ${nf(state.view.length)} rows. Paste into Excel.${shortNote()}`);
   } catch {
     $("#copyText").value = text;
     $("#copyFallback").hidden = false;
@@ -464,6 +477,7 @@ qBox.addEventListener("keydown", (e) => {
   if (!open) return;
   if (e.key === "ArrowDown") { e.preventDefault(); markSuggestion(Math.min(s.active + 1, s.items.length - 1)); }
   else if (e.key === "ArrowUp") { e.preventDefault(); markSuggestion(Math.max(s.active - 1, 0)); }
+  else if (e.key === "Enter" && suggestionIsTyped(s.items[s.active], suggestionContext(qBox.value, qBox.selectionStart).partial)) closeSuggestions(); // already typed in full: Enter is a new line
   else if (e.key === "Enter" || e.key === "Tab") { e.preventDefault(); accept(s.active); }
   else if (e.key === "Escape") { e.preventDefault(); closeSuggestions(); }
 });

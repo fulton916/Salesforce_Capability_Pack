@@ -2,7 +2,7 @@
 // or distribute this software without written permission.
 
 // Run a query (SOQL): the made-up org behind `?demo=1`. Pure: a fake REST client that answers a few queries offline. All data
-// is invented. It knows the shape of a query (objects, fields, related fields, a child list, COUNT(), one GROUP BY) but it
+// is invented. It knows the shape of a query (objects, fields, related fields, a child list, COUNT(), one GROUP BY, one summary row for an aggregate without GROUP BY) but it
 // does not apply WHERE or ORDER BY. Salesforce's own error text is imitated for a wrong field and a wrong object.
 import { SalesforceError } from "../../shared/sfconn.js";
 import { selectItems, queryObject } from "./query-logic.js";
@@ -229,6 +229,12 @@ export function demoApi({ delayMs = 0, bigRows = BIG_ROWS } = {}) {
         const cap = (n) => (limit ? Math.min(n, Number(limit[1])) : n);
         const total = key === "Contact" ? Math.min(bigRows, def.count) : def.count;
         if (items.length === 1 && items[0].kind === "count") return { totalSize: cap(total), done: true, records: [] };
+        if (!/\bGROUP\s+BY\b/i.test(soql) && items.length && items.every((it) => it.kind === "aggregate" && it.aggregate)) {
+          // an aggregate without GROUP BY is one row, made up: a count is the size of the object, any other function a number
+          const rec = { attributes: { type: "AggregateResult" } };
+          for (const it of items) rec[it.alias || `expr${it.index}`] = /^\s*COUNT/i.test(it.expr) ? total : 123456.5;
+          return { totalSize: 1, done: true, records: [rec] };
+        }
         if (/\bGROUP\s+BY\b/i.test(soql) && items.some((it) => it.kind === "aggregate")) {
           const groups = [["Prospecting", 12, 150000], ["Negotiation", 4, 920000.5], ["Closed Won", 7, 410000]];
           const records = groups.map(([stage, c, sum]) => {
@@ -268,7 +274,7 @@ export const DEMO_HINTS = [
   "Run the example as it is: 60 made-up accounts, with the owner's name as its own column (Owner.Name).",
   "Add a child list: SELECT Id, Name, (SELECT Id, Name FROM Contacts) FROM Account LIMIT 10. Demo Account 5 has a child list that Salesforce cuts off; the page says so.",
   "A large result: SELECT Id, Name, Email, Account.Name FROM Contact reads 25,000 rows in steps, pauses at 10,000 and offers Read more. Press Stop while it reads to keep what was read.",
-  "A count: SELECT COUNT() FROM Contact. An aggregate with an alias: SELECT StageName, COUNT(Id) cnt, SUM(Amount) total FROM Opportunity GROUP BY StageName.",
+  "A count: SELECT COUNT() FROM Contact. A summary row (made-up numbers): SELECT COUNT(Id), MAX(Amount) FROM Opportunity. An aggregate with an alias: SELECT StageName, COUNT(Id) cnt, SUM(Amount) total FROM Opportunity GROUP BY StageName.",
   "A mistake Salesforce reports: SELECT Id, Nme FROM Account (the page marks the place and offers Name). Or a wrong object: SELECT Id FROM Acount.",
   "A query that is refused before any request is made: SELECT Id FROM Account FOR VIEW. Text in quotes is fine: SELECT Id FROM Account WHERE Name = 'For View'.",
   "Type SELECT Id, Ow in the box for field suggestions, or SELECT Id, Owner. for the owner's fields. After FROM, object names are suggested.",

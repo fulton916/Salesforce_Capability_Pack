@@ -15,7 +15,7 @@ import {
   PAUSE_AT, MAX_ROWS, EXAMPLE_QUERY, starterQuery, tokenize, rowCol, offsetOf, checkQuery, selectItems, queryObject, flattenRecord, newResult, addRecords,
   addCountAnswer, columnsOf, childSummary, cellText, childLines, cellExport, exportRows, toTsv, recordLink, sortIndices, nextSort, filterIndices,
   columnWidths, progressText, statusLine, suggestionContext, filterSuggestions, fieldSuggestions, applySuggestion, nearMatches, markPosition,
-  explainError, didYouMean, fixName, rememberQuery, historyLabel,
+  explainError, didYouMean, fixName, rememberQuery, historyLabel, shortRead, suggestionIsTyped,
 } from "../tools/query/query-logic.js";
 import { createReader, queryPath, readObjects, readObjectFields, followPath, resolveChain } from "../tools/query/query-read.js";
 import { demoApi, DEMO_HINTS, BIG_ROWS } from "../tools/query/query-demo.js";
@@ -827,6 +827,130 @@ export async function run(test) {
     for (const q of ["SELECT Id FROM Account FOR VIEW"]) refused(q);
     for (const q of ["SELECT Id FROM Account WHERE Name = 'For View'", "SELECT Id, Nme FROM Account", "SELECT Id FROM Acount", "SELECT StageName, COUNT(Id) cnt, SUM(Amount) total FROM Opportunity GROUP BY StageName", "SELECT Id, Name, Email, Account.Name FROM Contact", "SELECT Id, Name, (SELECT Id, Name FROM Contacts) FROM Account LIMIT 10"]) accepted(q);
     for (const h of DEMO_HINTS) assert.ok(!/null/.test(h));
+  });
+
+  // ---------- fewer rows than Salesforce announced, paging, first-request failure, Enter, demo aggregates ----------
+  /** A fake client whose pages have the sizes given (uneven on purpose), then nextRecordsUrl until the last. */
+  const unevenApi = (records, sizes, totalSize = records.length) => {
+    const starts = [];
+    let at = 0;
+    for (const n of sizes) { starts.push([at, Math.min(at + n, records.length)]); at += n; }
+    return {
+      apiVersion: "67.0",
+      async get(p) {
+        const m = /-(\d+)$/.exec(p);
+        const k = m ? Number(m[1]) : 0;
+        const [a, b] = starts[k];
+        return { totalSize, done: k === starts.length - 1, records: records.slice(a, b), ...(k < starts.length - 1 ? { nextRecordsUrl: `/services/data/v67.0/query/01gU-${k + 1}` } : {}) };
+      },
+    };
+  };
+
+  await test("reader: uneven pages (a short one in the middle, a one-row one) lose and repeat nothing, also across pauses", async () => {
+    const records = recs(1000);
+    const api = unevenApi(records, [300, 37, 0, 400, 1, 262]);
+    for (const max of [10000, 250, 7, 1]) {
+      const r = createReader(api, "SELECT Id FROM Account");
+      const seen = [];
+      let out;
+      let guard = 0;
+      do { out = await r.readMore({ max, onPage: (rows) => seen.push(...rows) }); guard++; } while (out.status === "paused" && guard < 2000);
+      assert.equal(out.status, "complete", `max ${max}`);
+      assert.equal(out.read, 1000);
+      assert.equal(seen.length, 1000);
+      assert.deepEqual(seen.map((x) => x.Id), records.map((x) => x.Id), `same rows in the same order, max ${max}`);
+      assert.equal(new Set(seen.map((x) => x.Id)).size, 1000);
+      assert.equal(shortRead({ read: out.read, total: out.total, status: out.status, soql: "SELECT Id FROM Account", items: [] }), null);
+    }
+  });
+
+  await test("reader: Salesforce announcing more rows than it sends is reported by the numbers, and the page warns", async () => {
+    const soql = "SELECT Id, Field FROM FieldPermissions ORDER BY Id";
+    const api = unevenApi(recs(900), [500, 100, 300], 970);
+    const out = await createReader(api, soql).readMore({});
+    assert.deepEqual([out.status, out.read, out.total], ["complete", 900, 970]);
+    const w = shortRead({ read: out.read, total: out.total, status: out.status, soql, items: selectItems(soql) });
+    assert.equal(w.missing, 70);
+    assert.equal(w.line, "900 rows read, but Salesforce says there are 970.");
+    assert.match(w.warning, /^Salesforce left 70 out while sending them in steps\. To get them all, split the query into smaller parts, for example with a WHERE on the date or the first letters of a name\./);
+    const big = shortRead({ read: 22354, total: 22424, status: "complete", soql, items: selectItems(soql) });
+    assert.equal(big.line, "22,354 rows read, but Salesforce says there are 22,424.");
+    assert.match(big.warning, /^Salesforce left 70 out/);
+  });
+
+  await test("short read: no false warning for more rows, aggregates, GROUP BY, COUNT(), OFFSET, Stop, pauses, failures and the ceiling", () => {
+    const ok = (soql, read, total, status = "complete") => shortRead({ read, total, status, soql, items: selectItems(soql) });
+    assert.equal(ok("SELECT Id FROM Account", 105, 100), null); // more than announced
+    assert.equal(ok("SELECT Id FROM Account", 100, 100), null);
+    assert.equal(ok("SELECT Id FROM Account", 0, 0), null);
+    assert.equal(ok("SELECT Id FROM Account", 5, null), null); // no total known
+    assert.equal(ok("SELECT COUNT() FROM Account", 0, 25000), null);
+    assert.equal(ok("SELECT COUNT(Id), MAX(Amount) FROM Opportunity", 1, 80), null);
+    assert.equal(ok("SELECT StageName, COUNT(Id) FROM Opportunity GROUP BY StageName", 5, 80), null);
+    assert.equal(ok("SELECT Id FROM Account LIMIT 10 OFFSET 20", 10, 50), null);
+    assert.equal(ok("SELECT Id FROM Account", 40, 100, "stopped"), null);
+    assert.equal(ok("SELECT Id FROM Account", 40, 100, "paused"), null);
+    assert.equal(ok("SELECT Id FROM Account", 40, 100, "failed"), null);
+    assert.equal(ok("SELECT Id FROM Account", 200000, 900000, "ceiling"), null);
+    assert.ok(ok("SELECT Id FROM Account WHERE Name = 'OFFSET'", 40, 100)); // a word in quotes is not OFFSET
+    assert.ok(ok("SELECT Id FROM Account LIMIT 500", 40, 100));
+    assert.equal(ok("SELECT Id FROM Account", 99, 100).line, "99 rows read, but Salesforce says there are 100.");
+  });
+
+  await test("a query that fails on the first request reads no rows and the page offers nothing to export", async () => {
+    const out = await createReader(fakeApi(recs(5), { failAt: 0 }), "SELECT Id FROM Account").readMore({});
+    assert.deepEqual([out.status, out.read], ["failed", 0]);
+    const js = read(ext("tools", "query", "query.js"));
+    assert.match(js, /state\.status === "failed" && !res\.rows\.length\) \{\s*\n\s*\$\("#statusLine"\)\.textContent = ""/);
+    assert.match(js, /\$\("#csv"\)\.disabled = nothingToExport/);
+    assert.match(js, /\$\("#copyExcel"\)\.disabled = nothingToExport/);
+    assert.match(js, /if \(!res\.rows\.length\) \$\("#results"\)\.hidden = true/);
+    assert.match(js, /function download\(\) \{\s*\n\s*if \(!state\.res \|\| !state\.view\.length\) return;/);
+    assert.match(js, /function copyForExcel\(\) \{\s*\n\s*if \(!state\.res \|\| !state\.view\.length\) return;|async function copyForExcel\(\) \{\s*\n\s*if \(!state\.res \|\| !state\.view\.length\) return;/);
+    const html = read(ext("tools", "query", "query.html"));
+    assert.ok(html.includes('id="shortWarn"') && html.includes('role="alert"'));
+    assert.match(js, /shortWarn/);
+  });
+
+  await test("history list: the query text takes the full width, the button and details sit under it", () => {
+    const css = read(ext("tools", "query", "query.css"));
+    assert.match(css, /ul\.history li \{[^}]*flex-wrap: wrap/);
+    assert.match(css, /ul\.history code \{[^}]*flex: 1 1 100%/);
+  });
+
+  await test("Enter on a suggestion that is already typed is a new line; a partly typed one is still accepted", () => {
+    const item = { name: "Account", insert: "Account", label: "Account" };
+    assert.equal(suggestionIsTyped(item, "Account"), true);
+    assert.equal(suggestionIsTyped(item, "account"), true);
+    assert.equal(suggestionIsTyped(item, "Acc"), false);
+    assert.equal(suggestionIsTyped(item, ""), false);
+    assert.equal(suggestionIsTyped(null, "Account"), false);
+    assert.equal(suggestionIsTyped({ name: "Owner", insert: "Owner." }, "Owner"), false); // Enter adds the dot
+    const text = "SELECT Id FROM Account";
+    assert.equal(suggestionIsTyped(item, suggestionContext(text, text.length).partial), true);
+    const part = "SELECT Id FROM Acc";
+    assert.equal(suggestionIsTyped(item, suggestionContext(part, part.length).partial), false);
+    const js = read(ext("tools", "query", "query.js"));
+    assert.match(js, /if \(e\.key === "Enter" && \(e\.ctrlKey \|\| e\.metaKey\)\) \{ e\.preventDefault\(\); run\(\); return; \}/); // Ctrl+Enter always runs, before the list is looked at
+    assert.ok(js.indexOf('e.key === "Enter" && (e.ctrlKey') < js.indexOf("suggestionIsTyped(s.items"));
+  });
+
+  await test("demo: an aggregate without GROUP BY is one made-up row, not one row per record", async () => {
+    const api = demoApi();
+    const soql = "SELECT COUNT(Id), MAX(Amount) FROM Opportunity";
+    const res = newResult(soql);
+    const out = await createReader(api, soql).readMore({ onPage: (rows) => addRecords(res, rows) });
+    assert.deepEqual([out.status, out.read, out.total], ["complete", 1, 1]);
+    assert.equal(res.rows.length, 1);
+    assert.deepEqual(columnsOf(res).map((c) => c.label), ["expr0", "expr1"]);
+    assert.equal(res.rows[0].expr0, 80);
+    assert.equal(typeof res.rows[0].expr1, "number");
+    const aliased = "SELECT SUM(Amount) total FROM Opportunity";
+    const r2 = newResult(aliased);
+    await createReader(api, aliased).readMore({ onPage: (rows) => addRecords(r2, rows) });
+    assert.equal(r2.rows.length, 1);
+    assert.ok("total" in r2.rows[0]);
+    assert.equal(shortRead({ read: 1, total: 1, status: "complete", soql, items: selectItems(soql) }), null);
   });
 
   // ---------- registration ----------
