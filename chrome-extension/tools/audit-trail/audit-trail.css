@@ -15,9 +15,16 @@
 #progress { color: var(--muted); font-size: 14px; margin: 8px 0 0; min-height: 1.2em; }
 
 .alert.partial { margin: 0 0 16px; background: var(--warn-bg); color: var(--text); border-color: var(--warn); border-left-color: var(--warn); font-weight: 500; }
-.searchrow { display: flex; flex-direction: column; }
+.searchrow { display: flex; flex-direction: column; margin-bottom: 16px; }
 #search { width: 100%; font-size: 16px; padding: 8px 12px; }
-#searchHint { margin: 4px 0 12px; }
+.how { margin-top: 12px; font-size: 14px; }
+.how summary { cursor: pointer; color: var(--muted); }
+.how ul { margin: 8px 0 0; padding-left: 20px; }
+.how li { margin: 4px 0; }
+#typeTip { margin: 8px 0 0; max-width: 760px; }
+.emptybtns { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 16px; }
+.alert.partial p { margin: 0 0 8px; }
+.alert.partial button { margin: 0; }
 
 .facets { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; align-items: start; margin-bottom: 8px; }
 details.facet { border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); }
@@ -79,6 +86,10 @@ dl.facts dd { margin: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
 @media (max-width: 800px) {
   .facets { grid-template-columns: 1fr; }
   .readrow .field.person { flex-basis: 100%; max-width: none; }
+  /* On a phone every box is as wide as the screen allows, so the Type of change box is not narrower than When. */
+  .readrow .field { flex: 1 1 100%; }
+  .readrow select, .readrow input[type="date"] { width: 100%; max-width: 100%; }
+  #search::placeholder, #personInput::placeholder { font-size: 14px; } /* so the example text is not cut off */
   dl.facts { grid-template-columns: 1fr; gap: 0; }
   dl.facts dd { margin-bottom: 8px; }
   /* Stack each entry as a card, so nothing needs sideways scrolling. */
@@ -100,6 +111,8 @@ dl.facts dd { margin: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
 .alert.stale { margin: 0 0 16px; background: var(--warn-bg); color: var(--text); border-color: var(--warn); border-left-color: var(--warn); font-weight: 600; }
 td .sub.delegate, td .sub.how { display: block; font-size: 12px; color: var(--muted); }
 .tag-delegate { display: inline-block; margin-top: 4px; font-size: 12px; line-height: 18px; font-weight: 500; color: var(--text); background: var(--raised); border: 1px solid var(--line); border-radius: var(--radius); padding: 0 8px; }
-.older { margin: 0 0 12px; display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; }
-.older .hint { margin: 0; }
 #tzName { font: 500 13px var(--mono); }
+
+@media (max-width: 800px) {
+  .readrow .field#choiceBox select { max-width: 100%; }
+}
