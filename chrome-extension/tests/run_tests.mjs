@@ -103,6 +103,20 @@ await test("recognises Salesforce hosts", () => {
   for (const h of ["example.com", "salesforce.com.evil.io", "", null]) assert.ok(!isSalesforceHost(h), String(h));
 });
 
+await test("isSalesforceHost accepts only a plain host name", () => {
+  const ok = ["acme.my.salesforce.com", "acme--dev.sandbox.my.salesforce.com", "acme.lightning.force.com", "acme.my.salesforce-setup.com",
+    "acme.my.salesforce.mil", "acme.sfcrmproducts.cn", "ACME.My.Salesforce.COM", "salesforce.com", "login.salesforce.com", "a.vf.force.com", "x.visualforce.com", "x.cloudforce.com"];
+  for (const h of ok) assert.ok(isSalesforceHost(h), h);
+  const bad = ["evil.com/.salesforce.com", "evil.com#.salesforce.com", "evil.com:443/.force.com", "evil.com?.salesforce.com", "user@evil.com.salesforce.com",
+    "evil.com\\.salesforce.com", "acme.salesforce.com:443", "acme.salesforce.com:", "acme%2eevil.salesforce.com", "acme .salesforce.com", "acme.salesforce.com ",
+    "acme.salesforce.com\n", "ac\tme.salesforce.com", "acme.salesforce.com\u0000", "acme.salesforce.com.", ".salesforce.com", "acme..salesforce.com",
+    "-acme.salesforce.com", "acme-.salesforce.com", "ac_me.salesforce.com", "acmé.salesforce.com", "acme.salesforcе.com", "https://acme.salesforce.com",
+    "a".repeat(64) + ".salesforce.com", ("a.".repeat(130)) + "salesforce.com"];
+  for (const h of bad) assert.ok(!isSalesforceHost(h), JSON.stringify(h));
+  for (const h of [undefined, 5, {}, [], ["a.salesforce.com"], true]) assert.ok(!isSalesforceHost(h), String(h));
+  assert.ok(isSalesforceHost("a".repeat(63) + ".salesforce.com"));
+});
+
 await test("finds the API session for a Lightning tab", async () => {
   const cookies = fakeCookies([
     { name: "sid", domain: "acme.lightning.force.com", value: "00DORG!lightning" },
