@@ -11,6 +11,7 @@ import {
   PAUSE_AT, MAX_ROWS, starterQuery, checkQuery, newResult, addRecords, addCountAnswer, columnsOf, cellText, recordLink, sortIndices, nextSort,
   filterIndices, columnWidths, progressText, statusLine, suggestionContext, filterSuggestions, fieldSuggestions, applySuggestion, nearMatches,
   explainError, didYouMean, fixName, exportRows, toTsv, rememberQuery, historyLabel, shortRead, suggestionIsTyped,
+  rowsText, isIncomplete, csvFileName, incompleteNote, historyRowsText, versionNote,
 } from "./query-logic.js";
 import { createReader, readObjects, readObjectFields, followPath, resolveChain } from "./query-read.js";
 import { demoApi, DEMO_ORG, DEMO_HINTS } from "./query-demo.js";
@@ -49,7 +50,7 @@ const nf = (n) => Number(n).toLocaleString("en-US");
 const state = {
   api: null, orgName: "", linkHost: "",
   res: null, reader: null, control: null, run: 0, running: false, status: "complete", sql: "", text: "", tooling: false,
-  sort: null, filter: "", filterCache: new Map(), view: [], cols: [], widths: [], dirty: false, drawTimer: 0,
+  sort: null, filter: "", version: "", versionFailed: false, short: null, filterCache: new Map(), view: [], cols: [], widths: [], dirty: false, drawTimer: 0,
   history: [], sug: { items: [], active: -1, ctx: null, cursor: 0, seq: 0, timer: 0 },
 };
 
@@ -124,6 +125,21 @@ function resetView() {
   state.dirty = true;
   closeChild();
   $("#scroller").scrollTop = 0;
+  $("#scroller").scrollLeft = 0;
+}
+
+/** Forget the "Downloaded..." / "Copied..." message and the copy-it-yourself box (they belong to rows that may be gone). */
+function clearExportMessages() {
+  $("#copied").textContent = "";
+  $("#copyFallback").hidden = true;
+  $("#copyText").value = "";
+}
+
+/** The filter box and the filter in use go back to empty. */
+function clearFilter() {
+  clearTimeout(filterTimer);
+  $("#filter").value = "";
+  state.filter = "";
 }
 
 async function run() {
@@ -133,6 +149,8 @@ async function run() {
   const chk = checkQuery(text);
   if (!chk.ok) { showRefusal(chk, text); return; } // nothing is sent
   showError(null);
+  clearExportMessages();
+  clearFilter();
   if (state.control) state.control.cancel = true; // an older read still running is dropped: its pages never mix in
   const control = { stop: false, cancel: false };
   state.control = control;
@@ -143,6 +161,11 @@ async function run() {
   state.res = newResult(chk.soql);
   state.reader = createReader(state.api, chk.soql, { tooling: state.tooling });
   state.status = "complete";
+  state.short = null;
+  state.version = "";
+  $("#progress").textContent = "";
+  $("#childTitle").textContent = "";
+  $("#childNote").textContent = "";
   resetView();
   $("#results").hidden = false;
   $("#moreRow").hidden = true;
@@ -153,12 +176,14 @@ async function run() {
 async function readStep(token, control) {
   const res = state.res;
   setBusy(true);
+  clearExportMessages();
   renderStatus();
   $("#progress").textContent = "Sending the query...";
   const out = await state.reader.readMore({
     control, max: PAUSE_AT,
     onPage(records, read, total) {
       if (token !== state.run) return;
+      noteVersion();
       addRecords(res, records);
       res.total = total;
       $("#progress").textContent = progressText(read, total);
@@ -168,23 +193,39 @@ async function readStep(token, control) {
   if (token !== state.run || out.status === "cancelled") return;
   setBusy(false);
   $("#progress").textContent = "";
+  noteVersion();
   res.total = out.total;
   state.status = out.status;
   if (out.status === "complete" && !res.rows.length && res.items.length === 1 && res.items[0].kind === "count" && Number.isFinite(out.total)) addCountAnswer(res, out.total);
   if (out.status === "failed") {
     if (!res.rows.length) $("#results").hidden = true;
+    clearExportMessages();
+    if (res.rows.length) remember(); // what was read before the failure is still a partial answer
     await showQueryError(out.error);
   } else {
     showError(null);
-    remember(out);
+    remember();
   }
   state.dirty = true;
   draw(true);
   renderStatus();
 }
 
-function remember(out) {
-  state.history = rememberQuery(state.history, { soql: state.text, tooling: state.tooling, rows: out.read });
+function noteVersion() {
+  state.version = state.api.apiVersion;
+  state.versionFailed = state.api.versionListFailed === true;
+}
+
+/** The shortfall of the result now in memory (or null). */
+function shortNow() {
+  const res = state.res;
+  return res && !res.countOnly ? shortRead({ read: res.rows.length, total: res.total, status: state.status, soql: state.sql, items: res.items }) : null;
+}
+
+const incompleteNow = () => !!state.res && isIncomplete(state.status, shortNow());
+
+function remember() {
+  state.history = rememberQuery(state.history, { soql: state.text, tooling: state.tooling, rows: state.res.rows.length, incomplete: incompleteNow() });
   renderHistory();
 }
 
@@ -193,7 +234,7 @@ function renderStatus() {
   const more = state.reader && state.reader.hasMore;
   const filtered = !!state.filter.trim();
   const note = $("#countNote");
-  const short = res && !state.running && !res.countOnly ? shortRead({ read: res.rows.length, total: res.total, status: state.status, soql: state.sql, items: res.items }) : null;
+  const short = res && !state.running ? shortNow() : null;
   state.short = short;
   if (res && res.countOnly) {
     $("#statusLine").textContent = `Salesforce counted ${nf(res.total ?? res.rows[0]["COUNT()"])} rows.`;
@@ -209,6 +250,9 @@ function renderStatus() {
   warn.hidden = !short;
   warn.textContent = short ? `Warning: ${short.warning}` : "";
   note.hidden = true;
+  const vn = $("#versionNote");
+  vn.hidden = !state.version;
+  if (state.version) { const v = versionNote(state.version, state.versionFailed); vn.textContent = v.text; vn.classList.toggle("warn-text", v.warn); }
   const btn = $("#readMore");
   const canMore = !state.running && more && (state.status === "paused" || state.status === "stopped");
   $("#moreRow").hidden = !canMore;
@@ -218,7 +262,7 @@ function renderStatus() {
   }
   if (state.status === "ceiling" && !state.running) { note.hidden = false; note.textContent = `This page holds at most ${nf(MAX_ROWS)} rows. To see more, narrow the query with WHERE, or split it with LIMIT and OFFSET.`; }
   const n = state.view.length;
-  $("#csv").textContent = `Download CSV (${nf(n)} ${n === 1 ? "row" : "rows"}${short ? ", not all" : ""})`;
+  $("#csv").textContent = `Download CSV (${rowsText(n)}${res && !state.running && isIncomplete(state.status, short) ? ", not all" : ""})`;
   const nothingToExport = !res || !res.rows.length || n === 0; // never a header-only file, never the rows of an older query
   $("#csv").disabled = nothingToExport;
   $("#copyExcel").disabled = nothingToExport;
@@ -250,7 +294,7 @@ function renderHead() {
     ...cols.map((c) => {
       const dir = state.sort && state.sort.key === c.key ? state.sort.dir : "";
       return el("th", { scope: "col", "aria-sort": dir === "asc" ? "ascending" : dir === "desc" ? "descending" : "none", title: c.title ? `${c.label}: ${c.title}` : c.label },
-        el("button", { type: "button", text: `${c.label}${dir === "asc" ? " ▲" : dir === "desc" ? " ▼" : ""}`, onclick: () => { state.sort = nextSort(state.sort, c.key); state.dirty = true; draw(true); renderStatus(); const at = state.cols.indexOf(c); $("#headRow").children[at + 1]?.querySelector("button")?.focus(); } }));
+        el("button", { type: "button", text: `${c.label}${dir === "asc" ? " ▲" : dir === "desc" ? " ▼" : ""}`, onclick: () => { state.sort = nextSort(state.sort, c.key); clearExportMessages(); state.dirty = true; draw(true); renderStatus(); const at = state.cols.indexOf(c); $("#headRow").children[at + 1]?.querySelector("button")?.focus(); } }));
     }),
   );
   $("#table").style.width = `${64 + state.widths.reduce((a, w) => a + Math.round(w * 8 + 28), 0)}px`;
@@ -337,19 +381,17 @@ function flash(text) {
   setTimeout(() => { if ($("#copied").textContent === text) $("#copied").textContent = ""; }, 3000);
 }
 
-const shortNote = () => (state.short ? ` Not complete: Salesforce says there are ${nf(state.short.total)} rows and only ${nf(state.short.read)} were read.` : "");
+const exportNote = () => incompleteNote({ status: state.status, read: state.res.rows.length, total: state.res.total, short: shortNow() });
 
 function download() {
   if (!state.res || !state.view.length) return;
   const blob = new Blob([toCsv(currentRows())], { type: "text/csv;charset=utf-8" });
-  const d = new Date();
-  const p = (n) => String(n).padStart(2, "0");
-  const a = el("a", { href: URL.createObjectURL(blob), download: `query-${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}.csv` });
+  const a = el("a", { href: URL.createObjectURL(blob), download: csvFileName(new Date(), incompleteNow()) });
   document.body.append(a);
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 10000);
-  flash(`Downloaded ${nf(state.view.length)} rows.${shortNote()}`);
+  flash(`Downloaded ${rowsText(state.view.length)}.${exportNote()}`);
 }
 
 async function copyForExcel() {
@@ -358,8 +400,10 @@ async function copyForExcel() {
   try {
     await navigator.clipboard.writeText(text);
     $("#copyFallback").hidden = true;
-    flash(`Copied ${nf(state.view.length)} rows. Paste into Excel.${shortNote()}`);
+    $("#copyText").value = "";
+    flash(`Copied ${rowsText(state.view.length)}. Paste into Excel.${exportNote()}`);
   } catch {
+    $("#copied").textContent = "";
     $("#copyText").value = text;
     $("#copyFallback").hidden = false;
     $("#copyText").select();
@@ -488,7 +532,7 @@ function renderHistory() {
   $("#historyEmpty").hidden = state.history.length > 0;
   $("#history").replaceChildren(...state.history.map((e) => el("li", {},
     el("code", { text: historyLabel(e), title: e.soql }),
-    el("span", { class: "tagged", text: `${e.tooling ? "Setup data · " : ""}${e.rows === null ? "" : `${nf(e.rows)} rows read`}` }),
+    el("span", { class: "tagged", text: [e.tooling ? "Setup data" : "", historyRowsText(e)].filter(Boolean).join(" · ") }),
     el("button", { type: "button", text: "Put in the box", onclick: () => { loadQuery(e); $("#q").focus(); } }),
     el("button", { type: "button", text: "Run again", onclick: () => { loadQuery(e); run(); } }))));
 }
@@ -507,6 +551,7 @@ $("#readMore").addEventListener("click", async () => {
   if (!state.reader || state.running) return;
   const control = { stop: false, cancel: false };
   state.control = control;
+  showError(null);
   await readStep(state.run, control);
 });
 $("#csv").addEventListener("click", download);
@@ -515,7 +560,7 @@ $("#childClose").addEventListener("click", closeChild);
 let filterTimer = 0;
 $("#filter").addEventListener("input", () => {
   clearTimeout(filterTimer);
-  filterTimer = setTimeout(() => { state.filter = $("#filter").value; state.dirty = true; $("#scroller").scrollTop = 0; draw(true); renderStatus(); }, 150);
+  filterTimer = setTimeout(() => { state.filter = $("#filter").value; clearExportMessages(); state.dirty = true; $("#scroller").scrollTop = 0; draw(true); renderStatus(); }, 150);
 });
 for (const r of document.querySelectorAll('input[name="mode"]')) r.addEventListener("change", () => { closeSuggestions(); $("#sugNote").textContent = DEFAULT_NOTE; });
 

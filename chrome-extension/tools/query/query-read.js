@@ -4,6 +4,10 @@
 // Run a query (SOQL): the org reads. GET only, through SfApi: the query itself (read in steps, following nextRecordsUrl) and,
 // for the suggestions, the list of objects and the fields of one object. The query text was already checked by checkQuery
 // (query-logic.js) before anything here is called. Nothing is written, nothing is kept after the page closes.
+// Every read first asks the org for its newest API version (useNewestVersion, once per page). Salesforce leaves out, without
+// any sign, rows about objects that exist only in a newer version than the one asked for (seen: 1,972 of 2,000 FieldPermissions
+// rows with the totalSize also 1,972), so the default 67.0 is not good enough.
+import { useNewestVersion } from "../../shared/sfconn.js";
 import { PAUSE_AT, MAX_ROWS } from "./query-logic.js";
 
 const svc = (tooling) => (tooling ? "tooling/" : "");
@@ -27,12 +31,13 @@ export function queryPath(api, soql, tooling = false) {
  * "failed" or "cancelled". `read` counts every row delivered so far, over all calls.
  */
 export function createReader(api, soql, { tooling = false, maxRows = MAX_ROWS } = {}) {
-  let url = queryPath(api, soql, tooling);
+  let url = null; // set at the first read, after the API version is known
+  let started = false;
   let carry = [];
   let read = 0;
   let total = null;
   let finished = false;
-  const more = () => carry.length > 0 || (!finished && !!url);
+  const more = () => carry.length > 0 || !started || (!finished && !!url);
   return {
     get read() { return read; },
     get total() { return total; },
@@ -46,6 +51,12 @@ export function createReader(api, soql, { tooling = false, maxRows = MAX_ROWS } 
         carry = records.slice(take.length);
         if (take.length) { delivered += take.length; read += take.length; onPage?.(take, read, total); }
       };
+      if (!started) {
+        await useNewestVersion(api); // never throws: when the list cannot be read the default version stays (api.versionListFailed)
+        if (control.cancel) return result("cancelled");
+        started = true;
+        url = queryPath(api, soql, tooling);
+      }
       while (true) {
         if (control.cancel) return result("cancelled");
         if (carry.length) {
@@ -92,9 +103,10 @@ function cached(api, key, load) {
   return map.get(key);
 }
 
-/** Every object that can be queried: [{name, label, custom}], sorted by name. One read, kept for this page. */
-export function readObjects(api, tooling = false) {
-  return cached(api, `objects:${tooling}`, async () => {
+/** Every object that can be queried: [{name, label, custom}], sorted by name. One read, kept for this page (per API version). */
+export async function readObjects(api, tooling = false) {
+  await useNewestVersion(api);
+  return cached(api, `v${api.apiVersion}:objects:${tooling}`, async () => {
     const body = await api.get(`/services/data/v${api.apiVersion}/${svc(tooling)}sobjects/`);
     return (body?.sobjects || [])
       .filter((o) => o && typeof o.name === "string" && o.queryable !== false)
@@ -105,8 +117,9 @@ export function readObjects(api, tooling = false) {
 
 /** The fields and child relationships of one object: {label, fields: [{name, label, type, relationshipName, referenceTo}],
  *  children: [{name, object}]}. One read per object, kept for this page. */
-export function readObjectFields(api, object, tooling = false) {
-  return cached(api, `fields:${tooling}:${String(object).toLowerCase()}`, async () => {
+export async function readObjectFields(api, object, tooling = false) {
+  await useNewestVersion(api); // the cache key holds the version, so a list read with one version is never used for another
+  return cached(api, `v${api.apiVersion}:fields:${tooling}:${String(object).toLowerCase()}`, async () => {
     const d = await api.get(`/services/data/v${api.apiVersion}/${svc(tooling)}sobjects/${encodeURIComponent(object)}/describe/`);
     return {
       name: d?.name || object,

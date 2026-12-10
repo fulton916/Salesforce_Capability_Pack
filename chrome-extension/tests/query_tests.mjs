@@ -16,6 +16,7 @@ import {
   addCountAnswer, columnsOf, childSummary, cellText, childLines, cellExport, exportRows, toTsv, recordLink, sortIndices, nextSort, filterIndices,
   columnWidths, progressText, statusLine, suggestionContext, filterSuggestions, fieldSuggestions, applySuggestion, nearMatches, markPosition,
   explainError, didYouMean, fixName, rememberQuery, historyLabel, shortRead, suggestionIsTyped,
+  rowsText, isIncomplete, csvFileName, incompleteNote, historyRowsText, versionNote,
 } from "../tools/query/query-logic.js";
 import { createReader, queryPath, readObjects, readObjectFields, followPath, resolveChain } from "../tools/query/query-read.js";
 import { demoApi, DEMO_HINTS, BIG_ROWS } from "../tools/query/query-demo.js";
@@ -33,6 +34,7 @@ function fakeApi(records, { pageSize = 2000, totalSize = records.length, failAt 
   return {
     apiVersion: "67.0", log,
     async get(p) {
+      if (p === "/services/data/") return [{ version: "66.0" }, { version: "67.0" }]; // the list of versions (not logged: it is not a query)
       log.push(p);
       if (hold) await hold(log.length);
       const call = log.length - 1;
@@ -838,6 +840,7 @@ export async function run(test) {
     return {
       apiVersion: "67.0",
       async get(p) {
+        if (p === "/services/data/") return [{ version: "67.0" }];
         const m = /-(\d+)$/.exec(p);
         const k = m ? Number(m[1]) : 0;
         const [a, b] = starts[k];
@@ -872,10 +875,12 @@ export async function run(test) {
     const w = shortRead({ read: out.read, total: out.total, status: out.status, soql, items: selectItems(soql) });
     assert.equal(w.missing, 70);
     assert.equal(w.line, "900 rows read, but Salesforce says there are 970.");
-    assert.match(w.warning, /^Salesforce left 70 out while sending them in steps\. To get them all, split the query into smaller parts, for example with a WHERE on the date or the first letters of a name\./);
+    assert.match(w.warning, /^Salesforce announced 970 rows but sent 900\. 70 are missing, and the page cannot tell which\. Try splitting the query into smaller parts/);
+    assert.ok(!/while sending/.test(w.warning));
     const big = shortRead({ read: 22354, total: 22424, status: "complete", soql, items: selectItems(soql) });
     assert.equal(big.line, "22,354 rows read, but Salesforce says there are 22,424.");
-    assert.match(big.warning, /^Salesforce left 70 out/);
+    assert.match(big.warning, /^Salesforce announced 22,424 rows but sent 22,354\. 70 are missing/);
+    assert.match(shortRead({ read: 99, total: 100, status: "complete", soql, items: selectItems(soql) }).warning, /1 is missing/);
   });
 
   await test("short read: no false warning for more rows, aggregates, GROUP BY, COUNT(), OFFSET, Stop, pauses, failures and the ceiling", () => {
@@ -952,6 +957,107 @@ export async function run(test) {
     assert.ok("total" in r2.rows[0]);
     assert.equal(shortRead({ read: 1, total: 1, status: "complete", soql, items: selectItems(soql) }), null);
   });
+
+  // ---------- the newest API version, incomplete results, wording ----------
+  /** A fake org: its newest version is 68.0; a read through an older one silently leaves out the rows of newer objects. */
+  const versionedOrg = ({ list = [{ version: "66.0" }, { version: "67.0" }, { version: "68.0" }], failList = false } = {}) => {
+    const all = recs(2000);
+    const calls = [];
+    return {
+      apiVersion: "67.0", calls,
+      async get(p) {
+        calls.push(p);
+        if (p === "/services/data/") { if (failList) throw new SalesforceError("no", { status: 500 }); return list; }
+        const v = /\/v(\d+\.\d)\//.exec(p)[1];
+        if (/\/query\//.test(p)) { const rows = Number(v) >= 68 ? all : all.slice(0, 1972); return { totalSize: rows.length, done: true, records: rows }; }
+        if (/\/sobjects\/?$/.test(p)) return { sobjects: [{ name: `Obj${v}`, label: v, queryable: true }] };
+        return { name: "Account", label: v, fields: [{ name: `F${v}`, label: v, type: "string" }], childRelationships: [] };
+      },
+    };
+  };
+
+  await test("version: the first query goes through the org's newest API version, not 67.0, and gets every row", async () => {
+    const api = versionedOrg();
+    const out = await createReader(api, "SELECT Id FROM FieldPermissions LIMIT 2000").readMore({});
+    assert.deepEqual([out.status, out.read, out.total], ["complete", 2000, 2000]);
+    assert.equal(api.apiVersion, "68.0");
+    assert.equal(api.calls[0], "/services/data/");
+    assert.ok(api.calls[1].startsWith("/services/data/v68.0/query/"));
+    assert.equal(api.calls.filter((c) => c === "/services/data/").length, 1);
+    const old = versionedOrg({ list: [{ version: "67.0" }] }); // the control: through 67.0 the same org gives fewer rows
+    assert.equal((await createReader(old, "SELECT Id FROM FieldPermissions").readMore({})).read, 1972);
+  });
+
+  await test("version: the object list, the describe and the setup data mode use the newest version once, and the caches never mix versions", async () => {
+    const api = versionedOrg();
+    const objs = await readObjects(api, false);
+    assert.equal(objs[0].name, "Obj68.0");
+    const d = await readObjectFields(api, "Account", true);
+    assert.equal(d.fields[0].name, "F68.0");
+    assert.ok(api.calls.includes("/services/data/v68.0/tooling/sobjects/Account/describe/"));
+    await createReader(api, "SELECT Id FROM ApexClass", { tooling: true }).readMore({});
+    assert.ok(api.calls.some((c) => c.startsWith("/services/data/v68.0/tooling/query/")));
+    assert.ok(!api.calls.some((c) => c.startsWith("/services/data/v67.0/")));
+    assert.equal(api.calls.filter((c) => c === "/services/data/").length, 1);
+    // an answer cached under one version is not used once the page works with another
+    const mixed = versionedOrg();
+    mixed.apiVersion = "67.0";
+    mixed.newestVersionPromise = Promise.resolve("67.0");
+    assert.equal((await readObjects(mixed, false))[0].name, "Obj67.0");
+    mixed.apiVersion = "68.0";
+    assert.equal((await readObjects(mixed, false))[0].name, "Obj68.0");
+  });
+
+  await test("version: when the list of versions cannot be read, 67.0 is used and the note says so in plain words", async () => {
+    const api = versionedOrg({ failList: true });
+    const out = await createReader(api, "SELECT Id FROM FieldPermissions").readMore({});
+    assert.equal(out.read, 1972);
+    assert.equal(api.apiVersion, "67.0");
+    assert.equal(api.versionListFailed, true);
+    const n = versionNote(api.apiVersion, api.versionListFailed);
+    assert.equal(n.warn, true);
+    assert.equal(n.text, "The page could not find the newest version of the Salesforce API, so it used version 67.0. Rows about newer features may be missing.");
+    assert.deepEqual(versionNote("68.0", false), { warn: false, text: "Read with Salesforce API version 68.0." });
+  });
+
+  await test("incomplete: pause, Stop, a failure, the ceiling and a shortfall all look incomplete; only a whole answer does not", () => {
+    for (const st of ["paused", "stopped", "failed", "ceiling"]) assert.equal(isIncomplete(st, null), true, st);
+    assert.equal(isIncomplete("complete", null), false);
+    assert.equal(isIncomplete("complete", { read: 1, total: 2 }), true);
+    assert.equal(historyRowsText({ rows: 4000, incomplete: true }), "4,000 rows read, not all");
+    assert.equal(historyRowsText({ rows: 3, incomplete: false }), "3 rows read");
+    assert.equal(historyRowsText({ rows: 1 }), "1 row read");
+    assert.equal(historyRowsText({ rows: null, incomplete: true }), "");
+    const h = rememberQuery([], { soql: "SELECT Id FROM A", tooling: false, rows: 4000, incomplete: true });
+    assert.equal(h[0].incomplete, true);
+    assert.equal(rememberQuery(h, { soql: "SELECT Id FROM A", tooling: false, rows: 9 })[0].incomplete, false); // a newer run replaces the entry
+    assert.equal(incompleteNote({ status: "complete", read: 3, total: 3, short: null }), "");
+    assert.equal(incompleteNote({ status: "paused", read: 10000, total: 25000, short: null }), " Not complete: only 10,000 of 25,000 rows were read.");
+    assert.equal(incompleteNote({ status: "failed", read: 1, total: null, short: null }), " Not complete: only 1 row was read, and the total is not known.");
+    assert.equal(incompleteNote({ status: "complete", read: 22354, total: 22424, short: { read: 22354, total: 22424 } }), " Not complete: Salesforce announced 22,424 rows but sent 22,354.");
+    const d = new Date(2026, 11, 9, 8, 5);
+    assert.equal(csvFileName(d, false), "query-20261209-0805.csv");
+    assert.equal(csvFileName(d, true), "query-20261209-0805-not-all.csv");
+    assert.equal(rowsText(1), "1 row");
+    assert.equal(rowsText(0), "0 rows");
+    assert.equal(rowsText(12345), "12,345 rows");
+  });
+
+  await test("page: a new query clears the copy-yourself box, messages and the filter; failures and filter or sort changes clear the messages; one-row wording", () => {
+    const js = read(ext("tools", "query", "query.js"));
+    const body = (name) => { const i = js.indexOf(`function ${name}(`); assert.ok(i >= 0, name); const j = js.indexOf("\n}\n", i); return js.slice(i, j); };
+    assert.ok(/clearExportMessages\(\);\s*clearFilter\(\);/.test(body("run")), "run clears messages and filter");
+    assert.ok(!/clearFilter/.test(body("readStep")), "Read more keeps the filter");
+    assert.ok(/clearExportMessages\(\)/.test(body("readStep")));
+    assert.ok(/status === "failed"[\s\S]*clearExportMessages\(\)/.test(body("readStep")));
+    assert.ok(/clearExportMessages\(\); state\.dirty/.test(js), "a sort or a filter change clears them");
+    assert.ok(/function clearExportMessages\(\) \{[^}]*copyFallback[^}]*copyText[^}]*\}/.test(js.replace(/\n/g, " ")));
+    assert.ok(js.includes("rowsText(state.view.length)") && !js.includes("rows.${"), "one row is written as 1 row");
+    assert.ok(js.includes("csvFileName(new Date(), incompleteNow())"));
+    assert.ok(js.includes("historyRowsText(e)"));
+    assert.ok(/function resetView\(\) \{[\s\S]*sort = null[\s\S]*closeChild\(\)/.test(js));
+  });
+
 
   // ---------- registration ----------
   await test("registration: the tool is the first developer tool, last in the list, and starts from the page's object", () => {

@@ -549,8 +549,44 @@ export function shortRead({ read, total, status, soql, items }) {
   return {
     read, total, missing,
     line: `${nf(read)} ${read === 1 ? "row" : "rows"} read, but Salesforce says there ${total === 1 ? "is" : "are"} ${nf(total)}.`,
-    warning: `Salesforce left ${nf(missing)} out while sending them in steps. To get them all, split the query into smaller parts, for example with a WHERE on the date or the first letters of a name. A download or copy holds only the ${nf(read)} rows read.`,
+    warning: `Salesforce announced ${nf(total)} rows but sent ${nf(read)}. ${nf(missing)} ${missing === 1 ? "is" : "are"} missing, and the page cannot tell which. Try splitting the query into smaller parts, for example with a WHERE on the date or the first letters of a name. A download or copy holds only the ${nf(read)} rows read.`,
   };
+}
+
+/** "1 row" / "4,000 rows". */
+export function rowsText(n) {
+  return `${nf(n)} ${n === 1 ? "row" : "rows"}`;
+}
+
+/** Is this result not the whole answer? Any status but "complete" (paused, stopped, failed, ceiling) or a shortfall (`short` from shortRead). */
+export function isIncomplete(status, short) {
+  return status !== "complete" || !!short;
+}
+
+/** The file name of a CSV download: query-YYYYMMDD-HHMM.csv, or query-YYYYMMDD-HHMM-not-all.csv for an incomplete result. */
+export function csvFileName(date, incomplete = false) {
+  const p = (n) => String(n).padStart(2, "0");
+  return `query-${date.getFullYear()}${p(date.getMonth() + 1)}${p(date.getDate())}-${p(date.getHours())}${p(date.getMinutes())}${incomplete ? "-not-all" : ""}.csv`;
+}
+
+/** The sentence added to "Downloaded..." and "Copied..." for an incomplete result ("" for a whole one). */
+export function incompleteNote({ status, read, total, short }) {
+  if (!isIncomplete(status, short)) return "";
+  if (short) return ` Not complete: Salesforce announced ${nf(short.total)} rows but sent ${nf(short.read)}.`;
+  return Number.isFinite(total) ? ` Not complete: only ${nf(read)} of ${nf(total)} rows were read.` : ` Not complete: only ${nf(read)} ${read === 1 ? "row was" : "rows were"} read, and the total is not known.`;
+}
+
+/** What a remembered query says about its rows: "4,000 rows read", or "4,000 rows read, not all". "" when the count is unknown. */
+export function historyRowsText(e) {
+  if (e.rows === null || e.rows === undefined) return "";
+  return `${nf(e.rows)} ${e.rows === 1 ? "row" : "rows"} read${e.incomplete ? ", not all" : ""}`;
+}
+
+/** The note about the API version a read used. `failed`: the list of versions could not be read, so the default was used. */
+export function versionNote(version, failed) {
+  return failed
+    ? { warn: true, text: `The page could not find the newest version of the Salesforce API, so it used version ${version}. Rows about newer features may be missing.` }
+    : { warn: false, text: `Read with Salesforce API version ${version}.` };
 }
 
 /** True when the highlighted suggestion is what was typed already (not case sensitive), so Enter should be an ordinary new line. */
@@ -815,11 +851,11 @@ export function fixName(text, pos, wrong, name) {
 // ---------- queries run in this page session ----------
 
 /** Add a run to the list (newest first), without repeats and at most `max`. Pure: returns a new list. */
-export function rememberQuery(list, { soql, tooling, rows }, max = MAX_HISTORY) {
+export function rememberQuery(list, { soql, tooling, rows, incomplete = false }, max = MAX_HISTORY) {
   const norm = (q) => String(q).replace(/\s+/g, " ").trim();
   const key = `${tooling ? "t" : "d"}|${norm(soql)}`;
   const rest = list.filter((e) => `${e.tooling ? "t" : "d"}|${norm(e.soql)}` !== key);
-  return [{ soql, tooling: !!tooling, rows: Number.isFinite(rows) ? rows : null }, ...rest].slice(0, max);
+  return [{ soql, tooling: !!tooling, rows: Number.isFinite(rows) ? rows : null, incomplete: !!incomplete }, ...rest].slice(0, max);
 }
 
 /** One line of a remembered query for a list: its first characters on one line. */

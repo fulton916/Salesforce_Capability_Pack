@@ -216,6 +216,7 @@ export function demoApi({ delayMs = 0, bigRows = BIG_ROWS } = {}) {
       const defs = tooling ? TOOLING : OBJECTS;
       const q = u.searchParams.get("q");
       let m;
+      if (p === "/services/data/") return [{ version: "67.0", label: "Demo", url: "/services/data/v67.0" }];
       if (q !== null) {
         const soql = q;
         const objName = queryObject(soql);
