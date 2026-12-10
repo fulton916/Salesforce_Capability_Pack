@@ -211,11 +211,11 @@ export async function run(test) {
   });
 
   await test("hierarchy: CSV guards cells that Excel would run as a formula", () => {
-    const t = buildTree([rec("1", null, "=SUM(A1)"), rec("2", "1", "-5"), rec("3", "1", "Say \"hi\", ok")]);
+    const t = buildTree([rec("1", null, "=SUM(A1)"), rec("2", "1", "-5-1"), rec("3", "1", "Say \"hi\", ok")]);
     const csv = toCsv(exportRows(t));
     assert.ok(csv.startsWith("﻿Level 1,Level 2,API name,Path\r\n"));
     assert.ok(csv.includes("'=SUM(A1)"));
-    assert.ok(csv.includes(",'-5,"));
+    assert.ok(csv.includes(",'-5-1,"));
     assert.ok(csv.includes('"Say ""hi"", ok"'));
   });
 

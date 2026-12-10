@@ -3,7 +3,7 @@
 (Formerly the `sf-psg-compare` folder. Saved group files still use the schema ids `sf-psg-snapshot/1`, `/2` and `/3`.)
 
 A Chrome extension with read-only tools: **Compare permission set groups**, **User access summary and
-comparison**, **What broke since yesterday?**, **Einstein Activity Capture (email and calendar)**, **Territory & role hierarchy**, **Why can a user see this record?**, **Where is it used?**,
+comparison**, **What broke since yesterday?**, **Einstein Activity Capture (email and calendar)**, **Territory & role hierarchy**, **Why can a user see this record?**, **All fields of this record**, **Where is it used?**,
 **Page details for a ticket**, **Error Tracer: read a debug log**, **Where does a user get this permission?**, **Who has this permission?**, **Why can't this user log in?** and
 **Search the Setup Audit Trail** and **Why does this case have this owner?**. A developer tool, **Run a query (SOQL)**, is off until you turn on "Show developer tools in the menu" in Settings.
 
@@ -32,6 +32,10 @@ Why can a user see this record?:
 - How can this user see the record I have open: owner, role hierarchy, which sharing rule (and which roles it shares from and to), a team, a
   territory, a manual share, the org-wide default, View All?
 - Why can one user see it and another can't, and what would change that?
+
+All fields of this record:
+- What is the value of a field that is not on the page layout of the record I have open, and can I copy it?
+- What are the label, the API name and the type of every field, and which fields are empty?
 
 Where is it used?:
 - I am about to change how Account records work. Which flows run when one is created, updated or deleted, in what order, and which other flows change or read Account records?
@@ -537,6 +541,37 @@ against the case as it is now).
 Try it: `python dev/dev_server.py --no-org`, then open <http://127.0.0.1:8765/tools/case-routing/case-routing.html?demo=1> (a made-up case).
 Against an org: `--target-org <alias>` and `?dev=1&record=<case Id>`.
 
+## All fields of this record
+
+For an admin who has a record open and needs a value that is not on its page layout. Open a record, click the icon and choose
+**All fields of this record**. The page also takes a pasted record Id (15 or 18 characters) or the address of a record page, so it works
+without an open record.
+
+- **At the top:** the object, the record name, the record Id (with a Copy button), the record type if there is one, who created it and when, and who
+  last changed it and when. **Refresh** reads the record again. The headings name the record (its name and object). If you start another lookup while one is still reading, the newest wins; an empty or invalid box shows its sentence and hides the earlier record.
+- **Every field the Salesforce user may see**, sorted by label: the label, the API name and the type in plain words (for example "Formula, date" or
+  "Text, part of Billing Address"), and the value. Salesforce only returns the fields you are allowed to see, so a field that is missing may be hidden
+  from you by field-level security; the page says so once.
+- **Values in plain words.** A picklist shows its label, and the stored value underneath when it differs (also for multi-select). A lookup shows the other record's name,
+  with its Id underneath, also when it can point to several kinds of record (Owner, Name, Related To; the kind is added in brackets) and when the name field is not `Name`
+  (a Case shows its case number). A lookup whose name cannot be read shows its Id and says so on the row; it is never shown as empty. A date and time shows in your time zone
+  with the stored value underneath; a date without a time is written from its own parts, so it never moves to another day. A time of day is shown as stored (it has no date to move). Numbers,
+  percent and currency use the field's decimal places (a whole number from 1000 to 9999, such as a fiscal year, has no thousands separator) (the currency code shows when the record has one, and the raw number when the shown one is rounded). A checkbox is Yes or No.
+  A long text keeps its line breaks and folds after four lines with **Show all**. **(empty)** is not the same as 0 or No. File fields (they hold a file) are never downloaded.
+  An address, a name or a geolocation shows once as one row; its parts also have rows, marked "part of ...".
+- **Search and hide empty.** One box finds by label, API name or value (also the name shown for a lookup and the label of a picklist); every word must match, in any order.
+  **Hide empty fields** hides the fields with no value. A line says "Showing 14 of 212 fields".
+- **Copy and Excel.** Each row has **Copy** for its value (and one for its stored value). **Copy the shown fields** and **Download for Excel** both take the fields currently shown (the button says how many,
+  or "all fields"): label, API name, type, value and stored value. The file is a CSV where a cell that begins with = + - or @ gets an apostrophe in front so Excel shows it as text (a plain negative number such as -96.797 does not), and the page says how many values that is, by the download button.
+- **When it cannot read.** Each of these gets its own sentence: an Id with no object (the prefix is not used by any object you can read), an object whose fields cannot be read this way, a record you are not
+  allowed to read, a deleted record (found in the Recycle Bin), a record Salesforce cannot find for you (typo, gone for good or not visible to you), an expired login (reload the Salesforce tab) and a lost connection. Names
+  of lookups that could not be read are counted in one sentence above the list. Nothing that could not be read is shown as empty; a field the record did not return says "Not returned by Salesforce".
+
+What it reads (GET only): the list of objects, the object's field description, the record itself with a query (`SELECT FIELDS(ALL) FROM <Object> WHERE Id = '...' LIMIT 1`; when Salesforce refuses that for an object, the same query with the field names from the field description, split over several queries and merged; a part that fails leaves its fields marked "Not returned by Salesforce", with a sentence that says how many), and one `SELECT Id, <name field> ... WHERE Id IN (...)` per kind of linked record. A record is never read with a record GET (`/sobjects/<Object>/<Id>`), because that sets the record's Last Viewed Date and would change your **Recently viewed** list: this page does not change Recently viewed (checked in a developer org: the Last Viewed Date of a contact and an account was the same before and after). It reads with the org's newest Salesforce version, so fields added in a recent release are listed; if that version cannot be checked, the page says so. When no row comes back it checks `queryAll` for the Id to tell a deleted record from one that is not visible. A record with no record type (Salesforce's "master" record type) shows "No record type". Nothing is stored and nothing is written.
+
+Not checked in the extension's own cookie session: the page was checked through the dev server (`?dev=1`) against a developer org. Try it: `python dev/dev_server.py --no-org`, then open
+<http://127.0.0.1:8765/tools/record-fields/record-fields.html?demo=1> (a made-up account; the page lists more Ids to paste, for each error and for a 650-field object). Against an org: `--target-org <alias>` and `?dev=1&record=<record Id>`.
+
 ## Install (unpacked, for your own browser)
 
 New to GitHub or to loading an extension? Follow the [step-by-step instructions](../README.md#get-the-chrome-extension) in the main README.
@@ -582,6 +617,7 @@ push it by policy.
    differ"), **User access summary and comparison** ("See what a user can access, compare two users or the same person in two orgs (also their email and calendar connection)"),
    **Territory & role hierarchy** ("See the whole territory or role tree; export it for Excel"),
    **Why can a user see this record?** ("Explain who can see the record open in this tab, and why"),
+   **All fields of this record** ("See every field of the record open in this tab, including those not on the page layout, with labels, values and API names"),
    **Where is it used?** ("Find the flows, Apex, page layouts, validation rules and other places that use an object, a field or a record Id"),
    **What broke since yesterday?** ("See in plain words what failed in this org and what needs attention now: flows, background jobs, data loads, deployments, failed sign-ins, approvals waiting on inactive people, limits and quiet integrations"),
    **Einstein Activity Capture (email and calendar)** ("See who is in each configuration and who is not connected; prepare adds, moves and removes for Salesforce Inspector"),
@@ -993,7 +1029,7 @@ one again, or press **Show all tools**, to bring it back. Each change saves at o
 
 **Change the order.** The menu lists the tools in the order Settings shows them. Moves stay inside a group: a developer tool moves only among developer tools, and the first and last tool of each group have that arrow switched off. Press the up or down arrow beside a tool to move it
 one place (the arrow stays under your keyboard focus, so you can press it again), or drag a row to a new place. The default order is:
-Compare permission set groups, User access summary and comparison, What broke since yesterday?, Territory & role hierarchy, Why can a user see this record?,
+Compare permission set groups, User access summary and comparison, What broke since yesterday?, Territory & role hierarchy, Why can a user see this record?, All fields of this record,
 Where is it used?, Where does a user get this permission?, Who has this permission?, Why can't this user log in?, Search the Setup Audit Trail, Why does this case have this owner?,
 Einstein Activity Capture (email and calendar), Page details for a ticket, Error Tracer: read a debug log. The developer group has one tool so far: Run a query (SOQL). **Put tools back in the default order** returns both groups to it and does not change which tools are on
 or off. Tools you have turned off still show in Settings, so you can move them and turn them back on.
@@ -1038,6 +1074,7 @@ python dev/dev_server.py --no-org
 Open <http://127.0.0.1:8765/tools/compare-groups/compare-groups.html?demo=1> (two made-up groups from `samples/`)
 or <http://127.0.0.1:8765/tools/user-access/user-access.html?demo=1> (two made-up users) or
 <http://127.0.0.1:8765/tools/record-access/record-access.html?demo=1> (a made-up account and two made-up users) or
+<http://127.0.0.1:8765/tools/record-fields/record-fields.html?demo=1> (a made-up account with every kind of value) or
 <http://127.0.0.1:8765/tools/error-tracer/error-tracer.html?demo=1> (five made-up debug logs) or
 <http://127.0.0.1:8765/tools/who-grants/who-grants.html?demo=1> (a made-up org and three users) or
 <http://127.0.0.1:8765/tools/audit-trail/audit-trail.html?demo=1> (480 made-up audit trail entries).
@@ -1094,6 +1131,8 @@ Each tool has its own folder under `tools/`: `<tool>.html/.js/.css` is the page,
 | `tools/hierarchy/hierarchy.*` | The Territory & role hierarchy page (html, js, and extra css on top of `shared/pack.css`) |
 | `tools/hierarchy/hierarchy-logic.js` | Builds, searches and exports a hierarchy (tree, branch, Excel layout). Pure, no browser APIs |
 | `tools/hierarchy/hierarchy-read.js` | Reads territory models and territories from the org (`SELECT` only; roles come from `shared/roles-read.js`) |
+| `tools/record-fields/record-fields.*` | The All fields of this record page (html, js, and extra css on top of `shared/pack.css`) |
+| `tools/record-fields/record-fields-logic.js`, `-read.js`, `-demo.js` | Pure value formatting, rows, search, copy and CSV; the reads (GET only); the made-up org for the demo and the tests |
 | `tools/record-access/record-access.*` | The Why can a user see this record? page (html, js, and extra css on top of `shared/pack.css` and `shared/user-picker.css`) |
 | `tools/record-access/record-access-logic.js` | The route reasoning, the two-user difference, the verdict and the plain-text export. Pure, no browser APIs |
 | `shared/metadata-read.js` | The one Metadata API read (`readMetadata`, SOAP, only the allow-listed type SharingRules, names checked, fixed request), plus a small XML reader. The only code that sets a request method other than GET (a test checks) |
@@ -1135,7 +1174,7 @@ Each tool has its own folder under `tools/`: `<tool>.html/.js/.css` is the page,
 | `tools/audit-trail/audit-trail-read.js` | The query text and the pager (`SELECT COUNT()`, then `SELECT` pages with progress, Stop, a 50,000 cap, the continuation for older entries and plain errors). GET only |
 | `shared/urlcontext.js` | Turns a Salesforce page address into an object and field. Pure |
 | `shared/sfread.js` | `readOrg`: the org name and edition shown in each page's header |
-| `shared/csv.js` | `toCsv`: CSV with a BOM, formula-guarded. Pure |
+| `shared/csv.js` | `toCsv`: CSV with a BOM, formula-guarded (a plain negative number is not guarded); `csvGuards`: the rule. Pure |
 | `shared/pack.css` | The stylesheet every page loads first |
 | `shared/sfconn.js` | Session lookup and REST client (query with paging, describe, and `getText` for a plain-text GET such as a log body) |
 | `tools/compare-groups/compare-groups-read.js` | Reads one group into a snapshot |
