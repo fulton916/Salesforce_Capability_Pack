@@ -11,7 +11,7 @@ import { TOOLS } from "../shared/tool-list.js";
 import { FEEDBACK_TOOLS } from "../shared/feedback.js";
 import {
   statusInfo, howInfo, annotateLogins, hoursOf, dayWords, insideHours, ipInRanges, signInRule, analyze, copyText, copyWithFallback, demoModel,
-  setupUrl, whenStamp, clock, zoneParts, errorWords, PlainError, connectErrorWords, SessionLookupError, FACTS_SCHEMA,
+  setupUrl, whenStamp, isSystemUserType, clock, zoneParts, errorWords, PlainError, connectErrorWords, SessionLookupError, FACTS_SCHEMA,
 } from "../tools/login-check/login-check-logic.js";
 import { readLoginFacts, loginHistoryQuery, profileQuery, userLoginQuery, verificationQuery, assignmentQuery } from "../tools/login-check/login-check-read.js";
 
@@ -63,6 +63,11 @@ export async function run(test) {
     assert.equal(statusInfo("Success").ok, true);
     assert.equal(statusInfo("Invalid Password").kind, "wrongPassword");
     assert.equal(statusInfo("Failed: Computer activation required").kind, "verification");
+    assert.equal(statusInfo("Restricted Time").kind, "hours");
+    assert.equal(statusInfo("Restricted IP").kind, "ip");
+    assert.equal(statusInfo("Failed: API security token required").kind, "apiToken");
+    assert.equal(statusInfo("Failed: SOAP Login Disabled").kind, "soapDisabled");
+    // Texts that were not seen in a real org are still matched loosely.
     assert.equal(statusInfo("Password Lockout").kind, "locked");
     assert.equal(statusInfo("Failed: Login Hours").kind, "hours");
     assert.equal(statusInfo("Failed: Not located in a trusted IP range").kind, "ip");
@@ -116,8 +121,22 @@ export async function run(test) {
     assert.deepEqual(zoneParts(new Date("2026-12-09T20:00:00Z"), "America/Los_Angeles"), { day: 3, minutes: 720 });
   });
 
-  await test("hours: a missing or equal start and end, or an unknown zone, is unsure, never guessed", () => {
-    const days = hoursOf({ ...week(480, 1020), saturdayStart: 0, saturdayEnd: 0, sundayStart: null, sundayEnd: null });
+  await test("hours: start equal to end is CLOSED that day; both null is NO LIMIT; 0 to 1440 is all day (checked with real sign-ins)", () => {
+    const days = hoursOf({ ...week("480", "1020"), saturdayStart: "0", saturdayEnd: "0", sundayStart: null, sundayEnd: null, fridayStart: "0", fridayEnd: "1440" });
+    assert.equal(dayWords(days[6]).kind, "closed");
+    assert.equal(dayWords(days[0]).kind, "noLimit");
+    assert.equal(dayWords(days[5]).kind, "allDay");
+    assert.equal(dayWords(days[1]).text, "8:00 AM to 5:00 PM");
+    assert.equal(insideHours(days, new Date("2026-12-12T20:00:00Z"), "UTC").state, "outside"); // a Saturday: closed
+    assert.equal(insideHours(days, new Date("2026-12-13T03:00:00Z"), "UTC").state, "inside"); // a Sunday, no limit, even at 3 AM
+    assert.equal(insideHours(days, new Date("2026-12-11T03:00:00Z"), "UTC").state, "inside"); // a Friday, all day
+    assert.equal(hoursOf({ ...week(null, null) }), null, "every day null means no hours set");
+  });
+
+  await test("hours: only a half-set or unreadable day is unsure, and so is an unknown zone", () => {
+    const days = hoursOf({ ...week(480, 1020), saturdayStart: 480, saturdayEnd: null, sundayStart: "abc", sundayEnd: "0" });
+    assert.equal(dayWords(days[6]).kind, "unclear");
+    assert.equal(dayWords(days[0]).kind, "unclear");
     assert.equal(insideHours(days, new Date("2026-12-12T20:00:00Z"), "UTC").state, "unsure"); // a Saturday
     assert.equal(insideHours(days, new Date("2026-12-13T20:00:00Z"), "UTC").state, "unsure"); // a Sunday
     assert.equal(insideHours(days, NOW, "").state, "unsure");
@@ -163,7 +182,46 @@ export async function run(test) {
     const r = A("Lena");
     assert.equal(r.headline.key, "locked");
     assert.match(r.headline.text, /locked out/);
-    assert.ok(r.alsoFound.some((t) => /locked/.test(t)), "the refused sign-in is listed as also found");
+    assert.ok(r.alsoFound.some((t) => /wrong password/i.test(t)), "the failed sign-in is listed as also found");
+  });
+
+  await test("headline: IsPasswordLocked wins when the history only says Invalid Password (seen after 10 wrong passwords)", () => {
+    const r = A("Lena");
+    assert.ok(byName("Lena").logins.rows.every((x) => x.statusText === "Invalid Password"));
+    assert.equal(r.headline.key, "locked");
+    assert.ok(r.todo.join(" ").includes("Unlock"));
+  });
+
+  await test("headline: a system user with no UserLogin row is said so, not 'could not be read'", async () => {
+    const r = A("Automated");
+    assert.equal(r.headline.key, "system");
+    assert.equal(r.headline.text, "This is a system user. Nobody signs in as it.");
+    assert.ok(!r.cannotSee.join("\n").includes("frozen or locked out"));
+    const api = fakeApi({
+      "FROM User WHERE": [{ Id: UID, Name: "Automated Process", Username: "auto@example.com", IsActive: true, UserType: "AutomatedProcess", ProfileId: "00e000000000009AAA", Profile: { Name: "Automated Process" }, LastLoginDate: null }],
+      "FROM UserLogin": [],
+    });
+    const f = await readLoginFacts(api, PICK, { now: NOW });
+    assert.equal(f.user.userType, "AutomatedProcess");
+    assert.equal(f.userLogin.state, "none");
+    assert.equal(analyze(f, { now: NOW, timeZone: TZ }).headline.key, "system");
+    // An ordinary user with no row stays "could not be read".
+    const g = await readLoginFacts(fakeApi({ "FROM UserLogin": [] }), PICK, { now: NOW });
+    assert.equal(g.userLogin.state, "unreadable");
+    assert.ok(isSystemUserType("AutomatedProcess") && !isSystemUserType("Standard"));
+  });
+
+  await test("headline: program sign-in refusals (security token, SOAP) are never the headline; they go under also found", () => {
+    const r = A("Pete");
+    assert.equal(r.headline.key, "nothing");
+    assert.ok(r.alsoFound.some((t) => /integration or API failed/.test(t)));
+    assert.ok(!r.alsoFound.some((t) => /wrong passwords/.test(t)), "no lock warning for refusals that are not wrong passwords");
+    // Even when they are the newest rows and the person's sign-in is older.
+    assert.ok(byName("Pete").logins.rows.length === 4);
+    // And when a person's browser sign-in failed, that stays the headline.
+    const f = structuredClone(byName("Pete"));
+    f.logins.rows.push({ ...f.logins.rows[2], id: "w", time: new Date(NOW.getTime() - 5 * 60000).toISOString(), statusText: "Invalid Password" });
+    assert.equal(analyze(f, { now: NOW, timeZone: TZ }).headline.key, "last-wrongPassword");
   });
 
   await test("headline: the last attempt had a wrong password", () => {
@@ -327,7 +385,7 @@ export async function run(test) {
   });
 
   await test("copy: no IP address unless the reason is the IP address", () => {
-    for (const n of ["Ines", "Frank", "Lena", "Walt", "Hana", "Vera", "Sam", "Fiona", "Nora", "Paul", "Una"]) {
+    for (const n of ["Ines", "Frank", "Lena", "Walt", "Hana", "Vera", "Sam", "Fiona", "Nora", "Paul", "Una", "Automated", "Pete"]) {
       assert.ok(!/\b\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}\b/.test(copy(n)), `${n}: no IP address in the copied text`);
     }
     assert.match(copy("Ivan"), /Address that was refused: 203\.0\.113\.9/);
@@ -483,12 +541,14 @@ export async function run(test) {
 
   await test("demo: covers every case in the brief, and every user answers", () => {
     const names = Object.values(demo.facts).map((f) => f.user.name);
-    for (const n of ["Ines", "Frank", "Lena", "Walt", "Hana", "Ivan", "Vera", "Sam", "Fiona", "Nora", "Paul", "Una"]) assert.ok(names.some((x) => x.startsWith(n)), n);
-    assert.equal(demo.users.length, 12);
+    for (const n of ["Ines", "Frank", "Lena", "Walt", "Hana", "Ivan", "Vera", "Sam", "Fiona", "Nora", "Paul", "Una", "Automated", "Pete"]) assert.ok(names.some((x) => x.startsWith(n)), n);
+    assert.equal(demo.users.length, 14);
     assert.equal(demo.users.filter((u) => !u.isActive).length, 1);
     const keys = Object.values(demo.facts).map((f) => analyze(f, { now: NOW, timeZone: TZ }).headline.key);
-    for (const k of ["inactive", "frozen", "locked", "last-wrongPassword", "hoursNow", "last-ip", "last-verification", "last-sso", "recovered", "nothing"]) assert.ok(keys.includes(k), k);
-    assert.equal(demo.hints.length, 12);
+    for (const k of ["inactive", "frozen", "locked", "last-wrongPassword", "hoursNow", "last-ip", "last-verification", "last-sso", "recovered", "nothing", "system"]) assert.ok(keys.includes(k), k);
+    assert.equal(demo.hints.length, 14);
+    const seen = new Set(Object.values(demo.facts).flatMap((f) => f.logins.rows.map((x) => x.statusText)));
+    for (const t of ["Success", "Invalid Password", "Restricted Time", "Restricted IP", "Failed: Computer activation required", "Failed: API security token required", "Failed: SOAP Login Disabled"]) assert.ok(seen.has(t), `demo uses the real text ${t}`);
   });
 
   await test("demo: the hours case is outside the hours at any time of day", () => {

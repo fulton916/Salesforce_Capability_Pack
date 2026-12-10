@@ -534,20 +534,22 @@ record with its Login History list.
 - `login-check-read.js` -- `readLoginFacts(api, user)` returns facts (`schema: "sf-login-check/1"`). Only the `User` row is fatal;
   `userLogin`, `logins`, `verifications`, `profile`, `grants` and the org time zone are each `part()`s that become
   `{state: "unreadable", raw}` when they fail, so the answer says so and never shows them as fine. Queries (SELECT only):
-  `UserLogin` (`IsFrozen`, `IsPasswordLocked`), `LoginHistory` (newest 50), `VerificationHistory` (newest 20),
+  `User` (with `UserType`), `UserLogin` (`IsFrozen`, `IsPasswordLocked`; a user with no row and a system `UserType` such as `AutomatedProcess` gives `{state: "none", system: true}`, any other missing row stays unreadable), `LoginHistory` (newest 50), `VerificationHistory` (newest 20),
   `PermissionSetAssignment` with `PermissionSet.Permissions{ModifyAllData,ViewAllData,CustomizeApplication,AuthorApex}` (a group's
   assignment carries its combined permission set, so one query covers profile, sets and groups; the date columns fall back off if
   the org refuses them), `Organization.TimeZoneSidKey`, and Tooling `SELECT Id, Metadata FROM Profile WHERE Id = ...` (one row at a time;
   `Metadata.loginHours` is null when not set, `loginIpRanges` a list). Does not use the who-grants reader: that one answers one
   permission with every muting detail; this page needs only four permissions, in one query.
-- `login-check-logic.js` -- pure. `statusInfo` (Salesforce status text to a kind and plain words; an unknown text is shown as it is),
+- `login-check-logic.js` -- pure. `statusInfo` (Salesforce status text to a kind and plain words; an unknown text is shown as it is; `program: true` for "Failed: API security token required" and "Failed: SOAP Login Disabled": `annotateLogins` marks those rows as integration, so they are never the headline and go under "also found"),
   `howInfo` (how they signed in; integration and API logins are told apart), `analyze` (headline order: inactive, frozen, locked,
-  now outside login hours, the newest person's failed attempt by kind, a success after a failure within 7 days, nothing found; an
-  integration's failures are "also found"), `signInRule` (passkey rule, help article 005388907, no dates), login hours (minutes
-  after midnight in the org's time zone; a missing or equal start and end is "unclear", never guessed), `copyText` (no IP address
-  unless the reason is the IP address), and `demoModel` (twelve made-up users, dated from now).
-- Not verified in a real org: the Setup links, and the shape of a profile that has login hours set (none was available). The
-  Salesforce status texts other than "Success", "Invalid Password" and "Failed: Computer activation required" are matched loosely.
+  system user ("This is a system user. Nobody signs in as it."), now outside login hours, the newest person's failed attempt by kind, a success after a failure within 7 days, nothing found; an
+  integration's failures are "also found"), `signInRule` (passkey rule, help article 005388907, no dates), login hours (text values such as "480", minutes
+  after midnight in the org's time zone; start equal to end, seen as "0" and "0", is CLOSED that day; both null is NO LIMIT that day even when other days are set; 0 to 1440 is all day; only a half-set or unreadable day is "unclear", never guessed), `copyText` (no IP address
+  unless the reason is the IP address), and `demoModel` (fourteen made-up users, dated from now, using the real status texts). `IsPasswordLocked` outranks the history: after 10 wrong passwords the history still said only "Invalid Password", and a test pins that the lock headline wins.
+- Checked with real sign-ins in a developer org: login hours values (above), the status texts "Success", "Invalid Password",
+  "Restricted Time", "Restricted IP", "Failed: Computer activation required", "Failed: API security token required" and
+  "Failed: SOAP Login Disabled" (the comment above `statusInfo` lists which were seen), and the lock state after 10 wrong
+  passwords. Not verified: the Setup links; the other status texts (lockout, SSO, inactive, frozen, no access) are matched loosely.
 
 ## Search the Setup Audit Trail (ninth tool)
 
@@ -627,7 +629,7 @@ Every place a new tool is registered (a test, `settings: every tool is named ...
 4. `.github/ISSUE_TEMPLATE/bug.yml` and `enhancement.yml`: the same label as a dropdown option.
 5. `README.md` (repo root: the tool list), `chrome-extension/README.md` (the intro, the menu buttons, the default order in "Choose which tools show in the menu", and a section for the tool) and the root `CLAUDE.md` (the chrome-extension line).
 6. This file: a section for the tool. `package.json` description (and `manifest.json` description only if it names tools).
-7. Tests: `tests/<id>_tests.mjs`, added to `tests/run_tests.mjs`. Derive any list of tools from `TOOLS`; do not write a count.
+7. Tests: `tests/<id>_tests.mjs`, added to `tests/run_tests.mjs`. Derive any list of tools from `TOOLS`; do not write a count. The layout test in `tests/run_tests.mjs` ("every tool folder has its page") already takes its list from `TOOLS`, so it needs no edit.
 
 ## Guardrails
 

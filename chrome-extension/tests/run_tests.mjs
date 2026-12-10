@@ -10,6 +10,7 @@ import path from "node:path";
 import { findSession, isSalesforceHost, SfApi, chunk, soqlString, API_VERSION, useNewestVersion } from "../shared/sfconn.js";
 import { takeSnapshot, listPsgs, validateSnapshot, SNAPSHOT_SCHEMA } from "../tools/compare-groups/compare-groups-read.js";
 import { toCsv } from "../shared/csv.js";
+import { TOOLS } from "../shared/tool-list.js";
 import { SECTION_TITLES, SECTION_HELP, versionNumber, compareSnapshots, toRows, humanize, filterRows, givesCounts, cardCounts, cardLines, tabDiffCount, groupStatus, summaryLabel, tabDiffText, sortRows, sortGrouped, sortSection, changeClearsResults, sameGroupOnBothSides, SAME_GROUP_NOTE, connectFailureText } from "../tools/compare-groups/compare-groups-logic.js";
 import { matchPsgs, searchWords } from "../shared/pick.js";
 
@@ -1291,7 +1292,7 @@ await test("layout: nothing in the extension folder starts with an underscore (C
 });
 
 await test("layout: every tool folder has its page, and the manifest and menu point at real files", () => {
-  const tools = ["compare-groups", "user-access", "hierarchy", "record-access", "flow-usage", "who-grants", "login-check", "audit-trail", "case-routing", "eac", "page-details", "error-tracer"];
+  const tools = TOOLS.map((t) => t.id); // derived: a new tool needs no edit here
   const files = walk(extRoot).filter((e) => !e.dir).map((e) => e.path);
   for (const t of tools) {
     for (const f of [`${t}.html`, `${t}.js`, `${t}-read.js`]) assert.ok(files.includes(`tools/${t}/${f}`), `tools/${t}/${f}`);

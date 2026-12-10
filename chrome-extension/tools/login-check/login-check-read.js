@@ -9,7 +9,7 @@
 // Salesforce's raw text kept for the folded Technical details, and the answer says so instead of showing it as fine.
 
 import { soqlString, useNewestVersion } from "../../shared/sfconn.js";
-import { FACTS_SCHEMA, PlainError, PRIVILEGED } from "./login-check-logic.js";
+import { FACTS_SCHEMA, PlainError, PRIVILEGED, isSystemUserType } from "./login-check-logic.js";
 
 const ID_RE = /^[A-Za-z0-9]{15,18}$/;
 export const LOGIN_LIMIT = 50;
@@ -30,7 +30,7 @@ async function part(fn) {
 /** Does this error look like "that column is not there" (an older or different org)? */
 const columnMissing = (e) => /INVALID_FIELD|No such column/i.test(`${e?.errorCode || ""} ${e?.message || ""}`);
 
-export const userQuery = (id) => `SELECT Id, Name, Username, IsActive, ProfileId, Profile.Name, LastLoginDate FROM User WHERE Id = ${soqlString(id)}`;
+export const userQuery = (id) => `SELECT Id, Name, Username, IsActive, UserType, ProfileId, Profile.Name, LastLoginDate FROM User WHERE Id = ${soqlString(id)}`;
 export const userLoginQuery = (id) => `SELECT UserId, IsFrozen, IsPasswordLocked FROM UserLogin WHERE UserId = ${soqlString(id)}`;
 export const loginHistoryQuery = (id) => `SELECT Id, LoginTime, LoginType, LoginSubType, SourceIp, Status, Application, Browser, Platform, AuthMethodReference, CountryIso FROM LoginHistory WHERE UserId = ${soqlString(id)} ORDER BY LoginTime DESC LIMIT ${LOGIN_LIMIT}`;
 export const verificationQuery = (id) => `SELECT Id, VerificationTime, VerificationMethod, Activity, Status, Policy, LoginHistoryId, Remarks FROM VerificationHistory WHERE UserId = ${soqlString(id)} ORDER BY VerificationTime DESC LIMIT ${VERIFICATION_LIMIT}`;
@@ -117,6 +117,8 @@ export async function readLoginFacts(api, user, opts = {}) {
   const [userLogin, logins, verifications, profile, org, grants] = await Promise.all([
     part(async () => {
       const r = (await api.query(userLoginQuery(u.Id))).records[0];
+      // A system user (Automated Process and the like) has no UserLogin row: nobody signs in as it.
+      if (!r && isSystemUserType(u.UserType)) return { state: "none", system: true };
       if (!r) return { state: "unreadable", raw: "No lock record was returned for this user." };
       return { state: "read", isFrozen: r.IsFrozen === true, isPasswordLocked: r.IsPasswordLocked === true };
     }),
@@ -136,7 +138,7 @@ export async function readLoginFacts(api, user, opts = {}) {
     readAt: now.toISOString(),
     apiVersion: api.apiVersion,
     orgTimeZone: org.state === "read" && org.zone ? org.zone : "",
-    user: { id: u.Id, name: u.Name, username: u.Username, isActive: u.IsActive === true, profile: profileName, profileId: u.ProfileId || "", lastLogin: u.LastLoginDate || null },
+    user: { id: u.Id, name: u.Name, username: u.Username, isActive: u.IsActive === true, userType: u.UserType || "", profile: profileName, profileId: u.ProfileId || "", lastLogin: u.LastLoginDate || null },
     userLogin, logins, verifications, profile, grants, problems,
   };
 }

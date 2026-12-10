@@ -93,18 +93,38 @@ export function zoneParts(date, timeZone) {
   }
 }
 
+// ---------- system users ----------
+
+/**
+ * User types nobody signs in as (they have no UserLogin row). Seen in a real org: "AutomatedProcess" (Automated Process).
+ * The others are the usual system types and were not seen.
+ */
+export function isSystemUserType(t) {
+  return /^(AutomatedProcess|CloudIntegrationUser|Guest|SiteGuest|LightningIntegrationUser|SalesforceIntegration|InsightsUser|PlatformIntegrationUser|SystemUser)$/i.test(String(t || "").replace(/[\s_-]/g, ""));
+}
+
 // ---------- sign-in rows ----------
 
-/** Salesforce's own status text, plain-words kind and a short plain sentence for it. Unknown texts keep their own words. */
+/**
+ * Salesforce's own status text, plain-words kind and a short plain sentence for it. Unknown texts keep their own words.
+ * `program: true` marks a refusal that only a program sign-in meets (not a person at a browser).
+ * Texts seen in a real org (checked with real sign-ins): "Success", "Invalid Password", "Restricted Time" (outside login
+ * hours), "Restricted IP" (address not in the profile's ranges), "Failed: Computer activation required",
+ * "Failed: API security token required" and "Failed: SOAP Login Disabled". The other patterns (lockout, SSO, inactive,
+ * frozen, no access, the older "Failed: ..." wordings) were NOT seen and are matched loosely.
+ */
 export function statusInfo(status) {
   const s = String(status || "").trim();
   const l = s.toLowerCase();
   const own = s || "(no status)";
   if (l === "success") return { kind: "success", ok: true, words: "Signed in", own };
-  if (/password lockout|locked out|\blocked\b/.test(l)) return { kind: "locked", ok: false, words: "Refused: the account is locked after too many wrong passwords", own };
+  // Seen: program sign-ins only. A browser sign-in is not asked for the token and does not use SOAP.
+  if (/api security token/.test(l)) return { kind: "apiToken", ok: false, program: true, words: "Refused: a program signed in from an unknown address without the security token (not a problem for browser sign-in)", own };
+  if (/soap login/.test(l)) return { kind: "soapDisabled", ok: false, program: true, words: "Refused: a program used the old SOAP sign-in, which is switched off", own };
+  if (/password lockout|locked out|\blocked\b/.test(l)) return { kind: "locked", ok: false, words: "Refused: the account is locked after too many wrong passwords", own }; // not seen: the history only said "Invalid Password"
   if (/invalid password|wrong password|invalid username|incorrect password/.test(l)) return { kind: "wrongPassword", ok: false, words: "Wrong password", own };
-  if (/login hour|outside.*hour|time restrict|hours/.test(l)) return { kind: "hours", ok: false, words: "Refused: outside the profile's login hours", own };
-  if (/\bip\b|trusted|network|restricted domain|address/.test(l)) return { kind: "ip", ok: false, words: "Refused: the IP address is not allowed", own };
+  if (/restricted time|login hour|outside.*hour|time restrict|hours/.test(l)) return { kind: "hours", ok: false, words: "Refused: outside the profile's login hours", own };
+  if (/restricted ip|\bip\b|trusted|network|restricted domain|address/.test(l)) return { kind: "ip", ok: false, words: "Refused: the IP address is not allowed", own };
   if (/sso|saml|federat|assertion|identity provider|idp/.test(l)) return { kind: "sso", ok: false, words: "Single sign-on problem", own };
   if (/computer activation|verification|activation|mfa|two.?factor|passkey/.test(l)) return { kind: "verification", ok: false, words: "Verification not finished", own };
   if (/inactive/.test(l)) return { kind: "inactive", ok: false, words: "Refused: the user is inactive", own };
@@ -130,25 +150,42 @@ export function howInfo(row) {
 export function annotateLogins(rows) {
   return [...(rows || [])]
     .sort((a, b) => new Date(b.time).getTime() - new Date(a.time).getTime())
-    .map((r) => ({ ...r, status: statusInfo(r.statusText), ...howInfo(r) }));
+    .map((r) => {
+      const status = statusInfo(r.statusText);
+      const how = howInfo(r);
+      return { ...r, status, ...how, integration: how.integration || status.program === true };
+    });
 }
 
 // ---------- login hours and IP ranges ----------
 
-const toMinutes = (v) => (v === null || v === undefined || v === "" || !Number.isFinite(Number(v)) ? null : Number(v));
+// Login hours as Salesforce returns them (checked with real sign-ins): text such as "480", minutes after midnight in the
+// org's time zone. Start equal to end (seen: "0" and "0") means CLOSED that day. Both null means NO LIMIT that day, even
+// when other days are set. 0 to 1440 is all day. Only a half-set or unreadable day is "unclear".
+const toMinutes = (v) => {
+  if (v === null || v === undefined || v === "") return { value: null };
+  const n = typeof v === "string" ? (v.trim() === "" ? NaN : Number(v)) : Number(v);
+  return Number.isFinite(n) && n >= 0 && n <= 1440 ? { value: n } : { value: null, bad: true };
+};
 
 /** The days of a profile's login hours (minutes after midnight, in the org's time zone). null when none are set. */
 export function hoursOf(raw) {
   if (!raw || typeof raw !== "object") return null;
-  const days = DAYS.map((d) => ({ day: d, start: toMinutes(raw[`${d}Start`]), end: toMinutes(raw[`${d}End`]) }));
-  return days.some((d) => d.start !== null || d.end !== null) ? days : null;
+  const days = DAYS.map((d) => {
+    const s = toMinutes(raw[`${d}Start`]);
+    const e = toMinutes(raw[`${d}End`]);
+    return { day: d, start: s.value, end: e.value, bad: s.bad === true || e.bad === true };
+  });
+  return days.some((d) => d.start !== null || d.end !== null || d.bad) ? days : null;
 }
 
-/** One day's window in words. kind: "window" | "allDay" | "unclear". */
+/** One day's window in words. kind: "window" | "allDay" | "closed" | "noLimit" | "unclear". */
 export function dayWords(d) {
-  if (d.start === null || d.end === null) return { kind: "unclear", text: "not given (we cannot tell whether that means open or closed)" };
+  if (d.bad) return { kind: "unclear", text: "could not be read (we cannot tell whether that means open or closed)" };
+  if (d.start === null && d.end === null) return { kind: "noLimit", text: "no limit (sign-in allowed all day)" };
+  if (d.start === null || d.end === null) return { kind: "unclear", text: "only half given (we cannot tell whether that means open or closed)" };
   if (d.start === 0 && d.end === 1440) return { kind: "allDay", text: "all day" };
-  if (d.start === d.end) return { kind: "unclear", text: `${clock(d.start)} to ${clock(d.end)} (we cannot tell whether that means all day or no sign-in)` };
+  if (d.start === d.end) return { kind: "closed", text: "closed (no sign-in this day)" };
   return { kind: "window", text: `${clock(d.start)} to ${clock(d.end)}` };
 }
 
@@ -160,7 +197,8 @@ export function insideHours(days, date, timeZone) {
   const d = days[p.day];
   const w = dayWords(d);
   if (w.kind === "unclear") return { state: "unsure", day: p.day, minutes: p.minutes, why: `the hours for ${DAY_NAME(d.day)} are ${w.text}` };
-  if (w.kind === "allDay") return { state: "inside", day: p.day, minutes: p.minutes };
+  if (w.kind === "allDay" || w.kind === "noLimit") return { state: "inside", day: p.day, minutes: p.minutes };
+  if (w.kind === "closed") return { state: "outside", day: p.day, minutes: p.minutes };
   const inside = d.start < d.end ? p.minutes >= d.start && p.minutes < d.end : p.minutes >= d.start || p.minutes < d.end;
   return { state: inside ? "inside" : "outside", day: p.day, minutes: p.minutes };
 }
@@ -273,6 +311,9 @@ export function analyze(facts, ctx = {}) {
     if (ul.isFrozen) add({ key: "frozen", tone: "bad", text: "This user is frozen, so they cannot sign in.", todo: KIND_TODO.frozen, link: "user" });
     if (ul.isPasswordLocked) add({ key: "locked", tone: "bad", text: "This user is locked out after too many wrong passwords.", todo: KIND_TODO.locked, link: "user" });
     checked.push(`The user is ${ul.isFrozen ? "frozen" : "not frozen"} and ${ul.isPasswordLocked ? "locked out" : "not locked out"}.`);
+  } else if (ul.state === "none") {
+    add({ key: "system", tone: "unsure", text: "This is a system user. Nobody signs in as it.", todo: ["If a person cannot sign in, they are using a different user. Search for that user instead."], link: "user" });
+    checked.push(`The user type is ${u.userType || "a system type"}, which has no sign-in record, so there is no lock state to read.`);
   } else {
     cannotSee.push("Whether the user is frozen or locked out (that part could not be read).");
   }
@@ -295,7 +336,8 @@ export function analyze(facts, ctx = {}) {
     const people = logins.filter((r) => !r.integration);
     const relevant = people.length ? people : logins;
     newest = relevant[0] || null;
-    lastFailure = relevant.find((r) => !r.status.ok) || null;
+    if (newest?.status.program) newest = null; // a program's refusal is never the headline: it goes under "also found"
+    lastFailure = relevant.find((r) => !r.status.ok && !r.status.program) || null;
     lastSuccess = relevant.find((r) => r.status.ok) || null;
     integrationFailures = logins.filter((r) => r.integration && !r.status.ok);
     if (!logins.length) checked.push("Login History: no sign-ins of this user were found.");
@@ -319,7 +361,7 @@ export function analyze(facts, ctx = {}) {
   if (integrationFailures.length) {
     add({
       key: "integration", tone: "warn", secondary: true,
-      text: `${integrationFailures.length} sign-in${integrationFailures.length === 1 ? "" : "s"} by an integration or API failed recently (latest: ${failureReasonWords(integrationFailures[0], tz)}). Repeated wrong passwords from an integration can lock this user too.`,
+      text: `${integrationFailures.length} sign-in${integrationFailures.length === 1 ? "" : "s"} by an integration or API failed recently (latest: ${failureReasonWords(integrationFailures[0], tz)}).${integrationFailures.some((r) => r.status.kind === "wrongPassword") ? " Repeated wrong passwords from an integration can lock this user too." : ""}`,
       todo: [], link: null,
     });
   }
@@ -444,6 +486,8 @@ const DEMO_HINTS = [
   "Nora Nothing: nothing found, so the page says what it checked and what it cannot see.",
   "Paul Privileged: the passkey rule applies (System Administrator).",
   "Una Unreadable: Login History and the user's lock state could not be read.",
+  "Automated Process: a system user, so nobody signs in as it.",
+  "Pete Program: a program was refused (security token, old SOAP sign-in); these go under what else was found, not the headline.",
 ];
 
 const mins = (n, now) => new Date(now.getTime() - n * 60000).toISOString();
@@ -463,7 +507,7 @@ export function demoModel(now = new Date()) {
   })();
   const base = (id, name, username, extra = {}) => ({
     schema: FACTS_SCHEMA, readAt: now.toISOString(), orgTimeZone: DEMO_ORG_TZ,
-    user: { id, name, username, isActive: true, profile: "Standard User", profileId: "00e000000000001AAA" },
+    user: { id, name, username, isActive: true, userType: "Standard", profile: "Standard User", profileId: "00e000000000001AAA" },
     userLogin: { state: "read", isFrozen: false, isPasswordLocked: false },
     logins: { state: "read", rows: [row(now, 3000), row(now, 1500)], limit: 50 },
     verifications: { state: "read", rows: [] },
@@ -483,18 +527,18 @@ export function demoModel(now = new Date()) {
   put(2, "Frank Frozen", "frank.frozen@example.com", { userLogin: { state: "read", isFrozen: true, isPasswordLocked: false } });
   put(3, "Lena Locked", "lena.locked@example.com", {
     userLogin: { state: "read", isFrozen: false, isPasswordLocked: true },
-    logins: { state: "read", limit: 50, rows: [row(now, 30, { statusText: "Password Lockout" }), row(now, 40, { statusText: "Invalid Password" }), row(now, 45, { statusText: "Invalid Password" })] },
+    logins: { state: "read", limit: 50, rows: [row(now, 30, { statusText: "Invalid Password" }), row(now, 40, { statusText: "Invalid Password" }), row(now, 45, { statusText: "Invalid Password" })] },
   });
   put(4, "Walt Wrong", "walt.wrong@example.com", {
     logins: { state: "read", limit: 50, rows: [row(now, 20, { statusText: "Invalid Password" }), row(now, 25, { statusText: "Invalid Password" }), row(now, 2000)] },
   });
   put(5, "Hana Hours", "hana.hours@example.com", {
     profile: { state: "read", loginHours: hoursWindow, ipRanges: [] },
-    logins: { state: "read", limit: 50, rows: [row(now, 90, { statusText: "Failed: Login Hours" }), row(now, 3000)] },
+    logins: { state: "read", limit: 50, rows: [row(now, 90, { statusText: "Restricted Time" }), row(now, 3000)] },
   }, { profile: "Office Hours Profile" });
   put(6, "Ivan IPblocked", "ivan.ipblocked@example.com", {
     profile: { state: "read", loginHours: null, ipRanges: [{ start: "198.51.100.0", end: "198.51.100.255", description: "Head office" }] },
-    logins: { state: "read", limit: 50, rows: [row(now, 15, { statusText: "Failed: Not located in a trusted IP range", ip: "203.0.113.9", country: "DE" }), row(now, 3000)] },
+    logins: { state: "read", limit: 50, rows: [row(now, 15, { statusText: "Restricted IP", ip: "203.0.113.9", country: "DE" }), row(now, 3000)] },
   }, { profile: "Office Network Profile" });
   put(7, "Vera Verify", "vera.verify@example.com", {
     logins: { state: "read", limit: 50, rows: [row(now, 12, { statusText: "Failed: Computer activation required" }), row(now, 4000)] },
@@ -517,6 +561,16 @@ export function demoModel(now = new Date()) {
     verifications: { state: "unreadable", rows: [], raw: "sObject type 'VerificationHistory' is not supported" },
     profile: { state: "unreadable", loginHours: null, ipRanges: [], raw: "INSUFFICIENT_ACCESS" },
     grants: { state: "unreadable", sysAdminProfile: false, items: [], raw: "INSUFFICIENT_ACCESS" },
+  });
+  put(13, "Automated Process", "autoproc@example.com", {
+    userLogin: { state: "none", system: true },
+    logins: { state: "read", rows: [], limit: 50 },
+  }, { userType: "AutomatedProcess", profile: "Automated Process" });
+  put(14, "Pete Program", "pete.program@example.com", {
+    logins: { state: "read", limit: 50, rows: [
+      row(now, 10, { type: "Other Apex API", subType: "SOAP API", statusText: "Failed: SOAP Login Disabled", application: "N/A", browser: "CURL", platform: "Unknown" }),
+      row(now, 14, { type: "Other Apex API", subType: "SOAP API", statusText: "Failed: API security token required", application: "N/A", browser: "CURL", platform: "Unknown", ip: "203.0.113.50" }),
+      row(now, 200), row(now, 3000)] },
   });
   const users = Object.values(facts).map((f) => ({ ...f.user, isActive: f.user.isActive }));
   return { org: { name: "Demo org (made up)" }, hints: DEMO_HINTS, users, facts };
