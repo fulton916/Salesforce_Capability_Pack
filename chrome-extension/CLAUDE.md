@@ -8,7 +8,7 @@
 ## What this is
 
 A Chrome MV3 extension (plain ES modules, no build step, no dependencies) with read-only tools,
-named in the toolbar menu "Compare permission set groups", "User access summary and comparison", "What broke since yesterday?", "Einstein Activity Capture (email and calendar)", "Territory & role hierarchy", "Why can a user see this record?", "Where is it used?", "Where does a user get this permission?", "Who has this permission?", "Search the Setup Audit Trail", "Why does this case have this owner?", "Page details for a ticket", "Error Tracer: read a debug log" and, as a developer tool, "Run a query (SOQL)". It reads the
+named in the toolbar menu "Compare permission set groups", "User access summary and comparison", "What broke since yesterday?", "Einstein Activity Capture (email and calendar)", "Territory & role hierarchy", "Why can a user see this record?", "All fields of this record", "Where is it used?", "Where does a user get this permission?", "Who has this permission?", "Search the Setup Audit Trail", "Why does this case have this owner?", "Page details for a ticket", "Error Tracer: read a debug log" and, as a developer tool, "Run a query (SOQL)". It reads the
 org through the REST API with the user's existing browser session and never writes to the org. One exception to "GET only", approved by the user: a fixed read-only Metadata API `readMetadata` request for allow-listed types (today `SharingRules`, `AssignmentRules` and `EscalationRules`), see `shared/metadata-read.js` and the record access section.
 Visible text says "license"; data keys keep the old `licence` spelling so saved files still load.
 Visible text avoids "PSG" and "snapshot" (say "saved group file"); code and developer docs may use them.
@@ -24,7 +24,7 @@ shared/        eac-logic.js and eac-read.js (Einstein Activity Capture rows, cou
                recordid.js (recordIdFromUrl, looksLikeId), pageurl.js (cleanUrl), csv.js (toCsv), feedback.js, pick.js,
                urlcontext.js, livereload.js, pack.css, user-picker.css (user list and error box styles for user-access, record-access and who-grants)
                fonts/ (IBM Plex Sans and Mono woff2 files with their OFL 1.1 license texts, loaded by pack.css)
-tools/<tool>/  one folder per tool: compare-groups, user-access, eac, hierarchy, record-access, flow-usage, who-grants, who-has, audit-trail, case-routing, page-details, error-tracer, query
+tools/<tool>/  one folder per tool: compare-groups, user-access, eac, hierarchy, record-access, record-fields, flow-usage, who-grants, who-has, audit-trail, case-routing, page-details, error-tracer, query
 icons/, samples/, tests/, dev/dev_server.py
 ```
 
@@ -309,6 +309,14 @@ takes a pasted link or Id, which is also how the dev server is used).
   beyond the walk caps. Not verified live: share-table field names,
   RowCause values, territory association values, how group components appear in
   `PermissionSetAssignment` (component sets of a group are skipped; the group's own aggregate set is used).
+
+## All fields of this record (issue 133)
+
+- Files: `tools/record-fields/record-fields.html`, `.js`, `.css`, `-read.js`, `-logic.js`, `-demo.js`; tests `tests/record_fields_tests.mjs`. Registered in `shared/tool-list.js` (after record-access; `needsRecord: true`, so the menu passes `&record=<Id>`), `shared/feedback.js` (`fields`) and both issue forms.
+- `-read.js`: `readRecord(api, id, {progress})`: describeGlobal (the prefix finds the object; a prefix nobody uses, or `retrieveable === false`, is a `PlainError`), `api.describe`, `GET /sobjects/<Object>/<Id>` (the REST record read returns every field the user may see; blob fields come back as a path and are never fetched), then `readLinks`: one describe (for the `nameField`) and `SELECT Id, <nameField> FROM <Object> WHERE Id IN (...)` per linked object, in chunks of 100. The object of a lookup comes from the Id's prefix (so Owner, What and Who work); the field's single `referenceTo` is the fallback. Link states: `read`, `blank`, `missing` (not returned), `failed` (the read or describe failed). After a 404 `queryAll ... AND IsDeleted = true` tells deleted from not found. A 401 always propagates. Names and fields are matched against `NAME_RE` before they go in a path or query.
+- `-logic.js` (pure): `parseInput` (uses `recordIdFromUrl`), `errorWords`, `PlainError`, `formatValue` (per type: picklist label plus stored value, date-only from its own parts in UTC so it never shifts, date/time with `Intl` in the viewer's zone, time of day as stored, currency code from `CurrencyIsoCode`, address/geolocation as one line, rich text without tags, `base64` never read), `buildRows` (one object per field; keeps the whole field description in `field` and `updateable` on the row, for the later editing issue 135; state `value`, `empty` or `notReturned`), `filterRows`, `topFacts`, `copyText`, `csvRows`, `lookupTargets`, `linkProblemText`.
+- Rules kept: a field the record did not return is never "empty"; a lookup whose name cannot be read shows its Id and a note; Copy and Download for Excel take the shown rows (the buttons say how many); org text only through `textContent`; nothing stored; no new permission.
+- Demo (`?demo=1`): `demoFetch` is a fake `fetch` that answers the same GET routes, so the real reader runs on made-up data (an account with every value kind, a case, a task, an opportunity, a 650-field object and one Id for each error).
 
 ## Where is it used? (fifth tool)
 

@@ -21,6 +21,7 @@ body:
         - What broke since yesterday? (extension)
         - Territory & role hierarchy (extension)
         - Why can a user see this record? (extension)
+        - All fields of this record (extension)
         - Where is it used? (extension)
         - Page details for a ticket (extension)
         - Error Tracer: read a debug log (extension)

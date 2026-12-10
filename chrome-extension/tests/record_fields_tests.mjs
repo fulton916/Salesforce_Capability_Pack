@@ -1,0 +1,346 @@
+// Copyright (c) 2026 Sean R Fulton. All rights reserved. No permission is granted to use, copy, modify,
+// or distribute this software without written permission.
+
+// Offline tests for "All fields of this record". Called from run_tests.mjs with its shared `test` function.
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import path from "node:path";
+
+import { TOOLS } from "../shared/tool-list.js";
+import { FEEDBACK_TOOLS } from "../shared/feedback.js";
+import { SfApi } from "../shared/sfconn.js";
+import { toCsv } from "../shared/csv.js";
+import {
+  parseInput, errorWords, PlainError, formatValue, formatDate, formatDateTime, formatTime, plainFromHtml, typeWords, buildRows, filterRows, countText,
+  topFacts, copyText, csvRows, lookupTargets, linkProblemText, EMPTY_WORD, NOT_RETURNED, HIDDEN_NOTE,
+} from "../tools/record-fields/record-fields-logic.js";
+import { readRecord } from "../tools/record-fields/record-fields-read.js";
+import { demoFetch, IDS, DEMO_HINTS, OBJECTS } from "../tools/record-fields/record-fields-demo.js";
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const ext = (...p) => path.join(here, "..", ...p);
+const read = (f) => readFileSync(f, "utf-8");
+const FMT = { locale: "en-US", timeZone: "America/Los_Angeles" };
+
+function demoApi(log = []) {
+  const api = new SfApi({ apiHost: "demo.invalid", sessionId: "demo", fetchImpl: async (url, init) => { log.push({ url, init }); return demoFetch(url, init); } });
+  return api;
+}
+async function load(id) {
+  const facts = await readRecord(demoApi(), id);
+  return { facts, rows: buildRows(facts, FMT), by: (n) => buildRows(facts, FMT).find((r) => r.name === n) };
+}
+const F = (type, o = {}) => ({ name: "X__c", label: "X", type, picklistValues: [], referenceTo: [], ...o });
+const val = (f, v, o = {}) => formatValue(f, v, { ...FMT, ...o });
+
+export async function run(test) {
+  // ===== registration =====
+
+  await test("record-fields: registered in the main group with the record flag and the feedback label", () => {
+    const t = TOOLS.find((x) => x.id === "record-fields");
+    assert.ok(t && !t.group && t.needsRecord === true && t.noRecordDescription);
+    assert.equal(t.page, "tools/record-fields/record-fields.html");
+    assert.equal(t.title, "All fields of this record");
+    assert.equal(FEEDBACK_TOOLS.fields, "All fields of this record (extension)");
+    for (const f of ["bug.yml", "enhancement.yml"]) assert.ok(read(path.join(here, "../..", ".github/ISSUE_TEMPLATE", f)).replace(/\r\n/g, "\n").includes("- All fields of this record (extension)\n"), f);
+    assert.ok(read(ext("tools/record-fields/record-fields.js")).includes("FEEDBACK_TOOLS.fields"));
+  });
+
+  // ===== input =====
+
+  await test("record-fields: an Id (15 or 18) or a record address is accepted, anything else gets a sentence", () => {
+    assert.equal(parseInput("001000000000001AAA").id, "001000000000001AAA");
+    assert.equal(parseInput(" 001000000000001 ").id, "001000000000001");
+    assert.equal(parseInput("https://acme.lightning.force.com/lightning/r/Account/001000000000001AAA/view").id, "001000000000001AAA");
+    for (const bad of ["", "   ", "hello", "001", "https://example.com/", "https://acme.lightning.force.com/lightning/o/Account/list", "001000000000001AAA; DROP"]) assert.ok(parseInput(bad).error, bad);
+  });
+
+  // ===== values =====
+
+  await test("record-fields: picklist and multi-select show the label, and the stored value when it differs", () => {
+    const pl = [{ value: "NA", label: "North America" }, { value: "Hot", label: "Hot" }, { value: "SUP", label: "Support" }, { value: "TRN", label: "Training" }];
+    assert.deepEqual([val(F("picklist", { picklistValues: pl }), "NA").shown, val(F("picklist", { picklistValues: pl }), "NA").stored], ["North America", "NA"]);
+    assert.equal(val(F("picklist", { picklistValues: pl }), "Hot").stored, "", "same text: no second line");
+    const m = val(F("multipicklist", { picklistValues: pl }), "SUP;TRN;GONE");
+    assert.deepEqual([m.shown, m.stored], ["Support; Training; GONE", "SUP;TRN;GONE"]);
+    assert.equal(val(F("picklist", { picklistValues: pl }), "Old").shown, "Old", "a value no longer in the list is shown as stored");
+  });
+
+  await test("record-fields: a date without a time never moves a day; a date and time follows the viewer's clock", () => {
+    for (const tz of ["Pacific/Kiritimati", "America/Los_Angeles", "UTC", "Pacific/Pago_Pago"]) {
+      assert.equal(val(F("date"), "2024-03-01", { timeZone: tz }).shown, "Mar 1, 2024", tz);
+    }
+    assert.equal(formatDate("2026-12-31", "en-US"), "Dec 31, 2026");
+    const d = val(F("datetime"), "2026-03-01T00:30:00.000+0000");
+    assert.match(d.shown, /Feb 28, 2026/);
+    assert.match(d.shown, /4:30/);
+    assert.equal(d.stored, "2026-03-01T00:30:00.000+0000", "the exact stored value stays available");
+    assert.match(formatDateTime("2026-03-01T00:30:00.000+0000", "en-US", "UTC"), /Mar 1, 2026, 12:30 AM UTC/);
+    assert.equal(formatDateTime("not a date", "en-US", "UTC"), "not a date");
+    assert.equal(formatTime("20:00:00.000Z", "en-US"), "8:00 PM");
+    assert.equal(val(F("time"), "08:30:00.000Z").stored, "08:30:00.000Z");
+  });
+
+  await test("record-fields: numbers, percent, currency, checkboxes, empty versus 0 and No", () => {
+    assert.equal(val(F("int"), 1234567).shown, "1,234,567");
+    assert.equal(val(F("double", { scale: 2 }), 3).shown, "3.00");
+    assert.equal(val(F("percent", { scale: 1 }), 12.5).shown, "12.5%");
+    assert.equal(val(F("currency", { scale: 2 }), 1234.5).shown, "1,234.50", "no currency code when the record has none");
+    const c = val(F("currency", { scale: 2 }), 1234567.891, { record: { CurrencyIsoCode: "EUR" } });
+    assert.deepEqual([c.shown, c.stored], ["1,234,567.89 EUR", "1234567.891"], "the raw number only when the shown one is rounded");
+    assert.equal(val(F("double", { scale: 2 }), 2.5).stored, "");
+    assert.equal(val(F("boolean"), true).shown, "Yes");
+    assert.equal(val(F("boolean"), false).shown, "No");
+    for (const [t, v, s] of [["int", 0, "0"], ["boolean", false, "No"], ["string", "0", "0"]]) {
+      const r = val(F(t), v);
+      assert.deepEqual([r.empty, r.shown], [false, s], t);
+    }
+    for (const v of [null, undefined, ""]) assert.equal(val(F("string"), v).empty, true);
+    assert.equal(val(F("double"), 0.1234567).shown, "0.123457", "a number with no place count is not cut to whole numbers");
+  });
+
+  await test("record-fields: long text keeps its line breaks, rich text loses its tags, files are not downloaded", () => {
+    assert.equal(val(F("textarea"), "a\n\nb").shown, "a\n\nb");
+    assert.equal(plainFromHtml("<p>Read the <b>handbook</b>.</p><p>Call &amp; confirm.</p>"), "Read the handbook.\nCall & confirm.");
+    const r = val(F("textarea", { htmlFormatted: true }), "<p>Hi</p>");
+    assert.deepEqual([r.shown, r.stored], ["Hi", "<p>Hi</p>"]);
+    const b = val(F("base64"), "/services/data/v67.0/sobjects/Account/001/Brochure__c");
+    assert.deepEqual([b.shown, b.stored], ["File content (not downloaded)", ""]);
+  });
+
+  await test("record-fields: types in plain words, formulas, auto numbers and parts of a compound field", () => {
+    assert.equal(typeWords(F("textarea", { length: 32000 })), "Long text area");
+    assert.equal(typeWords(F("textarea", { length: 255, htmlFormatted: true })), "Rich text area");
+    assert.equal(typeWords(F("date", { calculated: true, calculatedFormula: "TODAY()" })), "Formula, date");
+    assert.equal(typeWords(F("string", { autoNumber: true })), "Auto number");
+    assert.equal(typeWords(F("string"), "Billing Address"), "Text, part of Billing Address");
+    assert.equal(typeWords(F("multipicklist")), "Multi-select picklist");
+  });
+
+  // ===== the whole demo account =====
+
+  await test("record-fields: the demo account covers every kind of value and nothing unread is shown as empty", async () => {
+    const { facts, rows, by } = await load(IDS.account);
+    assert.equal(rows.length, facts.fields.length, "one row per field of the description");
+    assert.deepEqual([by("Region__c").shown, by("Region__c").stored], ["Europe, Middle East and Africa", "EMEA"]);
+    assert.deepEqual([by("Services__c").shown, by("Services__c").stored], ["Support; Training", "SUP;TRN"]);
+    assert.deepEqual([by("OwnerId").shown, by("OwnerId").stored], ["Support Queue (Group)", facts.record.OwnerId], "an owner that can be a queue or a user");
+    assert.deepEqual([by("ParentId").shown, by("ParentId").stored], ["Example Holdings", facts.record.ParentId]);
+    assert.equal(by("RecordTypeId").shown, "Enterprise");
+    assert.equal(by("BillingAddress").shown, "12 Sample Road\nUnit 4, Exampleville, Texas 75001, United States");
+    assert.equal(by("BillingCity").typeText, "Text, part of Billing Address");
+    assert.equal(by("ShippingAddress").state, "empty");
+    assert.equal(by("Location__c").shown, "32.7767, -96.797");
+    assert.equal(by("AnnualRevenue").shown, "1,234,567.89 EUR");
+    assert.equal(by("NumberOfEmployees").shown, "0");
+    assert.equal(by("NumberOfEmployees").state, "value", "0 is a value, not empty");
+    assert.equal(by("Is_Active__c").shown, "No");
+    assert.equal(by("Founded__c").shown, "Mar 1, 2024");
+    assert.match(by("Last_Review__c").shown, /Feb 28, 2026/);
+    assert.equal(by("Opening_Time__c").shown, "8:30 AM");
+    assert.equal(by("Fax").state, "empty");
+    assert.equal(by("Brochure__c").shown, "File content (not downloaded)");
+    assert.equal(by("Handbook__c").shown, "Read the handbook first.\nThen call us & confirm.");
+    assert.ok(by("Description").long && !by("Phone").long);
+    assert.equal(by("Not_Visible__c").state, "notReturned");
+    assert.equal(by("Not_Visible__c").shown, NOT_RETURNED);
+    assert.ok(![...rows].some((r) => r.state === "empty" && r.value !== null && r.value !== undefined && r.value !== ""), "empty only for a null or blank value");
+    // a lookup whose name cannot be read shows its Id, with a note, and is never empty
+    for (const n of ["Campaign__c", "Former_Contact__c"]) {
+      const r = by(n);
+      assert.equal(r.state, "value", n);
+      assert.equal(r.shown, facts.record[n], n);
+      assert.match(r.note, /could not be read/, n);
+    }
+    assert.equal(facts.links[facts.record.Campaign__c].state, "failed", "the Campaign describe is refused");
+    assert.equal(facts.links[facts.record.Former_Contact__c].state, "missing", "a contact that could not be found");
+    assert.match(linkProblemText(facts.links), /^The names of 2 linked records could not be read/);
+    assert.ok(facts.problems.length >= 1 && facts.problems.every((p) => p.raw));
+  });
+
+  await test("record-fields: every row keeps the field description, including updateable", async () => {
+    const { rows } = await load(IDS.account);
+    const id = rows.find((r) => r.name === "Id");
+    assert.equal(id.updateable, false);
+    assert.equal(rows.find((r) => r.name === "Name").updateable, true);
+    for (const r of rows) assert.ok(r.field && r.field.name === r.name && typeof r.updateable === "boolean");
+  });
+
+  await test("record-fields: a case is named by its number, a task's lookups can point to several objects", async () => {
+    const c = await load(IDS.case);
+    assert.deepEqual(topFacts(c.facts, FMT).find((x) => x.label === "Record name"), { label: "Record name", text: "00001027" });
+    assert.equal(c.by("ContactId").shown, "Maria Example");
+    assert.equal(c.by("Status").shown, "Escalated");
+    assert.equal(c.by("Description").shown, "Steps:\n1. Press start\n2. Nothing happens");
+    const t = await load(IDS.task);
+    assert.equal(t.by("WhoId").shown, "Maria Example (Contact)");
+    assert.equal(t.by("WhatId").shown, "Big Deal (Opportunity)");
+    assert.equal(t.by("OwnerId").shown, "Alex Admin (User)");
+    assert.equal(t.by("ActivityDate").shown, "Dec 31, 2026");
+    const o = await load(IDS.opportunity);
+    assert.equal(o.by("Amount").shown, "5,000.00", "no currency code without CurrencyIsoCode");
+  });
+
+  await test("record-fields: the top facts, with the record type and who and when", async () => {
+    const { facts } = await load(IDS.account);
+    const t = Object.fromEntries(topFacts(facts, FMT).map((x) => [x.label, x]));
+    assert.equal(t.Object.text, "Account");
+    assert.equal(t["Record name"].text, "Example Trading Co");
+    assert.equal(t["Record Id"].copy, IDS.account);
+    assert.equal(t["Record type"].text, "Enterprise");
+    assert.match(t.Created.text, /^by Sam Sample on Nov 2, 2026, 8:45 AM PST$/);
+    assert.match(t["Last modified"].text, /^by Alex Admin on Dec 1, 2026/);
+    const f2 = structuredClone(facts);
+    f2.links = {};
+    assert.match(topFacts(f2, FMT).find((x) => x.label === "Created").text, /name could not be read/, "an unread person shows the Id");
+    const noType = { ...facts, record: { Id: facts.id } };
+    assert.ok(!topFacts(noType, FMT).some((x) => x.label === "Record type" || x.label === "Created"));
+  });
+
+  // ===== search, hide empty, copy, CSV =====
+
+  await test("record-fields: search finds by label, API name, value, a lookup's name and a picklist label; hide empty; the count", async () => {
+    const { rows } = await load(IDS.account);
+    const names = (t, h = false) => filterRows(rows, t, h).map((r) => r.name);
+    assert.ok(names("annual revenue").includes("AnnualRevenue"));
+    assert.ok(names("Win_Rate__c").includes("Win_Rate__c"));
+    assert.ok(names("Exampleville").includes("BillingCity") && names("Exampleville").includes("BillingAddress"));
+    assert.ok(names("support queue").includes("OwnerId"), "the name shown for a lookup");
+    assert.ok(names("europe africa").includes("Region__c"), "a picklist label, words in any order");
+    assert.ok(names("EMEA").includes("Region__c"), "the stored value");
+    assert.ok(names("2024-03-01").includes("Founded__c"), "the stored date");
+    assert.equal(names("zzzznothing").length, 0);
+    assert.equal(names("").length, rows.length);
+    const nonEmpty = rows.filter((r) => r.state !== "empty").length;
+    assert.equal(filterRows(rows, "", true).length, nonEmpty);
+    assert.ok(nonEmpty < rows.length && !filterRows(rows, "", true).some((r) => r.name === "Fax"));
+    assert.ok(filterRows(rows, "", true).some((r) => r.name === "NumberOfEmployees"), "0 stays when empty ones are hidden");
+    assert.equal(countText(14, 212), "Showing 14 of 212 fields");
+    assert.equal(countText(1, 1), "Showing 1 of 1 field");
+  });
+
+  await test("record-fields: Copy and the CSV hold exactly the shown fields, and the CSV is safe for Excel", async () => {
+    const { facts, rows } = await load(IDS.account);
+    const shown = filterRows(rows, "billing", true);
+    const text = copyText(facts, shown, rows.length, FMT);
+    assert.ok(text.includes(`Showing ${shown.length} of ${rows.length} fields`));
+    assert.ok(text.includes("Billing City [BillingCity]: Exampleville"));
+    assert.ok(!text.includes("[Fax]") && !text.includes("[Phone]"));
+    assert.ok(text.includes(`Region [Region__c]: Europe, Middle East and Africa (stored: EMEA)`) === false, "only the shown ones");
+    const all = copyText(facts, rows, rows.length, FMT);
+    assert.ok(all.includes(`Account Fax [Fax]: ${EMPTY_WORD}`));
+    const csv = csvRows(shown);
+    assert.deepEqual(csv[0], ["Label", "API name", "Type", "Value", "Stored value"]);
+    assert.equal(csv.length, shown.length + 1);
+    assert.deepEqual(csvRows(rows).find((r) => r[1] === "Region__c"), ["Region", "Region__c", "Picklist", "Europe, Middle East and Africa", "EMEA"]);
+    assert.equal(csvRows(rows).find((r) => r[1] === "Fax")[3], "", "an empty field is a blank cell");
+    const danger = csvRows([{ label: "=HYPERLINK()", name: "A__c", typeText: "Text", state: "value", shown: "@SUM(1)", stored: "+1" }]);
+    const file = toCsv(danger);
+    assert.ok(file.includes("'=HYPERLINK()") && file.includes("'@SUM(1)") && file.includes("'+1"));
+  });
+
+  // ===== the reads and every error sentence =====
+
+  await test("record-fields: the reader sends only GET requests, never a body, and only to /services/data/", async () => {
+    const log = [];
+    await readRecord(demoApi(log), IDS.account);
+    assert.ok(log.length >= 5);
+    for (const { url, init } of log) {
+      assert.ok(new URL(url).pathname.startsWith("/services/data/"), url);
+      assert.ok(!init.method && !init.body, "a plain GET");
+    }
+  });
+
+  await test("record-fields: an malformed Id, an unknown Id prefix, an unreadable object, no access, deleted, not found each get their own sentence", async () => {
+    const say = async (id) => {
+      try { await readRecord(demoApi(), id); } catch (e) { assert.ok(e instanceof PlainError, `${id}: ${e.message}`); return e.message; }
+      assert.fail(`${id} read fine`);
+    };
+    assert.match(await say(IDS.unknownPrefix), /No object that you can read in this org uses the Id prefix "zzz"/);
+    assert.match(await say(IDS.noRead), /Archive \(Archive__x\) records cannot be read this way/);
+    assert.match(await say(IDS.noAccess), /did not let you read this Account record/);
+    assert.match(await say(IDS.deleted), /Case record was deleted/);
+    assert.match(await say(IDS.malformed), /not a valid record Id/);
+    assert.match(await say(IDS.notFound), /found no Account record with this Id that you can see/);
+    assert.equal(new Set([IDS.unknownPrefix, IDS.noRead, IDS.noAccess, IDS.deleted, IDS.notFound, IDS.malformed]).size, 6);
+  });
+
+  await test("record-fields: an expired login and a lost connection are told truthfully and never as an empty record", async () => {
+    await assert.rejects(readRecord(demoApi(), IDS.expired), (e) => {
+      const w = errorWords(e);
+      assert.equal(e.status, 401);
+      assert.match(w.message, /Your Salesforce session has expired\. Reload the Salesforce tab/);
+      return true;
+    });
+    await assert.rejects(readRecord(demoApi(), IDS.offline), (e) => {
+      const w = errorWords(e);
+      assert.match(w.message, /^Could not reach Salesforce\. Check your connection/);
+      assert.equal(w.raw, "Failed to fetch");
+      return true;
+    });
+    const other = errorWords(Object.assign(new Error("boom"), { status: 500 }));
+    assert.match(other.message, /^Salesforce could not read this record/);
+    assert.equal(other.raw, "boom");
+  });
+
+  await test("record-fields: an expired login while naming the lookups stops the whole read", async () => {
+    const api = demoApi();
+    const real = api.fetch;
+    api.fetch = async (url, init) => (/query/.test(url) ? { ok: false, status: 401, text: async () => JSON.stringify([{ message: "Session expired", errorCode: "INVALID_SESSION_ID" }]) } : real(url, init));
+    await assert.rejects(readRecord(api, IDS.account), (e) => e.status === 401);
+  });
+
+  await test("record-fields: lookup targets come from the Id prefix (several objects), then the single target, and ignore bad Ids", () => {
+    const fields = [F("reference", { name: "WhoId", referenceTo: ["Contact", "Lead"] }), F("reference", { name: "AccountId", referenceTo: ["Account"] }),
+      F("reference", { name: "Weird", referenceTo: ["A", "B"] }), F("reference", { name: "Bad", referenceTo: ["Account"] }), F("string", { name: "Name" })];
+    const record = { WhoId: "003000000000001AAA", AccountId: "001000000000001AAA", Weird: "zzz000000000001AAA", Bad: "not an id", Name: "001000000000009AAA" };
+    const t = lookupTargets(fields, record, (p) => ({ "003": "Contact" })[p]);
+    assert.deepEqual([...t.byObject], [["Contact", ["003000000000001AAA"]], ["Account", ["001000000000001AAA"]]]);
+    assert.deepEqual(t.unresolved, ["zzz000000000001AAA"]);
+  });
+
+  await test("record-fields: every demo hint is an Id of 18 characters the page can use", () => {
+    for (const [id, text] of DEMO_HINTS) { assert.equal(parseInput(id).id, id); assert.ok(text.length > 10); }
+    assert.ok(OBJECTS.some((o) => o.retrieveable === false));
+  });
+
+  await test("record-fields: 650 fields build and filter quickly", async () => {
+    const { rows, facts } = await load(IDS.big);
+    assert.ok(rows.length >= 650);
+    const t0 = Date.now();
+    for (let i = 0; i < 50; i++) filterRows(rows, "measure 3 sample", i % 2 === 0);
+    assert.ok(Date.now() - t0 < 1000, "50 searches over 650 fields");
+    assert.ok(copyText(facts, rows, rows.length, FMT).length > 1000);
+  });
+
+  // ===== the page and the guards =====
+
+  await test("record-fields: the page, its files and the guards (no innerHTML, no storage, GET only, no import from another tool)", () => {
+    const html = read(ext("tools/record-fields/record-fields.html"));
+    assert.ok(html.includes("<title>All fields of this record</title>") && html.includes('id="feedback"') && html.includes("../../shared/pack.css"));
+    for (const id of ["recordInput", "show", "search", "hideEmpty", "count", "copyAll", "csv", "rows", "refresh", "error", "facts"]) assert.ok(html.includes(`id="${id}"`), id);
+    assert.ok(html.includes("Hide empty fields") && html.includes("Download for Excel"));
+    for (const f of ["record-fields.js", "record-fields-read.js", "record-fields-logic.js", "record-fields-demo.js"]) {
+      const s = read(ext("tools/record-fields", f));
+      for (const bad of ["innerHTML", "insertAdjacentHTML", "outerHTML", "eval(", "new Function", "localStorage", "chrome.storage", "sessionStorage", "document.write"]) assert.ok(!s.includes(bad), `${f} uses ${bad}`);
+      assert.ok(s.startsWith("// Copyright (c) 2026 Sean R Fulton"), f);
+      assert.ok(!/from\s+["']\.\.\/(?!\.\.\/shared\/)[a-z-]+\//.test(s), `${f} imports from another tool`);
+    }
+    for (const f of ["record-fields-read.js", "record-fields.js"]) {
+      const s = read(ext("tools/record-fields", f)).replace(/\/\/.*$/gm, "");
+      assert.ok(!/method:\s*["'](POST|PUT|PATCH|DELETE)/i.test(s) && !/["'`]\s*(INSERT|UPDATE|DELETE|UPSERT)\b/.test(s), f);
+      assert.ok(!/\.(post|patch|put|delete)\(/.test(s), f);
+    }
+    assert.ok(read(ext("tools/record-fields/record-fields.css")).startsWith("/* Copyright (c) 2026 Sean R Fulton"));
+  });
+
+  await test("record-fields: the page says once that Salesforce hides fields the user may not see, and shows the visible text in plain words", () => {
+    assert.match(HIDDEN_NOTE, /only returns the fields you are allowed to see/);
+    const page = read(ext("tools/record-fields/record-fields.js"));
+    assert.equal(page.split("HIDDEN_NOTE").length - 1, 2, "imported once, used once");
+    const visible = [read(ext("tools/record-fields/record-fields.html")), page].join("\n");
+    assert.ok(!/\bPSGs?\b/.test(visible) && !/snapshot/i.test(visible));
+    assert.ok(!/edit/i.test(read(ext("tools/record-fields/record-fields.html"))), "no editing is shown or mentioned");
+  });
+}

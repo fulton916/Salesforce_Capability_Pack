@@ -28,6 +28,7 @@ They use the Salesforce login you already have and never change anything in the 
 - **Einstein Activity Capture (email and calendar)**: see who is in each configuration (or in one configuration) and who is not connected, download the lists for Excel, and prepare adds, moves and removes as text for Salesforce Inspector.
 - **Territory & role hierarchy**: see the whole tree, narrow it to one branch, export it for Excel.
 - **Why can a user see this record?**: explain who can see the record open in the tab, and why.
+- **All fields of this record**: see every field of the record open in the tab (or of a pasted record Id), including those not on the page layout, with readable values and API names; search, copy and download for Excel.
 - **Where is it used?**: find the flows, Apex, page layouts, validation rules and other places that use an object, a field or a record Id.
 - **Page details for a ticket**: copy who you are, which org and which page, to paste into a ticket.
 - **Error Tracer: read a debug log**: see what failed, where and for which user.

@@ -1,0 +1,273 @@
+// Copyright (c) 2026 Sean R Fulton. All rights reserved. No permission is granted to use, copy, modify,
+// or distribute this software without written permission.
+
+import { SfApi, findSession, isSalesforceHost } from "../../shared/sfconn.js";
+import { readOrg } from "../../shared/sfread.js";
+import { toCsv } from "../../shared/csv.js";
+import { startLiveReload } from "../../shared/livereload.js";
+import { issueUrl, FEEDBACK_TOOLS, versionText } from "../../shared/feedback.js";
+import { readRecord } from "./record-fields-read.js";
+import { DEMO_HINTS, IDS, demoFetch } from "./record-fields-demo.js";
+import { buildRows, filterRows, countText, topFacts, copyText, csvRows, parseInput, errorWords, linkProblemText, EMPTY_WORD, HIDDEN_NOTE } from "./record-fields-logic.js";
+
+const params = new URLSearchParams(location.search);
+const DEMO = params.has("demo");
+const DEV = params.has("dev"); // served by dev/dev_server.py, which forwards API calls to the org
+const HOST = params.get("host");
+const LOCALE = typeof navigator !== "undefined" ? navigator.language : undefined;
+const FORMAT = { locale: LOCALE }; // no time zone given: the viewer's own clock
+
+const $ = (sel, root = document) => root.querySelector(sel);
+
+/** Build an element. Text is always set with textContent (org data is never parsed as HTML). */
+function el(tag, attrs = {}, ...children) {
+  const n = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (v === undefined || v === null || v === false) continue;
+    if (k === "class") n.className = v;
+    else if (k === "text") n.textContent = v;
+    else if (k.startsWith("on")) n.addEventListener(k.slice(2), v);
+    else n.setAttribute(k, v === true ? "" : v);
+  }
+  for (const c of children.flat()) if (c !== null && c !== undefined && c !== false) n.append(c instanceof Node ? c : document.createTextNode(String(c)));
+  return n;
+}
+
+let manifestVersion = "";
+try { manifestVersion = chrome.runtime.getManifest().version; } catch { /* dev server */ }
+
+// Kept in memory for this page only.
+const state = { api: null, orgName: "", facts: null, rows: [], items: new Map(), shown: [], run: 0, busy: false, id: "" };
+
+function showError(msg, raw) {
+  const box = $("#error");
+  box.hidden = !msg;
+  box.replaceChildren();
+  if (!msg) return;
+  box.append(msg);
+  if (raw) box.append(el("details", { class: "tech" }, el("summary", { text: "Technical details" }), el("div", { text: raw })));
+}
+const setProgress = (t) => { $("#progress").textContent = t || ""; };
+
+// ---------- copying ----------
+
+function selectText(node) {
+  const r = document.createRange();
+  r.selectNodeContents(node);
+  const s = getSelection();
+  s.removeAllRanges();
+  s.addRange(r);
+}
+let flashTimer;
+function flash(msg, target = "#copied") {
+  $("#copied").textContent = "";
+  $("#copiedId").textContent = "";
+  $(target).textContent = msg;
+  clearTimeout(flashTimer);
+  flashTimer = setTimeout(() => { $(target).textContent = ""; }, 2500);
+}
+/** Copy `text`. When the browser refuses, say so and select `node` (the visible text) so the person can copy it. */
+async function copy(text, label, node, target) {
+  try {
+    await navigator.clipboard.writeText(text);
+    flash(`Copied: ${label}`, target);
+  } catch {
+    flash("Your browser did not allow copying. The text is selected: press Ctrl+C.", target);
+    if (node) selectText(node);
+  }
+}
+
+// ---------- the rows ----------
+
+function rowItem(r) {
+  const val = el("div", { class: `vtext${r.state === "empty" ? " empty" : ""}${r.state === "notReturned" ? " unread" : ""}${r.long ? " long" : ""}`, text: r.state === "empty" ? EMPTY_WORD : r.shown });
+  const valueBox = el("div", { class: "fval" }, val);
+  if (r.long) {
+    const more = el("button", { class: "link", type: "button", "aria-expanded": "false", text: "Show all" });
+    more.addEventListener("click", () => {
+      const open = val.classList.toggle("open");
+      more.setAttribute("aria-expanded", String(open));
+      more.textContent = open ? "Show less" : "Show all";
+    });
+    valueBox.append(more);
+  }
+  if (r.stored) {
+    const code = el("code", { text: r.stored });
+    valueBox.append(el("div", { class: "fstored" }, "Stored value: ", code,
+      el("button", { class: "mini", type: "button", "aria-label": `Copy the stored value of ${r.label}`, text: "Copy", onclick: () => copy(r.stored, `stored value of ${r.label}`, code) })));
+  }
+  if (r.note) valueBox.append(el("div", { class: "fnote", text: r.note }));
+  const canCopy = r.state === "value";
+  return el("li", { class: "frow" },
+    el("div", { class: "fname" }, el("span", { class: "flabel", text: r.label }), el("code", { class: "fapi", text: r.name }), el("span", { class: "ftype", text: r.typeText })),
+    valueBox,
+    el("div", { class: "fcopy" }, canCopy ? el("button", { class: "mini", type: "button", "aria-label": `Copy the value of ${r.label}`, text: "Copy", onclick: () => copy(r.shown, r.label, val) }) : null));
+}
+
+function applyFilter() {
+  if (!state.facts) return;
+  const shown = filterRows(state.rows, $("#search").value, $("#hideEmpty").checked);
+  const set = new Set(shown);
+  for (const [row, li] of state.items) li.hidden = !set.has(row);
+  state.shown = shown;
+  $("#count").textContent = countText(shown.length, state.rows.length);
+  $("#noMatch").hidden = shown.length > 0;
+  $("#copyAll").disabled = $("#csv").disabled = !shown.length;
+  const all = shown.length === state.rows.length; // the buttons say which fields they take: the shown ones, which may be all
+  $("#copyAll").textContent = all ? "Copy all fields" : (shown.length === 1 ? "Copy the shown field" : `Copy the ${shown.length} shown fields`);
+  $("#csv").textContent = all ? "Download all fields for Excel" : (shown.length === 1 ? "Download the shown field for Excel" : `Download the ${shown.length} shown fields for Excel`);
+}
+
+function render() {
+  const f = state.facts;
+  state.rows = buildRows(f, FORMAT);
+  state.items = new Map(state.rows.map((r) => [r, rowItem(r)]));
+  $("#rows").replaceChildren(...state.items.values());
+  $("#facts").replaceChildren(...topFacts(f, FORMAT).flatMap((x) => [el("dt", { text: x.label }),
+    el("dd", {}, el("span", { class: x.copy ? "id" : "", text: x.text }), x.copy ? el("button", { class: "mini", type: "button", "aria-label": "Copy the record Id", text: "Copy", onclick: () => copy(x.copy, "record Id", null, "#copiedId") }) : null)]));
+  $("#hiddenNote").textContent = HIDDEN_NOTE;
+  const lp = linkProblemText(f.links);
+  $("#linkProblem").hidden = !lp;
+  $("#linkProblem").textContent = lp;
+  $("#readAt").textContent = `Read at ${f.readAt.toLocaleTimeString(LOCALE)}.`;
+  const raws = f.problems.map((p) => `${p.what}: ${p.raw}`);
+  $("#notesPanel").hidden = !raws.length;
+  $("#tech").textContent = raws.join("\n");
+  $("#copyFallback").hidden = true;
+  $("#results").hidden = false;
+  applyFilter();
+}
+
+// ---------- reading ----------
+
+async function load(text, { keepSearch = false } = {}) {
+  if (state.busy) return;
+  const p = parseInput(text);
+  showError("");
+  if (p.error) { showError(p.error); return; }
+  const token = ++state.run;
+  state.busy = true;
+  $("#show").disabled = $("#refresh").disabled = true;
+  if (!keepSearch) { $("#search").value = ""; $("#hideEmpty").checked = false; }
+  state.facts = null;
+  $("#results").hidden = true; // nothing from an earlier record stays on screen while this one is read
+  $("#recordInput").value = p.id;
+  try {
+    const facts = await readRecord(state.api, p.id, { progress: (t) => { if (token === state.run) setProgress(t); } });
+    if (token !== state.run) return;
+    state.facts = facts;
+    state.id = facts.id;
+    render();
+  } catch (e) {
+    if (token !== state.run) return;
+    const w = errorWords(e);
+    showError(w.message, w.raw);
+  } finally {
+    if (token === state.run) { state.busy = false; setProgress(""); $("#show").disabled = $("#refresh").disabled = false; }
+  }
+}
+
+$("#show").addEventListener("click", () => load($("#recordInput").value));
+$("#recordInput").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); load($("#recordInput").value); } });
+$("#refresh").addEventListener("click", () => { if (state.id) load(state.id, { keepSearch: true }); });
+let timer;
+$("#search").addEventListener("input", () => { clearTimeout(timer); timer = setTimeout(applyFilter, 120); });
+$("#hideEmpty").addEventListener("change", applyFilter);
+
+$("#copyAll").addEventListener("click", async () => {
+  clearTimeout(timer);
+  applyFilter(); // a search typed a moment ago counts
+  if (!state.facts || !state.shown.length) return;
+  const text = copyText(state.facts, state.shown, state.rows.length, FORMAT);
+  try {
+    await navigator.clipboard.writeText(text);
+    $("#copyFallback").hidden = true;
+    flash(`Copied ${state.shown.length} field${state.shown.length === 1 ? "" : "s"}. Paste them where you need them.`);
+  } catch {
+    $("#copyFallback").hidden = false;
+    const ta = $("#copyText");
+    ta.value = text;
+    ta.focus();
+    ta.select();
+  }
+});
+
+$("#csv").addEventListener("click", () => {
+  clearTimeout(timer);
+  applyFilter();
+  if (!state.facts || !state.shown.length) return;
+  const url = URL.createObjectURL(new Blob([toCsv(csvRows(state.shown))], { type: "text/csv" }));
+  const a = el("a", { href: url, download: `fields_${state.facts.object.name}_${state.facts.id}.csv` });
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+});
+
+// ---------- connecting ----------
+
+function orgKind(o) {
+  if (o.isSandbox) return ["Sandbox", "sbx"];
+  if (/developer|trial/i.test(o.edition || "")) return [o.edition, "sbx"];
+  return ["Production", "prod"];
+}
+
+function showOrg(o, host, via) {
+  const [kind, cls] = orgKind(o);
+  const parts = [el("strong", { text: o.name || o.id }), " ", el("span", { class: `badge ${cls}`, text: kind })];
+  if (via) parts.push(el("span", { class: "badge demo", text: via }));
+  parts.push(el("span", { class: "host", text: host }));
+  $("#org").replaceChildren(...parts);
+  state.orgName = o.name || host || "";
+  document.title = `All fields of this record – ${o.name || host}`;
+}
+
+async function connect() {
+  if (DEMO) {
+    state.api = new SfApi({ apiHost: "demo.invalid", sessionId: "demo", fetchImpl: demoFetch });
+    $("#org").replaceChildren(el("span", { class: "badge demo", text: "DEMO" }), " Made-up org and records, no org connected");
+    $("#demoHints").hidden = false;
+    $("#demoHintList").replaceChildren(...DEMO_HINTS.map(([id, text]) => el("li", {}, el("button", { class: "mini", type: "button", text: "Show", onclick: () => load(id) }), el("code", { text: id }), el("span", { text }))));
+    return true;
+  }
+  try {
+    let session;
+    if (DEV) {
+      session = { apiHost: location.host, sessionId: "dev", base: `${location.origin}/sf` };
+    } else if (HOST && typeof chrome !== "undefined" && chrome.cookies) {
+      $("#org").textContent = `Connecting to ${HOST}…`;
+      if (!isSalesforceHost(HOST)) throw new Error("This is not a Salesforce address.");
+      session = await findSession(HOST, chrome.cookies);
+    } else {
+      $("#org").textContent = "No org connected. Open this page from the Salesforce Capability Pack button on a Salesforce tab.";
+      document.querySelectorAll(".org-only").forEach((n) => (n.hidden = true));
+      return false;
+    }
+    state.api = new SfApi(session);
+    const org = await readOrg(state.api, DEV ? "local dev server" : session.apiHost);
+    showOrg(org, DEV ? "" : session.apiHost, DEV ? "Local dev server" : null);
+    return true;
+  } catch (e) {
+    state.api = null;
+    $("#org").textContent = `Could not connect${HOST ? " to " + HOST : ""}.`;
+    document.querySelectorAll(".org-only").forEach((n) => (n.hidden = true));
+    const w = e?.status || /failed to fetch/i.test(e?.message || "") ? errorWords(e) : { message: e?.message || "Could not connect.", raw: "" };
+    showError(w.message, w.raw);
+    return false;
+  }
+}
+
+async function start() {
+  if (!(await connect())) return;
+  const given = params.get("record") || (DEMO ? IDS.account : "");
+  if (given) load(given); else $("#recordInput").focus();
+}
+start().catch((e) => showError("Something went wrong while starting.", e?.message || String(e)));
+startLiveReload();
+
+// Header links to GitHub's new-issue form. Only tool, extension version and browser go in the link.
+{
+  const version = versionText(manifestVersion, navigator);
+  const link = (text, kind) => el("a", { href: issueUrl({ kind, tool: FEEDBACK_TOOLS.fields, version }), target: "_blank", rel: "noopener noreferrer", text });
+  $("#feedback").replaceChildren(link("Report a bug", "bug"), " · ", link("Suggest an improvement", "enhancement"));
+}
