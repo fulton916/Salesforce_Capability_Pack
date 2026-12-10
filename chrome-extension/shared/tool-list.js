@@ -25,7 +25,7 @@ export const TOOLS = [
     id: "what-broke",
     page: "tools/what-broke/what-broke.html",
     title: "What broke since yesterday?",
-    description: "See in plain words what failed in this org: flows, background jobs, data loads and deployments",
+    description: "See in plain words what failed in this org and what needs attention now: flows, background jobs, data loads, deployments, failed sign-ins, approvals waiting on inactive people, limits and quiet integrations",
   },
   {
     id: "hierarchy",

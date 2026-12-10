@@ -1,0 +1,722 @@
+// Copyright (c) 2026 Sean R Fulton. All rights reserved. No permission is granted to use, copy, modify,
+// or distribute this software without written permission.
+
+// Offline tests for the second half of "What broke since yesterday?" (GitHub issue 124): failed sign-ins, approvals waiting on
+// inactive people, limits nearly used up and integrations that went quiet; the two kinds of finding ("failed in the period" and
+// "needs attention now") in the top sentence; stopped loads and jobs. Called from run_tests.mjs with its shared `test` function.
+// All data is made up (example.com, invented people and apps).
+import assert from "node:assert/strict";
+import { readFileSync, readdirSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import path from "node:path";
+
+import { SalesforceError } from "../shared/sfconn.js";
+import { statusInfo, howInfo, loginRole, PROGRAM_LOGIN_TYPES } from "../shared/login-words.js";
+import {
+  topSentence, sectionHeadline, sectionTone, toneLabel, groupWhen, kindOf, tally, summaryText, sectionCsv, csvFileName, sectionNotes, plainProblem,
+  TONE_LABEL_ATTENTION, periodBounds, isPartial,
+} from "../tools/what-broke/what-broke-logic.js";
+import { runSections } from "../tools/what-broke/what-broke-read.js";
+import { SECTIONS } from "../tools/what-broke/what-broke-sections.js";
+import { loginsSection, buildLoginResult, loginQuery, MAX_ROWS } from "../tools/what-broke/what-broke-logins.js";
+import { approvalsSection, buildApprovalResult, inactiveQuery, frozenQuery, MAX_ITEMS } from "../tools/what-broke/what-broke-approvals.js";
+import { limitsSection, buildLimitsResult, plainLimitName, limitsPath, FLAG_AT } from "../tools/what-broke/what-broke-limits.js";
+import { quietSection, findQuiet, buildQuietResult, baselineQuery, sinceQuery, pairOf, MIN_DAYS, MAX_AGGREGATE_ROWS } from "../tools/what-broke/what-broke-quiet.js";
+import { buildLoadResult, loadStopped } from "../tools/what-broke/what-broke-loads.js";
+import { buildJobResult, abortedQuery, jobsSection } from "../tools/what-broke/what-broke-jobs.js";
+import { demoApi } from "../tools/what-broke/what-broke-demo.js";
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const read = (p) => readFileSync(path.join(here, "..", p), "utf-8");
+
+const MIN = 60000;
+const DAY = 86400000;
+const NOW = Date.UTC(2026, 11, 9, 15, 30, 0); // Wednesday 2026-12-09 15:30 UTC
+const FROM = Date.UTC(2026, 11, 8, 0, 0); // since yesterday 12:00 AM
+const BOUNDS = { from: FROM, tz: "UTC", phrase: "since yesterday, 12:00 AM" };
+const iso = (ms) => new Date(ms).toISOString().replace("Z", "+0000");
+const U = (n) => `005${String(n).padStart(12, "0")}`;
+const NAMES = new Map([[U(1).slice(0, 15), "Riley Quinn"], [U(2).slice(0, 15), "Sam Okafor"], [U(3).slice(0, 15), "Jordan Lee"], [U(4).slice(0, 15), "Casey Brandt"]]);
+const row = (minsAgo, user, type, sub, status, app = "N/A") => ({ UserId: U(user), LoginTime: iso(NOW - minsAgo * MIN), LoginType: type, LoginSubType: sub, Status: status, Application: app });
+const browser = (minsAgo, user, status) => row(minsAgo, user, "Application", null, status, "Browser");
+const soap = (minsAgo, user, status) => row(minsAgo, user, "Other Apex API", "SOAP API", status);
+
+function fakeApi(routes) {
+  const api = {
+    apiVersion: "67.0", urls: [],
+    async get(p) {
+      api.urls.push(p);
+      const url = new URL(p, "https://x.invalid");
+      const q = url.searchParams.get("q") || "";
+      for (const [match, answer] of routes) {
+        if (match(url.pathname, q)) {
+          const out = typeof answer === "function" ? answer(url, q) : answer;
+          if (out instanceof Error) throw out;
+          return out;
+        }
+      }
+      throw new SalesforceError(`no route ${p}`, { status: 404 });
+    },
+  };
+  return api;
+}
+const rec = (records) => ({ totalSize: records.length, done: true, records });
+const err = (status, errorCode) => new SalesforceError("x", { status, errorCode });
+
+const okState = (things, extra = {}) => ({ status: "ok", result: { things, headline: "h", groups: [], info: [], caps: [], notChecked: [], csvRows: [], ...extra } });
+const bad = { status: "unreadable", problem: { message: "no", raw: "" } };
+const lost = { status: "login", problem: { message: "gone", raw: "", login: true } };
+const ID = Object.fromEntries(SECTIONS.map((s, i) => [s.id, i]));
+/** Every registered section's state, from a few overrides: `{ flows: okState(2), approvals: okState(1, {phrase}) }`; the rest nothing found. */
+const states = (over = {}) => new Map(SECTIONS.map((s) => [s.id, over[s.id] || okState(0)]));
+const FAILS = /\bnothing failed|\bno [a-z ]+ (failed|ended in an error)\b/i;
+
+export async function run(test) {
+  // ---------- the shared words ----------
+
+  await test("login words: the five new texts get plain words that say only what the text says; Salesforce's own text is kept", () => {
+    const n = statusInfo("Failed: Not approved");
+    assert.equal(n.kind, "notApproved");
+    assert.match(n.words, /connected app is not approved for this user/);
+    assert.equal(n.own, "Failed: Not approved");
+    assert.equal(statusInfo("No community access").kind, "noCommunity");
+    assert.equal(statusInfo("Lightning Login required").kind, "lightningLogin");
+    const sso = statusInfo("Failed: InResponseTo Invalid");
+    assert.equal(sso.kind, "sso");
+    assert.match(sso.words, /did not match the request \(often an old or bookmarked login page\)/);
+    const key = statusInfo("Failed: Missing Consumer Key Parameter");
+    assert.equal(key.kind, "missingKey");
+    assert.equal(key.program, true);
+    assert.match(key.words, /without its app key/);
+    for (const t of ["Failed: Not approved", "No community access", "Lightning Login required", "Failed: InResponseTo Invalid", "Failed: Missing Consumer Key Parameter"]) assert.equal(statusInfo(t).ok, false, t);
+    // an unknown text is still shown as it is
+    assert.equal(statusInfo("Failed: Something New").kind, "other");
+  });
+
+  await test("login words: one place for both tools; login-check imports them and no tool imports from another tool", () => {
+    const shared = read("shared/login-words.js");
+    assert.ok(shared.includes("export function statusInfo") && shared.includes("export function howInfo") && shared.includes("export function loginRole"));
+    const check = read("tools/login-check/login-check-logic.js");
+    assert.ok(/import \{[^}]*statusInfo[^}]*\} from "\.\.\/\.\.\/shared\/login-words\.js"/.test(check));
+    assert.ok(!/export function (statusInfo|howInfo)/.test(check), "moved, not copied");
+    for (const f of readdirSync(path.join(here, "..", "tools", "what-broke")).filter((x) => x.endsWith(".js"))) {
+      const code = read(`tools/what-broke/${f}`).replace(/\/\/.*$/gm, "");
+      assert.ok(!/from\s+["']\.\.\/(?!\.\.\/shared\/)[a-z-]+\//.test(code), `${f} imports from another tool`);
+    }
+    assert.ok(shared.startsWith("// Copyright (c) 2026 Sean R Fulton"));
+    assert.equal(loginRole(statusInfo("Failed: API security token required"), howInfo({ type: "Application" })), "program", "a refusal only a program meets stays a program's");
+    assert.ok(PROGRAM_LOGIN_TYPES.includes("other apex api") && PROGRAM_LOGIN_TYPES.includes("remote access 2.0"));
+  });
+
+  // ---------- failed sign-ins ----------
+
+  await test("sign-ins: one wrong password followed by a sign-in is NOT counted; it is counted on its own line", () => {
+    const rows = [browser(10, 1, "Success"), browser(12, 1, "Invalid Password"), browser(300, 2, "Success")];
+    const r = buildLoginResult(rows, NAMES, { tz: "UTC" });
+    assert.equal(r.things, 0);
+    assert.equal(r.recovered, 1);
+    assert.match(r.headline, /^No sign-in problem found: 1 of 3 sign-ins failed, and 1 person failed and then got in\.$/);
+    assert.equal(r.groups.length, 1);
+    assert.match(r.groups[0].title, /^1 person failed and then got in \(not counted as failed\)$/);
+    assert.equal(r.groups[0].lines[0][0], "Riley Quinn");
+    // the sentence at the top is calm
+    const st = states({ logins: { status: "ok", result: r } });
+    assert.equal(topSentence(SECTIONS, st, BOUNDS), "Nothing failed since yesterday, 12:00 AM and nothing needs attention now. We checked flows, background jobs, data loads, deployments, failed sign-ins, approvals, limits and integrations that went quiet.");
+    assert.equal(sectionTone(st.get("logins")), "clean");
+  });
+
+  await test("sign-ins: a person who has not signed in since, a lockout and a program whose newest sign-in failed ARE counted", () => {
+    const rows = [
+      browser(60, 1, "Invalid Password"), // Riley: failed, nothing after: counted
+      browser(500, 2, "Password Lockout"), browser(400, 2, "Success"), // Sam: locked out, got in later: counted (lockout)
+      soap(30, 4, "Failed: API security token required"), soap(100, 4, "Success"), // Casey, a program: newest failed: counted
+      soap(50, 3, "Failed: SOAP Login Disabled"), soap(20, 3, "Success"), // Jordan, a program: failed then signed in: not counted
+    ];
+    const r = buildLoginResult(rows, NAMES, { tz: "UTC" });
+    assert.equal(r.people, 2);
+    assert.equal(r.programs, 1);
+    assert.equal(r.things, 3);
+    assert.equal(r.recovered, 1);
+    const titles = r.groups.map((g) => g.title);
+    assert.ok(titles[0].startsWith("Casey Brandt (a program)"), "a program that fails comes first");
+    assert.ok(titles.includes("Riley Quinn") && titles.includes("Sam Okafor"));
+    assert.match(r.headline, /^1 person could not get in, 1 person was locked out \(and got in later\) and 1 program refused\./);
+    assert.match(r.headline, /1 program failed and then got in \(not counted as failed\)\.$/);
+    const sam = r.groups.find((g) => g.title === "Sam Okafor");
+    assert.match(sam.lines.find((l) => l[0] === "Signed in afterwards")[1], /^Yes, at .* \(but the account was locked\)$/);
+    assert.equal(sam.lines.find((l) => l[0] === "Salesforce says")[1], "Password Lockout", "Salesforce's own words are always shown");
+  });
+
+  await test("sign-ins: a person is never judged by a program's sign-in, nor a program by a person's", () => {
+    // Riley failed at the browser; the same user's program signs in fine afterwards: Riley still has not got in
+    const a = buildLoginResult([browser(60, 1, "Invalid Password"), soap(10, 1, "Success")], NAMES, { tz: "UTC" });
+    assert.equal(a.things, 1);
+    assert.equal(a.people, 1);
+    // a program failed; the same user signs in at the browser afterwards: the program's newest sign-in is still a failure
+    const b = buildLoginResult([soap(60, 1, "Failed: SOAP Login Disabled"), browser(10, 1, "Success")], NAMES, { tz: "UTC" });
+    assert.equal(b.programs, 1);
+    assert.equal(b.things, 1);
+  });
+
+  await test("sign-ins: groups are by person, plain reason and how; the times and Salesforce's own text are there; an unreadable user is said", () => {
+    const rows = [
+      ...[5, 15, 25].map((m) => soap(m, 4, "Failed: API security token required")),
+      row(40, 4, "Remote Access 2.0", "OAuth Client Credentials", "Failed: Missing Consumer Key Parameter"),
+      row(70, 2, "Remote Access 2.0", "OAuth Web Server", "Failed: Not approved", "Demo Reports App"),
+      row(90, 99, "SAML Idp Initiated SSO", null, "Failed: InResponseTo Invalid"),
+      row(95, 2, "Chatter Communities External User", null, "No community access"),
+    ];
+    const r = buildLoginResult(rows, NAMES, { tz: "UTC" });
+    const g = r.groups.find((x) => x.title === "Casey Brandt (a program)" && x.times === 3);
+    assert.ok(g, "three refusals of one reason by one program are one line");
+    assert.ok(Number.isFinite(g.first) && Number.isFinite(g.last) && g.last > g.first);
+    assert.ok(r.groups.some((x) => x.lines.some((l) => l[1] === "Failed: Missing Consumer Key Parameter")), "a different reason is a different line");
+    assert.ok(r.groups.some((x) => x.title === "Sam Okafor" && x.lines.some((l) => l[0] === "App" && l[1] === "Demo Reports App")));
+    assert.ok(r.groups.some((x) => /^a user whose name could not be read \(005000000000099\)$/.test(x.title)), "UserId that cannot be read");
+    assert.deepEqual(sectionCsv(loginsSection, { status: "ok", result: r })[0], loginsSection.csvHeader);
+    for (const csv of r.csvRows) assert.equal(csv.length, loginsSection.csvHeader.length);
+  });
+
+  await test("sign-ins: a cut list says it was cut; 'got in later' stays true because the rows are the newest ones", async () => {
+    assert.match(loginQuery(FROM), /^SELECT UserId, LoginTime, LoginType, LoginSubType, Status, Application FROM LoginHistory WHERE LoginTime >= 2026-12-08T00:00:00Z ORDER BY LoginTime DESC LIMIT 10001$/);
+    // 10,001 rows come back newest first: the 10,000 newest are kept. The oldest of them holds a failure whose success is NEWER, so it is in.
+    const many = Array.from({ length: MAX_ROWS + 1 }, (_, i) => browser(i + 1, 2, "Success"));
+    many[MAX_ROWS - 1] = browser(MAX_ROWS, 1, "Invalid Password"); // Riley failed 10,000 minutes ago ...
+    many[3] = browser(4, 1, "Success"); // ... and got in 4 minutes ago
+    const api = fakeApi([[(p) => /\/query\/?$/.test(p), (url, q) => (/FROM LoginHistory/.test(q) ? rec(many) : rec([{ Id: U(1), Name: "Riley Quinn" }]))]]);
+    const r = await loginsSection.read(api, { ...BOUNDS, from: NOW - 30 * DAY });
+    assert.equal(r.things, 0, "got in later is still true");
+    assert.equal(r.recovered, 1);
+    assert.equal(r.caps.length, 1);
+    assert.match(r.caps[0], /^Only the newest 10,000 sign-ins in this period were read\. Older failed sign-ins are missing/);
+    assert.match(r.coverage, /^the newest 10,000 sign-ins/);
+    // a cut list with nothing found is never "nothing failed"
+    const st = states({ logins: { status: "ok", result: r } });
+    assert.ok(!FAILS.test(topSentence(SECTIONS, st, BOUNDS)));
+    assert.equal(sectionTone(st.get("logins")), "partial");
+    assert.match(sectionHeadline(loginsSection, st.get("logins")), /^No failure found in the newest 10,000 sign-ins of this period\.$/);
+    // and the unlisted older failures are never claimed away
+    assert.ok(sectionNotes(st.get("logins")).some((n) => /^Cut short: /.test(n)));
+    assert.match(csvFileName(loginsSection, st.get("logins"), "x"), /-not-complete\.csv$/);
+  });
+
+  await test("sign-ins: no failure at all, and the permission case", async () => {
+    const r = buildLoginResult([browser(5, 1, "Success")], NAMES, { tz: "UTC" });
+    assert.equal(r.things, 0);
+    assert.equal(r.headline, "No sign-in problem found: 0 of 1 sign-ins failed.");
+    const denied = fakeApi([[() => true, err(403, "INSUFFICIENT_ACCESS")]]);
+    await assert.rejects(() => loginsSection.read(denied, BOUNDS), (e) => e.status === 403);
+    const p = plainProblem(err(403, "INSUFFICIENT_ACCESS"), { what: loginsSection.what, needs: loginsSection.needs });
+    assert.equal(p.message, "Salesforce did not let you read sign-in history. You need the permission \"Manage Users\". Ask your Salesforce administrator.");
+    assert.ok(loginsSection.cannotSee.some((t) => /username that does not exist never gets a row/.test(t)));
+    assert.ok(loginsSection.cannotSee.some((t) => /Single sign-on failures that never reach Salesforce/.test(t)));
+  });
+
+  // ---------- approvals ----------
+
+  const wi = (i, actorId, actor, over = {}) => ({
+    Id: `04i${String(i).padStart(12, "0")}`, ProcessInstanceId: `04g${String(i).padStart(12, "0")}`, ActorId: actorId, Actor: { Name: actor }, CreatedDate: iso(NOW - i * DAY),
+    ProcessInstance: { TargetObjectId: `006${String(i).padStart(12, "0")}`, TargetObject: { Name: "Contoso renewal", Type: "Opportunity" }, ProcessDefinition: { Name: "Discount over 20%" }, SubmittedBy: { Name: "Riley Quinn" } }, ...over,
+  });
+
+  await test("approvals: the queries, the record, the approval, the person, since when and who submitted", () => {
+    assert.match(inactiveQuery(), /FROM ProcessInstanceWorkitem WHERE ActorId IN \(SELECT Id FROM User WHERE IsActive = false\) ORDER BY CreatedDate ASC LIMIT 501$/);
+    assert.match(frozenQuery(), /ActorId IN \(SELECT UserId FROM UserLogin WHERE IsFrozen = true\)/);
+    const r = buildApprovalResult([wi(9, U(2), "Sam Okafor")], [], { tz: "UTC" });
+    assert.equal(r.things, 1);
+    const g = r.groups[0];
+    assert.equal(g.title, "Contoso renewal (Opportunity)");
+    assert.deepEqual(g.lines.map((l) => l[0]), ["Approval", "Waiting on", "Waiting since", "Submitted by"]);
+    assert.equal(g.lines[1][1], "Sam Okafor (inactive)");
+    assert.equal(g.lines[3][1], "Riley Quinn");
+    assert.match(g.whenText, /^waiting since 2026-11-30/);
+    assert.equal(r.phrase, "1 approval waiting on an inactive person");
+    assert.equal(kindOf(approvalsSection), "attention");
+  });
+
+  await test("approvals: one approval with two inactive approvers is one thing; a frozen person is their own reason; both reads of one step are one step", () => {
+    const a = wi(1, U(2), "Sam Okafor");
+    const b = { ...wi(1, U(3), "Jordan Lee"), Id: "04i000000000999" };
+    const f = wi(2, U(4), "Casey Brandt");
+    const both = wi(3, U(1), "Riley Quinn");
+    const r = buildApprovalResult([a, b, both], [f, both], { tz: "UTC" });
+    assert.equal(r.things, 3);
+    assert.match(r.groups.find((g) => g.steps.length === 2).lines[1][1], /Sam Okafor \(inactive\), Jordan Lee \(inactive\)/);
+    assert.ok(r.groups.some((g) => /Casey Brandt \(frozen\)/.test(g.lines[1][1])));
+    assert.ok(r.groups.some((g) => /Riley Quinn \(inactive and frozen\)/.test(g.lines[1][1])));
+    assert.match(r.phrase, /^3 approvals waiting on inactive or frozen people$/);
+  });
+
+  await test("approvals: no rows is only 'none' when the frozen read worked; otherwise it is partly checked and says so", async () => {
+    const none = buildApprovalResult([], [], {});
+    assert.equal(none.headline, "No approval is waiting on an inactive or frozen person.");
+    const unknown = buildApprovalResult([], null, { frozenFailed: true });
+    assert.deepEqual(unknown.notChecked, ["approvals waiting on frozen people"]);
+    assert.ok(isPartial({ status: "ok", result: unknown }));
+    assert.equal(sectionHeadline(approvalsSection, { status: "ok", result: unknown }), "Nothing found that needs attention, but approvals waiting on frozen people could not be checked.");
+    const api = fakeApi([[(p, q) => /FROM ProcessInstanceWorkitem/.test(q) && /IsFrozen/.test(q), err(403, "INSUFFICIENT_ACCESS")], [(p, q) => /FROM ProcessInstanceWorkitem/.test(q), rec([])]]);
+    const r = await approvalsSection.read(api, BOUNDS);
+    assert.deepEqual(r.notChecked, ["approvals waiting on frozen people"]);
+    const lostApi = fakeApi([[(p, q) => /IsFrozen/.test(q), new SalesforceError("expired", { status: 401 })], [() => true, rec([])]]);
+    await assert.rejects(() => approvalsSection.read(lostApi, BOUNDS), (e) => e.status === 401);
+  });
+
+  await test("approvals: the oldest 500 are read; a cut says so; queues and View All Data are said under what this cannot see", () => {
+    const many = Array.from({ length: MAX_ITEMS }, (_, i) => wi(i + 1, U(2), "Sam Okafor"));
+    const r = buildApprovalResult(many, [], { capped: true });
+    assert.equal(r.things, 500);
+    assert.match(r.caps[0], /^Only the oldest 500 approval steps waiting on inactive people were read\./);
+    assert.ok(approvalsSection.cannotSee.some((t) => /queue or a group are not checked/.test(t)));
+    assert.ok(approvalsSection.cannotSee.some((t) => /View All Data/.test(t)));
+    assert.ok(approvalsSection.cannotSee.some((t) => /whatever period is chosen/.test(t)));
+  });
+
+  // ---------- limits ----------
+
+  const lim = (max, remaining) => ({ Max: max, Remaining: remaining });
+
+  await test("limits: 80% is flagged, 79% is not, 100% is 'used up', and the percentage never rounds up past what is true", () => {
+    assert.equal(FLAG_AT, 0.8);
+    const r = buildLimitsResult({ DailyApiRequests: lim(1000, 200), SingleEmail: lim(1000, 210), MassEmail: lim(10, 0), DataStorageMB: lim(5000, 14), FileStorageMB: lim(1000, 1000) });
+    const by = (raw) => r.groups.find((g) => g.limit.raw === raw);
+    assert.ok(by("DailyApiRequests"), "exactly 80% used is flagged");
+    assert.equal(by("SingleEmail"), undefined, "79% is not");
+    assert.match(by("MassEmail").lines[0][1], /^Used up: 10 of 10$/);
+    assert.match(by("DataStorageMB").lines[0][1], /^99%: 4,986 of 5,000 MB$/, "99.7% shows as 99%, never 100%");
+    assert.equal(r.things, 3);
+    assert.equal(by("FileStorageMB"), undefined);
+    assert.equal(r.groups[0].limit.raw, "MassEmail", "the fullest first");
+  });
+
+  await test("limits: a Remaining below 0 is over the limit, a Remaining above Max counts as nothing used, Max 0 is skipped", () => {
+    const r = buildLimitsResult({ FileStorageMB: lim(100, -20), SingleEmail: lim(15, 40), PrivateConnectOutboundCalloutHourlyLimitMB: lim(0, 0), DailyApiRequests: lim(15000, 15000) });
+    const over = r.groups.find((g) => g.limit.raw === "FileStorageMB");
+    assert.match(over.lines[0][1], /^Over the limit: 120 of 100 MB$/);
+    assert.equal(over.lines[1][1], "0 MB");
+    assert.equal(r.groups.length, 1, "more left than the maximum is not a problem and not a negative use");
+    assert.equal(r.csvRows.length, 3, "a Max of 0 is not in the file");
+    assert.ok(!r.csvRows.some((x) => x[1] === "PrivateConnectOutboundCalloutHourlyLimitMB"));
+    assert.equal(r.csvRows.find((x) => x[1] === "SingleEmail")[4], "0%");
+  });
+
+  await test("limits: plain names for the known ones, split words for the others, the raw name as detail, storage in MB, the window said", () => {
+    assert.equal(plainLimitName("DailyApiRequests"), "Daily API requests");
+    assert.equal(plainLimitName("DataStorageMB"), "Data storage");
+    assert.equal(plainLimitName("ScheduledFlowRunLimit"), "Scheduled flow runs");
+    assert.equal(plainLimitName("DailyApexCursorLimit"), "Daily apex cursor limit");
+    assert.equal(plainLimitName("ExternalServicesObjectProperties"), "External services object properties");
+    assert.equal(plainLimitName("AnalyticsExternalDataSizeMB"), "Analytics external data size (MB)");
+    assert.equal(plainLimitName("HourlyODataCallout"), "OData callouts per hour");
+    const r = buildLimitsResult({ DailyApexCursorLimit: lim(10000, 100), DataStorageMB: lim(5120, 716) });
+    const g = r.groups.find((x) => x.limit.raw === "DailyApexCursorLimit");
+    assert.equal(g.title, "Daily apex cursor limit");
+    assert.equal(g.lines.find((l) => l[0] === "Salesforce's name for it")[1], "DailyApexCursorLimit");
+    assert.match(g.lines.find((l) => l[0] === "Counts over")[1], /^The last 24 hours \(not the calendar day\)$/);
+    const s = r.groups.find((x) => x.limit.raw === "DataStorageMB");
+    assert.match(s.lines[0][1], /^86%: 4,404 of 5,120 MB$/);
+    assert.equal(s.lines.find((l) => l[0] === "Counts over"), undefined, "storage is not a daily count");
+    assert.ok(r.info.some((t) => /Daily limits count the last 24 hours, not the calendar day/.test(t)));
+    assert.equal(r.phrase, "the daily apex cursor limit is 99% used and the data storage limit is 86% used");
+  });
+
+  await test("limits: limits that count what runs at one moment are left out with a note; no limit usable is a failed read, not 'none'", () => {
+    const r = buildLimitsResult({ ConcurrentSyncReportRuns: lim(20, 0), StreamingApiConcurrentClients: lim(20, 0), DailyApiRequests: lim(100, 100) });
+    assert.equal(r.things, 0);
+    assert.equal(r.groups.length, 0);
+    assert.match(r.caveats[0], /^2 limits that count what is running at one moment .* are not judged/);
+    assert.match(r.headline, /^No limit is 80% used\. 1 limits were checked\.$/);
+    assert.throws(() => buildLimitsResult({}), /held no limits/);
+    assert.throws(() => buildLimitsResult([]));
+    assert.throws(() => buildLimitsResult(null));
+    assert.throws(() => buildLimitsResult({ done: true, records: [] }));
+    assert.ok(limitsSection.cannotSee.some((t) => /concurrent/.test(t)));
+  });
+
+  await test("limits: the address is fixed, it is one GET, and a refusal names the permission", async () => {
+    assert.equal(limitsPath("67.0"), "/services/data/v67.0/limits");
+    const api = fakeApi([[(p) => p.endsWith("/limits"), { DailyApiRequests: lim(15000, 14000), DataStorageMB: lim(5120, 900) }]]);
+    const r = await limitsSection.read(api, BOUNDS);
+    assert.deepEqual(api.urls, ["/services/data/v67.0/limits"]);
+    assert.equal(r.things, 1);
+    const p = plainProblem(err(403, "INSUFFICIENT_ACCESS"), { what: limitsSection.what, needs: limitsSection.needs });
+    assert.equal(p.message, "Salesforce did not let you read the org's limits. You need the permission \"View Setup and Configuration\". Ask your Salesforce administrator.");
+  });
+
+  await test("limits: the top sentence never calls a limit a failure; one, two and many limits read well", () => {
+    const one = buildLimitsResult({ DataStorageMB: lim(5120, 716) });
+    assert.equal(one.phrase, "the data storage limit is 86% used");
+    const three = buildLimitsResult({ DataStorageMB: lim(100, 5), DailyApiRequests: lim(100, 0), SingleEmail: lim(100, 10) });
+    assert.match(three.phrase, /^3 limits at 80% or more \(the fullest: the daily API requests limit is used up\)$/);
+    const top = topSentence(SECTIONS, states({ limits: { status: "ok", result: one } }), BOUNDS);
+    assert.equal(top, "1 thing needs attention now: the data storage limit is 86% used. Nothing failed since yesterday, 12:00 AM.");
+    assert.ok(!/failed since yesterday, 12:00 AM: .*limit/.test(top));
+    assert.equal(toneLabel(limitsSection, "failed"), "Needs attention");
+    assert.equal(toneLabel(limitsSection, "clean"), "Nothing needs attention");
+    assert.equal(toneLabel(SECTIONS[0], "failed"), "Failed");
+  });
+
+  // ---------- integrations that went quiet ----------
+
+  const base = (user, app, daysAgoList, { type = "Remote Access 2.0", sub = "OAuth JWT Bearer", status = "Success", n = 10, from = FROM } = {}) =>
+    daysAgoList.map((d) => ({ UserId: U(user), Application: app, LoginType: type, LoginSubType: sub, Status: status, d: new Date(from - d * DAY).toISOString().slice(0, 10), n }));
+  const range = (a, b) => Array.from({ length: b - a + 1 }, (_, i) => a + i);
+
+  await test("quiet: the queries are summaries (GROUP BY with DAY_ONLY), 14 days before the start, program types first", () => {
+    const q = baselineQuery(FROM);
+    assert.match(q, /^SELECT UserId, Application, LoginType, LoginSubType, Status, DAY_ONLY\(LoginTime\) d, COUNT\(Id\) n FROM LoginHistory WHERE LoginTime >= 2026-11-24T00:00:00Z AND LoginTime < 2026-12-08T00:00:00Z AND LoginType IN \('/);
+    assert.match(q, /GROUP BY UserId, Application, LoginType, LoginSubType, Status, DAY_ONLY\(LoginTime\)$/);
+    assert.ok(!/IN \(.*\) AND LoginType/.test(baselineQuery(FROM, false)) && !/LoginType IN/.test(baselineQuery(FROM, false)));
+    assert.equal(sinceQuery(FROM, [U(1), U(2)]), `SELECT UserId, Application, LoginType, LoginSubType, Status, MAX(LoginTime) m FROM LoginHistory WHERE LoginTime >= 2026-12-08T00:00:00Z AND UserId IN ('${U(1)}', '${U(2)}') GROUP BY UserId, Application, LoginType, LoginSubType, Status`);
+    assert.ok(!/Status\s*=/.test(q), "Salesforce cannot filter on Status");
+  });
+
+  await test("quiet: a daily integration that has not signed in since the start is flagged when the silence is longer than its longest gap", () => {
+    // the 14 days before the period began: it signed in every day, the last one on 2026-12-07
+    const rows = base(4, "Nightly Export", range(1, 14));
+    const found = findQuiet(rows, [], FROM, NOW);
+    assert.equal(found.quiet.length, 1);
+    const q = found.quiet[0];
+    assert.equal(q.label, "Nightly Export");
+    assert.equal(q.days, 14);
+    assert.equal(q.maxGap, 1);
+    assert.equal(q.silence, 2, "2026-12-07 to 2026-12-09");
+    const r = buildQuietResult(found, NAMES, { from: FROM, tz: "UTC" });
+    assert.equal(r.things, 1);
+    assert.equal(r.groups[0].lines[0][1], "Casey Brandt");
+    assert.match(r.groups[0].lines[2][1], /^signed in on 14 of the 14 days before 2026-12-08 12:00 AM \(140 sign-ins\)$/);
+    assert.equal(r.groups[0].whenText, "last signed in on 2026-12-07");
+    assert.equal(r.caveats.length, 1);
+    assert.match(r.caveats[0], /^This is a hint, not proof: an app may keep using a saved session/);
+    const none = buildQuietResult({ quiet: [], judged: 2 }, NAMES, { from: FROM, tz: "UTC" });
+    assert.deepEqual(none.caveats, [], "the hint is said once, only when something is flagged");
+  });
+
+  await test("quiet: an app that runs Monday to Friday is not flagged on a Monday morning, but is on the Tuesday it missed Monday", () => {
+    const MON = Date.UTC(2026, 11, 14, 7, 0); // Monday 2026-12-14 07:00 UTC
+    const from = Date.UTC(2026, 11, 13, 0, 0); // since yesterday = Sunday 00:00
+    const weekdays = range(1, 14).filter((d) => { const wd = new Date(from - d * DAY).getUTCDay(); return wd >= 1 && wd <= 5; });
+    const rows = base(2, "Weekday Reports", weekdays, { from });
+    assert.ok(weekdays.length >= 9);
+    const mon = findQuiet(rows, [], from, MON);
+    assert.equal(mon.quiet.length, 0, "Friday to Monday morning is its usual weekend");
+    assert.equal(mon.judged, 1);
+    const TUE = MON + DAY;
+    const tue = findQuiet(rows, [], from, TUE);
+    assert.equal(tue.quiet.length, 1, "Monday was missed");
+    assert.equal(tue.quiet[0].maxGap, 3);
+    assert.equal(tue.quiet[0].silence, 4);
+    // and the page text says when it last signed in
+    assert.equal(buildQuietResult(tue, NAMES, { from, tz: "UTC" }).groups[0].whenText, "last signed in on 2026-12-11");
+  });
+
+  await test("quiet: fewer than 5 days, a weekly pattern, a sign-in since the start, a refused sign-in and a person's browser are all silent", () => {
+    assert.equal(MIN_DAYS, 5);
+    const four = base(1, "Four Days", [1, 2, 3, 4]);
+    const weekly = base(1, "Weekly Digest", [3, 10]);
+    const five = base(1, "Five Days", [3, 4, 5, 6, 7]);
+    assert.equal(findQuiet([...four, ...weekly], [], FROM, NOW).quiet.length, 0, "silence, not a false alarm");
+    assert.equal(findQuiet(five, [], FROM, NOW).quiet.length, 1, "exactly 5 days is judged (silence 3 days is longer than the gap of 1)");
+    const since = [{ UserId: U(1), Application: "Five Days", LoginType: "Remote Access 2.0", LoginSubType: "OAuth JWT Bearer", Status: "Success", m: iso(NOW - MIN) }];
+    assert.equal(findQuiet(five, since, FROM, NOW).quiet.length, 0, "it signed in since the period began");
+    const refused = [{ ...since[0], Status: "Failed: Not approved" }];
+    assert.equal(findQuiet(five, refused, FROM, NOW).quiet.length, 1, "a refused sign-in is not a sign-in");
+    const failedBefore = base(1, "Always Refused", range(1, 14), { status: "Invalid Password" });
+    assert.equal(findQuiet(failedBefore, [], FROM, NOW).quiet.length, 0, "refused sign-ins before are not 'it used to sign in'");
+    const person = base(1, "Browser", range(1, 14), { type: "Application", sub: null });
+    assert.equal(findQuiet(person, [], FROM, NOW).quiet.length, 0, "only programs are judged");
+    const background = base(1, "Browser", range(1, 14), { sub: "OAuth OTP Login" });
+    assert.equal(findQuiet(background, [], FROM, NOW).quiet.length, 0, "Salesforce's own background sign-in is not a program (the role is \"program\" only)");
+  });
+
+  await test("quiet: a gap in the baseline longer than the silence keeps it silent; a sign-in on the day the period began is silence of 0", () => {
+    const gappy = base(1, "Bursty", [14, 13, 12, 11, 10, 3, 2, 1]); // a gap of 7 days inside
+    assert.equal(findQuiet(gappy, [], FROM, NOW).quiet.length, 0, "silence of 2 is within its usual longest gap of 7");
+    const late = findQuiet(gappy, [], FROM, NOW + 9 * DAY);
+    assert.equal(late.quiet.length, 1, "but 10 days is longer");
+    const today = base(1, "Today", range(1, 14));
+    assert.equal(findQuiet(today, [], FROM, FROM + 1 * DAY - 1).quiet.length, 0, "silence of 1 day equals its gap of 1: not flagged");
+  });
+
+  await test("quiet: the app is the app's own name, else how it signed in; two apps of one user are two pairs", () => {
+    assert.equal(pairOf({ UserId: U(1), Application: "Order Sync", LoginType: "Remote Access 2.0", LoginSubType: "OAuth JWT Bearer" }).label, "Order Sync");
+    assert.equal(pairOf({ UserId: U(1), Application: "N/A", LoginType: "Other Apex API", LoginSubType: "SOAP API" }).label, "Integration or API (SOAP API)");
+    assert.equal(pairOf({ UserId: U(1), Application: "", LoginType: "Other Apex API", LoginSubType: "SOAP API" }).label, "Integration or API (SOAP API)");
+    const rows = [...base(1, "App A", range(1, 14)), ...base(1, "App B", range(1, 14))];
+    assert.equal(findQuiet(rows, [], FROM, NOW).quiet.length, 2);
+  });
+
+  await test("quiet: an aggregate that reaches 2,000 rows is said to be cut; the filter is dropped when Salesforce refuses it; a lost login stops it", async () => {
+    assert.equal(MAX_AGGREGATE_ROWS, 2000);
+    const full = Array.from({ length: 2000 }, (_, i) => ({ UserId: U(1000 + i), Application: `App ${i}`, LoginType: "Other Apex API", LoginSubType: "SOAP API", Status: "Success", d: "2026-12-01", n: 1 }));
+    const api = fakeApi([[(p, q) => /DAY_ONLY/.test(q), rec(full)], [(p, q) => /MAX\(LoginTime\)/.test(q), rec([])]]);
+    const r = await quietSection.read(api, BOUNDS, { now: NOW });
+    assert.equal(r.things, 0);
+    assert.equal(r.caps.length, 1);
+    assert.match(r.caps[0], /^Salesforce answers at most 2,000 rows to the summary of earlier program sign-ins and that limit was reached, so some integrations were not checked\.$/);
+    const st = { status: "ok", result: r };
+    assert.ok(isPartial(st), "nothing found in a cut summary is not clean");
+    assert.equal(sectionTone(st), "partial");
+    assert.match(sectionHeadline(quietSection, st), /^Nothing found that needs attention in what was read, but the list was cut short\.$/);
+    assert.match(topSentence(SECTIONS, states({ quiet: st }), BOUNDS), /^We found nothing that failed since yesterday, 12:00 AM and nothing that needs attention now, but we did not check everything: integrations that went quiet were only partly checked\./);
+    // a refused filter on LoginType: read again without it
+    let n = 0;
+    const refuse = fakeApi([[(p, q) => /DAY_ONLY/.test(q), (url, q) => { n++; return /LoginType IN/.test(q) ? new SalesforceError("filter", { status: 400, errorCode: "INVALID_FIELD" }) : rec(base(4, "Nightly Export", range(1, 14))); }], [(p, q) => /MAX\(LoginTime\)/.test(q), rec([])], [(p, q) => /FROM User/.test(q), rec([{ Id: U(4), Name: "Casey Brandt" }])]]);
+    const again = await quietSection.read(refuse, BOUNDS, { now: NOW });
+    assert.equal(n, 2);
+    assert.equal(again.things, 1);
+    assert.equal(again.groups[0].lines[0][1], "Casey Brandt");
+    // a different refusal is not hidden
+    const nope = fakeApi([[() => true, err(403, "INSUFFICIENT_ACCESS")]]);
+    await assert.rejects(() => quietSection.read(nope, BOUNDS, { now: NOW }), (e) => e.status === 403);
+    const lostApi = fakeApi([[() => true, new SalesforceError("expired", { status: 401 })]]);
+    await assert.rejects(() => quietSection.read(lostApi, BOUNDS, { now: NOW }), (e) => e.status === 401);
+  });
+
+  await test("quiet: only the users that could be quiet are asked about since the start, 50 at a time; a cut answer for them is not claimed", async () => {
+    const rows = [];
+    for (let u = 1; u <= 60; u++) rows.push(...base(u, `App ${u}`, range(1, 14)));
+    const asked = [];
+    let cutSize = 0;
+    const api = fakeApi([
+      [(p, q) => /DAY_ONLY/.test(q), rec(rows)],
+      [(p, q) => /MAX\(LoginTime\)/.test(q), (url, q) => { const ids = [...q.matchAll(/'(005\w+)'/g)].map((m) => m[1]); asked.push(ids.length); if (ids.includes(U(7))) cutSize = ids.length; return rec(ids.includes(U(7)) ? Array.from({ length: 2000 }, (_, i) => ({ UserId: U(7), Application: `Other ${i}`, LoginType: "Other Apex API", LoginSubType: "SOAP API", Status: "Success", m: iso(NOW) })) : []); }],
+      [(p, q) => /FROM User/.test(q), rec([])],
+    ]);
+    const r = await quietSection.read(api, BOUNDS, { now: NOW });
+    assert.deepEqual(asked.sort((a, b) => a - b), [10, 50]);
+    assert.equal(r.caps.length, 1);
+    assert.match(r.caps[0], /^The summary of sign-ins since the period began reached the limit/);
+    assert.ok(cutSize === 10 || cutSize === 50);
+    assert.equal(r.things, 60 - cutSize, "the users of the cut answer are not claimed as quiet; all the others are");
+  });
+
+  // ---------- the two kinds in the top sentence ----------
+
+  const approvalsOne = okState(1, { phrase: "1 approval waiting on an inactive person" });
+  const storage = okState(1, { phrase: "the data storage limit is 86% used" });
+  const apiUsed = okState(1, { phrase: "the daily API requests limit is used up" });
+
+  await test("sentence: six situations of both kinds read true", () => {
+    const top = (over, vi) => topSentence(SECTIONS, states(over), BOUNDS, vi);
+    // 1: nothing at all
+    assert.equal(top({}), "Nothing failed since yesterday, 12:00 AM and nothing needs attention now. We checked flows, background jobs, data loads, deployments, failed sign-ins, approvals, limits and integrations that went quiet.");
+    // 2: only failures
+    assert.equal(top({ flows: okState(2), loads: okState(1) }), "3 things failed since yesterday, 12:00 AM: 2 flows and 1 data load. Nothing needs attention now.");
+    // 3: both kinds (the example of the brief)
+    assert.equal(top({ flows: okState(2), loads: okState(1), approvals: approvalsOne, limits: storage }), "3 things failed since yesterday, 12:00 AM: 2 flows and 1 data load. 2 things need attention now: 1 approval waiting on an inactive person and the data storage limit is 86% used.");
+    // 4: only things that need attention: not "failed"
+    assert.equal(top({ limits: storage, quiet: okState(2) }), "3 things need attention now: the data storage limit is 86% used and 2 integrations that went quiet. Nothing failed since yesterday, 12:00 AM.");
+    // 5: a failure, an attention item, a section that could not be read and one that was cut short
+    assert.equal(top({ flows: okState(1), approvals: approvalsOne, logins: bad, quiet: okState(0, { caps: ["cut"] }) }),
+      "1 thing failed since yesterday, 12:00 AM: 1 flow. 1 thing needs attention now: 1 approval waiting on an inactive person. We did not check everything: integrations that went quiet were only partly checked. We could not check failed sign-ins.");
+    // 6: a lost login for the attention sections only
+    assert.equal(top({ approvals: lost, limits: lost, quiet: lost }), "We found nothing that failed since yesterday, 12:00 AM in flows, background jobs, data loads, deployments and failed sign-ins. Your Salesforce session expired, so we could not check approvals, limits and integrations that went quiet. Reload the Salesforce tab, then press Refresh.");
+  });
+
+  await test("sentence: still checking, API version gap and cut lists keep their honesty for the new kind", () => {
+    const pending = { status: "pending" };
+    assert.equal(topSentence(SECTIONS, states({ flows: pending, logins: pending, approvals: approvalsOne }), BOUNDS), "Still checking: 6 of 8 done. So far 1 thing needs attention now: 1 approval waiting on an inactive person.");
+    assert.equal(topSentence(SECTIONS, states({ flows: okState(1), approvals: approvalsOne, limits: pending }), BOUNDS), "Still checking: 7 of 8 done. So far 1 thing failed since yesterday, 12:00 AM: 1 flow. Also 1 thing needs attention now: 1 approval waiting on an inactive person.");
+    const gap = topSentence(SECTIONS, states({ approvals: approvalsOne }), BOUNDS, { gap: true, note: "" });
+    assert.match(gap, /Failures in newer features may be missing\.$/);
+    const gapNone = topSentence(SECTIONS, states(), BOUNDS, { gap: true, note: "" });
+    assert.match(gapNone, /^We found nothing that failed since yesterday, 12:00 AM and nothing that needs attention now in flows, .*, but failures in newer features may be missing\.$/);
+    assert.equal(sectionHeadline(limitsSection, okState(0), { gap: true }), "Nothing found that needs attention, but things in newer features may be missing.");
+    assert.equal(sectionTone(okState(0), { gap: true }), "partial");
+    const capped = topSentence(SECTIONS, states({ approvals: okState(3, { caps: ["Only 500"], phrase: "3 approvals waiting on inactive people" }) }), BOUNDS);
+    assert.match(capped, /Some lists were cut short, so the real numbers may be higher\.$/);
+  });
+
+  await test("sentence: for EVERY registered section, in every state, nothing is ever called clean that was not read in full", () => {
+    for (const s of SECTIONS) {
+      const mine = (st) => states({ [s.id]: st });
+      for (const [label, st] of [["unreadable", bad], ["login", lost], ["pending", { status: "pending" }]]) {
+        const first = topSentence(SECTIONS, mine(st));
+        assert.ok(!/^Nothing failed|^Nothing needs attention/.test(first), `${s.id}/${label}: ${first}`);
+        if (label === "unreadable") assert.ok(first.includes(`We could not check ${s.short}`), `${s.id}: ${first}`);
+        if (label === "login") assert.ok(first.includes(`we could not check ${s.short}`), `${s.id}: ${first}`);
+        assert.notEqual(sectionTone(st), "clean");
+      }
+      // a finding says the right kind of thing
+      const found = topSentence(SECTIONS, mine(okState(1, { phrase: `one ${s.id}` })), BOUNDS);
+      if (kindOf(s) === "attention") assert.ok(/^1 thing needs attention now: /.test(found) && !/ failed since /.test(found.split("Nothing")[0]), `${s.id}: ${found}`);
+      else assert.ok(/^1 thing failed since yesterday, 12:00 AM: /.test(found), `${s.id}: ${found}`);
+      // the badge never says "Failed" for something that only needs attention
+      assert.equal(toneLabel(s, "failed"), kindOf(s) === "attention" ? "Needs attention" : "Failed");
+      assert.equal(toneLabel(s, "clean"), kindOf(s) === "attention" ? "Nothing needs attention" : "Nothing failed");
+      // the copy, the headline and the CSV of a cut or partly read section
+      for (const extra of [{ caps: ["cut"] }, { notChecked: ["a part"] }, { gaps: ["a gap"] }]) {
+        const st = okState(0, extra);
+        const text = summaryText(SECTIONS, mine(st), BOUNDS, { tz: "UTC" });
+        const line = text.split("\n").find((l) => l.startsWith(`${s.title}: `));
+        if (!extra.gaps) assert.ok(!FAILS.test(line) && !/: (Nothing needs attention|Nothing failed)/.test(line), `${s.id}: ${line}`);
+        assert.equal(csvFileName(s, st, "x").endsWith("-not-complete.csv"), true);
+      }
+    }
+    assert.deepEqual(TONE_LABEL_ATTENTION.partial, "Not fully checked");
+  });
+
+  await test("sentence: the order of sections is what failed first, then what needs attention", () => {
+    const kinds = SECTIONS.map(kindOf);
+    const firstAttention = kinds.indexOf("attention");
+    assert.ok(firstAttention > 0);
+    assert.ok(kinds.slice(0, firstAttention).every((k) => k === "failed"));
+    assert.ok(kinds.slice(firstAttention).every((k) => k === "attention"));
+    assert.deepEqual(SECTIONS.map((s) => s.title).slice(0, 5), ["Flows", "Background jobs", "Data loads", "Deployments", "Failed sign-ins"]);
+  });
+
+  await test("tally: the totals of the two kinds are kept apart", () => {
+    const t = tally(SECTIONS, states({ flows: okState(2), approvals: approvalsOne, limits: storage }));
+    assert.equal(t.total, 2);
+    assert.equal(t.attentionTotal, 2);
+    assert.equal(t.failing.length, 1);
+    assert.equal(t.attention.length, 2);
+    assert.equal(t.by.failed.has, 5);
+    assert.equal(t.by.attention.has, 3);
+  });
+
+  // ---------- the approvals and limits do not depend on the period ----------
+
+  await test("period: choosing another period changes only what depends on the period; approvals and limits give the same answer on a fresh read", async () => {
+    const api = () => fakeApi([
+      [(p, q) => /FROM ProcessInstanceWorkitem/.test(q), (url, q) => rec(/IsFrozen/.test(q) ? [] : [wi(2, U(2), "Sam Okafor")])],
+      [(p) => p.endsWith("/limits"), { DataStorageMB: lim(5120, 716), DailyApiRequests: lim(15000, 14000) }],
+      [(p) => p.endsWith("/services/data/") || p.endsWith("/services/data"), [{ version: "67.0" }]],
+      [(p, q) => true, rec([])],
+    ]);
+    const readFor = async (period) => {
+      const b = periodBounds(period, new Date(NOW), "", "UTC");
+      const out = new Map();
+      await runSections(api(), SECTIONS, b, { onUpdate: (id, st) => out.set(id, st), ctx: { now: NOW } });
+      return out;
+    };
+    const a = await readFor("yesterday");
+    const b = await readFor("7d");
+    for (const id of ["approvals", "limits"]) assert.deepEqual(a.get(id), b.get(id), id);
+    assert.equal(a.get("approvals").result.things, 1);
+    assert.equal(a.get("limits").result.things, 1);
+    const approvalsCode = read("tools/what-broke/what-broke-approvals.js") + read("tools/what-broke/what-broke-limits.js");
+    assert.ok(!/bounds\.from|soqlDate/.test(approvalsCode), "neither module uses the period's start in a query");
+  });
+
+  // ---------- stopped loads and jobs ----------
+
+  const loadDetail = (over) => ({ id: "750000000000001", numberRecordsProcessed: 10, numberRecordsFailed: 0, state: "Aborted", operation: "insert", object: "Account", createdById: U(2), _when: NOW - 90 * MIN, ...over });
+
+  await test("loads: a stopped load (Aborted, nothing refused) is not counted, not hidden, and 'No data load failed' does not hide it", () => {
+    assert.equal(loadStopped(loadDetail()), true);
+    assert.equal(loadStopped(loadDetail({ numberRecordsFailed: 2 })), false, "a stopped load with refused rows is a failed one");
+    assert.equal(loadStopped(loadDetail({ state: "JobComplete" })), false);
+    const r = buildLoadResult([loadDetail(), loadDetail({ id: "750000000000002", state: "JobComplete" })], NAMES, { tz: "UTC" });
+    assert.equal(r.things, 0);
+    assert.equal(r.stopped, 1);
+    assert.match(r.headline, /^No data load failed\. 2 loads were checked\. 1 load was stopped before it finished \(often on purpose, so not counted as failed; listed below\)\.$/);
+    assert.match(r.caveats[0], /^1 data load was stopped before it finished\. This is often on purpose, so it is not counted as failed: Insert Account \(2026-12-09 /);
+    assert.equal(r.groups.length, 0);
+    assert.equal(r.csvRows.length, 1, "it is in the file with its own state");
+    assert.match(r.csvRows[0][6], /^Stopped before it finished \(not counted as failed\)$/);
+    const failing = buildLoadResult([loadDetail({ numberRecordsFailed: 2 })], NAMES, { tz: "UTC" });
+    assert.equal(failing.things, 1);
+    assert.equal(failing.stopped, 0);
+    const lines = failing.groups[0].lines;
+    assert.equal(lines.find((l) => l[0] === "State")[1], "Stopped before it finished");
+  });
+
+  await test("jobs: a stopped Apex job (Aborted, no errors) is shown on its own line and never counted; failing to read them is said", async () => {
+    assert.match(abortedQuery(FROM), /FROM AsyncApexJob WHERE Status = 'Aborted' AND NumberOfErrors = 0 AND CreatedDate >= 2026-12-08T00:00:00Z ORDER BY CreatedDate DESC$/);
+    const stopped = [1, 2].map((i) => ({ Id: `707${i}`, ApexClass: { Name: "NightlyCleanupBatch" }, JobType: "BatchApex", Status: "Aborted", NumberOfErrors: 0, CreatedDate: iso(NOW - i * 60 * MIN), CreatedBy: { Name: "Sam Okafor" } }));
+    const r = buildJobResult([], [], { abortedRows: stopped });
+    assert.equal(r.things, 0);
+    assert.equal(r.stopped, 2);
+    assert.match(r.headline, /^No background job failed\. 2 Apex jobs were stopped before they finished \(often on purpose, so not counted as failed; listed below\)\.$/);
+    assert.match(r.caveats[0], /^2 Apex jobs were stopped before they finished \(class: NightlyCleanupBatch x2\)\. This is often on purpose, so they are not counted as failed\.$/);
+    const one = buildJobResult([], [], { abortedRows: [stopped[0]] });
+    assert.match(one.caveats[0], /^1 Apex job was stopped before it finished/);
+    // a stopped job with errors is a failed one, not a stopped one
+    const withErrors = buildJobResult([{ ...stopped[0], NumberOfErrors: 3, Status: "Aborted", TotalJobItems: 5 }], [], { abortedRows: [{ ...stopped[0], NumberOfErrors: 3 }] });
+    assert.equal(withErrors.things, 1);
+    assert.equal(withErrors.stopped, 0);
+    // the read: both queries are SELECTs; the stopped ones that cannot be read are said
+    const api = fakeApi([[(p, q) => /Status = 'Aborted'/.test(q), err(403, "INSUFFICIENT_ACCESS")], [(p, q) => /FROM CronTrigger/.test(q), rec([])], [(p, q) => /FROM AsyncApexJob/.test(q), rec([])]]);
+    const out = await jobsSection.read(api, BOUNDS);
+    assert.deepEqual(out.notChecked, ["stopped Apex jobs"]);
+    assert.ok(isPartial({ status: "ok", result: out }), "not 'No background job failed' when the stopped ones were not read");
+    const good = fakeApi([[(p, q) => /Status = 'Aborted'/.test(q), rec(stopped)], [(p, q) => /FROM CronTrigger/.test(q), rec([])], [(p, q) => /FROM AsyncApexJob/.test(q), rec([])]]);
+    assert.equal((await jobsSection.read(good, BOUNDS)).stopped, 2);
+  });
+
+  await test("words: an unreadable section says it once; a load that could not be read is a gap, not a cut", () => {
+    for (const e of [err(500, "UNKNOWN_EXCEPTION"), new Error("odd")]) {
+      const p = plainProblem(e, { what: "data loads" });
+      assert.ok(!/^Could not read/.test(p.message), p.message);
+      const line = sectionHeadline({ short: "data loads" }, { status: "unreadable", problem: p });
+      assert.equal((line.match(/could not|Could not/gi) || []).length, 1, line);
+    }
+    const r = buildLoadResult([], new Map(), { inPeriod: 50, checked: 0, couldNotRead: 50 });
+    assert.deepEqual(r.caps, []);
+    assert.equal(r.gaps.length, 1);
+    assert.equal(r.gaps[0], "50 loads could not be read, so they are not counted.");
+    const st = { status: "ok", result: r };
+    assert.ok(sectionNotes(st).every((n) => !/^Cut short: .*could not be read/.test(n)));
+    assert.equal(topSentence([{ id: "loads", short: "data loads", noun: ["data load", "data loads"] }], new Map([["loads", st]]), BOUNDS), "We found nothing that failed since yesterday, 12:00 AM, but we did not check everything: only 0 of 50 data loads were checked.");
+  });
+
+  // ---------- the page, the demo and the files ----------
+
+  await test("demo: every made-up org shows its new cases through the real reads", async () => {
+    const run2 = async (kind, bounds = { from: NOW - 3 * DAY, tz: "UTC", phrase: "since yesterday, 12:00 AM" }) => {
+      const st = new Map();
+      await runSections(demoApi(kind, new Date(NOW)), SECTIONS, bounds, { onUpdate: (id, s) => st.set(id, s), ctx: { now: NOW } });
+      return st;
+    };
+    const f = await run2("failures");
+    const lg = f.get("logins").result;
+    assert.ok(lg.programs >= 1 && lg.people >= 2 && lg.recovered >= 1, "a program, people and people who got in again");
+    assert.ok(lg.groups.some((g) => g.lines.some((l) => l[1] === "Failed: Not approved")));
+    assert.ok(lg.groups.some((g) => g.lines.some((l) => l[1] === "Failed: InResponseTo Invalid")));
+    assert.ok(f.get("approvals").result.groups.some((g) => /frozen/.test(g.lines[1][1])) && f.get("approvals").result.groups.some((g) => /inactive/.test(g.lines[1][1])));
+    const lm = f.get("limits").result;
+    assert.ok(lm.groups.some((g) => /^Used up/.test(g.lines[0][1])) && lm.groups.some((g) => /^Over the limit/.test(g.lines[0][1])) && lm.groups.some((g) => /^86%/.test(g.lines[0][1])));
+    assert.equal(f.get("quiet").result.groups.length, 1);
+    assert.equal(f.get("quiet").result.groups[0].title, "Nightly Export");
+    assert.equal(f.get("loads").result.stopped, 1);
+    assert.equal(f.get("jobs").result.stopped, 2);
+    const un = await run2("unreadable");
+    assert.equal(un.get("logins").status, "unreadable");
+    assert.equal(un.get("quiet").status, "unreadable");
+    assert.deepEqual(un.get("approvals").result.notChecked, ["approvals waiting on frozen people"]);
+    for (const kind of ["quiet", "partial"]) {
+      const q = await run2(kind);
+      for (const id of ["logins", "approvals", "limits", "quiet"]) assert.equal(sectionTone(q.get(id)), "clean", `${kind}/${id}`);
+    }
+  });
+
+  await test("page: it draws the badge words and the group's own words; nothing about a section is named in it", () => {
+    const page = read("tools/what-broke/what-broke.js");
+    assert.ok(page.includes("toneLabel(section, tone)") && page.includes("groupWhen(g, TZ)"));
+    assert.ok(page.includes("section.kind"));
+    assert.equal(groupWhen({ whenText: "", times: 3 }, "UTC"), "");
+    assert.equal(groupWhen({ times: 1, first: NOW, last: NOW }, "UTC"), "at 2026-12-09 3:30 PM");
+    const html = read("tools/what-broke/what-broke.html");
+    assert.ok(!/innerHTML/.test(page + html));
+  });
+
+  await test("files: every new source file has the copyright comment, reads only, and uses no storage or HTML insertion", () => {
+    for (const f of ["what-broke-logins.js", "what-broke-approvals.js", "what-broke-limits.js", "what-broke-quiet.js"]) {
+      const text = read(`tools/what-broke/${f}`);
+      assert.ok(text.startsWith("// Copyright (c) 2026 Sean R Fulton"), f);
+      const code = text.replace(/\/\/.*$/gm, "");
+      for (const bad of ["innerHTML", "localStorage", "chrome.storage", "eval(", "fetch(", "method:"]) assert.ok(!code.includes(bad), `${f} ${bad}`);
+      assert.ok(!/api\.(post|patch|put|delete)\b/i.test(code), f);
+    }
+    for (const q of [loginQuery(1), inactiveQuery(), frozenQuery(), baselineQuery(FROM), sinceQuery(FROM, [U(1)]), abortedQuery(FROM)]) assert.match(q, /^SELECT /);
+    assert.equal(SECTIONS.length, 8);
+    for (const s of SECTIONS) {
+      for (const k of ["id", "title", "short", "noun", "checked", "cannotSee", "needs", "setupPath", "setupLabel", "csvHeader", "read"]) assert.ok(s[k] !== undefined, `${s.id}.${k}`);
+      assert.match(s.setupPath, /^\/lightning\/setup\/[A-Za-z]+\/home$/);
+    }
+    assert.equal(loginsSection.setupPath, "/lightning/setup/OrgLoginHistory/home");
+    assert.equal(limitsSection.setupPath, "/lightning/setup/CompanyProfileInfo/home");
+    assert.equal(quietSection.setupPath, "/lightning/setup/ConnectedAppsUsage/home");
+  });
+}

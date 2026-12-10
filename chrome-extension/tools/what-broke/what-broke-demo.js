@@ -8,7 +8,7 @@ import { SalesforceError } from "../../shared/sfconn.js";
 
 export const DEMO_KINDS = [
   { value: "failures", label: "An org where things failed (every kind, repeats, one part that could not be read)" },
-  { value: "unreadable", label: "An org where two parts could not be read" },
+  { value: "unreadable", label: "An org where several parts could not be read" },
   { value: "quiet", label: "An org where nothing failed" },
   { value: "partial", label: "An org where nothing failed, but a long list was only partly checked (400 data loads, 100 checked)" },
 ];
@@ -17,13 +17,15 @@ export const DEMO_HINTS = [
   "The Flows section groups repeats: one flow that failed four times at the same step shows as one line. Open a section to see its details.",
   "Scheduled jobs could not be read in the first made-up org, so the top sentence says so instead of calling background jobs clean.",
   "Deployments say what went wrong: the components and tests that failed (the first five, then \"and N more\"). One deployment's reason could not be read, and the page says so. Data loads include an older-style (Bulk API 1.0) load; an export is left out.",
+  "Failed sign-ins tell people from programs, and leave out people who failed once and then got in (they are counted on their own line). Approvals, limits and integrations that went quiet are \"needs attention now\": they do not change with the period, and the top sentence does not call them failures.",
+  "Stopped data loads and stopped Apex jobs are listed on their own line, never counted as failed.",
   "Use the made-up org list to see three other cases: parts that could not be read, an org where nothing failed, and an org where nothing failed in the 100 data loads that were checked but 300 more were not (the page says \"Not fully checked\", never \"Nothing failed\").",
 ];
 
 const iso = (ms) => new Date(ms).toISOString().replace("Z", "+0000");
 const MIN = 60 * 1000;
-const U = { riley: "005DEMO00000001", sam: "005DEMO00000002" };
-const USER = { [U.riley]: "Riley Quinn", [U.sam]: "Sam Okafor" };
+const U = { riley: "005DEMO00000001", sam: "005DEMO00000002", jordan: "005DEMO00000003", casey: "005DEMO00000004", taylor: "005DEMO00000005", morgan: "005DEMO00000006", lost: "005DEMO00000099" };
+const USER = { [U.riley]: "Riley Quinn", [U.sam]: "Sam Okafor", [U.jordan]: "Jordan Lee", [U.casey]: "Casey Brandt", [U.taylor]: "Taylor Reyes", [U.morgan]: "Morgan Ellis" };
 
 function flowRows(now) {
   const link = "This error occurred when the flow tried to update records: FIELD_CUSTOM_VALIDATION_EXCEPTION: Close date cannot be in the past. You can look up ExceptionCode values in the <a href='https://example.com/docs'>SOAP API Developer Guide</a>.";
@@ -57,6 +59,11 @@ function jobRows(now) {
   ];
 }
 
+const abortedRows = (now) => [1, 2].map((i) => ({
+  Id: `707DEMO1000${String(i).padStart(4, "0")}`, ApexClass: { Name: "NightlyCleanupBatch" }, JobType: "BatchApex", Status: "Aborted", ExtendedStatus: null, NumberOfErrors: 0,
+  CreatedDate: iso(now - (200 + i * 60) * MIN), CreatedBy: { Name: USER[U.sam] },
+}));
+
 const cronRows = (now) => [{
   Id: "08eDEMO0000001", CronJobDetail: { Name: "Nightly Cleanup Schedule" }, State: "ERROR",
   NextFireTime: null, PreviousFireTime: iso(now - 700 * MIN), CreatedDate: iso(now - 40 * 24 * 60 * MIN),
@@ -76,6 +83,7 @@ function loadList(now, quiet, kind) {
     mk("750DEMO00000004", "insert", "Account", 24 * 60 * 10, U.riley), // 10 days ago: outside every period
     { ...mk("750DEMO00000005", "update", "Opportunity", 300, U.riley), jobType: "Classic", state: "Closed", apiVersion: 58.0 }, // an older-style (Bulk API 1.0) load
     { ...mk("750DEMO00000006", "query", "Account", 120, U.sam), state: "JobComplete" }, // an export, not a data load
+    { ...mk("750DEMO00000007", "update", "Account", 400, U.sam), state: "Aborted" }, // stopped before it finished, nothing refused
   ];
   const details = {
     "750DEMO00000001": { numberRecordsProcessed: 3, numberRecordsFailed: 2 },
@@ -84,6 +92,7 @@ function loadList(now, quiet, kind) {
     "750DEMO00000004": { numberRecordsProcessed: 100, numberRecordsFailed: 0 },
     "750DEMO00000005": { numberRecordsProcessed: 40, numberRecordsFailed: 3 },
     "750DEMO00000006": { numberRecordsProcessed: 900, numberRecordsFailed: 0 },
+    "750DEMO00000007": { numberRecordsProcessed: 12, numberRecordsFailed: 0 },
   };
   if (quiet) { details["750DEMO00000001"].numberRecordsFailed = 0; details["750DEMO00000003"].numberRecordsFailed = 0; details["750DEMO00000005"].numberRecordsFailed = 0; }
   return { jobs, details };
@@ -123,6 +132,89 @@ function deployReason(id) {
   return { deployResult: { id, status: "Failed", numberComponentErrors: failures.length, numberTestErrors: tests.length, numberTestsTotal: 40, details: { componentFailures: failures, runTestResult: { failures: tests, codeCoverageWarnings: warnings } } } };
 }
 
+// ---------- sign-ins, approvals, limits (made up) ----------
+
+const login = (now, minsAgo, user, type, sub, status, app = "N/A") => ({ UserId: user, LoginTime: iso(now - minsAgo * MIN), LoginType: type, LoginSubType: sub, Status: status, Application: app });
+
+/** The raw sign-in rows of the failures org: people and programs, a mistyped password followed by a sign-in, a lockout, a
+ * program that keeps failing, an unreadable user. Made up. */
+function loginRowsFailures(now) {
+  const app = (m, user, status) => login(now, m, user, "Application", null, status, "Browser");
+  return [
+    // a program that keeps failing, newest first, no success after
+    ...[20, 45, 70, 95, 120, 150].map((m) => login(now, m, U.casey, "Other Apex API", "SOAP API", "Failed: API security token required")),
+    login(now, 30, U.casey, "Remote Access 2.0", "OAuth Client Credentials", "Failed: Missing Consumer Key Parameter", "N/A"),
+    // a person who failed three times and has not got in since
+    ...[200, 205, 210].map((m) => app(m, U.sam, "Invalid Password")),
+    login(now, 250, U.sam, "Remote Access 2.0", "OAuth Web Server", "Failed: Not approved", "Demo Reports App"),
+    // people who mistyped and then got in (not counted)
+    app(500, U.riley, "Invalid Password"), app(498, U.riley, "Success"),
+    app(310, U.morgan, "Invalid Password"), app(309, U.morgan, "Success"),
+    // a lockout: counted even though the person got in later
+    app(600, U.jordan, "Password Lockout"), app(590, U.jordan, "Success"),
+    // a program that failed once and signed in again
+    login(now, 700, U.taylor, "Other Apex API", "SOAP API", "Failed: SOAP Login Disabled"), login(now, 400, U.taylor, "Other Apex API", "SOAP API", "Success"),
+    // a user that cannot be read, a single sign-on mismatch
+    login(now, 800, U.lost, "SAML Idp Initiated SSO", null, "Failed: InResponseTo Invalid", "N/A"),
+    // plenty of ordinary sign-ins
+    ...Array.from({ length: 12 }, (_, i) => app(30 + i * 40, U.riley, "Success")),
+  ].sort((a, b) => Date.parse(b.LoginTime) - Date.parse(a.LoginTime));
+}
+const loginRowsQuiet = (now) => Array.from({ length: 8 }, (_, i) => login(now, 30 + i * 90, i % 2 ? U.riley : U.sam, "Application", null, "Success", "Browser"));
+
+const dayOf = (ms) => new Date(ms).toISOString().slice(0, 10);
+/** The summary rows of the earlier program sign-ins: `fromMs` is the start the page asked about (it is in the query). */
+function baselineRows(fromMs, kind) {
+  const days = Array.from({ length: 14 }, (_, i) => fromMs - (14 - i) * 24 * 3600 * 1000);
+  const row = (user, app, type, sub, ms, n = 24) => ({ UserId: user, Application: app, LoginType: type, LoginSubType: sub, Status: "Success", d: dayOf(ms), n });
+  const out = [];
+  for (const ms of days) {
+    const weekday = new Date(ms).getUTCDay();
+    out.push(row(U.casey, "Order Sync", "Remote Access 2.0", "OAuth JWT Bearer", ms)); // every day, and it signs in since: fine
+    if (kind !== "quiet" && kind !== "partial") out.push(row(U.taylor, "Nightly Export", "Remote Access 2.0", "OAuth JWT Bearer", ms)); // every day, then nothing: quiet
+    if (weekday >= 1 && weekday <= 5) out.push(row(U.morgan, "Weekday Reports", "Other Apex API", "SOAP API", ms, 6)); // Monday to Friday: not flagged on a Monday
+    if (weekday === 3) out.push(row(U.riley, "Weekly Digest", "Remote Access 2.0", "OAuth JWT Bearer", ms, 1)); // once a week: never judged
+  }
+  out.push({ UserId: U.casey, Application: "N/A", LoginType: "Other Apex API", LoginSubType: "SOAP API", Status: "Invalid Password", d: dayOf(days[3]), n: 4 }); // refused: not a sign-in
+  return out;
+}
+/** Who signed in since the period began (a summary). Made up. */
+function sinceRows(now, ids, kind) {
+  const rows = [
+    { UserId: U.casey, Application: "Order Sync", LoginType: "Remote Access 2.0", LoginSubType: "OAuth JWT Bearer", Status: "Success", m: iso(now - 90 * MIN) },
+    { UserId: U.morgan, Application: "Weekday Reports", LoginType: "Other Apex API", LoginSubType: "SOAP API", Status: "Success", m: iso(now - 300 * MIN) },
+  ];
+  return rows.filter((r) => ids.includes(r.UserId));
+}
+
+/** The workitems waiting on an inactive or frozen person. Made up: record names are invented. */
+function approvalRows(now, frozen) {
+  const mk = (i, actor, name, record, type, process, submitter, daysAgo) => ({
+    Id: `04iDEMO0000${String(i).padStart(4, "0")}`, ProcessInstanceId: `04gDEMO0000${String(i).padStart(4, "0")}`, ActorId: actor, Actor: { Name: name }, CreatedDate: iso(now - daysAgo * 24 * 60 * MIN),
+    ProcessInstance: { TargetObjectId: `006DEMO0000${String(i).padStart(4, "0")}`, TargetObject: { Name: record, Type: type }, ProcessDefinition: { Name: process }, SubmittedBy: { Name: submitter } },
+  });
+  return frozen
+    ? [mk(3, U.morgan, "Morgan Ellis", "Contoso renewal", "Opportunity", "Discount over 20%", "Riley Quinn", 2)]
+    : [mk(1, U.taylor, "Taylor Reyes", "Fabrikam expansion", "Opportunity", "Discount over 20%", "Sam Okafor", 9), { ...mk(1, U.casey, "Casey Brandt", "Fabrikam expansion", "Opportunity", "Discount over 20%", "Sam Okafor", 9), Id: "04iDEMO00009999" }, mk(2, U.taylor, "Taylor Reyes", "Quote 00042", "Quote", "Large quote approval", "Riley Quinn", 4)];
+}
+
+/** The answer of GET /limits. Made up: a few real-looking names, one nearly full, one used up, one over, a zero, a concurrent one. */
+function limitsBody(kind) {
+  const ok = (max, left) => ({ Max: max, Remaining: left });
+  const body = {
+    ConcurrentSyncReportRuns: ok(20, 19), DailyApiRequests: ok(15000, 12100), DailyAsyncApexExecutions: ok(250000, 247000), DailyBulkApiBatches: ok(15000, 15000),
+    DataStorageMB: ok(5120, 4900), FileStorageMB: ok(20480, 20300), HourlySyncReportRuns: ok(500, 492), MassEmail: ok(10, 10), SingleEmail: ok(15, 12),
+    ScheduledFlowRunLimit: ok(250000, 249000), PrivateConnectOutboundCalloutHourlyLimitMB: ok(0, 0), DailyApexCursorLimit: ok(10000, 10000), DailyWorkflowEmails: ok(8040, 8040),
+  };
+  if (kind === "failures") {
+    body.DataStorageMB = ok(5120, 716); // 86% used
+    body.DailyApiRequests = ok(15000, 0); // used up
+    body.FileStorageMB = ok(20480, -35); // over the limit
+    body.SingleEmail = ok(15, 20); // a Remaining above Max: counts as nothing used
+  }
+  return body;
+}
+
 /** An object that answers GET like SfApi does, from the made-up org `kind` ("failures", "unreadable" or "quiet"). */
 export function demoApi(kind = "failures", now = new Date(), { delayMs = 0 } = {}) {
   const t = now.getTime();
@@ -142,7 +234,7 @@ export function demoApi(kind = "failures", now = new Date(), { delayMs = 0 } = {
         await wait(delayMs * 2);
         if (kind === "partial") return { done: true, nextRecordsUrl: null, records: jobs };
         // no fixed order, like the real list: the pages are not newest first
-        if (url.searchParams.get("page") === "2") return { done: true, nextRecordsUrl: null, records: [jobs[1], jobs[5], jobs[3]] };
+        if (url.searchParams.get("page") === "2") return { done: true, nextRecordsUrl: null, records: [jobs[1], jobs[5], jobs[3], ...jobs.slice(6)] };
         return { done: false, nextRecordsUrl: `${p}?page=2`, records: [jobs[4], jobs[2], jobs[0]] };
       }
       const detail = /\/jobs\/ingest\/([A-Za-z0-9]+)$/.exec(p);
@@ -153,6 +245,10 @@ export function demoApi(kind = "failures", now = new Date(), { delayMs = 0 } = {
         return { ...j, ...details[j.id], numberRecordsFailed: details[j.id].numberRecordsFailed, retries: 0 };
       }
       if (p.endsWith("/services/data") || p.endsWith("/services/data/")) return [{ version: "66.0" }, { version: "67.0" }];
+      if (p.endsWith("/limits")) {
+        await wait(delayMs);
+        return limitsBody(kind);
+      }
       const dep = /\/metadata\/deployRequest\/([A-Za-z0-9]+)$/.exec(p);
       if (dep) {
         await wait(delayMs * 2);
@@ -169,10 +265,30 @@ export function demoApi(kind = "failures", now = new Date(), { delayMs = 0 } = {
       if (/\/query\/?$/.test(p)) {
         await wait(delayMs);
         const rec = (rows) => ({ totalSize: rows.length, done: true, records: rows });
+        if (/FROM LoginHistory/i.test(q)) {
+          await wait(delayMs * 2);
+          if (kind === "unreadable") throw noAccess();
+          if (/GROUP BY/i.test(q)) {
+            if (/DAY_ONLY/i.test(q)) {
+              const upper = /LoginTime < (\d{4}-\d{2}-\d{2}T[\d:]+Z)/.exec(q);
+              return rec(baselineRows(upper ? Date.parse(upper[1]) : t, kind));
+            }
+            const ids = [...q.matchAll(/'(005[A-Za-z0-9]{12,15})'/g)].map((m) => m[1]);
+            return rec(sinceRows(t, ids, kind));
+          }
+          return rec(kind === "failures" ? loginRowsFailures(t) : loginRowsQuiet(t));
+        }
+        if (/FROM ProcessInstanceWorkitem/i.test(q)) {
+          await wait(delayMs);
+          if (kind === "unreadable" && /IsFrozen/i.test(q)) throw noAccess(); // the inactive people could be read, whether anyone is frozen could not
+          if (quiet || kind === "unreadable") return rec([]);
+          return rec(approvalRows(t, /IsFrozen/i.test(q)));
+        }
         if (/FROM FlowInterview/i.test(q)) return rec(quiet ? [] : flowRows(t));
         if (/FROM FlowVersionView/i.test(q)) return rec([{ DurableId: "301DEMO00000001AAA", Label: "Update Opportunity Stage" }, { DurableId: "301DEMO00000002AAA", Label: "Send Welcome Email" }]);
         if (/FROM AsyncApexJob/i.test(q)) {
           if (kind === "unreadable") throw noAccess();
+          if (/Status = 'Aborted'/i.test(q)) return rec(kind === "failures" ? abortedRows(t) : []);
           return rec(quiet ? [] : jobRows(t));
         }
         if (/FROM CronTrigger/i.test(q)) {

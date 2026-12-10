@@ -15,7 +15,7 @@ import { TOOLS } from "../shared/tool-list.js";
 import { FEEDBACK_TOOLS } from "../shared/feedback.js";
 import {
   PERIODS, DEFAULT_PERIOD, periodBounds, formatClock, zonedToMs, soqlDate, htmlToText, plainProblem, tally, topSentence, sectionHeadline, sectionTone, TONE_LABEL,
-  summaryText, sectionCsv, whenText, joinWords, countOf, readAtText, formatUtc,
+  summaryText, sectionCsv, whenText, joinWords, countOf, readAtText, formatUtc, toneLabel, groupWhen, kindOf, TONE_LABEL_ATTENTION,
   versionInfo, decodeName, sectionNotes, csvFileName, csvComplete, csvButtonNote, apiVersionNote, SESSION_EXPIRED_TEXT,
 } from "../tools/what-broke/what-broke-logic.js";
 import { queryRows, runSections, inBatches } from "../tools/what-broke/what-broke-read.js";
@@ -481,7 +481,8 @@ export async function run(test) {
     const r = await loadsSection.read(some, BOUNDS);
     assert.equal(r.things, 1);
     assert.deepEqual(r.notChecked, ["some data loads"]);
-    assert.ok(r.caps.some((c) => /1 load could not be read/.test(c)));
+    assert.ok(r.gaps.some((c) => /1 load could not be read/.test(c)), "said as what it is, not as a cut");
+    assert.deepEqual(r.caps, [], "unreadable loads are not a cut of the list");
     const none = loadsApi({ list, detail: () => err(403, "INSUFFICIENT_ACCESS") });
     await assert.rejects(() => loadsSection.read(none, BOUNDS), (e) => e.status === 403);
     const listDenied = fakeApi([[(u) => /jobs\/ingest/.test(u), err(403, "FORBIDDEN")]]);
@@ -973,8 +974,9 @@ export async function run(test) {
         assert.ok(/did not check everything/.test(first), `${where}: ${first}`);
         assert.notEqual(sectionTone(st), "clean", where);
         assert.equal(TONE_LABEL[sectionTone(st)], "Not fully checked", where);
+        assert.equal(toneLabel(s, sectionTone(st)), "Not fully checked", where);
         const head = sectionHeadline(s, st);
-        assert.ok(!FAILS.test(head) && /^No failure found/.test(head), `${where}: ${head}`);
+        assert.ok(!FAILS.test(head) && (s.kind === "attention" ? /^Nothing found that needs attention/ : /^No failure found/).test(head), `${where}: ${head}`);
         const text = summaryText(SECTIONS, states, BOUNDS, { tz: "UTC" });
         const mine = text.split("\n").filter((l) => l.startsWith(`${s.title}:`)).join("\n");
         assert.ok(!FAILS.test(mine), `${where}: ${mine}`);
@@ -1002,9 +1004,9 @@ export async function run(test) {
     assert.equal(loads.status, "ok");
     assert.equal(sectionTone(loads), "partial");
     assert.equal(sectionHeadline(loadsSection, loads), "No failure found in the newest 100 of 400 data loads.");
-    for (const id of ["flows", "jobs", "deploys"]) assert.equal(sectionTone(states.get(id)), "clean", id);
+    for (const id of ["flows", "jobs", "deploys", "logins", "approvals", "limits", "quiet"]) assert.equal(sectionTone(states.get(id)), "clean", id);
     const first = topSentence(SECTIONS, states, { phrase: "since yesterday, 12:00 AM" });
-    assert.equal(first, "We found nothing that failed since yesterday, 12:00 AM, but we did not check everything: only the newest 100 of 400 data loads were checked. We checked flows, background jobs and deployments in full.");
+    assert.equal(first, "We found nothing that failed since yesterday, 12:00 AM and nothing that needs attention now, but we did not check everything: only the newest 100 of 400 data loads were checked. We checked flows, background jobs, deployments, failed sign-ins, approvals, limits and integrations that went quiet in full.");
   });
 
   // ---------- copied text and CSV ----------
@@ -1143,6 +1145,7 @@ export async function run(test) {
       async get(p) {
         if (p === "/services/data/") { if (versionStatus) throw new SalesforceError("x", { status: versionStatus }); return [{ version: "68.0" }]; }
         if (/jobs\/ingest$/.test(p)) return { done: true, records: [] };
+        if (/\/limits$/.test(p)) return { DailyApiRequests: { Max: 15000, Remaining: 15000 } };
         return { done: true, totalSize: 0, records: [] };
       },
     };
@@ -1170,7 +1173,8 @@ export async function run(test) {
     const r = buildLoadResult([], new Map(), { inPeriod: 400, checked: 97, couldNotRead: 3 });
     assert.equal(r.coverage, "97 of the newest 100 data loads (400 in all)");
     assert.equal(r.caps[0], "400 loads ran in this period. Only the newest 100 were looked at; the older 300 were not checked.");
-    assert.match(r.caps[1], /^3 loads could not be read/);
+    assert.match(r.gaps[0], /^3 loads could not be read/);
+    assert.ok(!r.caps.some((c) => /could not be read/.test(c)), "not worded as a cut");
     const st = { status: "ok", result: r };
     const states = new Map([["loads", st]]);
     const one = [loadsSection];
@@ -1196,9 +1200,9 @@ export async function run(test) {
     const { states, version } = await readEmptyOrg(503);
     assert.deepEqual(version, { failed: true, login: false, version: "67.0" });
     const e = everything(states, version);
-    assert.equal(e.top, `We found nothing that failed ${BOUNDS.phrase} in flows, background jobs, data loads and deployments, but failures in newer features may be missing.`);
+    assert.equal(e.top, `We found nothing that failed ${BOUNDS.phrase} and nothing that needs attention now in flows, background jobs, data loads, deployments, failed sign-ins, approvals, limits and integrations that went quiet, but failures in newer features may be missing.`);
     assert.deepEqual(e.tones, SECTIONS.map(() => "partial"));
-    for (const h of e.heads) assert.equal(h, "No failure found, but failures in newer features may be missing.");
+    SECTIONS.forEach((sec, i) => assert.equal(e.heads[i], sec.kind === "attention" ? "Nothing found that needs attention, but things in newer features may be missing." : "No failure found, but failures in newer features may be missing."));
     assert.ok(!/Nothing failed|No data load failed/.test(e.text), "the copy never says clean");
     assert.ok(e.text.includes(apiVersionNote({ versionListFailed: true }, "67.0")));
     for (const c of e.csv) {
@@ -1256,7 +1260,7 @@ export async function run(test) {
     assert.deepEqual(good.version, { failed: false, login: false, version: "68.0" });
     const e = everything(good.states, good.version);
     assert.deepEqual(e.vi, { gap: false, note: "" });
-    assert.equal(e.top, `Nothing failed ${BOUNDS.phrase}. We checked flows, background jobs, data loads and deployments.`);
+    assert.equal(e.top, `Nothing failed ${BOUNDS.phrase} and nothing needs attention now. We checked flows, background jobs, data loads, deployments, failed sign-ins, approvals, limits and integrations that went quiet.`);
     assert.deepEqual(e.tones, SECTIONS.map(() => "clean"));
     assert.ok(!e.text.includes("newer features"));
     for (const c of e.csv) { assert.ok(!/-not-complete/.test(c.name)); assert.ok(!c.rows.some((r) => /^Note:/.test(r[0]))); }
@@ -1511,9 +1515,10 @@ export async function run(test) {
     const lg = states.get("loads").result.groups;
     assert.ok(lg.some((g) => g.api === "1.0 (older style)"), "an older-style load");
     assert.ok(!lg.some((g) => g.object === "Account" && g.op === "Insert" && g.processed === 900), "the export is left out");
-    assert.match(states.get("loads").result.headline, /4 loads were checked/);
+    assert.match(states.get("loads").result.headline, /5 loads were checked/);
+    assert.match(states.get("loads").result.headline, /1 load was stopped before it finished/);
     const bounds = periodBounds("yesterday", new Date(NOW), "", "UTC");
-    assert.match(topSentence(SECTIONS, states, bounds), /things failed since yesterday, 12:00 AM: .*flows.*background jobs.*data loads.*deployments\. We could not check scheduled jobs\.$/);
+    assert.match(topSentence(SECTIONS, states, bounds), /things failed since yesterday, 12:00 AM: .*flows.*background jobs.*data loads.*deployments.*that could not sign in\. \d+ things need attention now: .*approvals waiting.*limits.*integration that went quiet\. We could not check scheduled jobs\.$/);
   });
 
   await test("demo: a second made-up org has unreadable sections and a third where nothing failed", async () => {
@@ -1527,10 +1532,10 @@ export async function run(test) {
     assert.equal(un.get("jobs").status, "unreadable");
     assert.equal(un.get("deploys").status, "unreadable");
     assert.equal(un.get("flows").status, "ok");
-    assert.match(topSentence(SECTIONS, un, { phrase: "since yesterday, 12:00 AM" }), /We could not check background jobs and deployments\.$/);
+    assert.match(topSentence(SECTIONS, un, { phrase: "since yesterday, 12:00 AM" }), /We could not check background jobs, deployments, failed sign-ins, approvals waiting on frozen people and integrations that went quiet\.$/);
     const quiet = await run2("quiet");
     for (const s of SECTIONS) assert.equal(sectionTone(quiet.get(s.id)), "clean", s.id);
-    assert.equal(topSentence(SECTIONS, quiet, { phrase: "since yesterday, 12:00 AM" }), "Nothing failed since yesterday, 12:00 AM. We checked flows, background jobs, data loads and deployments.");
+    assert.equal(topSentence(SECTIONS, quiet, { phrase: "since yesterday, 12:00 AM" }), "Nothing failed since yesterday, 12:00 AM and nothing needs attention now. We checked flows, background jobs, data loads, deployments, failed sign-ins, approvals, limits and integrations that went quiet.");
   });
 
   // ---------- read-only and registration ----------
@@ -1579,17 +1584,18 @@ export async function run(test) {
   });
 
   await test("registration: the sections are a list of small modules and the page and sentence work from the list alone", () => {
-    assert.deepEqual(SECTIONS.map((s) => s.id), ["flows", "jobs", "loads", "deploys"]);
+    assert.deepEqual(SECTIONS.map((s) => s.id), ["flows", "jobs", "loads", "deploys", "logins", "approvals", "limits", "quiet"]);
+    assert.deepEqual(SECTIONS.map((s) => kindOf(s)), ["failed", "failed", "failed", "failed", "failed", "attention", "attention", "attention"], "what failed first, then what needs attention");
     for (const s of SECTIONS) {
       for (const k of ["id", "title", "short", "noun", "checked", "cannotSee", "needs", "setupPath", "setupLabel", "csvHeader", "read"]) assert.ok(s[k] !== undefined, `${s.id}.${k}`);
       assert.match(s.setupPath, /^\/lightning\/setup\/[A-Za-z]+\/home$/);
       assert.equal(s.noun.length, 2);
     }
     const registry = read("tools/what-broke/what-broke-sections.js");
-    assert.equal((registry.match(/^import /gm) || []).length, 4, "one import per section");
+    assert.equal((registry.match(/^import /gm) || []).length, 8, "one import per section");
     for (const f of ["what-broke.js", "what-broke-logic.js", "what-broke-read.js"]) {
       const code = read(`tools/what-broke/${f}`).replace(/\/\/.*$/gm, "");
-      assert.ok(!/what-broke-(flows|jobs|loads|deploys)/.test(code), `${f} does not name a section`);
+      assert.ok(!/what-broke-(flows|jobs|loads|deploys|logins|approvals|limits|quiet)/.test(code), `${f} does not name a section`);
     }
   });
 }

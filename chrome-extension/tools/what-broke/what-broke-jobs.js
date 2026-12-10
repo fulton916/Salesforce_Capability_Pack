@@ -13,6 +13,9 @@ export const MAX_SCHEDULED = 200;
 
 export const jobQuery = (from) =>
   `SELECT Id, ApexClass.Name, JobType, Status, ExtendedStatus, NumberOfErrors, JobItemsProcessed, TotalJobItems, CreatedDate, CompletedDate, CreatedBy.Name, MethodName FROM AsyncApexJob WHERE (Status = 'Failed' OR NumberOfErrors > 0) AND CreatedDate >= ${soqlDate(from)} ORDER BY CreatedDate DESC`;
+// Jobs that were stopped (aborted) with no error are not failures (often on purpose): their own query, own line.
+export const abortedQuery = (from) =>
+  `SELECT Id, ApexClass.Name, JobType, Status, ExtendedStatus, NumberOfErrors, CreatedDate, CreatedBy.Name FROM AsyncApexJob WHERE Status = 'Aborted' AND NumberOfErrors = 0 AND CreatedDate >= ${soqlDate(from)} ORDER BY CreatedDate DESC`;
 export const scheduledQuery = (from) =>
   `SELECT Id, CronJobDetail.Name, State, NextFireTime, PreviousFireTime, CreatedDate FROM CronTrigger WHERE State = 'ERROR' AND PreviousFireTime >= ${soqlDate(from)} ORDER BY PreviousFireTime DESC`;
 
@@ -22,7 +25,7 @@ export const jobFailed = (r) => r?.Status === "Failed" || Number(r?.NumberOfErro
 const KIND = { BatchApex: "Batch", Queueable: "Queueable", Future: "Future method", ScheduledApex: "Scheduled", BatchApexWorker: "Batch" };
 
 /** Pure: the section's result from the job rows and the scheduled-job rows (or null when those could not be read). */
-export function buildJobResult(rows, scheduledRows, { capped = false, scheduledFailed = false, scheduledCapped = false, tz } = {}) {
+export function buildJobResult(rows, scheduledRows, { capped = false, scheduledFailed = false, scheduledCapped = false, tz, abortedRows = [], abortedFailed = false, abortedCapped = false } = {}) {
   const jobs = rows.filter(jobFailed).map((r) => ({
     cls: cleanText(r.ApexClass?.Name) || (r.JobType === "Future" ? "A future method" : "An Apex job with no class name"),
     type: KIND[r.JobType] || cleanText(r.JobType) || "Apex job",
@@ -73,17 +76,26 @@ export function buildJobResult(rows, scheduledRows, { capped = false, scheduledF
   const caps = [];
   if (capped) caps.push(`Only the newest ${nf(MAX_JOBS)} failed jobs were read. There are more in this period, so the counts are at least these.`);
   if (scheduledCapped) caps.push(`Only the newest ${nf(MAX_SCHEDULED)} scheduled jobs in an error state were read.`);
+  // Stopped jobs: not failed, not hidden. A job that was stopped but also had errors is a failed one (jobFailed) and is not here.
+  const stopped = (abortedRows || []).filter((r) => r?.Status === "Aborted" && !jobFailed(r));
+  const stoppedByClass = groupBy(stopped, (r) => cleanText(r.ApexClass?.Name) || (r.JobType === "Future" ? "A future method" : "An Apex job with no class name"));
+  const stoppedWords = stopped.length
+    ? `${countOf(stopped.length, ["Apex job was", "Apex jobs were"])} stopped before ${stopped.length === 1 ? "it" : "they"} finished (${stoppedByClass.length === 1 ? "class" : "classes"}: ${stoppedByClass.slice(0, 5).map((g) => `${g.key}${g.rows.length > 1 ? ` x${nf(g.rows.length)}` : ""}`).join(", ")}${stoppedByClass.length > 5 ? ` and ${nf(stoppedByClass.length - 5)} more` : ""}). This is often on purpose, so ${stopped.length === 1 ? "it is" : "they are"} not counted as failed.${abortedCapped ? " There may be more." : ""}`
+    : "";
   const parts = [];
   if (groups.length) parts.push(`${countOf(groups.length, ["Apex class", "Apex classes"])} (${nf(runs)} ${runs === 1 ? "run" : "runs"} in all)`);
   if (sched.length) parts.push(`${countOf(sched.length, ["scheduled job", "scheduled jobs"])} in an error state`);
   // The same words as the answer at the top: each Apex class and each scheduled job is one background job.
   return {
     things,
-    headline: parts.length ? `${countOf(things, ["background job", "background jobs"])} failed: ${joinWords(parts)}.` : "No background job failed.",
+    headline: (parts.length ? `${countOf(things, ["background job", "background jobs"])} failed: ${joinWords(parts)}.` : "No background job failed.")
+      + (stopped.length ? ` ${countOf(stopped.length, ["Apex job was", "Apex jobs were"])} stopped before ${stopped.length === 1 ? "it" : "they"} finished (often on purpose, so not counted as failed; listed below).` : ""),
     groups: all,
     info: ["A job counts as failed when its status is Failed or it reported errors. Jobs are grouped by Apex class."],
     caps,
-    notChecked: scheduledFailed ? ["scheduled jobs"] : [],
+    notChecked: [...(scheduledFailed ? ["scheduled jobs"] : []), ...(abortedFailed ? ["stopped Apex jobs"] : [])],
+    caveats: stoppedWords ? [stoppedWords] : [],
+    stopped: stopped.length,
     csvRows: all.map((g) => [g.title, g.csv.kind, g.csv.state, g.csv.says, g.csv.items, g.csv.who, g.times, formatUtc(g.first), formatUtc(g.last), formatUtc(g.csv.lastRan), formatUtc(g.csv.nextRun)]),
   };
 }
@@ -94,7 +106,7 @@ export const jobsSection = {
   short: "background jobs",
   what: "background jobs",
   noun: ["background job", "background jobs"],
-  checked: "We checked Apex jobs (queueable, batch and future methods) with a failed status or errors, and scheduled jobs in an error state, in this period.",
+  checked: "We checked Apex jobs (queueable, batch and future methods) with a failed status or errors, and scheduled jobs in an error state, in this period. Jobs that were stopped are listed on their own and not counted as failed.",
   cannotSee: [
     "Apex jobs that Salesforce no longer keeps are not listed.",
     "A scheduled job is listed only if it ran in this period and is in an error state now.",
@@ -106,6 +118,17 @@ export const jobsSection = {
   async read(api, bounds) {
     const { rows, capped } = await queryRows(api, jobQuery(bounds.from), { cap: MAX_JOBS });
     let scheduled = [];
+    let aborted = [];
+    let abortedFailed = false;
+    let abortedCapped = false;
+    try {
+      const a = await queryRows(api, abortedQuery(bounds.from), { cap: MAX_JOBS });
+      aborted = a.rows;
+      abortedCapped = a.capped;
+    } catch (e) {
+      if (e?.status === 401) throw e;
+      abortedFailed = true; // the failed jobs were read; only the stopped ones were not
+    }
     let scheduledFailed = false;
     let scheduledCapped = false;
     try {
@@ -116,6 +139,6 @@ export const jobsSection = {
       if (e?.status === 401) throw e;
       scheduledFailed = true; // the Apex jobs were read; only the scheduled ones were not
     }
-    return buildJobResult(rows, scheduled, { capped, scheduledFailed, scheduledCapped, tz: bounds.tz });
+    return buildJobResult(rows, scheduled, { capped, scheduledFailed, scheduledCapped, tz: bounds.tz, abortedRows: aborted, abortedFailed, abortedCapped });
   },
 };

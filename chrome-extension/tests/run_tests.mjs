@@ -46,6 +46,7 @@ await (await import("./login_check_tests.mjs")).run(test);
 await (await import("./who_has_tests.mjs")).run(test);
 await (await import("./audit_trail_tests.mjs")).run(test);
 await (await import("./what_broke_tests.mjs")).run(test);
+await (await import("./what_broke_sections_tests.mjs")).run(test);
 await (await import("./case_routing_tests.mjs")).run(test);
 await (await import("./query_tests.mjs")).run(test);
 await (await import("./settings_tests.mjs")).run(test);
