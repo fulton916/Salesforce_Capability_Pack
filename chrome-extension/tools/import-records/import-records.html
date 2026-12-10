@@ -23,7 +23,7 @@
   <section class="panel" id="demoHints" hidden>
     <h2 class="step">Things to try in this demo</h2>
     <ul class="demo-hints" id="demoHintList"></ul>
-    <p class="hint">Each button puts made-up rows into the box in step 2. Add <code>&amp;changes=1</code> to the address to turn on saving, <code>&amp;prod=1</code> to make the made-up org a production org.</p>
+    <p class="hint">Each button puts made-up rows into the box in step 2. Add <code>&amp;changes=1</code> to the address to turn on saving, <code>&amp;prod=1</code> to make the made-up org a production org. To try the waits: <code>&amp;slow=1500</code> makes every read take that many milliseconds longer, <code>&amp;slowsave=2500</code> makes the save take that long (<code>&amp;fast=1</code> removes the wait on a save).</p>
   </section>
 
   <fieldset class="bare" id="lockable">
@@ -62,7 +62,7 @@
 
     <section class="panel" id="stepMatch" hidden>
       <h2 class="step">3. Which column goes where?</h2>
-      <p class="hint">One column must be the record Id. Every other column can go to one field, or be left out with "Do not use". Matching by API name or label is done for you; check it.</p>
+      <p class="hint">One column must be the record Id. Every other column can go to one field, or be left out with "Do not use". Matching by API name or label is done for you; check it. Spaces and line breaks at the start and end of a cell are removed, as Salesforce does.</p>
       <div class="note-soft" id="idOnlyBox" role="status" hidden>
         <p>These rows were read from your org a moment ago, so only the Id column is matched and the other columns are on "Do not use". Otherwise a value read earlier could be written back over a newer one by accident (someone may have changed the record since). Choose the columns you want to write, or take them all:</p>
         <button type="button" id="useAllMatched">Use all matched columns</button>
@@ -105,7 +105,7 @@
         <details class="notes" id="converted" hidden><summary id="convertedSummary"></summary><ul id="convertedList"></ul></details>
         <div id="problemsBox" hidden>
           <h3 class="sub-h">Rows with problems</h3>
-          <div class="tablewrap" tabindex="0" role="region" aria-label="Rows with problems"><table id="problems"></table></div>
+          <div class="tablewrap stack" tabindex="0" role="region" aria-label="Rows with problems"><table id="problems"></table></div>
           <p class="more" id="problemsMore" hidden><button type="button" id="problemsShowMore"></button></p>
           <div class="actions tight"><button type="button" id="problemsDownload">Download the rows with problems (.csv)</button></div>
           <label class="check leave"><input type="checkbox" id="leaveOut"> <span id="leaveOutText"></span></label>
@@ -121,6 +121,11 @@
     <div class="actions tight"><button type="button" class="primary" id="preview">Preview the changes</button><span class="hint" id="previewWhy"></span></div>
     <p id="previewStatus" role="status" class="progress-line"></p>
     <div id="changePanel"></div>
+    <details class="notes" id="previewRows" hidden>
+      <summary id="previewRowsSummary"></summary>
+      <div class="tablewrap stack" tabindex="0" role="region" aria-label="Which row of your file is which record"><table id="previewRowsTable"></table></div>
+      <p class="more" id="previewRowsMore" hidden></p>
+    </details>
   </section>
 
   <section class="panel" id="stepResults" hidden>
@@ -134,7 +139,7 @@
         <button type="button" id="notSavedDownload">Download the rows that were not saved (.csv)</button>
       </span>
     </div>
-    <div class="tablewrap" tabindex="0" role="region" aria-label="Result of each row"><table id="resultsTable"></table></div>
+    <div class="tablewrap stack" tabindex="0" role="region" aria-label="Result of each row"><table id="resultsTable"></table></div>
     <p class="more" id="resultsMore" hidden><button type="button" id="resultsShowMore"></button></p>
     <div class="actions">
       <button type="button" id="takeBack">Correct the rows that were not saved (back to step 3)</button>

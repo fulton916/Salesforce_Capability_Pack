@@ -654,4 +654,138 @@ export async function run(test) {
     assert.ok(/box: "rows", idOnly: true/.test(page) && /keep: true, box: "rows"/.test(page), "a query and a take-back both put their rows into the box");
     for (const [name, re] of [["adding a value", /function addFixed[\s\S]*?invalidate\(\)/], ["removing a value", /Remove the value for[\s\S]*?invalidate\(\)/], ["use all matched columns", /function useAllMatched[\s\S]*?invalidate\(\)/]]) assert.ok(re.test(page), name);
   });
+
+  // ---------- numbers, dates and times: what is refused, and what a careful person would not expect ----------
+  await test("import: numbers in every combination of sign, group sign, decimals and leading zeros, for both ways of writing", () => {
+    const SP = [" ", " ", " "];
+    for (const format of ["dot", "comma"]) {
+      const dec = format === "dot" ? "." : ",", other = format === "dot" ? "," : ".";
+      const groups = [other, ...SP, "'"];
+      const ints = [["0", "0", "0"], ["7", "7", "7"], ["12", "12", "12"], ["123", "123", "123"], ["000", "0", "000"], ["007", "7", "007"], ["0123", "123", "0123"]];
+      const grouped = [["1G234", "1234"], ["12G345", "12345"], ["123G456", "123456"], ["1G234G567", "1234567"], ["999G999G999", "999999999"]];
+      for (const sign of ["", "+", "-"]) for (const frac of ["", "5", "123", "50", "000"]) {
+        const tail = frac ? dec + frac : "", valueTail = frac ? "." + frac : "";
+        for (const [text, value] of ints) { const r = convertNumber(sign + text + tail, format); assert.ok(r.ok, `${format} ${sign}${text}${tail}`); assert.equal(r.value, (sign === "-" ? "-" : "") + value + valueTail); }
+        for (const g of groups) for (const [shape, value] of grouped) {
+          const text = sign + shape.replace(/G/g, g) + tail, r = convertNumber(text, format);
+          assert.ok(r.ok, `${format} ${JSON.stringify(text)}`); assert.equal(r.value, (sign === "-" ? "-" : "") + value + valueTail, text);
+        }
+        // a thousands group never follows a leading zero: it is not certain what the sign means, so nothing is written
+        for (const g of groups) for (const lead of ["0", "00", "012", "0123"]) for (const grp of ["123", "345"]) {
+          const text = sign + lead + g + grp + tail, r = convertNumber(text, format);
+          assert.equal(r.ok, false, `${format} ${JSON.stringify(text)} must be refused`);
+          if (g === other && !frac) assert.match(r.why, /is not certain: a thousands group cannot come after a zero/, text);
+        }
+        // the same sign through the whole group, groups of exactly three, the decimal sign is never a group sign
+        for (const g1 of groups) for (const g2 of groups) if (g1 !== g2) assert.equal(convertNumber(sign + "1" + g1 + "234" + g2 + "567" + tail, format).ok, false, `${format} mixed ${JSON.stringify(g1 + g2)}`);
+        for (const g of groups) for (const bad of ["1G23", "1G2345", "1234G567", "12G34G567", "1GG234", ...(/\s/.test(g) ? [] : ["G234", "1G234G"])]) assert.equal(convertNumber(sign + bad.replace(/G/g, g) + tail, format).ok, false, `${format} ${bad} with ${JSON.stringify(g)}`);
+        assert.equal(convertNumber(sign + "1" + dec + "234" + dec + "567" + tail, format).ok, false, "the decimal sign twice");
+        assert.equal(convertNumber(sign + "1" + dec + "234" + other + "5", format).ok, false);
+      }
+      for (const bad of ["", "+", "-", "--5", "+-5", "5-", "(5)", "−5", "１２", "1e3", "1E3", ".5", "5.", ",5", "5,", "1_234", "1;234", "1/2", "5%", "$5", "5 %", "1 234 5", "0x10", "NaN", "Infinity", "1\t234", "1  234"]) {
+        const r = convertNumber(bad, format);
+        assert.equal(r.ok, false, `${format} ${JSON.stringify(bad)}`); assert.ok(r.why.length > 20, bad);
+      }
+    }
+    assert.match(convertNumber("0.123", "comma").why, /not certain.*cannot come after a zero.*0,123/);
+    assert.match(convertNumber("0,123", "dot").why, /not certain.*cannot come after a zero.*0\.123/);
+    assert.match(convertNumber("1.234 567", "comma").why, /more than one sign to group the thousands/);
+    assert.equal(convertNumber("0,123", "comma").value, "0.123"); assert.equal(convertNumber("0.123", "dot").value, "0.123");
+    // a plain number with a leading zero and a dot asks no question: nothing in it can be a thousands group
+    assert.equal(looksLikeLooseNumber("0.123"), false); assert.equal(looksLikeLooseNumber("-0.123"), false); assert.equal(looksLikeLooseNumber("1.234"), true);
+    assert.equal(convertNumber("0.123", "").value, "0.123");
+  });
+
+  await test("import: dates, times and dates with times in every way of writing: only a real, whole, certain value is accepted", () => {
+    const date = [
+      ["12/9/2026", "mdy", "2026-12-09"], ["12/9/2026", "dmy", "2026-09-12"], ["12.9.2026", "dot", "2026-09-12"], ["12-9-2026", "mdy", "2026-12-09"], ["01/02/2026", "dmy", "2026-02-01"], ["1/2/2026", "mdy", "2026-01-02"],
+      ["29/2/2028", "dmy", "2028-02-29"], ["29/2/2027", "dmy", null], ["2/30/2026", "mdy", null], ["13/9/2026", "mdy", null], ["0/9/2026", "mdy", null], ["12/0/2026", "mdy", null], ["31/4/2026", "dmy", null],
+      ["12/9/26", "mdy", null], ["12/9/02026", "mdy", null], ["2026/9/12", "mdy", null], ["12/9-2026", "mdy", null], ["12 / 9 / 2026", "mdy", null], ["12.9.2026", "mdy", null], ["12/9/2026", "dot", null], ["12/9/2026", "", null],
+      ["1/1/1699", "dmy", null], ["1/1/4001", "dmy", null], ["2026-12-09", "", "2026-12-09"], ["2026-12-09", "dot", "2026-12-09"], ["2026-13-09", "", null], ["2026-1-9", "mdy", null], ["20261209", "mdy", null], ["12/9/2026 14:30", "mdy", null], ["Dec 9, 2026", "mdy", null],
+    ];
+    for (const [text, format, want] of date) { const r = convertDate(text, format); assert.equal(r.ok, want !== null, `${text} ${format}`); if (want) assert.equal(r.value, want, `${text} ${format}`); else assert.ok(r.why.length > 15); }
+    const time = [["14:30", "14:30:00"], ["2:30 PM", "14:30:00"], ["2:30pm", "14:30:00"], ["12:00 AM", "00:00:00"], ["12:00 PM", "12:00:00"], ["14:30:15", "14:30:15"], ["14:30:15.000", "14:30:15"], ["0:30 AM", null], ["13:00 PM", null], ["24:00", null],
+      ["09:60", null], ["9:5", null], ["14:30:60", null], ["14:30:15.5", null], ["14:30:15.000001", null], ["14:30Z", null], ["14:30 +02:00", null], ["1430", null], ["2:30 P.M.", null], ["", null], ["14", null]];
+    for (const [text, want] of time) { const r = convertTime(text); assert.equal(r.ok, want !== null, text); if (want) assert.equal(r.value, want, text); }
+    assert.match(convertTime("14:30:15.5").why, /fraction of a second/);
+    const dt = [["2026-09-12 14:30", "", "2026-09-12T14:30:00Z"], ["2026-09-12T14:30:00Z", "", "2026-09-12T14:30:00Z"], ["2026-09-12T14:30:00+0100", "", "2026-09-12T13:30:00Z"], ["2026-09-12 14:30 +01:00", "", "2026-09-12T13:30:00Z"], ["2026-09-12 14:30 Z", "", "2026-09-12T14:30:00Z"],
+      ["2026-09-12T14:30:00.000Z", "", "2026-09-12T14:30:00Z"], ["12/9/2026 14:30", "mdy", "2026-12-09T14:30:00Z"], ["12/9/2026 2:30 PM", "dmy", "2026-09-12T14:30:00Z"], ["2026-09-12T14:30:00+14:00", "", "2026-09-12T00:30:00Z"],
+      ["2026-09-12T14:30:00+14:01", "", null], ["2026-09-12T14:30:00+05:99", "", null], ["2026-09-12T14:30:00-15:00", "", null], ["2026-09-12T14:30:00.500Z", "", null], ["2026-09-12 14:30:15.000001", "", null], ["2026-09-12", "", null], ["14:30", "", null],
+      ["12/9/2026 14:30", "", null], ["12/9/2026 14:30", "dot", null], ["2026-09-12 24:00", "", null], ["2026-09-12 14:30 PM", "", null], ["2026-02-30 14:30", "", null], ["2026-09-12 14:30 +1", "", null], ["2026-09-12 14:30 UTC", "", null]];
+    for (const [text, format, want] of dt) { const r = convertDateTime(text, format, "UTC"); assert.equal(r.ok, want !== null, `${text} ${format}`); if (want) assert.equal(r.value, want, `${text} ${format}`); }
+  });
+
+  // ---------- the apostrophe of a downloaded file ----------
+  await test("import: the ' that a download puts before = + - @ is taken away when the file is read again, counted, and listed; the not-saved file reads back as exactly the first cells", () => {
+    const rows = [["Id", "Phone", "Account Description"], [A(1), "+1 555 0001", "=1+1"], [A(2), "-5 degrees", "@home"], [A(3), "-5", "plain"], [A(4), "'quoted", "'abc"], [A(5), "''=double", "x"]];
+    const t = tableOf(rows);
+    const outs = t.rows.map((r) => ({ no: r.no, status: "refused", reason: "x", says: "", id: r.cells[0] }));
+    const csv = notSavedCsv(t, outs);
+    assert.ok(csv.includes("'+1 555 0001") && csv.includes("'=1+1") && csv.includes("'@home"));
+    const back = readTable(csv);
+    assert.ok(back.ok, back.error);
+    assert.deepEqual(back.table.rows.map((r) => r.cells), t.rows.map((r) => r.cells), "exactly the first cells");
+    assert.equal(back.table.apostrophes, 4, "+1 555 0001, =1+1, -5 degrees, @home"); // "-5" is a plain number and was never guarded; "'quoted" and "'abc" do not stand before a sign
+    assert.equal(t.apostrophes, 0, "a ' that does not stand directly before a sign is the person's own text and stays");
+    assert.equal(readTable(tsv([["Id"], [A(1)]])).table.apostrophes, 0);
+    assert.equal(tableFromNotSaved(back.table, outs).apostrophes, 0, "rows taken back do not say it again");
+    assert.equal(readTable("Id,Phone\r\n" + A(1) + ",\"'+1\"\r\n").table.rows[0].cells[1], "+1", "also when the cell is quoted");
+    // the row's cells that were changed are listed among the values written differently, when the column is used
+    const checked = check([["Id", "Phone"], [A(1), "'+1 555 0001"], [A(2), "plain"]]);
+    assert.deepEqual(checked[0].notes, ["Phone: '+1 555 0001 -> +1 555 0001"]); assert.deepEqual(checked[0].values, { Phone: "+1 555 0001" }); assert.deepEqual(checked[1].notes, []);
+    // the sentence under the results no longer tells the person to take it off, and the page says what it did
+    const page = read("tools/import-records/import-records.js");
+    assert.ok(!/take it off when you correct/.test(page) && /this page takes that ' away by itself/.test(page));
+    assert.ok(/started with ' before a sign; that is how downloaded files protect a spreadsheet, so it was taken away/.test(page));
+    assert.ok(/take it off when you correct/.test(read("README.md")) === false);
+  });
+
+  // ---------- leaving, focus, the preview sentence, the delays ----------
+  await test("import: rows still to correct warn on leaving and on starting over until a file was downloaded or the rows were taken back; a save with nothing left does not", () => {
+    const page = read("tools/import-records/import-records.js");
+    assert.ok(/S\.leftBehind = S\.outcomes\.some\(\(o\) => NOT_SAVED\.has\(o\.status\)\)/.test(page), "set when the save ends with rows that were not saved (unchanged and empty rows do not count)");
+    assert.ok(/S\.phase !== "saved" \|\| S\.leftBehind/.test(page.match(/addEventListener\("beforeunload"[^\n]*/)[0]));
+    assert.ok(/function startOver\(\) \{\s*if \(S\.leftBehind && !confirm\(/.test(page));
+    assert.ok(/resultsCsv\(S\.table[^\n]*S\.leftBehind = false/.test(page) && /notSavedCsv\(S\.table[^\n]*S\.leftBehind = false/.test(page), "either file counts");
+    assert.ok(/function takeBack[\s\S]*?S\.leftBehind = false/.test(page));
+    const readme = read("README.md");
+    assert.match(readme, /Leaving\.[^\n]*not saved[^\n]*download/);
+  });
+  await test("import: the focus never falls to the page body, and is never taken from something the person is using", () => {
+    const page = read("tools/import-records/import-records.js");
+    assert.ok(/function settle\(targets, own = \[\]\) \{\s*const a = document\.activeElement;\s*if \(!focusLost\(\) && !own\.some/.test(page), "only when lost, or inside what the action owns");
+    assert.ok(/function focusLost\(\)[\s\S]*?:disabled[\s\S]*?\[hidden\]/.test(page));
+    for (const [name, re] of [["take back", /function takeBack[\s\S]*?settle\(\["#map-0"/], ["start over", /function startOver[\s\S]*?settle\(\["#paste"/], ["use all matched", /function useAllMatched[\s\S]*?settle\(/], ["add a value", /function addFixed[\s\S]*?settle\(\["#fixedField"\]/],
+      ["remove a value", /Remove the value for[\s\S]*?settle\(\["#fixedField"\]/], ["a failed check", /The records could not be looked up[\s\S]*?settle\(\["#check"/], ["a check", /settle\(\["#checkSummary"\], \["#check"\]\)/], ["a closed preview", /function closePreview[\s\S]*?settle\(\["#preview"/], ["a preview", /settle\(\["#preview"\]\);\s*\}/]]) assert.ok(re.test(page), name);
+    assert.ok(!/\$\("#checkSummary"\)\.focus\(\)|\$\("#resultsHead"\)\.focus\(\)|\$\("#paste"\)\.focus\(\)/.test(page), "no unconditional focus is left");
+  });
+  await test("import: the sentence about a closed preview stays until the next preview, check or save", () => {
+    const page = read("tools/import-records/import-records.js");
+    assert.ok(/if \(had \|\| note === ""\) \$\("#previewStatus"\)/.test(page), "closing when there was no preview does not erase it");
+    assert.ok(/S\.checking = true; showError\(\$\("#checkError"\), ""\); \$\("#previewStatus"\)\.textContent = ""/.test(page) && /function onPress\(\) \{ S\.phase = "saving"; \$\("#previewStatus"\)\.textContent = ""/.test(page));
+  });
+  await test("import: step 3 says that spaces and line breaks at both ends of a cell are removed", () => {
+    assert.match(read("tools/import-records/import-records.html"), /Spaces and line breaks at the start and end of a cell are removed, as Salesforce does\./);
+    assert.match(read("README.md"), /Spaces and line breaks at the start and end of a cell are removed, as Salesforce does\./);
+    assert.equal(convertCell(BY.get("Name"), "  Acme\n").value, "Acme");
+  });
+  await test("import: the demo's Use buttons are off while a save runs, the preview lists the file's row for each record, and narrow screens stack the tables", () => {
+    const page = read("tools/import-records/import-records.js"), css = read("tools/import-records/import-records.css"), html = read("tools/import-records/import-records.html");
+    assert.ok(/function lock\(on\) \{[^\n]*#demoHintList button[^\n]*disabled = on/.test(page) && /async function useDemo\(kind\) \{\s*if \(S\.phase !== "setup"\) return;/.test(page));
+    assert.ok(/id="previewRows"/.test(html) && /Row in your file, record, Id/.test(page) && /PREVIEW_LIST = 100/.test(page) && /sent\.slice\(0, PREVIEW_LIST\)/.test(page));
+    for (const id of ["resultsTable", "problems", "previewRowsTable"]) assert.match(html, new RegExp(`class="tablewrap stack"[^>]*><table id="${id}"`));
+    assert.ok(/@media \(max-width: 480px\) \{[\s\S]*\.tablewrap\.stack td::before \{ content: attr\(data-label\)/.test(css));
+    for (const h of ["Row", "Record Id", "Result", "Why", "Salesforce says"]) assert.ok(page.includes(`"data-label": "${h}"`), h);
+  });
+  await test("import: the demo can be slowed down for reads and for the save, and says so", async () => {
+    const t0 = Date.now(), api = demoApi({ slow: 60, fast: true, origin: "http://x.test" });
+    await api.get("/sobjects/");
+    assert.ok(Date.now() - t0 >= 55, "a read waits");
+    const t1 = Date.now(), quick = demoApi({ fast: true, origin: "http://x.test" });
+    await quick.get("/sobjects/");
+    assert.ok(Date.now() - t1 < 50);
+    const demo = read("tools/import-records/import-records-demo.js"), html = read("tools/import-records/import-records.html"), page = read("tools/import-records/import-records.js");
+    assert.ok(/slowsave > 0\) await new Promise\(\(r\) => setTimeout\(r, slowsave\)\)/.test(demo) && /slow=1500/.test(demo) && /slowsave=2500/.test(demo));
+    assert.ok(/slow=1500/.test(html) && /slowsave=2500/.test(html) && /params\.get\("slow"\)/.test(page) && /params\.get\("slowsave"\)/.test(page));
+  });
 }

@@ -27,7 +27,7 @@ const DEV = params.has("dev");
 const HOST = params.get("host");
 const $ = (sel, root = document) => root.querySelector(sel);
 const nf = (n) => Number(n).toLocaleString("en-US");
-const PROBLEMS_PAGE = 50, RESULTS_PAGE = 100;
+const PROBLEMS_PAGE = 50, RESULTS_PAGE = 100, PREVIEW_LIST = 100;
 
 function el(tag, attrs = {}, ...children) {
   const n = document.createElement(tag);
@@ -51,6 +51,7 @@ const S = {
   table: null, source: "", mapping: null, choices: { blanks: "leave", dates: {}, numbers: {}, zone: browserZone(), fixed: [] }, fixedDone: null, held: null, boxText: null, boxFromRows: false,
   rev: 0, checked: null, summary: null, leftOut: false, checking: false, problemsShown: PROBLEMS_PAGE,
   preview: null, previewing: false, phase: "setup", outcomes: null, resultFilter: "all", resultsShown: RESULTS_PAGE,
+  leftBehind: false, // rows were not saved and neither download was used, and they were not taken back: leaving or starting over warns
 };
 let objSeq = 0, readSeq = 0, checkSeq = 0, prevSeq = 0, switchSeq = 0;
 
@@ -66,6 +67,21 @@ function download(name, text) {
 const stamp = () => new Date().toISOString().replace(/[:T]/g, "-").slice(0, 16);
 const rowName = (no) => { const r = S.table?.rows.find((x) => x.no === no); return r?.was ? `${no} (was ${r.was})` : String(no); };
 const clip = (t, n = 40) => (String(t).length > n ? String(t).slice(0, n) + "…" : String(t));
+/** Whether the person's focus is nowhere useful: on the page body, on something removed, hidden or disabled. */
+function focusLost() {
+  const a = document.activeElement;
+  return !a || a === document.body || a === document.documentElement || !a.isConnected || a.matches(":disabled") || !!a.closest("[hidden]");
+}
+/** Puts the focus on the first of these (selectors) that is visible and usable, but only when it is lost or sits in something the action itself owns
+ *  (`own`: selectors). Focus that the person is using is never taken away. */
+function settle(targets, own = []) {
+  const a = document.activeElement;
+  if (!focusLost() && !own.some((sel) => a.closest(sel))) return;
+  for (const sel of targets) {
+    const n = $(sel);
+    if (n && !n.matches(":disabled") && !n.closest("[hidden]")) { n.focus(); return; }
+  }
+}
 const plural = (n, one, many) => `${nf(n)} ${n === 1 ? one : many}`;
 
 // ---------- the switch ----------
@@ -90,7 +106,7 @@ function objNote(text, tone = "") { say($("#objectNote"), text, tone); }
 
 /** Clears the rows and everything made from them (not the object). */
 function clearRows() {
-  S.table = null; S.source = ""; S.mapping = null; S.outcomes = null; S.phase = "setup";
+  S.table = null; S.source = ""; S.mapping = null; S.outcomes = null; S.phase = "setup"; S.leftBehind = false;
   S.choices = { blanks: "leave", dates: {}, numbers: {}, zone: S.choices.zone, fixed: [] };
   S.held = null; S.boxText = null; S.boxFromRows = false;
   readSeq++;
@@ -159,6 +175,7 @@ function renderRows() {
   const t = S.table;
   const bits = [`${plural(t.dataRows, "row", "rows")} and ${plural(t.header.length, "column", "columns")} read`, S.source];
   if (t.emptyRows) bits.push(`${plural(t.emptyRows, "empty row", "empty rows")} will be ignored`);
+  if (t.apostrophes) bits.push(`${plural(t.apostrophes, "cell", "cells")} started with ' before a sign; that is how downloaded files protect a spreadsheet, so it was taken away`);
   { const t = bits.filter(Boolean).join(". "); $("#readNote").textContent = /[.!?]$/.test(t) ? t : t + "."; }
   const head = el("tr", {}, el("th", { class: "num", scope: "col", text: "Row" }), t.header.map((h, i) => el("th", { scope: "col", title: h, text: h || `(column ${i + 1}, no name)` })));
   const body = previewRows(t).map((r) => el("tr", {}, el("td", { class: "num", text: rowName(r.no) }), r.cells.slice(0, t.header.length).map((c) => el("td", { title: c, text: c }))));
@@ -248,6 +265,7 @@ function useAllMatched() {
   S.table.header.forEach((_, i) => { if (m.kinds[i] === "held" && !m.fieldOf[i] && i !== m.idCol) { m.fieldOf[i] = from.fieldOf[i]; m.kinds[i] = from.kinds[i]; m.notes[i] = from.notes[i]; } });
   S.held = null;
   syncMap(); renderQuestions(); invalidate();
+  settle(["#map-0", "#check"]);
 }
 
 // ---------- one value for every row ----------
@@ -257,7 +275,7 @@ function renderFixed() {
   $("#fixedList").replaceChildren(...S.choices.fixed.map((x) => {
     const f = S.fieldsByName.get(x.field), shown = x.empty ? "(empty)" : x.text;
     return el("li", {}, el("span", { text: `${f?.label || x.field} = ${clip(shown, 60)}` }), " ", f?.rich ? el("span", { class: "hint", text: RICH_NOTE }) : null, " ",
-      el("button", { type: "button", class: "mini", text: "Remove", "aria-label": `Remove the value for ${f?.label || x.field}`, onclick: () => { S.choices.fixed = S.choices.fixed.filter((y) => y !== x); renderFixed(); renderQuestions(); syncMap(); invalidate(); } }));
+      el("button", { type: "button", class: "mini", text: "Remove", "aria-label": `Remove the value for ${f?.label || x.field}`, onclick: () => { S.choices.fixed = S.choices.fixed.filter((y) => y !== x); renderFixed(); renderQuestions(); syncMap(); invalidate(); settle(["#fixedField"]); } }));
   }));
 }
 function addFixed() {
@@ -274,6 +292,7 @@ function addFixed() {
   say(note, `${f.label} will be ${empty ? "emptied" : `set to ${clip(c.lines[0].shown, 60)}`} on every row.`, "good");
   $("#fixedField").value = ""; $("#fixedText").value = ""; $("#fixedEmpty").checked = false; $("#fixedText").disabled = false;
   renderFixed(); renderQuestions(); syncMap(); invalidate();
+  settle(["#fixedField"]);
 }
 
 // ---------- the questions ----------
@@ -345,15 +364,17 @@ function closePreview(note) {
   prevSeq++; S.previewing = false;
   S.preview?.panel.destroy();
   S.preview = null;
-  $("#changePanel").replaceChildren();
-  $("#previewStatus").textContent = had && note ? note : "";
+  $("#changePanel").replaceChildren(); $("#previewRows").hidden = true;
+  if (had || note === "") $("#previewStatus").textContent = had && note ? note : ""; // the sentence about a closed preview stays until the next preview, check or save
+  if (S.table) gates();
+  settle(["#preview", "#check", "#paste"]); // the preview, with the focus that was in it, is gone
 }
 
 // ---------- checking ----------
 async function runCheck() {
   if (S.checking || !S.table) return;
   const my = ++checkSeq, rev = S.rev;
-  S.checking = true; showError($("#checkError"), "");
+  S.checking = true; showError($("#checkError"), ""); $("#previewStatus").textContent = "";
   gates();
   const rows = S.table.rows.filter((r) => !r.empty);
   $("#checkProgress").textContent = `Looking for the records in your org: 0 of ${nf(rows.length)}`;
@@ -367,7 +388,7 @@ async function runCheck() {
     if (my !== checkSeq || rev !== S.rev) return;
     S.checking = false; $("#checkProgress").textContent = "";
     showError($("#checkError"), `The records could not be looked up, so nothing was checked: ${e?.message || e}${e?.status === 401 ? "" : " If you have been away a while, reload the Salesforce tab and try again."}`);
-    gates(); return;
+    gates(); settle(["#check", "#paste"]); return;
   }
   if (my !== checkSeq || rev !== S.rev || !existing) { return; } // a newer check, or a change, came first: that one decides
   S.fixedDone = checkFixed(S.choices.fixed, S.fieldsByName, { zone: S.choices.zone, refPrefixes: S.prefixes });
@@ -377,7 +398,7 @@ async function runCheck() {
   $("#checkProgress").textContent = "";
   closePreview("The rows were checked again, so the old preview was closed.");
   renderCheck(); gates();
-  $("#checkSummary").focus();
+  settle(["#checkSummary"], ["#check"]);
 }
 
 function renderCheck() {
@@ -398,7 +419,7 @@ function renderCheck() {
   const shown = bad.slice(0, S.problemsShown);
   $("#problems").replaceChildren(
     el("thead", {}, el("tr", {}, el("th", { class: "num", scope: "col", text: "Row" }), el("th", { scope: "col", text: "Record Id" }), el("th", { scope: "col", text: "What is wrong" }))),
-    el("tbody", {}, shown.map((r) => el("tr", {}, el("td", { class: "num", text: rowName(r.no) }), el("td", { title: r.id, text: r.id }), el("td", { class: "wrap problem-why", text: problemText(r) })))));
+    el("tbody", {}, shown.map((r) => el("tr", {}, el("td", { class: "num", "data-label": "Row", text: rowName(r.no) }), el("td", { title: r.id, "data-label": "Record Id", text: r.id }), el("td", { class: "wrap problem-why", "data-label": "What is wrong", text: problemText(r) })))));
   $("#problemsMore").hidden = bad.length <= shown.length;
   $("#problemsShowMore").textContent = `Show ${Math.min(PROBLEMS_PAGE, bad.length - shown.length)} more (${nf(bad.length - shown.length)} not shown)`;
   $("#leaveOutText").textContent = `Leave out the ${plural(bad.length, "row with a problem", "rows with problems")} and go on with the other ${nf(S.summary.ready)}. Left-out rows are not saved; they are listed as "Left out" in the results.`;
@@ -424,14 +445,14 @@ async function runPreview() {
   $("#previewStatus").textContent = "Making the preview: reading the records again...";
   gates();
   const sent = rowsToSend(S.checked);
-  const dropped = () => { S.previewing = false; $("#previewStatus").textContent = "The rows, the matching or a choice changed while the preview was being made, so it was dropped. Nothing was saved. Preview again."; gates(); };
+  const dropped = () => { S.previewing = false; $("#previewStatus").textContent = "The rows, the matching or a choice changed while the preview was being made, so it was dropped. Nothing was saved. Preview again."; gates(); settle(["#preview", "#check", "#paste"]); };
   let plan;
   try { plan = await planUpdate(S.api, { object: S.object, changes: sent.map((s) => ({ id: s.id, values: s.values })) }); }
   catch (e) {
     if (my !== prevSeq || rev !== S.rev) { if (my === prevSeq) dropped(); return; }
     S.previewing = false;
     $("#previewStatus").textContent = e instanceof WriteError ? e.plain : `The preview could not be made: ${e?.message || e}. If you have been away a while, reload the Salesforce tab and try again.`;
-    gates(); return;
+    gates(); settle(["#preview", "#check", "#paste"]); return;
   }
   if (my !== prevSeq) return; // a newer preview, or a change, took over
   if (rev !== S.rev) { dropped(); return; }
@@ -440,20 +461,36 @@ async function runPreview() {
   if (my !== prevSeq || rev !== S.rev) { panel.destroy(); if (my === prevSeq) dropped(); return; }
   S.previewing = false;
   S.preview = { plan, sent, panel };
+  renderPreviewRows(plan, sent);
   gates();
+  settle(["#preview"]);
 }
 
-function lock(on) { $("#lockable").disabled = on; gates(); }
-function onPress() { S.phase = "saving"; lock(true); }
+/** The panel shows names only, so two records with one name cannot be told apart there: a short list of which row in the file is which record. */
+function renderPreviewRows(plan, sent) {
+  const shown = sent.slice(0, PREVIEW_LIST);
+  $("#previewRowsSummary").textContent = `Row in your file, record, Id (${sent.length <= PREVIEW_LIST ? nf(sent.length) : `first ${nf(PREVIEW_LIST)} of ${nf(sent.length)}`})`;
+  $("#previewRowsTable").replaceChildren(
+    el("thead", {}, el("tr", {}, ["Row in your file", "Record", "Id"].map((h, i) => el("th", { scope: "col", class: i === 0 ? "num" : "", text: h })))),
+    el("tbody", {}, shown.map((s, i) => el("tr", {}, el("td", { class: "num", "data-label": "Row in your file", text: rowName(s.no) }), el("td", { "data-label": "Record", text: plan.rows[i]?.name ?? "" }), el("td", { "data-label": "Id", text: s.id })))));
+  $("#previewRowsMore").hidden = sent.length <= PREVIEW_LIST;
+  $("#previewRowsMore").textContent = `${nf(sent.length - PREVIEW_LIST)} more rows are not listed here; they are in the preview above and in the results file.`;
+  $("#previewRows").hidden = false;
+}
+
+function lock(on) { $("#lockable").disabled = on; for (const b of document.querySelectorAll("#demoHintList button")) b.disabled = on; gates(); }
+function onPress() { S.phase = "saving"; $("#previewStatus").textContent = ""; lock(true); }
 function onAbort() { S.phase = "setup"; lock(false); if (!S.allowed) closePreview("Changes to Salesforce were turned off in Settings just as you pressed Save, so nothing was sent. The preview was closed."); }
 function done(result) {
   S.phase = "saved";
   S.outcomes = rowOutcomes(S.table, S.checked, S.preview.sent, S.preview.plan, result, S.leftOut);
   S.resultFilter = "all"; S.resultsShown = RESULTS_PAGE;
+  S.leftBehind = S.outcomes.some((o) => NOT_SAVED.has(o.status));
   lock(true);
+  $("#previewRows").hidden = true;
   renderResults();
   $("#stepResults").hidden = false;
-  $("#resultsHead").focus();
+  settle(["#resultsHead"], ["#changePanel"]);
 }
 
 // ---------- the results ----------
@@ -473,12 +510,12 @@ function renderResults() {
   const shown = list.slice(0, S.resultsShown);
   $("#resultsTable").replaceChildren(
     el("thead", {}, el("tr", {}, ["Row", "Record Id", "Result", "Why", "Salesforce says"].map((h, i) => el("th", { scope: "col", class: i === 0 ? "num" : "", text: h })))),
-    el("tbody", {}, shown.map((o) => el("tr", {}, el("td", { class: "num", text: rowName(o.no) }), el("td", { title: o.id, text: o.id }), el("td", { class: toneOf(o.status), text: OUTCOME_WORDS[o.status] }), el("td", { class: "wrap", text: o.reason }), el("td", { class: "wrap", text: o.says })))));
+    el("tbody", {}, shown.map((o) => el("tr", {}, el("td", { class: "num", "data-label": "Row", text: rowName(o.no) }), el("td", { title: o.id, "data-label": "Record Id", text: o.id }), el("td", { class: toneOf(o.status), "data-label": "Result", text: OUTCOME_WORDS[o.status] }), el("td", { class: "wrap", "data-label": "Why", text: o.reason }), el("td", { class: "wrap", "data-label": "Salesforce says", text: o.says })))));
   $("#resultsMore").hidden = list.length <= shown.length;
   $("#resultsShowMore").textContent = `Show ${Math.min(RESULTS_PAGE, list.length - shown.length)} more (${nf(list.length - shown.length)} not shown)`;
   $("#notSavedDownload").disabled = !notSaved;
   $("#takeBack").disabled = !notSaved;
-  $("#resultsNote").textContent = `The first download holds every row with its result, then your columns as they came. The second holds only the rows that were not saved, with your columns exactly as they came, ready to correct. Rows that already had the right values are not in it. A cell that starts with = + - or @ gets a ' in front in both files, so a spreadsheet does not run it as a formula; take it off when you correct the cell. Downloading first matters: "Correct the rows" below replaces this list.`;
+  $("#resultsNote").textContent = `The first download holds every row with its result, then your columns as they came. The second holds only the rows that were not saved, with your columns exactly as they came, ready to correct. Rows that already had the right values are not in it. A cell that starts with = + - or @ gets a ' in front in both files, so a spreadsheet does not run it as a formula. When you load the file again, this page takes that ' away by itself and says how many it took away. Downloading first matters: "Correct the rows" below replaces this list.`;
   box.hidden = false;
 }
 
@@ -486,18 +523,20 @@ function takeBack() {
   if (!S.outcomes) return;
   const t = tableFromNotSaved(S.table, S.outcomes);
   if (!t.rows.length) return;
-  S.phase = "setup"; S.outcomes = null;
-  $("#lockable").disabled = false;
+  S.phase = "setup"; S.outcomes = null; S.leftBehind = false;
+  lock(false);
   loadTable(t, `The ${nf(t.dataRows)} rows that were not saved, taken back from the last save (numbered again from 2; the numbers in the first file are in brackets)`, { keep: true, box: "rows" });
   $("#stepMatch").scrollIntoView?.({ block: "start" });
+  settle(["#map-0", "#check"]);
 }
 
 function startOver() {
+  if (S.leftBehind && !confirm("Rows that were not saved have not been downloaded or taken back. Starting over loses them. Start over anyway?")) return;
   S.phase = "setup"; S.outcomes = null;
-  $("#lockable").disabled = false;
+  lock(false);
   clearRows();
   $("#stepResults").hidden = true;
-  $("#paste").focus();
+  settle(["#paste", "#objectInput"]);
 }
 
 // ---------- the connection ----------
@@ -510,7 +549,7 @@ async function start() {
   const hash = new URLSearchParams(location.hash.slice(1)), key = hash.get("handover");
   if (location.hash) history.replaceState(null, "", location.pathname + location.search); // the key is read once and not kept in the address
   if (DEMO) {
-    S.api = demoApi({ prod: params.has("prod"), fast: params.has("fast") });
+    S.api = demoApi({ prod: params.has("prod"), fast: params.has("fast"), slow: Number(params.get("slow")) || 0, slowsave: Number(params.get("slowsave")) || 0 });
     $("#demoHints").hidden = false;
     $("#demoHintList").replaceChildren(...DEMO_HINTS.map(([text, kind]) => el("li", {}, el("button", { type: "button", class: "mini", text: "Use", onclick: () => useDemo(kind) }), el("span", { text }))));
   } else {
@@ -550,6 +589,7 @@ async function start() {
 }
 
 async function useDemo(kind) {
+  if (S.phase !== "setup") return; // never while a save runs, or the results wait to be downloaded
   if (!(await useObject(kind === "contacts" ? "Contact" : "Account"))) return;
   $("#paste").value = sampleText(kind);
   readPasted();
@@ -582,11 +622,11 @@ $("#leaveOut").addEventListener("change", () => { S.leftOut = $("#leaveOut").che
 $("#preview").addEventListener("click", runPreview);
 $("#resultFilter").addEventListener("change", () => { S.resultFilter = $("#resultFilter").value; S.resultsShown = RESULTS_PAGE; renderResults(); });
 $("#resultsShowMore").addEventListener("click", () => { S.resultsShown += RESULTS_PAGE; renderResults(); });
-$("#resultsDownload").addEventListener("click", () => { if (S.outcomes) download(`import-results-${S.object}-${stamp()}.csv`, resultsCsv(S.table, S.outcomes, S.fixedDone?.lines || [])); });
-$("#notSavedDownload").addEventListener("click", () => { if (S.outcomes) download(`not-saved-${S.object}-${stamp()}.csv`, notSavedCsv(S.table, S.outcomes)); });
+$("#resultsDownload").addEventListener("click", () => { if (S.outcomes) download(`import-results-${S.object}-${stamp()}.csv`, resultsCsv(S.table, S.outcomes, S.fixedDone?.lines || [])); S.leftBehind = false; });
+$("#notSavedDownload").addEventListener("click", () => { if (S.outcomes) download(`not-saved-${S.object}-${stamp()}.csv`, notSavedCsv(S.table, S.outcomes)); S.leftBehind = false; });
 $("#takeBack").addEventListener("click", takeBack);
 $("#startOver").addEventListener("click", startOver);
-addEventListener("beforeunload", (e) => { if (S.table && S.phase !== "saved") { e.preventDefault(); e.returnValue = ""; } });
+addEventListener("beforeunload", (e) => { if (S.table && (S.phase !== "saved" || S.leftBehind)) { e.preventDefault(); e.returnValue = ""; } });
 watchAllowChanges(async () => {
   const was = S.allowed;
   await readSwitch();

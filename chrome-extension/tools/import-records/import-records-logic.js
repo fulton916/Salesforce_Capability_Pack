@@ -77,6 +77,8 @@ export function parseDelimited(text, delimiter) {
   return { rows };
 }
 
+const GUARDED = /^'[=+\-@]/; // a ' directly before = + - or @: what toCsv puts in front of such a cell in a download; one is taken away when the text is read again
+
 /** The pasted or loaded text as a table: `header` (trimmed), and `rows` ({no, cells, empty}) where `no` is the row number in the sheet
  *  (the header is row 1). Rows with no text at all are kept as `empty` (and given a result at the end). More than MAX_ROWS rows is
  *  refused with the count. { ok: true, table } or { ok: false, error }. */
@@ -89,12 +91,17 @@ export function readTable(text, delimiter = detectDelimiter(text)) {
   let width = all[0].length;
   while (width > 1 && all[0][width - 1].trim() === "") width--; // an empty trailing header cell is a column without a name only if data lives there (below)
   const header = all[0].slice(0, Math.max(width, 1)).map((h) => h.trim());
-  const rows = all.slice(1).map((cells, i) => ({ no: i + 2, cells, empty: cells.every((c) => c.trim() === "") }));
+  let apostrophes = 0; // counted, so the page can say it took them away
+  const rows = all.slice(1).map((cells, i) => {
+    const stripped = new Set();
+    cells = cells.map((c, col) => { if (GUARDED.test(c)) { stripped.add(col); apostrophes++; return c.slice(1); } return c; });
+    return { no: i + 2, cells, empty: cells.every((c) => c.trim() === ""), ...(stripped.size ? { stripped } : {}) };
+  });
   for (const r of rows) while (r.cells.length < header.length) r.cells.push("");
   const data = rows.filter((r) => !r.empty).length;
   if (data > MAX_ROWS) return { ok: false, error: `The data has ${nf(data)} rows. At most ${nf(MAX_ROWS)} rows can be changed in one go. Split it into parts of ${nf(MAX_ROWS)} rows or fewer (each with the same first row of column names) and do them one after the other.` };
   if (!data) return { ok: false, error: "There are column names but no rows below them." };
-  return { ok: true, table: { header, rows, delimiter, dataRows: data, emptyRows: rows.length - data } };
+  return { ok: true, table: { header, rows, delimiter, dataRows: data, emptyRows: rows.length - data, apostrophes } };
 }
 
 // ---------------------------------------------------------------- fields
@@ -307,6 +314,7 @@ function clock(h, mi, s, ap) {
 /** A time cell (14:30, 14:30:15, 2:30 PM) to HH:MM:SS. */
 export function convertTime(text) {
   const t = String(text).trim(), m = TIME_PART.exec(t);
+  if (m && /[1-9]/.test(m[4] || "")) return { ok: false, why: `"${t.slice(0, 40)}" has a fraction of a second. This tool sends whole seconds only, and never rounds or cuts a value` };
   const c = m && clock(m[1], m[2], m[3], m[5]);
   if (!c) return { ok: false, why: `"${t.slice(0, 40)}" is not a time. Write it like 14:30 or 14:30:15 (or 2:30 PM)` };
   return { ok: true, value: `${pad(c.hh)}:${pad(c.mi)}:${pad(c.ss)}`, converted: !/^\d{2}:\d{2}:\d{2}$/.test(t) };
@@ -321,13 +329,14 @@ export function convertDateTime(text, format, zone) {
   const day = convertDate(m[1], format);
   if (!day.ok) return day;
   const tm = TIME_PART.exec(m[2] + (m[3] || ""));
+  if (tm && /[1-9]/.test(tm[4] || "")) return bad(`"${t.slice(0, 40)}" has a fraction of a second. This tool sends whole seconds only, and never rounds or cuts a value`);
   const c = tm && clock(tm[1], tm[2], tm[3], m[3] || tm[5]);
   if (!c) return bad(`"${t.slice(0, 40)}" has a time that is not real`);
   const [y, mo, d] = day.value.split("-").map(Number);
   let ms;
   if (m[4]) {
     const z = /^[zZ]$/.test(m[4]) ? 0 : (m[4][0] === "-" ? -1 : 1) * (+m[4].slice(1, 3) * 60 + +(m[4].replace(":", "").slice(3, 5) || 0));
-    if (Math.abs(z) > 14 * 60) return bad(`"${t.slice(0, 40)}" has a time zone that is not real`);
+    if (Math.abs(z) > 14 * 60 || +(m[4].replace(":", "").slice(3, 5) || 0) > 59) return bad(`"${t.slice(0, 40)}" has a time zone that is not real`);
     ms = Date.UTC(y, mo - 1, d, c.hh, c.mi, c.ss) - z * 60000;
   } else {
     let r;
@@ -344,18 +353,31 @@ export function convertDateTime(text, format, zone) {
 const PLAIN_NUMBER = /^[+-]?\d+(?:\.\d+)?$/;
 /** Whether this text is a number that needs the question: anything but plain digits with an optional dot decimal, and also "1.234" (one dot and
  *  exactly three digits after it can be a thousands group). */
-export const looksLikeLooseNumber = (t) => (!PLAIN_NUMBER.test(t) && /^[+-]?\d[\d.,'\u00a0\u202f ]*\d$/.test(t)) || /^[+-]?\d{1,3}\.\d{3}$/.test(t);
+export const looksLikeLooseNumber = (t) => (!PLAIN_NUMBER.test(t) && /^[+-]?\d[\d.,'\u00a0\u202f ]*\d$/.test(t)) || /^[+-]?[1-9]\d{0,2}\.\d{3}$/.test(t);
 
 /** A number cell to plain digits ("1234.5"). `format`: "dot" | "comma" | "" (no question was needed: only plain numbers with a dot are accepted). */
 export function convertNumber(text, format) {
   const t = String(text).trim(), bad = (why) => ({ ok: false, why });
   if (!format) return PLAIN_NUMBER.test(t) ? { ok: true, value: t.replace(/^\+/, ""), converted: false } : bad(looksLikeLooseNumber(t) ? `"${t.slice(0, 40)}" is a number, but it is not said which sign is the decimal sign in this column` : `"${t.slice(0, 40)}" is not a plain number. Write only digits, with a dot for decimals (for example 1234.5), and no sign such as % or $`);
-  const group = format === "comma" ? "[.\u00a0\u202f ']" : "[,\u00a0\u202f ']";
-  const dec = format === "comma" ? "," : "\\.";
-  const m = new RegExp(`^([+-]?)(\\d{1,3}(?:${group}\\d{3})+|\\d+)(?:${dec}(\\d+))?$`).exec(t);
-  if (!m) return bad(`"${t.slice(0, 40)}" is not a number written ${format === "comma" ? "with a comma as the decimal sign (1.234,50)" : "with a dot as the decimal sign (1,234.50)"}`);
-  const whole = m[2].replace(new RegExp(group, "g"), "");
-  const value = `${m[1] === "-" ? "-" : ""}${whole}${m[3] ? "." + m[3] : ""}`;
+  const comma = format === "comma", dec = comma ? "," : ".", shown = t.slice(0, 40);
+  const groups = [comma ? "." : ",", "\u00a0", "\u202f", " ", "'"]; // the signs a thousands group may be written with (never the decimal sign)
+  const generic = `"${shown}" is not a number written ${comma ? "with a comma as the decimal sign (1.234,50)" : "with a dot as the decimal sign (1,234.50)"}`;
+  const sign = /^[+-]/.test(t) ? t[0] : "", body = sign ? t.slice(1) : t;
+  const parts = body.split(dec);
+  if (parts.length > 2 || (parts.length === 2 && !/^\d+$/.test(parts[1]))) return bad(generic);
+  let whole = parts[0];
+  if (!/^\d+$/.test(whole)) {
+    // a thousands group: one to three digits (not starting with 0), then groups of exactly three digits, all with the same sign
+    const g = /^([1-9]\d{0,2})(\D)(\d{3})((?:\2\d{3})*)$/.exec(whole);
+    if (!g || !groups.includes(g[2])) {
+      if (/^0\d*[^\d]\d{3}(?!\d)/.test(whole) && groups.includes(whole.replace(/^0\d*/, "")[0])) return bad(`"${shown}" is not certain: a thousands group cannot come after a zero, so the ${whole.replace(/^0\d*/, "")[0] === "." ? "dot" : "sign"} could be meant as a decimal sign. Write the decimals with ${comma ? "a comma (0,123)" : "a dot (0.123)"}`);
+      if (new Set(whole.match(/\D/g) || []).size > 1) return bad(`"${shown}" uses more than one sign to group the thousands. Use the same sign each time, or none`);
+      return bad(generic);
+    }
+    whole = g[1] + g[3] + g[4].replace(/\D/g, "");
+  }
+  whole = whole.replace(/^0+(?=\d)/, "");
+  const value = `${sign === "-" ? "-" : ""}${whole}${parts[1] ? "." + parts[1] : ""}`;
   return { ok: true, value, converted: value !== t };
 }
 
@@ -550,6 +572,7 @@ export function checkRows(table, ctx) {
     used.forEach((f, col) => {
       if (!f) return;
       const raw = String(r.cells[col] ?? "");
+      if (r.stripped?.has(col)) row.notes.push(`${f.label}: '${raw} -> ${raw}`);
       if (raw.trim() === "") {
         if (choices.blanks !== "empty") return; // a blank cell leaves the field alone
         if (f.type === "boolean") row.problems.push(`${f.label}: a checkbox cannot be emptied. Write false, no or 0.`);
@@ -668,7 +691,7 @@ export function problemsCsv(table, checked) {
 export function tableFromNotSaved(table, outcomes) {
   const keep = new Set(outcomes.filter((o) => NOT_SAVED.has(o.status)).map((o) => o.no));
   const rows = table.rows.filter((r) => keep.has(r.no)).map((r, i) => ({ no: i + 2, cells: r.cells.slice(0, table.header.length).map(plainBreaks), empty: false, was: r.was || r.no })); // `was`: the number in the first file, kept when taken back twice
-  return { ...table, rows, dataRows: rows.length, emptyRows: 0 };
+  return { ...table, rows, dataRows: rows.length, emptyRows: 0, apostrophes: 0 };
 }
 
 // ---------------------------------------------------------------- the object

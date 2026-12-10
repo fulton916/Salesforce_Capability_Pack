@@ -2,7 +2,8 @@
 // or distribute this software without written permission.
 
 // Import or update records: the made-up org behind `?demo=1` (add `&changes=1` to turn the changes switch on in the dev server, `&prod=1` to make the
-// org a production org, `&fast=1` for no wait on a save). A fake REST client in memory that answers the requests the page and shared/org-write.js make
+// org a production org, `&fast=1` for no wait on a save, `&slow=1500` to make every read take that many milliseconds longer, `&slowsave=2500` to make the save
+// take that many milliseconds instead of the usual 1800: for trying what happens when something is changed during a check, a preview or a save). A fake REST client in memory that answers the requests the page and shared/org-write.js make
 // (object list, describe, queries, who is signed in, the save of up to 200 records). All data is invented; nothing leaves the page.
 // Ids are written the way Salesforce writes them (15 characters and the 3 character ending), so the page's check of the ending passes on them.
 import { SfApi } from "../../shared/sfconn.js";
@@ -95,8 +96,8 @@ export function sampleText(kind) {
   }
 }
 
-/** The fake client. `options`: { prod, fast }. Returns the SfApi to use (base is this page's own address plus /sf, which org-write.js accepts outside the extension). */
-export function demoApi({ prod = false, fast = false, origin = globalThis.location?.origin, base = `${origin}/sf` } = {}) {
+/** The fake client. `options`: { prod, fast, slow (ms added to every read), slowsave (ms the save takes) }. Returns the SfApi to use (base is this page's own address plus /sf, which org-write.js accepts outside the extension). */
+export function demoApi({ prod = false, fast = false, slow = 0, slowsave = 0, origin = globalThis.location?.origin, base = `${origin}/sf` } = {}) {
   const { records, tick } = seed();
   const reads = new Map(); // how many times a record was read by Id
   let sends = 0;
@@ -131,7 +132,8 @@ export function demoApi({ prod = false, fast = false, origin = globalThis.locati
 
   async function save(body) {
     sends++;
-    if (!fast) await new Promise((r) => setTimeout(r, 1800));
+    if (slowsave > 0) await new Promise((r) => setTimeout(r, slowsave));
+    else if (!fast) await new Promise((r) => setTimeout(r, 1800));
     const results = JSON.parse(body).records.map((rec) => {
       const { attributes, id, ...values } = rec;
       const r = records.get(id);
@@ -148,6 +150,7 @@ export function demoApi({ prod = false, fast = false, origin = globalThis.locati
 
   async function fetchImpl(url, init = {}) {
     const u = new URL(url);
+    if (slow > 0 && init.body === undefined) await new Promise((r) => setTimeout(r, slow));
     const p = u.pathname.replace(/^\/sf/, "").replace(/^\/services\/data\/v\d+\.\d/, "");
     if (init.body !== undefined) return p === "/composite/sobjects" ? save(init.body) : err(405, "not allowed here", "METHOD_NOT_ALLOWED"); // a request with a body is a save of up to 200 records
     if (p === "/sobjects/" || p === "/sobjects") return json(200, { sobjects: GLOBAL });

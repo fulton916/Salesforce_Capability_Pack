@@ -71,6 +71,14 @@ details.notes ul { margin: 8px 0 0; padding-left: 20px; color: var(--muted); fon
   .tablewrap td, .tablewrap th { max-width: 200px; }
 }
 @media (max-width: 480px) {
+  /* a narrow screen stacks each row (one cell under the other, with its heading) so nothing hides to the right; the header row stays for screen readers (as in shared/change-panel.css) */
+  .tablewrap.stack { overflow-x: visible; border: 0; }
+  .tablewrap.stack table, .tablewrap.stack tbody, .tablewrap.stack tr, .tablewrap.stack td { display: block; min-width: 0; max-width: none; width: auto; }
+  .tablewrap.stack thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .tablewrap.stack tr { border: 1px solid var(--line); border-radius: var(--radius); margin: 0 0 8px; padding: 4px 8px; }
+  .tablewrap.stack td, .tablewrap.stack td.wrap, .tablewrap.stack td.num { border: 0; padding: 3px 0; white-space: normal; overflow: visible; overflow-wrap: anywhere; text-align: left; }
+  .tablewrap.stack td:empty { display: none; }
+  .tablewrap.stack td::before { content: attr(data-label); display: block; font-size: 12px; font-weight: 600; color: var(--muted); }
   .panel { padding: 14px 12px; }
   .actions { gap: 8px; }
   .actions button, .toolbar button { flex: 1 1 100%; }
