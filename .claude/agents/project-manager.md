@@ -84,10 +84,11 @@ happens only when the user asks for it.
    4. Merge it yourself, without asking the user, once all of these hold: the tester reported
       PASS with evidence, you read the diff and approved it (step 6), the branch is up to date
       with origin/main and re-tested, and the pull request's CI run is green. Run
-      `gh pr merge <number> --merge` (a merge commit, as in the repo's history). If the user
-      merges on GitHub themselves, that is fine too. The user does not need to open GitHub, and
-      you never ask them to click anything or to pass messages between chats; check other
-      chats' work yourself with git and gh.
+      `gh pr merge <number> --squash`. One exception: use `--merge` when another unmerged branch
+      already contains this branch's commits, because a squash would make that branch conflict.
+      If the user merges on GitHub themselves, that is fine too. The user does not need to open
+      GitHub, and you never ask them to click anything or to pass messages between chats; check
+      other chats' work yourself with git and gh.
    5. Stop and ask the user in the chat before merging when any of these is true:
       - it deletes data, metadata or files the user did not ask to remove;
       - it changes permissions, sharing, profiles, security or sign-in (in an org, or the
