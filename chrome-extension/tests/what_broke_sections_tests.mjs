@@ -21,7 +21,8 @@ import { SECTIONS } from "../tools/what-broke/what-broke-sections.js";
 import { loginsSection, buildLoginResult, loginQuery, MAX_ROWS } from "../tools/what-broke/what-broke-logins.js";
 import { approvalsSection, buildApprovalResult, inactiveQuery, frozenQuery, MAX_ITEMS } from "../tools/what-broke/what-broke-approvals.js";
 import { limitsSection, buildLimitsResult, plainLimitName, limitsPath, FLAG_AT } from "../tools/what-broke/what-broke-limits.js";
-import { quietSection, findQuiet, buildQuietResult, baselineQuery, sinceQuery, pairOf, MIN_DAYS, MAX_AGGREGATE_ROWS } from "../tools/what-broke/what-broke-quiet.js";
+import { readViewer } from "../tools/what-broke/what-broke-viewer.js";
+import { quietSection, findQuiet, buildQuietResult, baselineQuery, sinceQuery, appSinceQuery, pairOf, MIN_DAYS, MAX_AGGREGATE_ROWS } from "../tools/what-broke/what-broke-quiet.js";
 import { buildLoadResult, loadStopped } from "../tools/what-broke/what-broke-loads.js";
 import { buildJobResult, abortedQuery, jobsSection } from "../tools/what-broke/what-broke-jobs.js";
 import { demoApi } from "../tools/what-broke/what-broke-demo.js";
@@ -41,14 +42,28 @@ const row = (minsAgo, user, type, sub, status, app = "N/A") => ({ UserId: U(user
 const browser = (minsAgo, user, status) => row(minsAgo, user, "Application", null, status, "Browser");
 const soap = (minsAgo, user, status) => row(minsAgo, user, "Other Apex API", "SOAP API", status);
 
-function fakeApi(routes) {
+/** What the page reads about the viewer's permissions (current user, then PermissionSetAssignment): by default a person who has
+ * every permission; `viewer` changes it. `monitor: true` makes the org have "Monitor Login History". */
+function viewerRoutes({ manageUsers = true, monitor = null, viewAll = true, rows = null, who = "me" } = {}) {
+  const set = (mu, va, mon) => ({ PermissionSet: { PermissionsManageUsers: mu, PermissionsViewAllData: va, PermissionsModifyAllData: false, ...(monitor === null ? {} : { PermissionsMonitorLoginHistory: mon }) } });
+  return [
+    [(p) => /chatter\/users\/me$/.test(p), who === "me" ? { id: U(77) } : err(403, "INSUFFICIENT_ACCESS")],
+    [(p) => /userinfo$/.test(p), err(403, "FORBIDDEN")],
+    [(p, q) => /FROM PermissionSetAssignment/.test(q), rows || rec([set(false, false, false), set(manageUsers, viewAll, monitor === true)])],
+    [(p, q) => /FROM PermissionSet\b/.test(q), monitor === null ? err(400, "INVALID_FIELD") : rec([{}])],
+  ];
+}
+
+function fakeApi(routes, { viewer = {} } = {}) {
+  const all = [...(viewer === false ? [] : viewerRoutes(viewer)), ...routes];
   const api = {
     apiVersion: "67.0", urls: [],
+    query(soql) { return api.get(`/services/data/v67.0/query/?q=${encodeURIComponent(soql)}`); }, // like SfApi.query
     async get(p) {
       api.urls.push(p);
       const url = new URL(p, "https://x.invalid");
       const q = url.searchParams.get("q") || "";
-      for (const [match, answer] of routes) {
+      for (const [match, answer] of all) {
         if (match(url.pathname, q)) {
           const out = typeof answer === "function" ? answer(url, q) : answer;
           if (out instanceof Error) throw out;
@@ -138,9 +153,9 @@ export async function run(test) {
     assert.equal(r.things, 3);
     assert.equal(r.recovered, 1);
     const titles = r.groups.map((g) => g.title);
-    assert.ok(titles[0].startsWith("Casey Brandt (a program)"), "a program that fails comes first");
+    assert.equal(titles[0], "Integration or API (SOAP API), a program signing in as Casey Brandt", "a program that fails comes first, named by its app and the user it signs in as");
     assert.ok(titles.includes("Riley Quinn") && titles.includes("Sam Okafor"));
-    assert.match(r.headline, /^1 person could not get in, 1 person was locked out \(and got in later\) and 1 program refused\./);
+    assert.match(r.headline, /^1 person could not get in, 1 person was locked out \(and got in later\) and 1 program refused \(Integration or API \(SOAP API\) as Casey Brandt\)\./);
     assert.match(r.headline, /1 program failed and then got in \(not counted as failed\)\.$/);
     const sam = r.groups.find((g) => g.title === "Sam Okafor");
     assert.match(sam.lines.find((l) => l[0] === "Signed in afterwards")[1], /^Yes, at .* \(but the account was locked\)$/);
@@ -167,11 +182,11 @@ export async function run(test) {
       row(95, 2, "Chatter Communities External User", null, "No community access"),
     ];
     const r = buildLoginResult(rows, NAMES, { tz: "UTC" });
-    const g = r.groups.find((x) => x.title === "Casey Brandt (a program)" && x.times === 3);
+    const g = r.groups.find((x) => /^Integration or API \(SOAP API\), a program signing in as Casey Brandt$/.test(x.title) && x.times === 3);
     assert.ok(g, "three refusals of one reason by one program are one line");
     assert.ok(Number.isFinite(g.first) && Number.isFinite(g.last) && g.last > g.first);
     assert.ok(r.groups.some((x) => x.lines.some((l) => l[1] === "Failed: Missing Consumer Key Parameter")), "a different reason is a different line");
-    assert.ok(r.groups.some((x) => x.title === "Sam Okafor" && x.lines.some((l) => l[0] === "App" && l[1] === "Demo Reports App")));
+    assert.ok(r.groups.some((x) => x.title === "Sam Okafor (through the connected app Demo Reports App)" && x.lines.some((l) => l[0] === "App" && l[1] === "Demo Reports App")));
     assert.ok(r.groups.some((x) => /^a user whose name could not be read \(005000000000099\)$/.test(x.title)), "UserId that cannot be read");
     assert.deepEqual(sectionCsv(loginsSection, { status: "ok", result: r })[0], loginsSection.csvHeader);
     for (const csv of r.csvRows) assert.equal(csv.length, loginsSection.csvHeader.length);
@@ -261,14 +276,14 @@ export async function run(test) {
     await assert.rejects(() => approvalsSection.read(lostApi, BOUNDS), (e) => e.status === 401);
   });
 
-  await test("approvals: the oldest 500 are read; a cut says so; queues and View All Data are said under what this cannot see", () => {
+  await test("approvals: the oldest 500 are read; a cut says so; queues are said under what this cannot see", () => {
     const many = Array.from({ length: MAX_ITEMS }, (_, i) => wi(i + 1, U(2), "Sam Okafor"));
     const r = buildApprovalResult(many, [], { capped: true });
     assert.equal(r.things, 500);
     assert.match(r.caps[0], /^Only the oldest 500 approval steps waiting on inactive people were read\./);
     assert.ok(approvalsSection.cannotSee.some((t) => /queue or a group are not checked/.test(t)));
-    assert.ok(approvalsSection.cannotSee.some((t) => /View All Data/.test(t)));
-    assert.ok(approvalsSection.cannotSee.some((t) => /whatever period is chosen/.test(t)));
+    assert.ok(/View All Data/.test(approvalsSection.needs), "the permission is read by the page now (see the viewer tests), so it is not a standing sentence");
+    assert.match(approvalsSection.checked, /waiting right now.*does not depend on the period/);
   });
 
   // ---------- limits ----------
@@ -490,6 +505,362 @@ export async function run(test) {
     assert.equal(r.things, 60 - cutSize, "the users of the cut answer are not claimed as quiet; all the others are");
   });
 
+  // ---------- failed sign-ins: who a success can clear ----------
+
+  const oauth = (minsAgo, user, sub, status, app) => row(minsAgo, user, "Remote Access 2.0", sub, status, app);
+
+  await test("sign-ins: a refused vendor app is NOT hidden by another app that signs in fine as the same integration user", () => {
+    // Casey (an integration user): "Vendor Billing Sync" is refused, "Order Sync" signs in fine afterwards
+    const rows = [
+      oauth(120, 4, "OAuth JWT Bearer", "Failed: Not approved", "Vendor Billing Sync"),
+      oauth(100, 4, "OAuth JWT Bearer", "Failed: Not approved", "Vendor Billing Sync"),
+      oauth(10, 4, "OAuth JWT Bearer", "Success", "Order Sync"),
+    ];
+    const r = buildLoginResult(rows, NAMES, { tz: "UTC" });
+    assert.equal(r.things, 1);
+    assert.equal(r.programs, 1);
+    assert.equal(r.recovered, 0, "not 'failed and then got in'");
+    assert.equal(r.groups[0].title, "Vendor Billing Sync, a program signing in as Casey Brandt", "the app and the user are in the title");
+    assert.match(r.headline, /^1 program refused \(Vendor Billing Sync as Casey Brandt\)\. 2 of 3 sign-ins failed\.$/, "the app is in the first words");
+    assert.equal(r.groups[0].lines.find((l) => l[0] === "Signed in afterwards")[1], "No sign-in since this failure in this period");
+    // two refused apps of two users, one working app: both named
+    const two = buildLoginResult([...rows, oauth(30, 2, "OAuth JWT Bearer", "Failed: Not approved", "Other Vendor")], NAMES, { tz: "UTC" });
+    assert.match(two.headline, /^2 programs refused \(.*Vendor Billing Sync as Casey Brandt.*Other Vendor as Sam Okafor.*\)\./);
+    // the same app signing in afterwards DOES clear it
+    const cleared = buildLoginResult([oauth(100, 4, "OAuth JWT Bearer", "Failed: Not approved", "Vendor Billing Sync"), oauth(10, 4, "OAuth JWT Bearer", "Success", "Vendor Billing Sync")], NAMES, { tz: "UTC" });
+    assert.equal(cleared.things, 0);
+    assert.equal(cleared.recovered, 1);
+    assert.match(cleared.groups[0].lines[0][0], /^Vendor Billing Sync as Casey Brandt \(a program\)$/);
+  });
+
+  await test("sign-ins: the identity of a program is the one 'went quiet' uses (one function), and a refusal with no app name is not cleared by another app's success", () => {
+    const logins = read("tools/what-broke/what-broke-logins.js");
+    assert.ok(/import \{ pairOf \} from "\.\/what-broke-quiet\.js"/.test(logins) && !/function pairOf/.test(logins), "shared, not copied");
+    // "Failed: Missing Consumer Key Parameter" has no app name: its pair is user + how it signed in
+    const noName = (m) => row(m, 4, "Remote Access 2.0", "OAuth Client Credentials", "Failed: Missing Consumer Key Parameter", "N/A");
+    const other = buildLoginResult([noName(60), oauth(10, 4, "OAuth Client Credentials", "Success", "Order Sync")], NAMES, { tz: "UTC" });
+    assert.equal(other.things, 1, "another app's success does not clear it");
+    assert.equal(other.groups[0].title, "Integration or API (OAuth Client Credentials), a program signing in as Casey Brandt");
+    // a later sign-in of the same kind with no app name does
+    const same = buildLoginResult([noName(60), row(10, 4, "Remote Access 2.0", "OAuth Client Credentials", "Success", "N/A")], NAMES, { tz: "UTC" });
+    assert.equal(same.things, 0);
+    assert.equal(same.recovered, 1);
+    // ... and a success of the same app name for a refusal that has an app name, by ANOTHER user, clears nothing
+    const user = buildLoginResult([oauth(60, 4, "OAuth JWT Bearer", "Failed: Not approved", "Vendor Billing Sync"), oauth(10, 3, "OAuth JWT Bearer", "Success", "Vendor Billing Sync")], NAMES, { tz: "UTC" });
+    assert.equal(user.things, 1);
+    assert.ok(loginsSection.cannotSee.some((t) => /names no app/.test(t) && /never by another app's success/.test(t)));
+  });
+
+  await test("sign-ins: Salesforce's own background sign-in is a side of its own: never proof that a program works, and a program never clears it", () => {
+    const bg = (m, status) => row(m, 4, "Remote Access 2.0", "Internal Salesforce Authentication", status, "N/A");
+    // a program refused, the same user's background sign-in succeeds: the program is still refused
+    const a = buildLoginResult([oauth(60, 4, "OAuth JWT Bearer", "Failed: Not approved", "Vendor Billing Sync"), bg(10, "Success")], NAMES, { tz: "UTC" });
+    assert.equal(a.things, 1);
+    // a background sign-in refused, a program signs in: not cleared either
+    const b = buildLoginResult([bg(60, "Failed: Not approved"), oauth(10, 4, "OAuth JWT Bearer", "Success", "Order Sync")], NAMES, { tz: "UTC" });
+    assert.equal(b.things, 1);
+    // the background sign-in's own later success clears its own failure
+    const c = buildLoginResult([bg(60, "Failed: Not approved"), bg(10, "Success")], NAMES, { tz: "UTC" });
+    assert.equal(c.things, 0);
+  });
+
+  await test("sign-ins: a person's browser or single sign-on success clears a browser failure; a failure through a connected app is cleared only by that app", () => {
+    // failed at the login page, got in through single sign-on: cleared
+    const sso = buildLoginResult([browser(60, 1, "Invalid Password"), row(10, 1, "SAML Idp Initiated SSO", null, "Success")], NAMES, { tz: "UTC" });
+    assert.equal(sso.things, 0);
+    assert.equal(sso.recovered, 1);
+    // refused through a connected app, then got in at the browser: the app is still refused
+    const app = (m, status, name = "Demo Reports App") => row(m, 1, "Remote Access 2.0", "OAuth Web Server", status, name);
+    const viaBrowser = buildLoginResult([app(60, "Failed: Not approved"), browser(10, 1, "Success")], NAMES, { tz: "UTC" });
+    assert.equal(viaBrowser.things, 1);
+    assert.equal(viaBrowser.groups[0].title, "Riley Quinn (through the connected app Demo Reports App)");
+    // another connected app does not clear it, the same one does
+    assert.equal(buildLoginResult([app(60, "Failed: Not approved"), app(10, "Success", "Other App")], NAMES, { tz: "UTC" }).things, 1);
+    assert.equal(buildLoginResult([app(60, "Failed: Not approved"), app(10, "Success")], NAMES, { tz: "UTC" }).things, 0);
+    // a failure at the login page is not cleared by a connected app's success
+    assert.equal(buildLoginResult([browser(60, 1, "Invalid Password"), app(10, "Success")], NAMES, { tz: "UTC" }).things, 1);
+    assert.ok(read("tools/what-broke/what-broke-logins.js").includes("clears a failure at the login page, not one through a connected app"));
+  });
+
+  // ---------- integrations that went quiet: an app judged as a whole ----------
+
+  const refresh = (user, app, days) => base(user, app, days, { sub: "OAuth Refresh Token" });
+  const upper = (n) => Array.from({ length: n }, (_, i) => i);
+
+  await test("quiet: one person who stopped using an app that others still use is NOT flagged (refresh-token apps are judged as a whole)", () => {
+    // 15 people use the phone app every day; Riley stops (only days 8 to 14 before). Somebody else signed in since.
+    const rows = [...range(2, 16).flatMap((u) => refresh(u, "Field Mobile App", range(1, 14))), ...refresh(1, "Field Mobile App", range(8, 14))];
+    const someone = [{ UserId: U(5), Application: "Field Mobile App", LoginType: "Remote Access 2.0", LoginSubType: "OAuth Refresh Token", Status: "Success", m: iso(NOW) }];
+    const f = findQuiet(rows, someone, FROM, NOW);
+    assert.equal(f.quiet.length, 0, "the app works");
+    assert.equal(f.judged, 1, "the app is judged once, not once per person");
+    // the old code judged every user + app on its own and flagged Riley (silence 7 days against a longest gap of 1)
+    const noOne = findQuiet(rows, [], FROM, NOW);
+    assert.equal(noOne.quiet.length, 1, "nobody signed in with the app since: the app is flagged, once");
+    assert.equal(noOne.quiet[0].appLevel, true);
+    assert.equal(noOne.quiet[0].people, 16);
+    // a failed sign-in of somebody is not a sign-in
+    const failed = [{ ...someone[0], Status: "Invalid Password" }];
+    assert.equal(findQuiet(rows, failed, FROM, NOW).quiet.length, 1);
+  });
+
+  await test("quiet: an app nobody uses any more is flagged once, with 'used by N people before'", () => {
+    const rows = [...refresh(1, "Legacy Kiosk App", range(1, 14)), ...refresh(2, "Legacy Kiosk App", range(1, 14)), ...refresh(3, "Legacy Kiosk App", range(1, 6))];
+    const found = findQuiet(rows, [], FROM, NOW);
+    assert.equal(found.quiet.length, 1);
+    const r = buildQuietResult(found, new Map(), { from: FROM, tz: "UTC" });
+    assert.equal(r.groups[0].title, "Legacy Kiosk App");
+    assert.equal(r.groups[0].lines[0][0], "Used by");
+    assert.match(r.groups[0].lines[0][1], /^3 people before 2026-12-08 12:00 AM; none of them has signed in with it since$/);
+    assert.equal(r.groups[0].q.days, 14, "the days of all its people are counted together");
+    assert.equal(r.csvRows[0][1], "3 people");
+    // one person only: named, as before
+    const one = buildQuietResult(findQuiet(refresh(1, "Solo App", range(1, 14)), [], FROM, NOW), NAMES, { from: FROM, tz: "UTC" });
+    assert.equal(one.groups[0].lines[0][0], "Signs in as");
+    assert.equal(one.groups[0].lines[0][1], "Riley Quinn");
+  });
+
+  await test("quiet: server to server stays one integration per user and app (JWT, client credentials, SAML bearer, username-password, SOAP); a refresh token or device does not", () => {
+    const kinds = [["Remote Access 2.0", "OAuth JWT Bearer", true], ["Remote Access 2.0", "OAuth Client Credentials", true], ["Remote Access 2.0", "OAuth SAML Bearer", true],
+      ["Remote Access 2.0", "OAuth Username-Password", true], ["Other Apex API", "SOAP API", true], ["Partner Product", "Partner Product", true],
+      ["Remote Access 2.0", "OAuth Refresh Token", false], ["Remote Access Client", "OAuth Device Flow", false]];
+    for (const [type, sub, server] of kinds) assert.equal(pairOf({ UserId: U(1), Application: "App", LoginType: type, LoginSubType: sub }).server, server, `${type} / ${sub}`);
+    // a JWT integration user of an app that other users sign in to fine: still flagged (its own integration)
+    const jwt = [...base(1, "Order Sync", range(1, 14)), ...range(2, 9).flatMap((u) => base(u, "Order Sync", range(1, 14)))];
+    const since = [{ UserId: U(2), Application: "Order Sync", LoginType: "Remote Access 2.0", LoginSubType: "OAuth JWT Bearer", Status: "Success", m: iso(NOW) }];
+    const f = findQuiet(jwt, since, FROM, NOW);
+    assert.equal(f.quiet.length, 8, "the 8 users that did not sign in since are each flagged; the one that did is not");
+    assert.ok(f.quiet.every((q) => q.appLevel === false && q.people === 1));
+    assert.equal(f.judged, 9);
+    // refresh-token rows of the same user and app as JWT rows: judged as an app (the lenient side)
+    const mixed = [...base(1, "Order Sync", range(1, 14)), ...refresh(1, "Order Sync", range(1, 3))];
+    assert.equal(findQuiet(mixed, since.map((x) => ({ ...x, UserId: U(9) })), FROM, NOW).quiet.length, 0);
+  });
+
+  await test("quiet: judged counts, whole days of silence (an integration that stopped hours ago is not flagged yet) and the words about it", () => {
+    // signed in every day to the day before the period began (the last baseline day is yesterday UTC): silence is 2 days at 15:30 on Dec 9
+    const rows = base(1, "Order Sync", range(1, 14));
+    assert.equal(findQuiet(rows, [], FROM, NOW).quiet.length, 1);
+    // the last sign-in day is the day the period began (Dec 8) and now is Dec 9: silence 1, its usual gap is 1: not flagged
+    const lastNight = base(1, "Order Sync", range(0, 13));
+    assert.equal(findQuiet(lastNight, [], FROM, NOW).quiet.length, 0);
+    const texts = quietSection.cannotSee.join(" ");
+    assert.match(texts, /stopped only hours ago is not flagged yet: silence is counted in whole days/);
+    assert.match(texts, /A blocked or suspended app usually shows under Failed sign-ins first/);
+    const info = buildQuietResult({ quiet: [], judged: 3 }, NAMES, { from: FROM, tz: "UTC" }).info.join(" ");
+    assert.match(info, /judged as a whole: if anyone signed in with it since the period began it is working/);
+  });
+
+  await test("quiet: the question about apps is ONE summary by how they sign in (Salesforce cannot filter by Application), matched by app name in the page", () => {
+    const q = appSinceQuery(FROM, [{ label: "Field Mobile App", named: true, type: "Remote Access 2.0", sub: "OAuth Refresh Token" }, { label: "Kiosk", named: true, type: "Remote Access 2.0", sub: "OAuth Device Flow" }]);
+    assert.equal(q, "SELECT Application, LoginType, LoginSubType, Status, MAX(LoginTime) m FROM LoginHistory WHERE LoginTime >= 2026-12-08T00:00:00Z AND LoginType IN ('Remote Access 2.0') AND LoginSubType IN ('OAuth Refresh Token', 'OAuth Device Flow') GROUP BY Application, LoginType, LoginSubType, Status");
+    assert.ok(!/Status\s*=|Application\s*(=|IN)|UserId/.test(q), "no filter on Status or Application (Salesforce cannot), and no user");
+    // an app with no sign-in subtype: only the type is asked; the values are escaped
+    const t = appSinceQuery(FROM, [{ label: "X", type: "Bob's \\ Type", sub: "" }]);
+    assert.match(t, /LoginType IN \('Bob\\'s \\\\ Type'\) GROUP BY/);
+    assert.ok(!/LoginSubType IN/.test(t));
+    // the page matches by name: a row of the answer for another app does not clear this one
+    const rows = [...refresh(1, "Legacy Kiosk App", range(1, 14)), ...refresh(2, "Legacy Kiosk App", range(1, 14))];
+    const other = [{ Application: "Some Other App", LoginType: "Remote Access 2.0", LoginSubType: "OAuth Refresh Token", Status: "Success", m: iso(NOW) }];
+    assert.equal(findQuiet(rows, other, FROM, NOW).quiet.length, 1);
+    assert.equal(findQuiet(rows, [{ ...other[0], Application: "Legacy Kiosk App" }], FROM, NOW).quiet.length, 0);
+  });
+
+  await test("quiet: read end to end: servers are asked by user, apps by how they sign in; somebody still using the app clears it; a cut or refused answer is not claimed", async () => {
+    const rows = [
+      ...base(1, "Order Sync", range(1, 14)), // a JWT integration: asked by its user
+      ...range(2, 5).flatMap((u) => refresh(u, "Field Mobile App", range(1, 14))), // used by 4 people: still used
+      ...refresh(2, "Legacy Kiosk App", range(1, 14)), ...refresh(3, "Legacy Kiosk App", range(1, 14)), // nobody uses it any more
+    ];
+    const asked = { users: [], apps: [] };
+    const answer = (cut = false, refuse = false) => fakeApi([
+      [(p, q) => /DAY_ONLY/.test(q), rec(rows)],
+      [(p, q) => /MAX\(LoginTime\)/.test(q) && /UserId IN/.test(q), (url, q) => { asked.users.push(q); return rec([]); }],
+      [(p, q) => /MAX\(LoginTime\)/.test(q) && !/UserId IN/.test(q), (url, q) => {
+        asked.apps.push(q);
+        if (refuse) return err(400, "INVALID_FIELD");
+        if (cut) return rec(Array.from({ length: 2000 }, (_, i) => ({ Application: `Other ${i}`, LoginType: "Remote Access 2.0", LoginSubType: "OAuth Refresh Token", Status: "Success", m: iso(NOW) })));
+        return rec([{ Application: "Field Mobile App", LoginType: "Remote Access 2.0", LoginSubType: "OAuth Refresh Token", Status: "Success", m: iso(NOW) }]);
+      }],
+      [(p, q) => /FROM User/.test(q), rec([{ Id: U(1), Name: "Riley Quinn" }])],
+    ]);
+    const r = await quietSection.read(answer(), BOUNDS, { now: NOW });
+    assert.deepEqual(r.groups.map((g) => g.title).sort(), ["Legacy Kiosk App", "Order Sync"]);
+    assert.equal(asked.users.length, 1);
+    assert.ok(asked.users[0].includes(`'${U(1)}'`) && !asked.users[0].includes(`'${U(2)}'`), "only the flagged server-to-server user");
+    assert.equal(asked.apps.length, 1);
+    assert.ok(/LoginType IN \('Remote Access 2\.0'\) AND LoginSubType IN \('OAuth Refresh Token'\)/.test(asked.apps[0]), "asked by how the apps sign in, not by name (Salesforce cannot filter by Application)");
+    assert.match(r.headline, /^2 integrations that signed in regularly have not signed in since 2026-12-08 12:00 AM\. 3 regular integrations were checked\.$/);
+    assert.deepEqual(r.caps, []);
+    // a cut answer: the apps are not claimed, and it is said
+    asked.apps.length = 0;
+    const cut = await quietSection.read(answer(true), BOUNDS, { now: NOW });
+    assert.deepEqual(cut.groups.map((g) => g.title), ["Order Sync"], "the apps that could not be confirmed are not claimed");
+    assert.equal(cut.caps.length, 1);
+    assert.match(cut.caps[0], /reached the limit of 2,000 rows for some users or apps, so those integrations were not judged/);
+    // a refused question: not claimed either, and said
+    const refused = await quietSection.read(answer(false, true), BOUNDS, { now: NOW });
+    assert.deepEqual(refused.groups.map((g) => g.title), ["Order Sync"]);
+    assert.ok(refused.caps.some((c) => /did not answer the question about whether some apps signed in/.test(c)));
+    assert.equal(sectionTone({ status: "ok", result: { ...refused, things: 0 } }), "partial");
+    // a lost login on the question about apps is a lost login
+    const gone = fakeApi([[(p, q) => /DAY_ONLY/.test(q), rec(rows)], [(p, q) => /UserId IN/.test(q), rec([])], [(p, q) => /MAX\(LoginTime\)/.test(q) && !/UserId IN/.test(q), new SalesforceError("expired", { status: 401 })]]);
+    await assert.rejects(() => quietSection.read(gone, BOUNDS, { now: NOW }), (e) => e.status === 401);
+  });
+
+  // ---------- the viewer: who may see everyone's sign-ins and approvals ----------
+
+  await test("viewer: the permissions are read once per reading with GET only: the current user, the optional permission, then the assignments", async () => {
+    const api = fakeApi([]);
+    const v = await readViewer(api);
+    assert.deepEqual(v, { logins: "yes", approvals: "yes", loginNeed: 'the permission "Manage Users"' });
+    assert.ok(api.urls.some((u) => /chatter\/users\/me$/.test(u)));
+    const assignment = api.urls.find((u) => /PermissionSetAssignment/.test(decodeURIComponent(u)));
+    const soql = decodeURIComponent(assignment);
+    assert.match(soql, /SELECT PermissionSet\.PermissionsManageUsers, PermissionSet\.PermissionsViewAllData, PermissionSet\.PermissionsModifyAllData FROM PermissionSetAssignment WHERE AssigneeId = '005000000000077'$/);
+    // once for all sections of one reading, and again for the next reading
+    const run = async () => {
+      const a = fakeApi([[(p, q) => /FROM (LoginHistory|ProcessInstanceWorkitem)/.test(q), rec([])], [(p) => /\/limits$/.test(p), { DailyApiRequests: { Max: 10, Remaining: 10 } }]]);
+      await runSections(a, [loginsSection, approvalsSection, quietSection], BOUNDS, { ctx: { now: NOW } });
+      return a.urls.filter((u) => /PermissionSetAssignment/.test(decodeURIComponent(u))).length;
+    };
+    assert.equal(await run(), 1, "one read for three sections");
+    assert.equal(await run(), 1, "a new reading reads again");
+  });
+
+  await test("viewer: has it, lacks it, could not find out; Modify All Data counts as View All Data; an org with Monitor Login History counts it", async () => {
+    const lacks = await readViewer(fakeApi([], { viewer: { manageUsers: false, viewAll: false } }));
+    assert.equal(lacks.logins, "no");
+    assert.equal(lacks.approvals, "no");
+    const modify = await readViewer(fakeApi([], { viewer: { manageUsers: false, viewAll: false, rows: rec([{ PermissionSet: { PermissionsManageUsers: false, PermissionsViewAllData: false, PermissionsModifyAllData: true } }]) } }));
+    assert.equal(modify.approvals, "yes");
+    // an org that has "Monitor Login History": the field is asked for, and either permission is enough
+    const withMonitor = fakeApi([], { viewer: { manageUsers: false, monitor: true } });
+    const m = await readViewer(withMonitor);
+    assert.equal(m.logins, "yes");
+    assert.equal(m.loginNeed, 'the permission "Manage Users" or "Monitor Login History"');
+    assert.ok(withMonitor.urls.some((u) => /PermissionsMonitorLoginHistory/.test(decodeURIComponent(u)) && /PermissionSetAssignment/.test(decodeURIComponent(u))));
+    const neither = await readViewer(fakeApi([], { viewer: { manageUsers: false, monitor: false } }));
+    assert.equal(neither.logins, "no");
+    // an org without that field: it is not asked for (the read does not break)
+    const without = fakeApi([], { viewer: { manageUsers: true } });
+    await readViewer(without);
+    assert.ok(!without.urls.some((u) => /PermissionsMonitorLoginHistory.*PermissionSetAssignment/.test(decodeURIComponent(u))));
+    // could not find out: no row at all, the assignment read refused, the user not found
+    assert.equal((await readViewer(fakeApi([], { viewer: { rows: rec([]) } }))).logins, "unknown");
+    assert.equal((await readViewer(fakeApi([[(p, q) => /FROM PermissionSetAssignment/.test(q), err(403, "INSUFFICIENT_ACCESS")]], { viewer: { rows: err(403, "INSUFFICIENT_ACCESS") } }))).logins, "unknown");
+    assert.deepEqual((await readViewer(fakeApi([], { viewer: { who: "nobody" } }))), { logins: "unknown", approvals: "unknown", loginNeed: 'the permission "Manage Users"' });
+    // the probe for the optional field could not be answered: "no" is not claimed from a lacking Manage Users
+    const probeFails = fakeApi([], { viewer: { manageUsers: false } });
+    probeFails.query = () => { throw new TypeError("Failed to fetch"); };
+    assert.equal((await readViewer(probeFails)).logins, "unknown");
+  });
+
+  await test("viewer: a lost login (401) is a lost login, in the viewer read and in the sections", async () => {
+    const gone = new SalesforceError("expired", { status: 401 });
+    const api = fakeApi([[(p) => /chatter\/users\/me$/.test(p), gone], [(p) => /userinfo$/.test(p), gone]], { viewer: false });
+    await assert.rejects(() => readViewer(api), (e) => e.status === 401);
+    const assignmentGone = fakeApi([], { viewer: { rows: gone } });
+    await assert.rejects(() => readViewer(assignmentGone), (e) => e.status === 401);
+    const states2 = new Map();
+    await runSections(fakeApi([[(p) => /chatter\/users\/me$/.test(p), gone], [(p) => /userinfo$/.test(p), gone]], { viewer: false }), [loginsSection, quietSection, approvalsSection], BOUNDS, { onUpdate: (id, st) => states2.set(id, st), ctx: { now: NOW } });
+    for (const id of ["logins", "quiet", "approvals"]) assert.equal(states2.get(id).status, "login", id);
+  });
+
+  const lackLogins = { logins: "no", approvals: "yes", loginNeed: 'the permission "Manage Users"' };
+  const unknownLogins = { logins: "unknown", approvals: "unknown", loginNeed: 'the permission "Manage Users"' };
+
+  await test("viewer without 'Manage Users': failed sign-ins are never clean; the sentence, badge, headline, copy and CSV all say so", () => {
+    const own = [browser(10, 1, "Success"), browser(12, 1, "Invalid Password")];
+    const r = buildLoginResult(own, NAMES, { tz: "UTC", viewer: lackLogins });
+    assert.equal(r.things, 0);
+    assert.deepEqual(r.notChecked, ["other people's sign-ins"]);
+    assert.match(r.gaps[0], /^Only your own sign-ins may have been visible\. Without the permission "Manage Users", Salesforce may show you just your own sign-ins and does not say so\./);
+    const st = states({ logins: { status: "ok", result: r } });
+    assert.equal(sectionTone(st.get("logins")), "partial");
+    assert.equal(sectionHeadline(loginsSection, st.get("logins")), "No failure found, but other people's sign-ins could not be checked.");
+    const top = topSentence(SECTIONS, st, BOUNDS);
+    assert.match(top, /We could not check other people's sign-ins\.$/);
+    assert.ok(!/^Nothing failed/.test(top));
+    const copy = summaryText(SECTIONS, st, BOUNDS, { tz: "UTC" });
+    assert.ok(copy.includes("Could not check: other people's sign-ins") && copy.includes("Not complete: Only your own sign-ins may have been visible."));
+    assert.match(csvFileName(loginsSection, st.get("logins"), "x"), /-not-complete\.csv$/);
+    assert.ok(sectionCsv(loginsSection, st.get("logins")).some((x) => /^Note: Only your own sign-ins may have been visible/.test(x[0])));
+    // with the permission it is clean as before
+    const fine = buildLoginResult(own, NAMES, { tz: "UTC", viewer: { ...lackLogins, logins: "yes" } });
+    assert.equal(sectionTone({ status: "ok", result: fine }), "clean");
+    // a failure that was seen is still named, but "no sign-in since" is not claimed
+    const failed = buildLoginResult([browser(12, 1, "Invalid Password")], NAMES, { tz: "UTC", viewer: lackLogins });
+    assert.equal(failed.things, 1);
+    assert.equal(failed.groups[0].lines.find((l) => l[0] === "Signed in afterwards")[1], "None seen (you may not see every sign-in)");
+    assert.match(failed.headline, /^1 person failed and no later sign-in was seen\./);
+    assert.ok(!/could not get in/.test(failed.headline));
+    // "got in afterwards" is still true: a success that was seen is real
+    assert.equal(buildLoginResult(own, NAMES, { tz: "UTC", viewer: lackLogins }).recovered, 1);
+  });
+
+  await test("viewer whose permissions could not be read: failed sign-ins say so and are not clean", () => {
+    const r = buildLoginResult([browser(10, 1, "Success")], NAMES, { tz: "UTC", viewer: unknownLogins });
+    assert.deepEqual(r.notChecked, ["whether you may see everyone's sign-ins"]);
+    assert.match(r.gaps[0], /^We could not find out whether you have the permission "Manage Users"\. Without it Salesforce may show you only your own sign-ins and does not say so, so failed sign-ins of others may be missing\.$/);
+    const st = { status: "ok", result: r };
+    assert.equal(sectionTone(st), "partial");
+    assert.match(sectionHeadline(loginsSection, st), /^No failure found, but whether you may see everyone's sign-ins could not be checked\.$/);
+    assert.match(topSentence(SECTIONS, states({ logins: st }), BOUNDS), /We could not check whether you may see everyone's sign-ins\.$/);
+  });
+
+  await test("viewer without 'Manage Users': integrations that went quiet are NOT CHECKED and nothing is read; unreadable permissions say so too", async () => {
+    const api = fakeApi([[(p, q) => /FROM LoginHistory/.test(q), rec([])]], { viewer: { manageUsers: false } });
+    const r = await quietSection.read(api, BOUNDS, { now: NOW });
+    assert.ok(!api.urls.some((u) => /FROM(%20|\+| )LoginHistory/.test(u)), "no sign-in is read: only the viewer's own would come back");
+    assert.equal(r.things, 0);
+    assert.deepEqual(r.notChecked, ["other people's sign-ins"]);
+    assert.match(r.gaps[0], /^Not checked: only your own sign-ins may be visible to you, so an integration could look quiet, or fine, wrongly\. Salesforce shows only your own sign-ins without the permission "Manage Users"\./);
+    const st = { status: "ok", result: r };
+    assert.equal(sectionTone(st), "partial");
+    assert.equal(sectionHeadline(quietSection, st), "Nothing found that needs attention, but other people's sign-ins could not be checked.");
+    assert.match(csvFileName(quietSection, st, "x"), /-not-complete\.csv$/);
+    const unk = await quietSection.read(fakeApi([[(p, q) => /FROM LoginHistory/.test(q), rec([])]], { viewer: { rows: rec([]) } }), BOUNDS, { now: NOW });
+    assert.deepEqual(unk.notChecked, ["whether you may see everyone's sign-ins"]);
+    assert.match(unk.gaps[0], /^Not checked: we could not find out whether you have the permission "Manage Users"\./);
+    // both sections together say it once in the top sentence
+    const both = states({ logins: { status: "ok", result: buildLoginResult([], NAMES, { tz: "UTC", viewer: lackLogins }) }, quiet: st });
+    assert.equal((topSentence(SECTIONS, both, BOUNDS).match(/other people's sign-ins/g) || []).length, 1);
+  });
+
+  await test("viewer without 'View All Data': approvals say only some may have been visible and are not clean; with it, nothing changes", () => {
+    const none = buildApprovalResult([], [], { tz: "UTC" });
+    assert.deepEqual(none.notChecked, []);
+    assert.equal(sectionTone({ status: "ok", result: none }), "clean");
+    const r = buildApprovalResult([], [], { tz: "UTC", viewer: { logins: "yes", approvals: "no" } });
+    assert.deepEqual(r.notChecked, ["approvals you may not be allowed to see"]);
+    assert.equal(r.gaps[0], 'Only some approvals may have been visible. Without the permission "View All Data", Salesforce shows you only some approvals and does not say so. Ask an administrator to look, or for the permission.');
+    const st = { status: "ok", result: r };
+    assert.equal(sectionTone(st), "partial");
+    assert.equal(sectionHeadline(approvalsSection, st), "Nothing found that needs attention, but approvals you may not be allowed to see could not be checked.");
+    assert.match(topSentence(SECTIONS, states({ approvals: st }), BOUNDS), /We could not check approvals you may not be allowed to see\.$/);
+    assert.match(csvFileName(approvalsSection, st, "x"), /-not-complete\.csv$/);
+    assert.ok(summaryText(SECTIONS, states({ approvals: st }), BOUNDS, { tz: "UTC" }).includes("Not complete: Only some approvals may have been visible."));
+    const unk = buildApprovalResult([], [], { tz: "UTC", viewer: { logins: "yes", approvals: "unknown" } });
+    assert.deepEqual(unk.notChecked, ["whether you may see every approval"]);
+    assert.match(unk.gaps[0], /^We could not find out whether you have the permission "View All Data"\./);
+    // approvals that WERE found are still listed, with the same note
+    const found = buildApprovalResult([{ Id: "04iA", ProcessInstanceId: "04gA", ActorId: U(1), Actor: { Name: "Riley Quinn" }, CreatedDate: iso(NOW - DAY) }], [], { tz: "UTC", viewer: { logins: "yes", approvals: "no" } });
+    assert.equal(found.things, 1);
+    assert.equal(found.gaps.length, 1);
+  });
+
+  await test("viewer: the sections read it through the real reads (no 'cannot see' sentence is left that the page now knows)", async () => {
+    const api = fakeApi([[(p, q) => /FROM LoginHistory/.test(q), rec([])], [(p, q) => /FROM ProcessInstanceWorkitem/.test(q), rec([])]], { viewer: { manageUsers: false, viewAll: false } });
+    const states3 = new Map();
+    await runSections(api, [loginsSection, approvalsSection, quietSection], BOUNDS, { onUpdate: (id, st) => states3.set(id, st), ctx: { now: NOW } });
+    for (const id of ["logins", "approvals", "quiet"]) assert.equal(sectionTone(states3.get(id)), "partial", id);
+    for (const s of [loginsSection, approvalsSection, quietSection]) assert.ok(!s.cannotSee.some((t) => /Without the permission/.test(t)), `${s.id}: said by the read now`);
+    assert.ok(read("shared/current-user.js").startsWith("// Copyright (c) 2026 Sean R Fulton"));
+    const pd = read("tools/page-details/page-details-read.js");
+    assert.ok(/import \{ currentUserId \} from "\.\.\/\.\.\/shared\/current-user\.js"/.test(pd) && !/async function currentUserId/.test(pd), "moved, not copied");
+  });
+
   // ---------- the two kinds in the top sentence ----------
 
   const approvalsOne = okState(1, { phrase: "1 approval waiting on an inactive person" });
@@ -677,13 +1048,18 @@ export async function run(test) {
     assert.ok(f.get("approvals").result.groups.some((g) => /frozen/.test(g.lines[1][1])) && f.get("approvals").result.groups.some((g) => /inactive/.test(g.lines[1][1])));
     const lm = f.get("limits").result;
     assert.ok(lm.groups.some((g) => /^Used up/.test(g.lines[0][1])) && lm.groups.some((g) => /^Over the limit/.test(g.lines[0][1])) && lm.groups.some((g) => /^86%/.test(g.lines[0][1])));
-    assert.equal(f.get("quiet").result.groups.length, 1);
-    assert.equal(f.get("quiet").result.groups[0].title, "Nightly Export");
+    assert.deepEqual(f.get("quiet").result.groups.map((g) => g.title).sort(), ["Legacy Kiosk App", "Nightly Export"], "an app nobody uses and an integration that went quiet; the shared app one person left is not flagged");
+    assert.ok(lg.groups.some((g) => /^Vendor Billing Sync, a program signing in as Avery Singh$/.test(g.title)), "the refused vendor app is named although another app signs in fine as the same user");
+    assert.equal(f.get("logins").status, "ok");
     assert.equal(f.get("loads").result.stopped, 1);
     assert.equal(f.get("jobs").result.stopped, 2);
     const un = await run2("unreadable");
-    assert.equal(un.get("logins").status, "unreadable");
-    assert.equal(un.get("quiet").status, "unreadable");
+    // the person looking has no "Manage Users": the sign-in sections say so and are never clean
+    assert.equal(un.get("logins").status, "ok");
+    assert.deepEqual(un.get("logins").result.notChecked, ["other people's sign-ins"]);
+    assert.equal(sectionTone(un.get("logins")), "partial");
+    assert.deepEqual(un.get("quiet").result.notChecked, ["other people's sign-ins"]);
+    assert.equal(sectionTone(un.get("quiet")), "partial");
     assert.deepEqual(un.get("approvals").result.notChecked, ["approvals waiting on frozen people"]);
     for (const kind of ["quiet", "partial"]) {
       const q = await run2(kind);

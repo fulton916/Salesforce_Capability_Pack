@@ -4,9 +4,12 @@
 // What broke: the Approvals section ("needs attention now"). Approval requests that wait on a person who is inactive or
 // frozen, so nobody can answer them. This is a state NOW: the chosen period does not change it. Read-only SELECTs of
 // ProcessInstanceWorkitem (checked in a developer org: the polymorphic TargetObject.Name / .Type and Actor.Name work).
+// Without "View All Data" Salesforce shows only some approvals and says nothing: the viewer's permission is read once per reading
+// (what-broke-viewer.js) and a viewer without it gets "not checked" with a sentence, never a clean answer.
 // Queues and groups as approvers are NOT checked: whether a queue has an active member is not a simple, correct read
 // (members can be roles, groups of groups), so the page says so instead of guessing.
 import { queryRows } from "./what-broke-read.js";
+import { viewerOf, viewerNotes } from "./what-broke-viewer.js";
 import { cleanText, parseSfDate, groupBy, formatUtc, formatClock, countOf, joinWords, nf } from "./what-broke-logic.js";
 
 export const MAX_ITEMS = 500; // waiting approval steps read (the oldest first)
@@ -21,7 +24,8 @@ const RECORD_ID = /^[A-Za-z0-9]{15,18}$/;
 
 /** Pure: the section's result. `inactive` and `frozen` are the rows of the two reads (`frozen` is null when it could not be
  * read: the section then says so and is not called clean). */
-export function buildApprovalResult(inactive, frozen, { capped = false, frozenFailed = false, frozenCapped = false, tz } = {}) {
+export function buildApprovalResult(inactive, frozen, { capped = false, frozenFailed = false, frozenCapped = false, tz, viewer = null } = {}) {
+  const seen = viewer ? viewerNotes("approvals", viewer) : { notChecked: [], gaps: [] }; // without "View All Data" only some approvals are visible
   const items = new Map(); // workitem Id -> {row, inactive, frozen}
   for (const [rows, key] of [[inactive || [], "inactive"], [frozen || [], "frozen"]]) {
     for (const r of rows) {
@@ -75,7 +79,8 @@ export function buildApprovalResult(inactive, frozen, { capped = false, frozenFa
     groups,
     info: ["An approval step is listed here when the person it waits on is inactive, or frozen (a frozen person cannot sign in). The oldest wait comes first."],
     caps,
-    notChecked: frozenFailed ? ["approvals waiting on frozen people"] : [],
+    notChecked: [...(frozenFailed ? ["approvals waiting on frozen people"] : []), ...seen.notChecked],
+    gaps: seen.gaps,
     csvRows: steps.map((x) => [x.record || x.recordId, x.type, x.process, x.who, x.why, formatUtc(x.since), x.submitter]),
   };
 }
@@ -90,14 +95,13 @@ export const approvalsSection = {
   checked: "We checked approval requests that are waiting right now for an inactive or frozen person. This does not depend on the period.",
   cannotSee: [
     "Approvals that wait on a queue or a group are not checked: whether a queue still has an active member is not a simple read, so this page does not guess.",
-    "Without the permission \"View All Data\", Salesforce may show only some of the approvals.",
-    "Only approvals that are waiting right now are listed, whatever period is chosen.",
   ],
   needs: "the permission \"View All Data\" (and \"Manage Users\" to see who is frozen)",
   setupPath: "/lightning/setup/ApprovalProcesses/home",
   setupLabel: "Open Approval Processes in Setup",
   csvHeader: ["Record", "Type", "Approval", "Waiting on", "Why nobody can answer", "Waiting since (UTC)", "Submitted by"],
-  async read(api, bounds) {
+  async read(api, bounds, ctx) {
+    const viewer = await viewerOf(ctx, api);
     const a = await queryRows(api, inactiveQuery(), { cap: MAX_ITEMS });
     let frozen = null;
     let frozenFailed = false;
@@ -110,6 +114,6 @@ export const approvalsSection = {
       if (e?.status === 401) throw e;
       frozenFailed = true; // the inactive people were read; whether anyone is frozen could not be
     }
-    return buildApprovalResult(a.rows, frozen, { capped: a.capped, frozenFailed, frozenCapped, tz: bounds?.tz });
+    return buildApprovalResult(a.rows, frozen, { capped: a.capped, frozenFailed, frozenCapped, tz: bounds?.tz, viewer });
   },
 };

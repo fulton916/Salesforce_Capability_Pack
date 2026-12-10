@@ -71,10 +71,12 @@ export async function runSections(api, sections, bounds, { onUpdate, onVersion, 
   // Said before any section starts, so no answer is ever drawn without knowing whether an older version was used.
   const versionLogin = versionStatus === 401;
   if (isCurrent()) onVersion?.({ failed: api.versionListFailed === true, login: versionLogin, version: api.apiVersion });
+  // One object for the sections of THIS reading: what they share (the viewer's permissions, read once) never outlives it.
+  const shared = { ...ctx };
   await Promise.all(sections.map(async (s) => {
     say(s.id, { status: "pending" });
     try {
-      const result = await s.read(api, bounds, ctx);
+      const result = await s.read(api, bounds, shared);
       say(s.id, { status: "ok", result });
     } catch (e) {
       const problem = plainProblem(e, { what: s.what || s.short, needs: s.needs });

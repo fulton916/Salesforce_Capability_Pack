@@ -1146,6 +1146,8 @@ export async function run(test) {
         if (p === "/services/data/") { if (versionStatus) throw new SalesforceError("x", { status: versionStatus }); return [{ version: "68.0" }]; }
         if (/jobs\/ingest$/.test(p)) return { done: true, records: [] };
         if (/\/limits$/.test(p)) return { DailyApiRequests: { Max: 15000, Remaining: 15000 } };
+        if (/chatter\/users\/me$/.test(p)) return { id: "005000000000077" }; // the viewer has every permission
+        if (/FROM(%20|\+| )PermissionSetAssignment/.test(p)) return { done: true, totalSize: 1, records: [{ PermissionSet: { PermissionsManageUsers: true, PermissionsViewAllData: true, PermissionsModifyAllData: true } }] };
         return { done: true, totalSize: 0, records: [] };
       },
     };
@@ -1518,7 +1520,7 @@ export async function run(test) {
     assert.match(states.get("loads").result.headline, /5 loads were checked/);
     assert.match(states.get("loads").result.headline, /1 load was stopped before it finished/);
     const bounds = periodBounds("yesterday", new Date(NOW), "", "UTC");
-    assert.match(topSentence(SECTIONS, states, bounds), /things failed since yesterday, 12:00 AM: .*flows.*background jobs.*data loads.*deployments.*that could not sign in\. \d+ things need attention now: .*approvals waiting.*limits.*integration that went quiet\. We could not check scheduled jobs\.$/);
+    assert.match(topSentence(SECTIONS, states, bounds), /things failed since yesterday, 12:00 AM: .*flows.*background jobs.*data loads.*deployments.*that could not sign in\. \d+ things need attention now: .*approvals waiting.*limits.*integrations that went quiet\. We could not check scheduled jobs\.$/);
   });
 
   await test("demo: a second made-up org has unreadable sections and a third where nothing failed", async () => {
@@ -1532,7 +1534,7 @@ export async function run(test) {
     assert.equal(un.get("jobs").status, "unreadable");
     assert.equal(un.get("deploys").status, "unreadable");
     assert.equal(un.get("flows").status, "ok");
-    assert.match(topSentence(SECTIONS, un, { phrase: "since yesterday, 12:00 AM" }), /We could not check background jobs, deployments, failed sign-ins, approvals waiting on frozen people and integrations that went quiet\.$/);
+    assert.match(topSentence(SECTIONS, un, { phrase: "since yesterday, 12:00 AM" }), /We could not check background jobs, deployments, other people's sign-ins and approvals waiting on frozen people\.$/);
     const quiet = await run2("quiet");
     for (const s of SECTIONS) assert.equal(sectionTone(quiet.get(s.id)), "clean", s.id);
     assert.equal(topSentence(SECTIONS, quiet, { phrase: "since yesterday, 12:00 AM" }), "Nothing failed since yesterday, 12:00 AM and nothing needs attention now. We checked flows, background jobs, data loads, deployments, failed sign-ins, approvals, limits and integrations that went quiet.");

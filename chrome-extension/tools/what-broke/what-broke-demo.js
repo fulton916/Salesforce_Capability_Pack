@@ -17,15 +17,16 @@ export const DEMO_HINTS = [
   "The Flows section groups repeats: one flow that failed four times at the same step shows as one line. Open a section to see its details.",
   "Scheduled jobs could not be read in the first made-up org, so the top sentence says so instead of calling background jobs clean.",
   "Deployments say what went wrong: the components and tests that failed (the first five, then \"and N more\"). One deployment's reason could not be read, and the page says so. Data loads include an older-style (Bulk API 1.0) load; an export is left out.",
+  "A program is one user and one app: in the first made-up org a vendor's app is refused while another app signs in fine as the same user, and the page still names the refused app. A shared phone app that one person stopped using is not flagged, because other people still use it; an app that nobody uses any more is.",
   "Failed sign-ins tell people from programs, and leave out people who failed once and then got in (they are counted on their own line). Approvals, limits and integrations that went quiet are \"needs attention now\": they do not change with the period, and the top sentence does not call them failures.",
   "Stopped data loads and stopped Apex jobs are listed on their own line, never counted as failed.",
-  "Use the made-up org list to see three other cases: parts that could not be read, an org where nothing failed, and an org where nothing failed in the 100 data loads that were checked but 300 more were not (the page says \"Not fully checked\", never \"Nothing failed\").",
+  "Use the made-up org list to see three other cases: parts that could not be read (and the person looking has no \"Manage Users\", so failed sign-ins and quiet integrations say they may be missing others' sign-ins), an org where nothing failed, and an org where nothing failed in the 100 data loads that were checked but 300 more were not (the page says \"Not fully checked\", never \"Nothing failed\").",
 ];
 
 const iso = (ms) => new Date(ms).toISOString().replace("Z", "+0000");
 const MIN = 60 * 1000;
-const U = { riley: "005DEMO00000001", sam: "005DEMO00000002", jordan: "005DEMO00000003", casey: "005DEMO00000004", taylor: "005DEMO00000005", morgan: "005DEMO00000006", lost: "005DEMO00000099" };
-const USER = { [U.riley]: "Riley Quinn", [U.sam]: "Sam Okafor", [U.jordan]: "Jordan Lee", [U.casey]: "Casey Brandt", [U.taylor]: "Taylor Reyes", [U.morgan]: "Morgan Ellis" };
+const U = { riley: "005DEMO00000001", sam: "005DEMO00000002", jordan: "005DEMO00000003", casey: "005DEMO00000004", taylor: "005DEMO00000005", morgan: "005DEMO00000006", avery: "005DEMO00000007", lost: "005DEMO00000099" };
+const USER = { [U.riley]: "Riley Quinn", [U.sam]: "Sam Okafor", [U.jordan]: "Jordan Lee", [U.casey]: "Casey Brandt", [U.taylor]: "Taylor Reyes", [U.morgan]: "Morgan Ellis", [U.avery]: "Avery Singh" };
 
 function flowRows(now) {
   const link = "This error occurred when the flow tried to update records: FIELD_CUSTOM_VALIDATION_EXCEPTION: Close date cannot be in the past. You can look up ExceptionCode values in the <a href='https://example.com/docs'>SOAP API Developer Guide</a>.";
@@ -154,6 +155,9 @@ function loginRowsFailures(now) {
     app(600, U.jordan, "Password Lockout"), app(590, U.jordan, "Success"),
     // a program that failed once and signed in again
     login(now, 700, U.taylor, "Other Apex API", "SOAP API", "Failed: SOAP Login Disabled"), login(now, 400, U.taylor, "Other Apex API", "SOAP API", "Success"),
+    // an integration user whose vendor app is refused while another app signs in fine as the same user
+    ...[15, 60, 110, 180].map((m) => login(now, m, U.avery, "Remote Access 2.0", "OAuth JWT Bearer", "Failed: Not approved", "Vendor Billing Sync")),
+    ...[10, 50, 90].map((m) => login(now, m, U.avery, "Remote Access 2.0", "OAuth JWT Bearer", "Success", "Order Sync")),
     // a user that cannot be read, a single sign-on mismatch
     login(now, 800, U.lost, "SAML Idp Initiated SSO", null, "Failed: InResponseTo Invalid", "N/A"),
     // plenty of ordinary sign-ins
@@ -175,16 +179,31 @@ function baselineRows(fromMs, kind) {
     if (weekday >= 1 && weekday <= 5) out.push(row(U.morgan, "Weekday Reports", "Other Apex API", "SOAP API", ms, 6)); // Monday to Friday: not flagged on a Monday
     if (weekday === 3) out.push(row(U.riley, "Weekly Digest", "Remote Access 2.0", "OAuth JWT Bearer", ms, 1)); // once a week: never judged
   }
+  if (kind === "failures") {
+    for (const ms of days) {
+      for (const u of [U.riley, U.sam, U.jordan]) out.push(row(u, "Field Mobile App", "Remote Access 2.0", "OAuth Refresh Token", ms, 3)); // used by three people every day, and still is
+      for (const u of [U.riley, U.jordan]) out.push(row(u, "Legacy Kiosk App", "Remote Access 2.0", "OAuth Refresh Token", ms, 2)); // used by two people every day, then nobody
+    }
+    for (const ms of days.slice(0, 5)) out.push(row(U.taylor, "Field Mobile App", "Remote Access 2.0", "OAuth Refresh Token", ms, 2)); // one more person who stopped using the shared app
+  }
   out.push({ UserId: U.casey, Application: "N/A", LoginType: "Other Apex API", LoginSubType: "SOAP API", Status: "Invalid Password", d: dayOf(days[3]), n: 4 }); // refused: not a sign-in
   return out;
 }
 /** Who signed in since the period began (a summary). Made up. */
-function sinceRows(now, ids, kind) {
+function sinceRows(now, ids, kind, byAppQuestion = false) {
+  const appRow = (app) => ({ Application: app, LoginType: "Remote Access 2.0", LoginSubType: "OAuth Refresh Token", Status: "Success", m: iso(now - 40 * MIN) });
+  const byApp = byAppQuestion && kind === "failures" ? [appRow("Field Mobile App")] : []; // somebody still uses the shared phone app
   const rows = [
     { UserId: U.casey, Application: "Order Sync", LoginType: "Remote Access 2.0", LoginSubType: "OAuth JWT Bearer", Status: "Success", m: iso(now - 90 * MIN) },
     { UserId: U.morgan, Application: "Weekday Reports", LoginType: "Other Apex API", LoginSubType: "SOAP API", Status: "Success", m: iso(now - 300 * MIN) },
   ];
-  return rows.filter((r) => ids.includes(r.UserId));
+  return [...rows.filter((r) => ids.includes(r.UserId)), ...byApp];
+}
+
+/** What the person looking may do in the made-up org: the "unreadable" org has a person without "Manage Users". */
+function viewerRows(kind) {
+  const set = (manageUsers) => ({ PermissionSet: { PermissionsManageUsers: manageUsers, PermissionsViewAllData: true, PermissionsModifyAllData: false } });
+  return kind === "unreadable" ? [set(false), set(false)] : [set(false), set(true)];
 }
 
 /** The workitems waiting on an inactive or frozen person. Made up: record names are invented. */
@@ -225,6 +244,7 @@ export function demoApi(kind = "failures", now = new Date(), { delayMs = 0 } = {
   return {
     apiVersion: "67.0",
     calls: 0,
+    query(soql) { return this.get(`/services/data/v67.0/query/?q=${encodeURIComponent(soql)}`); }, // like SfApi.query
     async get(path) {
       this.calls++;
       const url = new URL(path, "https://demo.invalid");
@@ -244,6 +264,7 @@ export function demoApi(kind = "failures", now = new Date(), { delayMs = 0 } = {
         if (!j) throw new SalesforceError("The requested resource does not exist", { status: 404, errorCode: "NOT_FOUND" });
         return { ...j, ...details[j.id], numberRecordsFailed: details[j.id].numberRecordsFailed, retries: 0 };
       }
+      if (p.endsWith("/chatter/users/me")) return { id: kind === "unreadable" ? U.riley : U.sam };
       if (p.endsWith("/services/data") || p.endsWith("/services/data/")) return [{ version: "66.0" }, { version: "67.0" }];
       if (p.endsWith("/limits")) {
         await wait(delayMs);
@@ -267,16 +288,15 @@ export function demoApi(kind = "failures", now = new Date(), { delayMs = 0 } = {
         const rec = (rows) => ({ totalSize: rows.length, done: true, records: rows });
         if (/FROM LoginHistory/i.test(q)) {
           await wait(delayMs * 2);
-          if (kind === "unreadable") throw noAccess();
           if (/GROUP BY/i.test(q)) {
             if (/DAY_ONLY/i.test(q)) {
               const upper = /LoginTime < (\d{4}-\d{2}-\d{2}T[\d:]+Z)/.exec(q);
               return rec(baselineRows(upper ? Date.parse(upper[1]) : t, kind));
             }
             const ids = [...q.matchAll(/'(005[A-Za-z0-9]{12,15})'/g)].map((m) => m[1]);
-            return rec(sinceRows(t, ids, kind));
+            return rec(sinceRows(t, ids, kind, !/UserId IN/.test(q))); // the question about apps has no user in it
           }
-          return rec(kind === "failures" ? loginRowsFailures(t) : loginRowsQuiet(t));
+          return rec(kind === "failures" ? loginRowsFailures(t) : loginRowsQuiet(t)); // the "unreadable" org: only the viewer's own sign-ins, no error
         }
         if (/FROM ProcessInstanceWorkitem/i.test(q)) {
           await wait(delayMs);
@@ -295,6 +315,8 @@ export function demoApi(kind = "failures", now = new Date(), { delayMs = 0 } = {
           if (kind === "failures") throw noAccess(); // the made-up org lets the person read jobs but not scheduled jobs
           return rec(quiet || kind === "unreadable" ? [] : cronRows(t));
         }
+        if (/FROM PermissionSetAssignment/i.test(q)) return rec(viewerRows(kind));
+        if (/FROM PermissionSet\b/i.test(q)) throw new SalesforceError("No such column 'PermissionsMonitorLoginHistory' on entity 'PermissionSet'", { status: 400, errorCode: "INVALID_FIELD" });
         if (/FROM User/i.test(q)) return rec(Object.entries(USER).map(([Id, Name]) => ({ Id, Name })));
       }
       throw new SalesforceError(`The demo has no answer for ${p}`, { status: 404 });
