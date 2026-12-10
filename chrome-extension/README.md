@@ -495,7 +495,7 @@ The tabs, one list each:
 
 | Tab | Shows |
 |---|---|
-| Summary | org, name, API name, description, status, users assigned, permission sets in the group, muting permission set, and how many system permissions, objects, fields, apps and other access items, and tabs each group has |
+| Summary | org, name, API name, description, status, users assigned, permission sets in the group, muting permission set, and how many system permissions, objects, fields, apps and other access items, and tabs each group has. A row where the two groups differ is labelled **Different** |
 | System permissions | every system permission (Export Reports, View All Data…). Powerful ones are tagged |
 | Objects | Read, Create, Edit, Delete, View All Fields, View All, Modify All per object |
 | Fields | No access / Read / Edit per field, in one collapsible block per object |

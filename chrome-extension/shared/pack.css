@@ -281,6 +281,8 @@ td.no { color: var(--muted); }
 .dot.a { background: var(--a); }
 .dot.b { background: var(--b); }
 .chip { display: inline-block; font-size: 12px; line-height: 20px; font-weight: 500; padding: 0 8px; border-radius: var(--radius); white-space: normal; overflow-wrap: anywhere; }
+.sumitem { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 4px 8px; }
+.sumitem .chip { white-space: nowrap; overflow-wrap: normal; }
 td.diff { min-width: 150px; max-width: 280px; }
 .chip.a { background: var(--a-bg); color: var(--a); border: 1px solid var(--a); }
 .chip.b { background: var(--b-bg); color: var(--b); border: 1px solid var(--b); }
