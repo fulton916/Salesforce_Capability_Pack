@@ -18,6 +18,9 @@ export const REREAD_NOTE = "The record was read again while the preview was bein
 export const TRIM_NOTE = "Spaces or line breaks at the start or end were removed, as Salesforce does.";
 /** Every sentence the page writes only because the switch went off (a later switch-on clears these and nothing else). */
 export const OFF_NOTES = [SWITCHED_OFF_NOTE, SWITCHED_OFF_SAVING_NOTE, NOT_SENT_OFF_NOTE];
+/** The status after the switch went off with no save running. `status`: what is shown now; `lastSave`: the first sentence of the last save's result.
+ *  The result of a save (also a refused or unknown one) stays, with the switched-off sentence after it; anything else is replaced by that sentence. "Your changes are kept below" is dropped from it: they are not kept any more. */
+export const statusAfterSwitchOff = (status, lastSave) => (lastSave && status.includes(lastSave) ? [...status.filter((t) => !OFF_NOTES.includes(t) && t !== OFF_AFTER_SAVE_NOTE).map((t) => t.replace(/ ?Your changes are kept below(?:: correct them and review again)?\./, "")), SWITCHED_OFF_NOTE] : [SWITCHED_OFF_NOTE]);
 /** A time of day for reading: "08:30" (seconds only when they are not zero), from "08:30:00.000Z". */
 export const timeText = (s) => { const m = /^(\d\d):(\d\d)(?::(\d\d))?/.exec(String(s ?? "")); return m ? `${m[1]}:${m[2]}${+m[3] ? `:${m[3]}` : ""}` : String(s ?? ""); };
 /** The labels of fields that were changed too, each with its API name in brackets when another field has the same label. */
@@ -132,6 +135,9 @@ export function picklistLabels(f, value) {
   return String(value ?? "").split(";").filter(Boolean).map(label);
 }
 
+/** A stored picklist value as a person reads it: its label, and the stored code in brackets when the two differ. */
+const labelWithCode = (f, v) => { const label = (f?.picklistValues || []).find((p) => p.value === v)?.label; return label && label !== v ? `${label} (${v})` : v; };
+
 /** The dependent fields whose value no longer fits once the pending controlling fields change.
  *  `choicesFor(dependentField, controllerValue)` gives the allowed [{value}] (or null when unknown). Returns plain sentences. */
 export function dependentWarnings({ pending, fields, record, choicesFor }) {
@@ -146,7 +152,7 @@ export function dependentWarnings({ pending, fields, record, choicesFor }) {
     if (!allowed) continue;
     const misfit = held.filter((v) => !allowed.some((a) => a.value === v));
     const ctl = fields.find((x) => x.name === d.controllerName);
-    if (misfit.length) out.push(`${d.label} holds "${misfit.join('", "')}", which does not fit ${ctl?.label || d.controllerName} = ${ctlText(ctlNew) || "(empty)"}. Change ${d.label} too.`);
+    if (misfit.length) out.push(`${d.label} holds ${misfit.map((v) => `"${labelWithCode(d, v)}"`).join(", ")}, which does not fit ${ctl?.label || d.controllerName} = ${ctlText(ctlNew) ? labelWithCode(ctl, ctlText(ctlNew)) : "(empty)"}. Change ${d.label} too.`);
   }
   return out;
 }
@@ -276,5 +282,5 @@ export function refusalWords(row) {
 export function lookupObjectOk(f, objectName, labelOf = (n) => n) {
   const to = f.referenceTo || [];
   if (to.includes(objectName)) return { ok: true };
-  return { ok: false, why: `${f.label} can only point to ${to.map(labelOf).join(" or ") || "another kind of record"}, not to a ${labelOf(objectName)} record.` };
+  return { ok: false, why: `${f.label} can only point to ${to.map(labelOf).join(" or ") || "another kind of record"}, not to this kind of record: ${labelOf(objectName)}.` };
 }

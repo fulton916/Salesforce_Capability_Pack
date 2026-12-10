@@ -20,7 +20,7 @@ import { readPicklistUi, readLookup } from "../tools/record-fields/record-fields
 import {
   whyNotEditable, inputKind, compoundParents, readInput, readNumber, initialInput, wallToInstant, instantToWall, zoneLabel, picklistChoices, dependentWarnings, recordTypeFor,
   changedSinceRead, changedSinceText, afterSave, refusalWords, lookupObjectOk, pendingLine, numberHint, sentFromPlan, ALTERED_NOTE,
-  timeText, labelsWithNames, TRIM_NOTE, SWITCHED_OFF_NOTE, SWITCHED_OFF_SAVING_NOTE, OFF_AFTER_SAVE_NOTE, OFF_NOTES,
+  timeText, labelsWithNames, TRIM_NOTE, statusAfterSwitchOff, SWITCHED_OFF_NOTE, SWITCHED_OFF_SAVING_NOTE, OFF_AFTER_SAVE_NOTE, OFF_NOTES,
 } from "../tools/record-fields/record-fields-edit-logic.js";
 import { createEditor } from "../tools/record-fields/record-fields-edit.js";
 
@@ -273,7 +273,7 @@ export async function run(test) {
     const run = (pending, record) => dependentWarnings({ pending, fields: [REGION, TIER], record, choicesFor });
     const w = run(p("NA"), { Region__c: "EMEA", Tier__c: "Bronze" });
     assert.equal(w.length, 1);
-    assert.match(w[0], /Tier holds "Bronze", which does not fit Region = NA\. Change Tier too\./);
+    assert.match(w[0], /Tier holds "Bronze", which does not fit Region = North America \(NA\)\. Change Tier too\./, "the label first, the stored code in brackets");
     assert.deepEqual(run(p("EMEA"), { Region__c: "NA", Tier__c: "Bronze" }), [], "Bronze fits EMEA");
     assert.deepEqual(run(p("NA"), { Region__c: "EMEA", Tier__c: null }), [], "an empty dependent field has nothing to fix");
     const both = p("NA");
@@ -282,6 +282,35 @@ export async function run(test) {
     both.set("Tier__c", { name: "Tier__c", value: "Bronze" });
     assert.equal(run(both, { Region__c: "EMEA", Tier__c: "Bronze" }).length, 1, "but not to a value that does not fit");
     assert.deepEqual(run(new Map(), { Region__c: "EMEA", Tier__c: "Bronze" }), [], "no pending controlling field, no warning");
+  });
+
+  await test("record-fields edit: the dependent value in the warning is shown by its label, with the code in brackets when they differ", () => {
+    const D = F("picklist", { name: "Tier__c", label: "Tier", controllerName: "Region__c", picklistValues: [{ value: "B1", label: "Bronze", active: true, validFor: "QA==" }] });
+    const R = F("picklist", { name: "Region__c", label: "Region", picklistValues: [{ value: "NA", label: "North America", active: true }, { value: "X", label: "X", active: true }] });
+    const none = () => [];
+    const w = dependentWarnings({ pending: new Map([["Region__c", { name: "Region__c", value: "NA" }]]), fields: [R, D], record: { Region__c: "X", Tier__c: "B1" }, choicesFor: none });
+    assert.match(w[0], /Tier holds "Bronze \(B1\)", which does not fit Region = North America \(NA\)\./);
+    const same = dependentWarnings({ pending: new Map([["Region__c", { name: "Region__c", value: "X" }]]), fields: [R, D], record: { Region__c: "NA", Tier__c: "B1" }, choicesFor: none });
+    assert.match(same[0], /Region = X\./, "label equal to the code: the code once");
+  });
+
+  await test("record-fields edit: a switch-off after a save keeps the result of that save, and a sentence about an object is not 'a Account'", () => {
+    const saved = "Saved 2 fields. The record was read again and shows what Salesforce has now.", also = "Also changed by Salesforce or your org's automation: Fax.";
+    assert.deepEqual(statusAfterSwitchOff([saved, also], saved), [saved, also, SWITCHED_OFF_NOTE], "the result stays, the switched-off sentence follows");
+    assert.deepEqual(statusAfterSwitchOff([saved, also, OFF_AFTER_SAVE_NOTE], saved), [saved, also, SWITCHED_OFF_NOTE], "no second sentence about the same thing");
+    const refused = "Salesforce did not save this. Your changes are kept below.";
+    assert.deepEqual(statusAfterSwitchOff([refused, "Phone: bad."], refused), ["Salesforce did not save this.", "Phone: bad.", SWITCHED_OFF_NOTE], "a refused save: kept, but nothing is kept below any more");
+    assert.deepEqual(statusAfterSwitchOff(["Not saved. Your changes are kept below: correct them and review again."], "Not saved. Your changes are kept below: correct them and review again."), ["Not saved.", SWITCHED_OFF_NOTE]);
+    assert.deepEqual(statusAfterSwitchOff(["The record was read again while the preview was being made."], saved), [SWITCHED_OFF_NOTE], "anything that is not a save result is replaced");
+    assert.deepEqual(statusAfterSwitchOff([], ""), [SWITCHED_OFF_NOTE]);
+    for (const f of ["tools/record-fields/record-fields-edit-logic.js", "tools/record-fields/record-fields-edit-read.js", "tools/record-fields/record-fields-edit.js", "tools/record-fields/record-fields.js"]) assert.ok(!/(a|an) \$\{/.test(code(read(ext(f)))), `${f}: no "a/an" in front of a label`);
+  });
+
+  await test("record-fields edit: the focus goes only to a target that can take it, after the last redraw", () => {
+    const src = code(read(ext("tools/record-fields/record-fields-edit.js")));
+    assert.ok(!/\$\("#editStatus"\)\.focus\(\)/.test(src), "never straight onto a status that may still be hidden");
+    assert.equal(src.match(/\.focus\(\)/g).length, 1, "the only .focus() is inside focusIf");
+    assert.ok(/await rerender\(\);[^}]*toStatus/.test(src), "the switch-off focus comes after the redraw");
   });
 
   // ===== lookups =====
@@ -311,7 +340,7 @@ export async function run(test) {
       const parent = facts.fields.find((f) => f.name === "ParentId");
       const wrong = await readLookup(api, parent, IDS.case);
       assert.equal(wrong.ok, false);
-      assert.match(wrong.why, /Parent Account ID can only point to Account, not to a Case record/);
+      assert.match(wrong.why, /Parent Account ID can only point to Account, not to this kind of record: Case/);
       const missing = await readLookup(api, parent, IDS.notFound);
       assert.deepEqual([missing.ok, missing.why], [false, "Salesforce found no Account record with that Id that you can see."]);
       assert.match((await readLookup(api, parent, "")).why, /Paste a record Id/);
@@ -320,7 +349,7 @@ export async function run(test) {
       assert.match((await readLookup(api, parent, IDS.noAccess)).why, /did not let this page read that Account record/);
       await assert.rejects(readLookup(api, parent, IDS.expired), /expired/i, "an expired login is not told as 'not found'");
       assert.deepEqual(lookupObjectOk(parent, "Account"), { ok: true });
-      assert.match(lookupObjectOk({ label: "Related To", referenceTo: ["Account", "Case"] }, "Contact", (n) => n).why, /Account or Case, not to a Contact record/);
+      assert.match(lookupObjectOk({ label: "Related To", referenceTo: ["Account", "Case"] }, "Contact", (n) => n).why, /Account or Case, not to this kind of record: Contact/);
     });
   });
 
@@ -627,7 +656,7 @@ export async function run(test) {
 
   await test("record-fields edit: once the switch is on again, no panel or sentence about 'turned off' is left; an editor open during a save is locked, not lost", () => {
     const src = code(read(ext("tools/record-fields/record-fields-edit.js")));
-    assert.ok(/status\.every\(\(t\) => OFF_NOTES\.includes\(t\)\)\) status = \[\]/.test(src) && /if \(unused\) \{ mounted\?\.destroy\(\)/.test(src), "an unused panel goes with the switch, the off sentences go when it is on");
+    assert.ok(/status = status\.filter\(\(t\) => !OFF_NOTES\.includes\(t\)\)/.test(src) && /if \(unused\) \{ mounted\?\.destroy\(\)/.test(src), "an unused panel goes with the switch, the off sentences go when it is on");
     assert.ok(OFF_NOTES.includes(SWITCHED_OFF_NOTE) && OFF_NOTES.includes(SWITCHED_OFF_SAVING_NOTE));
     assert.ok(/open\.node\.inert = on/.test(src) && /what you typed stays in it/.test(src), "the open editor is locked with its text during a save");
   });

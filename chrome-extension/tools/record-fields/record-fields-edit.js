@@ -11,7 +11,7 @@ import { mountChangePanel } from "../../shared/change-panel.js";
 import { formatValue, EMPTY_WORD } from "./record-fields-logic.js";
 import {
   whyNotEditable, compoundParents, inputKind, readInput, initialInput, numberHint, picklistChoices, recordTypeFor, dependentWarnings, pendingLine, changedSinceRead, changedSinceText,
-  afterSave, refusalWords, wallToInstant, zoneLabel, browserZone, DESCRIBE_NOTE, SWITCHED_OFF_NOTE, SWITCHED_OFF_SAVING_NOTE, NOT_SENT_OFF_NOTE, OFF_AFTER_SAVE_NOTE, SAVED_READING_NOTE, REREAD_NOTE, OFF_NOTES, ALTERED_NOTE, SAVED_NOT_READ_NOTE, sentFromPlan, timeText, labelsWithNames,
+  afterSave, refusalWords, wallToInstant, zoneLabel, browserZone, DESCRIBE_NOTE, SWITCHED_OFF_NOTE, SWITCHED_OFF_SAVING_NOTE, NOT_SENT_OFF_NOTE, OFF_AFTER_SAVE_NOTE, SAVED_READING_NOTE, REREAD_NOTE, OFF_NOTES, ALTERED_NOTE, SAVED_NOT_READ_NOTE, statusAfterSwitchOff, sentFromPlan, timeText, labelsWithNames,
 } from "./record-fields-edit-logic.js";
 import { readPicklistUi, readLookup } from "./record-fields-edit-read.js";
 
@@ -29,6 +29,12 @@ export function createEditor({ el, $, getState, rerender, reload, locale, timeZo
   const picklists = new Map();
   const say = (t) => { $("#editLive").textContent = ""; setTimeout(() => { $("#editLive").textContent = t; }, 30); };
   const active = () => allowed && objectCheck.ok;
+  let lastSave = "", focusBack = ""; // lastSave: the first sentence of the last save's result; focusBack: the field whose editor a new read closed while the person was typing in it
+  // Focus: only a target that can be used right now (in the page, shown, not disabled, not inert) gets it; `lost` is true when nothing usable has the focus (the body, or something gone, hidden or disabled).
+  const usable = (n) => !!n && n.isConnected && !n.disabled && !n.inert && !n.closest("[inert]") && n.checkVisibility?.() !== false;
+  const focusIf = (n) => { if (!usable(n)) return false; n.focus(); return document.activeElement === n; };
+  const lost = () => { const a = document.activeElement; return !a || a === document.body || !usable(a); };
+  const toStatus = () => focusIf($("#editStatus"));
 
   // ---------- the switch and the object ----------
   async function readSwitch() { const t = ++switchSeq, v = await readAllowChanges(); if (t === switchSeq) allowed = v; } // an older answer never replaces a newer one
@@ -39,14 +45,15 @@ export function createEditor({ el, $, getState, rerender, reload, locale, timeZo
     watchAllowChanges(async () => {
       const was = allowed;
       await readSwitch();
+      const hadUi = !!(open || pending.size || mounted || saving || reviewing); // something of ours was in use: only then may the focus be brought to the status
       if (was && !allowed) {
         const unused = reviewOpen; // a panel nobody has used yet (it would only say "turned off"); a panel with a result stays
         closeEditor(); rev++; reviewOpen = false;
         if (saving) status = [SWITCHED_OFF_SAVING_NOTE]; // a save under way may still finish: the panel stays, and its true result is shown when it ends (finished)
-        else { pending.clear(); refused.clear(); general = []; if (unused) { mounted?.destroy(); mounted = null; } status = after && !after.result ? [SAVED_READING_NOTE, OFF_AFTER_SAVE_NOTE] : [SWITCHED_OFF_NOTE]; }
+        else { pending.clear(); refused.clear(); general = []; if (unused) { mounted?.destroy(); mounted = null; } status = after && !after.result ? [SAVED_READING_NOTE, OFF_AFTER_SAVE_NOTE] : statusAfterSwitchOff(status, lastSave); if (status.length > 1) lastSave = status[0]; }
       }
-      if (!was && allowed && status.every((t) => OFF_NOTES.includes(t))) status = []; // no stale "turned off" sentence, and no panel that says so, once the switch is on again
-      if (was !== allowed) { rerender(); if (!allowed) $("#editStatus").focus(); }
+      if (!was && allowed) status = status.filter((t) => !OFF_NOTES.includes(t)); // no stale "turned off" sentence, and no panel that says so, once the switch is on again
+      if (was !== allowed) { await rerender(); if (!allowed && hadUi) { showStatus(); if (lost()) toStatus(); } } // after the last redraw, and not from something the person is using
     });
     addEventListener("beforeunload", (e) => { if (pending.size) { e.preventDefault(); e.returnValue = ""; } });
     $("#review").addEventListener("click", review);
@@ -54,6 +61,7 @@ export function createEditor({ el, $, getState, rerender, reload, locale, timeZo
   /** Before a record is drawn: may this object be changed, and are the pending changes for this record? */
   async function prepare(facts) {
     const mine = ++prepSeq;
+    if (open && open.node.contains(document.activeElement)) focusBack = open.name;
     if (open?.held) lostEditor = `The editor of ${rowUi.get(open.name)?.r.label || open.name} was closed when the record was read again, and what you typed in it was not added. Press Change to start again.`;
     closeEditor(); // an editor of the record before is gone with its rows
     fields = facts.fields; byName = new Map(fields.map((f) => [f.name, f])); parents = compoundParents(fields);
@@ -122,7 +130,7 @@ export function createEditor({ el, $, getState, rerender, reload, locale, timeZo
     open.node.remove();
     const n = open.name;
     open = null;
-    if (focus) rowUi.get(n)?.btn.focus();
+    if (focus && !focusIf(rowUi.get(n)?.btn) && lost()) toStatus();
   }
   async function openEditor(name) {
     if (saving || !active()) return;
@@ -185,7 +193,7 @@ export function createEditor({ el, $, getState, rerender, reload, locale, timeZo
         else if (res.ok) checked = res;
         else { err.textContent = res.why; err.hidden = false; found.textContent = ""; }
         showFound();
-        if (checked) addBtn.focus(); // the checked record is shown: the next step is Add
+        if (checked) focusIf(addBtn); // the checked record is shown: the next step is Add
       };
       check.addEventListener("click", run);
       input.addEventListener("input", () => { seq++; checked = null; err.hidden = true; showFound(); });
@@ -225,10 +233,10 @@ export function createEditor({ el, $, getState, rerender, reload, locale, timeZo
       done(`${r.label} already has that value, so the waiting change was removed.`);
     };
     const put = (res, input) => {
-      if (!res.ok) { err.textContent = res.why; err.hidden = false; focusEl?.focus(); return; }
+      if (!res.ok) { err.textContent = res.why; err.hidden = false; focusIf(focusEl); return; }
       if (sameValue(f.type, record[name], Array.isArray(res.value) ? res.value.join(";") : res.value)) {
         if (pending.has(name)) return unchanged();
-        err.textContent = `${r.label} already has that value.`; err.hidden = false; focusEl?.focus(); return;
+        err.textContent = `${r.label} already has that value.`; err.hidden = false; focusIf(focusEl); return;
       }
       pending.set(name, { name, label: r.label, type: f.type, value: res.value, display: res.display, stored: res.stored, note: res.note, input });
       touch();
@@ -236,7 +244,7 @@ export function createEditor({ el, $, getState, rerender, reload, locale, timeZo
     };
     const done = (msg) => { closeEditor(true); paintRow(name); renderPending(); say(msg); updateWarnings(); };
     addBtn.addEventListener("click", () => {
-      if (badInput()) { err.textContent = kind === "time" ? `${r.label} needs a real time.` : `${r.label} needs a real ${kind === "datetime" ? "date and time" : "date"}.`; err.hidden = false; focusEl?.focus(); return; } // the browser gives "" for a date such as 30 February
+      if (badInput()) { err.textContent = kind === "time" ? `${r.label} needs a real time.` : `${r.label} needs a real ${kind === "datetime" ? "date and time" : "date"}.`; err.hidden = false; focusIf(focusEl); return; } // the browser gives "" for a date such as 30 February
       const raw = get();
       put(readInput(f, raw, ctx), raw);
     });
@@ -248,7 +256,7 @@ export function createEditor({ el, $, getState, rerender, reload, locale, timeZo
     });
     cancel.addEventListener("click", () => closeEditor(true));
     node.addEventListener("keydown", (e) => { if (e.key === "Escape") { e.preventDefault(); closeEditor(true); } else if (e.key === "Enter" && kind !== "longtext" && kind !== "lookup" && e.target.tagName === "INPUT" && e.target.type !== "checkbox") { e.preventDefault(); addBtn.click(); } });
-    focusEl?.focus();
+    if (!focusIf(focusEl)) focusIf(cancel);
     node.scrollIntoView({ block: "nearest" });
   }
   const picklistLabelOf = (f, v) => (f.picklistValues || []).find((p) => p.value === v)?.label || v;
@@ -266,7 +274,7 @@ export function createEditor({ el, $, getState, rerender, reload, locale, timeZo
         const names = [...pending.keys()], i = names.indexOf(p.name);
         pending.delete(p.name); refused.delete(p.name); touch(); paintRow(p.name); renderPending(); updateWarnings(); say(`The change to ${p.label} was undone.`);
         const next = names[i + 1] || names[i - 1];
-        (next ? $("#pendingList").querySelector(`[data-field="${next}"] button`) : $("#pendingHead"))?.focus();
+        if (!focusIf(next && $("#pendingList").querySelector(`[data-field="${next}"] button`)) && !focusIf(rowUi.get(p.name)?.btn) && !focusIf($("#pendingHead"))) toStatus(); // the list is gone with its last change: back to the row
       });
       return el("li", { "data-field": p.name }, el("span", { text: pendingLine(p, old ? (old.state === "empty" ? EMPTY_WORD : old.shown) : "") + (p.note ? ` ${p.note}` : "") }), undo);
     }));
@@ -307,9 +315,9 @@ export function createEditor({ el, $, getState, rerender, reload, locale, timeZo
     const dropped = () => { // the record was read again (Refresh) while the preview was made: say so, now or when the page is drawn again
       if (!active() || !pending.size) return;
       const now = getState().facts;
-      if (now && now.id === pendingId) { status = [REREAD_NOTE]; showStatus(); } else dropNote = true;
+      if (now && now.id === pendingId) { status = [REREAD_NOTE]; showStatus(); if (lost()) toStatus(); } else dropNote = true;
     };
-    const altered = () => { reviewOpen = false; status = [ALTERED_NOTE]; showStatus(); };
+    const altered = () => { reviewOpen = false; status = [ALTERED_NOTE]; showStatus(); if (lost()) toStatus(); };
     closeEditor();
     refused.clear(); general = []; status = []; showStatus(); reviewOpen = false;
     for (const n of rowUi.keys()) paintRow(n);
@@ -319,7 +327,7 @@ export function createEditor({ el, $, getState, rerender, reload, locale, timeZo
     catch (e) {
       if (stale()) { dropped(); return; }
       if (my !== rev) { altered(); return; }
-      status = [e instanceof WriteError ? e.plain : `The preview could not be made: ${e?.message || e}. If you have been away a while, reload the Salesforce tab and try again.`]; showStatus(); return;
+      status = [e instanceof WriteError ? e.plain : `The preview could not be made: ${e?.message || e}. If you have been away a while, reload the Salesforce tab and try again.`]; showStatus(); if (lost()) toStatus(); return;
     }
     if (stale()) { dropped(); return; } // another record was loaded, or the switch went off, while the preview was made
     if (my !== rev) { altered(); return; }
@@ -333,11 +341,13 @@ export function createEditor({ el, $, getState, rerender, reload, locale, timeZo
     mounted = panel; reviewOpen = true;
   }
   /** The save did not start after all. With the switch off now, nothing was sent, and nothing is kept waiting. */
-  function aborted() {
+  async function aborted() {
     lock(false);
     if (allowed) return;
     pending.clear(); refused.clear(); general = []; mounted?.destroy(); mounted = null; reviewOpen = false; rev++;
-    status = [NOT_SENT_OFF_NOTE]; rerender(); showStatus();
+    status = [NOT_SENT_OFF_NOTE]; showStatus();
+    await rerender(); showStatus();
+    if (lost()) toStatus(); // the panel the person pressed Save in is gone
   }
   /** Something went wrong after a save ended: say so in plain words, never hide the result in the panel. */
   function failedAfter(e) {
@@ -355,7 +365,7 @@ export function createEditor({ el, $, getState, rerender, reload, locale, timeZo
       pendingId = facts.id;
       for (const n of rowUi.keys()) paintRow(n);
       renderPending();
-      if (!(await reload(facts.id))) { status = [SAVED_NOT_READ_NOTE, ...(allowed ? [] : [OFF_AFTER_SAVE_NOTE])]; showStatus(); $("#editStatus").focus(); } // the change is saved; say so even when the record cannot be read
+      if (!(await reload(facts.id))) { status = [SAVED_NOT_READ_NOTE, ...(allowed ? [] : [OFF_AFTER_SAVE_NOTE])]; lastSave = SAVED_NOT_READ_NOTE; showStatus(); toStatus(); } // the change is saved; say so even when the record cannot be read
       return;
     }
     general = w.general; refused = new Map([...w.byField].filter(([n]) => rowUi.has(n)));
@@ -363,12 +373,14 @@ export function createEditor({ el, $, getState, rerender, reload, locale, timeZo
     const lead = off ? (row.status === "failed" ? "Not saved." : row.reason) : row.status === "changed" || row.status === "unknown" ? `${row.reason} Your changes are kept below.` : "Not saved. Your changes are kept below: correct them and review again.";
     const tail = off ? [OFF_AFTER_SAVE_NOTE] : [];
     status = [...new Set([lead, ...general, ...loose, ...tail])];
+    lastSave = lead;
     showStatus();
     for (const n of rowUi.keys()) paintRow(n);
     renderPending();
     if (row.status === "changed" || row.status === "unknown") {
       const ok = await reload(facts.id);
       status = [`${lead} ${ok ? "The record was read again." : "The record could not be read again, so the values shown may be out of date."}`, ...general, ...loose, ...(allowed ? [] : [OFF_AFTER_SAVE_NOTE])];
+      lastSave = status[0];
       showStatus();
     }
   }
@@ -387,11 +399,13 @@ export function createEditor({ el, $, getState, rerender, reload, locale, timeZo
       const other = labelsWithNames(after.result.automation, fields);
       status = [`Saved ${after.sent.length} field${after.sent.length === 1 ? "" : "s"}. The record was read again and shows what Salesforce has now.`, ...diff, other.length ? `Also changed by Salesforce or your org's automation: ${other.join(", ")}.` : "", allowed ? "" : OFF_AFTER_SAVE_NOTE].filter(Boolean);
       for (const n of rowUi.keys()) paintRow(n);
+      lastSave = status[0];
       showStatus();
-      $("#editStatus").focus();
+      toStatus();
     }
     if (lostEditor) { status = [...status, lostEditor]; lostEditor = ""; }
     showStatus();
+    if (focusBack) { const n = focusBack; focusBack = ""; if (!toStatus()) focusIf(rowUi.get(n)?.btn); } // the editor that held the focus was closed by this read
     for (const n of rowUi.keys()) paintRow(n);
     renderPending();
     updateWarnings();
@@ -409,11 +423,11 @@ export function createEditor({ el, $, getState, rerender, reload, locale, timeZo
       const drop = el("button", { type: "button", text: "Discard them and go on" });
       const asked = document.activeElement;
       const finish = (v) => { box.hidden = true; box.replaceChildren(); resolve(v); };
-      keep.addEventListener("click", () => { finish(false); (asked?.isConnected ? asked : $("#pendingHead")).focus?.(); });
-      drop.addEventListener("click", () => { pending.clear(); refused.clear(); general = []; status = []; after = null; mounted?.destroy(); mounted = null; reviewOpen = false; rev++; box.hidden = true; box.replaceChildren(); resolve(go()); });
+      keep.addEventListener("click", () => { finish(false); if (!focusIf(asked) && !focusIf($("#pendingHead"))) focusIf($("#recordInput")); });
+      drop.addEventListener("click", () => { pending.clear(); refused.clear(); general = []; status = []; after = null; mounted?.destroy(); mounted = null; reviewOpen = false; rev++; box.hidden = true; box.replaceChildren(); resolve(go()); if (!focusIf(asked)) focusIf($("#recordInput")); });
       box.replaceChildren(el("p", { id: "guardText", text: saving ? "A save is running. Wait until it has finished." : `You have ${pending.size} change${pending.size === 1 ? "" : "s"} that ${pending.size === 1 ? "is" : "are"} not saved. If you go on, ${pending.size === 1 ? "it is" : "they are"} lost.` }), el("div", { class: "actions" }, keep, saving ? null : drop));
       box.hidden = false;
-      keep.focus();
+      focusIf(keep);
     });
   }
 
