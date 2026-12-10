@@ -43,7 +43,7 @@ const clip = (s, n = SHOWN_CHARS) => (s.length > n ? s.slice(0, n) + "…" : s);
 /** The same line breaks for both sides when comparing and showing: Salesforce gives \r\n, a browser's text box gives \n. Display only; nothing sent or downloaded uses it. */
 export const sameBreaks = (s) => String(s ?? "").replace(/\r\n?/g, "\n");
 const looks = (s) => sameBreaks(s).replace(/\s+/g, " ").trim();
-export const INVISIBLE_TEXT = "Only spaces or line breaks are different, so the two values look alike here.";
+export const INVISIBLE_TEXT = "Only spaces or line breaks are different.";
 /** One short sentence when the old and the new value differ only in something a person cannot see (trailing spaces, kinds of spaces, line breaks); "" otherwise. */
 export function invisibleNote(a, b) {
   a = String(a ?? ""); b = String(b ?? "");

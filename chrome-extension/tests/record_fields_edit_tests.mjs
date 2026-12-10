@@ -10,7 +10,7 @@ import path from "node:path";
 
 import { SfApi } from "../shared/sfconn.js";
 import { useDevStorage } from "../shared/menu-settings.js";
-import { planUpdate, savePlan, WriteError, canChangeObject } from "../shared/org-write.js";
+import { planUpdate, savePlan, WriteError, canChangeObject, sameValue } from "../shared/org-write.js";
 import { valueShown, clipPair, sameBreaks, invisibleNote, INVISIBLE_TEXT, RESTORE_TEXT, mountChangePanel } from "../shared/change-panel.js";
 import { createFakeOrg } from "../dev/fake-org.js";
 import { readRecord } from "../tools/record-fields/record-fields-read.js";
@@ -20,7 +20,7 @@ import { readPicklistUi, readLookup } from "../tools/record-fields/record-fields
 import {
   whyNotEditable, inputKind, compoundParents, readInput, readNumber, initialInput, wallToInstant, instantToWall, zoneLabel, picklistChoices, dependentWarnings, recordTypeFor,
   changedSinceRead, changedSinceText, afterSave, refusalWords, lookupObjectOk, pendingLine, numberHint, sentFromPlan, ALTERED_NOTE,
-  timeText, labelsWithNames, TRIM_NOTE, statusAfterSwitchOff, SWITCHED_OFF_NOTE, SWITCHED_OFF_SAVING_NOTE, OFF_AFTER_SAVE_NOTE, OFF_NOTES,
+  longTextCount, timeText, labelsWithNames, TRIM_NOTE, statusAfterSwitchOff, SWITCHED_OFF_NOTE, SWITCHED_OFF_SAVING_NOTE, OFF_AFTER_SAVE_NOTE, OFF_NOTES,
 } from "../tools/record-fields/record-fields-edit-logic.js";
 import { createEditor } from "../tools/record-fields/record-fields-edit.js";
 
@@ -98,7 +98,7 @@ export async function run(test) {
     const long = readInput(F("string", { length: 5, label: "Code" }), "abcdef");
     assert.equal(long.ok, false);
     assert.match(long.why, /allows 5 characters, and this has 6\. This page never shortens text/);
-    assert.equal(readInput(F("textarea", { length: 20 }), "line 1\nline 2").value, "line 1\nline 2");
+    assert.equal(readInput(F("textarea", { length: 20 }), "line 1\nline 2").value, "line 1\r\nline 2", "no stored value: Salesforce's own kind of line break");
     assert.match(readInput(F("string", { label: "Name", nillable: false }), "   ").why, /needs a value/);
     assert.match(readInput(F("string", { label: "Fax" }), "").why, /Make empty/, "a field that may be empty points at Make empty");
     assert.equal(readInput(F("email"), "a@example.com").ok, true);
@@ -701,6 +701,47 @@ export async function run(test) {
   await test("record-fields edit: labels the page names twice carry the API name", () => {
     const fields = [{ name: "A__c", label: "Status" }, { name: "B__c", label: "Status" }, { name: "C__c", label: "Fax" }];
     assert.deepEqual(labelsWithNames(["A__c", "B__c", "C__c", "Gone__c"], fields), ["Status (A__c)", "Status (B__c)", "Fax", "Gone__c"]);
+  });
+
+  await test("record-fields edit: a long text is sent with the line breaks the stored value has, and counted as sent", () => {
+    const f = F("textarea", { length: 20, label: "Notes" });
+    const crlf = "one\r\ntwo\r\nthree", lf = "one\ntwo\nthree";
+    assert.equal(readInput(f, "one\ntwo\nfour", { current: crlf }).value, "one\r\ntwo\r\nfour", "stored with \\r\\n: sent with \\r\\n");
+    assert.equal(readInput(f, "one\ntwo\nfour", { current: lf }).value, "one\ntwo\nfour", "stored with only \\n: sent with \\n");
+    assert.equal(readInput(f, "a\nb", { current: "plain" }).value, "a\r\nb", "no line breaks stored: \\r\\n");
+    assert.equal(readInput(f, "a\nb", { current: null }).value, "a\r\nb", "empty: \\r\\n");
+    assert.equal(readInput(f, "one\ntwo\nfour", { current: "x\r\ny\nz" }).value, "one\r\ntwo\r\nfour", "any \\r\\n: \\r\\n");
+    // the only change is one word: every other byte is as stored
+    const old = "alpha\r\nbeta\r\n\r\ngamma delta", res = readInput(F("textarea", { length: 100 }), initialInput(F("textarea"), old).replace("delta", "omega"), { current: old });
+    assert.equal(res.value, old.replace("delta", "omega"));
+    assert.equal(res.note, "", "the kind of line break alone is no reason for a note about removed spaces");
+    assert.equal(res.display, "alpha\nbeta\n\ngamma omega", "shown with visible line breaks");
+    assert.equal(initialInput(F("textarea"), old), "alpha\nbeta\n\ngamma delta", "the box starts with \\n");
+    assert.equal(readInput(F("textarea", { length: 100 }), "x\n", { current: old }).note, TRIM_NOTE, "a real trim is still told");
+    assert.equal(readInput(F("textarea", { length: 100 }), "x\r\ny", { current: lf }).value, "x\ny", "a pasted \\r\\n follows the stored kind too");
+    // length: a \r\n is two characters
+    assert.equal(readInput(f, "123456789\n123456789", { current: crlf }).ok, true, "9 + 2 + 9 = 20");
+    const over = readInput(f, "123456789\n1234567890", { current: crlf });
+    assert.equal(over.ok, false);
+    assert.match(over.why, /allows 20 characters, and this has 21/);
+    assert.equal(readInput(f, "123456789\n1234567890", { current: lf }).ok, true, "with \\n it is 20");
+    // the count under the box
+    const c = longTextCount(f, "123456789\n123456789", crlf);
+    assert.equal(c.n, 20); assert.equal(c.over, false);
+    assert.match(c.text, /^20 of 20 characters\. Each line break counts as two characters\.$/);
+    assert.equal(longTextCount(f, "123456789\n1234567890", crlf).over, true);
+    assert.doesNotMatch(longTextCount(F("textarea", { length: 1000 }), "a\nb", crlf).text, /two/, "far from the limit: no hint");
+    assert.doesNotMatch(longTextCount(f, "123456789\n1234567890", lf).text, /two/, "\\n counts as one: no hint");
+    assert.doesNotMatch(longTextCount(f, "123456789012345678901", crlf).text, /two/, "no line break: no hint");
+    assert.match(longTextCount(f, " a\n", crlf).text, /removed/);
+  });
+
+  await test("record-fields edit: a long text with line breaks that did not change is not a change", () => {
+    const old = "a\r\nb";
+    assert.equal(sameValue("textarea", old, readInput(F("textarea", { length: 50 }), "a\nb", { current: old }).value), true);
+    const sent = [{ name: "N", type: "textarea", value: "a\r\nb2" }];
+    assert.equal(afterSave(sent, { N: old }, { N: "a\r\nb2" }, [{ name: "N", type: "textarea" }]).typed.get("N"), "same");
+    assert.equal(afterSave(sent, { N: old }, { N: "a\r\nb3" }, [{ name: "N", type: "textarea" }]).typed.get("N"), "different");
   });
 
   await test("record-fields edit: text with spaces or line breaks at its ends is told it was trimmed; a time reads 08:30", () => {

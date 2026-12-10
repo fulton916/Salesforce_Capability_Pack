@@ -10,7 +10,7 @@ import { canChangeObject, planUpdate, sameValue, WriteError } from "../../shared
 import { mountChangePanel, clipPair } from "../../shared/change-panel.js";
 import { formatValue, EMPTY_WORD } from "./record-fields-logic.js";
 import {
-  whyNotEditable, compoundParents, inputKind, readInput, initialInput, numberHint, picklistChoices, recordTypeFor, dependentWarnings, pendingLine, changedSinceRead, changedSinceText,
+  whyNotEditable, compoundParents, inputKind, readInput, initialInput, longTextCount, numberHint, picklistChoices, recordTypeFor, dependentWarnings, pendingLine, changedSinceRead, changedSinceText,
   afterSave, refusalWords, wallToInstant, zoneLabel, browserZone, DESCRIBE_NOTE, SWITCHED_OFF_NOTE, SWITCHED_OFF_SAVING_NOTE, NOT_SENT_OFF_NOTE, OFF_AFTER_SAVE_NOTE, SAVED_READING_NOTE, REREAD_NOTE, OFF_NOTES, ALTERED_NOTE, SAVED_NOT_READ_NOTE, statusAfterSwitchOff, sentFromPlan, timeText, labelsWithNames,
 } from "./record-fields-edit-logic.js";
 import { readPicklistUi, readLookup } from "./record-fields-edit-read.js";
@@ -209,7 +209,7 @@ export function createEditor({ el, $, getState, rerender, reload, locale, timeZo
       const ta = el("textarea", { id, rows: "5" });
       ta.value = start;
       const count = el("span", { class: "hint" });
-      const upd = () => { count.textContent = [f.length > 0 ? `${ta.value.trim().length.toLocaleString("en-US")} of ${f.length.toLocaleString("en-US")} characters.` : "", ta.value !== ta.value.trim() ? "Spaces or line breaks at the start or end will be removed, as Salesforce does." : ""].filter(Boolean).join(" "); count.classList.toggle("over", f.length > 0 && ta.value.trim().length > f.length); };
+      const upd = () => { const c = longTextCount(f, ta.value, record[name]); count.textContent = c.text; count.classList.toggle("over", c.over); };
       ta.addEventListener("input", upd); upd(); get = () => ta.value; focusEl = ta; body.push(ta, count);
     } else {
       const types = { datetime: "datetime-local", date: "date", time: "time", email: "email", phone: "tel", url: "url" };
