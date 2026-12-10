@@ -7,7 +7,7 @@ import { el } from "../../shared/combo.js";
 import { createPermissionPicker } from "../../shared/permission-picker.js";
 import { copyWithFallback, errorWords, SessionLookupError, connectErrorWords, setupUrl as sharedSetupUrl } from "../../shared/permission-logic.js";
 import {
-  analyzeOrg, summarize, filterPeople, profileChoices, sourceRows, howWords, personTags, csvText, csvName, copyText, whenStamp, factsFromOrgModel, QUICK_PICKS,
+  analyzeOrg, summarize, filterPeople, profileChoices, sourceRows, howWords, personTags, csvText, csvName, apartItemWords, CSV_NOTE, copyText, whenStamp, factsFromOrgModel, QUICK_PICKS,
 } from "./who-has-logic.js";
 import { readOrgGrants } from "./who-has-read.js";
 import { createVirtualList } from "./who-has-list.js";
@@ -20,7 +20,7 @@ const DEV = params.has("dev"); // served by dev/dev_server.py, which forwards AP
 const HOST = params.get("host");
 // The host the "Open in Setup" links go to: only a Salesforce host from ?host= (setupUrl checks it again). No links in demo mode.
 const LINK_HOST = !DEMO && HOST && isSalesforceHost(HOST) ? HOST : null;
-const ROW_HEIGHT = 84;
+const ROW_HEIGHT = 84; // only a first guess for rows not yet drawn; drawn rows are measured
 const HOW_LINES = 3; // a row shows this many places; "and N more" says the rest, and the CSV has all of them
 
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -183,6 +183,7 @@ function renderChoices() {
   keep($("#filterSource"), [el("option", { value: "", text: "Any place" }), ...sourceRows(r, { includeInactive: inc }).map((s) => el("option", { value: s.key, text: `${s.kindWord}: ${s.label} (${fmt(s.count)})` }))]);
 }
 
+$("#csvNote").textContent = CSV_NOTE;
 const list = createVirtualList({
   container: $("#peopleList"), rowHeight: ROW_HEIGHT, label: "People",
   renderRow: (p) => {
@@ -229,12 +230,11 @@ function renderApart() {
     el("h2", { text: a.title }),
     el("p", { class: "hint", text: a.hint }),
     el("ul", { class: "src" }, a.items.map((s) => {
-      const n = s.active + (inc ? s.inactive : 0);
       const link = setupLink(s);
       return el("li", {},
         el("span", { class: "title", text: `${s.kindWord}: ${s.label}` }),
         s.apiName ? el("span", { class: "api", text: s.apiName }) : null,
-        el("span", { class: "count", text: `${fmt(n)} ${n === 1 ? "user" : "users"}${s.names.length ? `, for example ${s.names.slice(0, 3).join(", ")}` : ""}` }),
+        el("span", { class: "count", text: `${apartItemWords(s, inc)}${s.names.length ? `, for example ${s.names.slice(0, 3).join(", ")}` : ""}` }),
         s.text ? el("p", { class: "note", text: s.text }) : null,
         link ? el("span", {}, link) : null);
     })))));

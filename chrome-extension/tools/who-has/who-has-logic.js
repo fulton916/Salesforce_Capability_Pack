@@ -152,7 +152,8 @@ export function analyzeOrg(facts, spec, opts = {}) {
       }
     }
     for (const a of APART) for (const x of c[a.key]) {
-      addTo(apart[a.key], x, person, a.key === "notSure" ? { text: x.text } : a.key === "muted" || a.key === "notPassed" ? { via: viaOf(x.sets), mutingSets: viaOf(x.mutingSets) } : {});
+      const e = addTo(apart[a.key], x, person, { alsoActive: 0, alsoInactive: 0, ...(a.key === "notSure" ? { text: x.text } : a.key === "muted" || a.key === "notPassed" ? { via: viaOf(x.sets), mutingSets: viaOf(x.mutingSets) } : {}) });
+      if (counted) { if (person.isActive) e.alsoActive++; else e.alsoInactive++; }
     }
     if (!counted && c.notSure.length) {
       person.state = "uncertain";
@@ -257,6 +258,19 @@ export function sourceRows(result, opts = {}) {
   return result.sources.map((s) => ({ ...s, count: s.active + (opts.includeInactive ? s.inactive : 0) })).filter((s) => s.count > 0);
 }
 
+/** "3 users", or, when some of them are counted through another place anyway, says so with exact numbers. `n` = users, `k` = of them counted elsewhere. */
+export function apartCountWords(n, k = 0) {
+  const base = `${fmt(n)} ${plural(n, "user", "users")}`;
+  if (!k) return base;
+  if (k >= n) return n === 1 ? `${base} (still counted through another place)` : `${base} (all still counted through another place)`;
+  return `${base}: ${fmt(k)} still ${plural(k, "has", "have")} it through another place, ${fmt(n - k)} ${plural(n - k, "does", "do")} not`;
+}
+
+/** The count of one "not counted" item for the current choice of "include inactive users". */
+export function apartItemWords(item, includeInactive = false) {
+  return apartCountWords(item.active + (includeInactive ? item.inactive : 0), (item.alsoActive || 0) + (includeInactive ? item.alsoInactive || 0 : 0));
+}
+
 const quote = (names) => andList(names.map((n) => `"${n}"`));
 
 /** How one person gets it from one place, in a sentence (no quotes around the kind). */
@@ -284,6 +298,7 @@ export function personTags(p) {
 
 // ---------- download and copy ----------
 
+export const CSV_NOTE = "One line for each place a person gets it from, so a person can have several lines.";
 export const CSV_HEADER = ["Name", "Username", "Profile", "Active", "Type", "Comes from", "Name of that place", "API name", "How", "Through", "Covered by", "Expires"];
 
 /** One row per person and place. `people` is what the page shows (the filters apply); the header row comes first. */
@@ -337,7 +352,7 @@ export function copyText(result, ctx = {}) {
     lines.push("", "NOT COUNTED");
     for (const a of result.apart) {
       lines.push(`${a.title}:`);
-      for (const s of a.items) lines.push(`- ${s.kindWord} "${s.label}": ${fmt(s.active + (ctx.includeInactive ? s.inactive : 0))} ${plural(s.active + (ctx.includeInactive ? s.inactive : 0), "user", "users")}`);
+      for (const s of a.items) lines.push(`- ${s.kindWord} "${s.label}": ${apartItemWords(s, ctx.includeInactive)}`);
     }
   }
   const counted = filterPeople(result, { includeInactive: ctx.includeInactive });

@@ -12,10 +12,10 @@ import { TOOLS } from "../shared/tool-list.js";
 import { FEEDBACK_TOOLS } from "../shared/feedback.js";
 import {
   analyzeOrg, summarize, filterPeople, profileChoices, sourceRows, howWords, personTags, personKind, csvRows, csvText, csvName, copyText, unitsOf,
-  factsFromOrgModel, QUICK_PICKS, COPY_PEOPLE_LIMIT, FACTS_SCHEMA, CSV_HEADER,
+  factsFromOrgModel, apartCountWords, apartItemWords, CSV_NOTE, QUICK_PICKS, COPY_PEOPLE_LIMIT, FACTS_SCHEMA, CSV_HEADER,
 } from "../tools/who-has/who-has-logic.js";
 import { readOrgGrants, ASSIGNMENT_CHUNK, SOQL_LIMIT } from "../tools/who-has/who-has-read.js";
-import { windowRange } from "../tools/who-has/who-has-list.js";
+import { estimateHeight, buildOffsets, rowAt, windowRange, applyMeasured } from "../tools/who-has/who-has-list.js";
 import { analyze } from "../tools/who-grants/who-grants-logic.js";
 import { readGrants } from "../tools/who-grants/who-grants-read.js";
 
@@ -469,14 +469,64 @@ export async function run(test) {
     assert.deepEqual(profileChoices(r, { includeInactive: true }).find((p) => p.name === "Standard").n, 2);
   });
 
-  await test("who-has: windowRange draws only the rows on screen (plus a few) and never more than the list", () => {
-    assert.deepEqual(windowRange(0, 480, 48, 100000, 6), { start: 0, end: 16, top: 0, height: 4800000 });
-    const mid = windowRange(48 * 5000, 480, 48, 100000, 6);
-    assert.deepEqual([mid.start, mid.end, mid.top], [4994, 5016, 4994 * 48]);
-    assert.ok(mid.end - mid.start <= 30, "a window, not the whole list");
-    assert.deepEqual(windowRange(0, 480, 48, 3, 6), { start: 0, end: 3, top: 0, height: 144 });
-    assert.deepEqual(windowRange(0, 480, 48, 0, 6), { start: 0, end: 0, top: 0, height: 0 });
-    assert.deepEqual(windowRange(99999, 480, 48, 10, 6), { start: 10, end: 10, top: 480, height: 480 }, "scrolled past a shortened list");
+  await test("who-has: the list keeps a running total of row heights (estimate, offsets, first and last visible row, changes)", () => {
+    assert.equal(estimateHeight([0, 0], 84), 84, "nothing measured: the first guess");
+    assert.equal(estimateHeight([100, 0, 120], 84), 110, "the average of the measured ones");
+    const h = [100, 0, 0, 60];
+    const o = buildOffsets(h, 80);
+    assert.deepEqual([...o], [0, 100, 180, 260, 320], "unmeasured rows count as the estimate");
+    assert.equal(rowAt(o, 0), 0);
+    assert.equal(rowAt(o, 99.5), 0);
+    assert.equal(rowAt(o, 100), 1);
+    assert.equal(rowAt(o, 319), 3);
+    assert.equal(rowAt(o, 5000), 3, "past the end: the last row");
+    assert.equal(rowAt(buildOffsets([], 80), 10), 0);
+    assert.deepEqual(windowRange(o, 150, 100, 0), { start: 1, end: 3, top: 100, height: 320 }, "rows 1 and 2 touch the view 150-250");
+    assert.deepEqual(windowRange(o, 0, 50, 0), { start: 0, end: 1, top: 0, height: 320 });
+    assert.deepEqual(windowRange(o, 99999, 100, 6), { start: 4, end: 4, top: 320, height: 320 }, "scrolled past a shortened list");
+    assert.deepEqual(windowRange(buildOffsets([], 80), 0, 480, 6), { start: 0, end: 0, top: 0, height: 0 });
+    // measuring changes the offsets of everything below
+    assert.equal(applyMeasured(h, 1, [130, 0, 60.2]), true, "row 1 is now 130; 0 is ignored; 60.2 is within half a pixel of 60");
+    assert.deepEqual(h, [100, 130, 0, 60]);
+    assert.equal(applyMeasured(h, 1, [130.3]), false, "no real change");
+    assert.equal(applyMeasured(h, 3, [70, 90]), true, "rows past the end are ignored");
+    assert.deepEqual(h, [100, 130, 0, 70]);
+    assert.deepEqual([...buildOffsets(h, 100)], [0, 100, 230, 330, 400], "offsets after the heights changed");
+    // a long list: only a window, and the window follows the offsets
+    const big = Array.from({ length: 100000 }, (_, i) => (i % 3 === 0 ? 137 : 84));
+    const bo = buildOffsets(big, 84);
+    const w = windowRange(bo, bo[5000], 480, 6);
+    assert.equal(w.start, 4994);
+    assert.ok(w.end - w.start <= 20, "a window, not the whole list");
+    assert.equal(w.top, bo[4994]);
+    assert.equal(w.height, bo[100000]);
+  });
+
+  await test("who-has: a 'not counted' card says when people are still counted through another place, with exact numbers", () => {
+    assert.equal(apartCountWords(1, 0), "1 user");
+    assert.equal(apartCountWords(1, 1), "1 user (still counted through another place)");
+    assert.equal(apartCountWords(3, 3), "3 users (all still counted through another place)");
+    assert.equal(apartCountWords(3, 1), "3 users: 1 still has it through another place, 2 do not");
+    assert.equal(apartCountWords(4, 2), "4 users: 2 still have it through another place, 2 do not");
+    const f = facts({
+      sets: [S("d1", "Cleanup", { obj: { read: true, delete: true } }), S("s1", "Session Set", { obj: { read: true, delete: true }, session: true })],
+      users: [U("a", "Ann One"), U("b", "Bo Two"), U("c", "Cy Three", { active: false })],
+      assignments: [row("a", "d1"), row("a", "s1"), row("b", "s1"), row("c", "d1"), row("c", "s1")],
+    });
+    const r = analyzeOrg(f, OBJ("delete"));
+    const item = r.apart.find((x) => x.key === "activation").items[0];
+    assert.equal(apartItemWords(item, false), "2 users: 1 still has it through another place, 1 does not", "Ann is counted another way, Bo is not");
+    assert.equal(apartItemWords(item, true), "3 users: 2 still have it through another place, 1 does not", "with inactive: Cy is counted too");
+    const text = copyText(r, { includeInactive: false });
+    assert.match(text, /Permission set "Session Set": 2 users: 1 still has it through another place, 1 does not/);
+    assert.ok(!text.includes("for example"));
+    assert.match(CSV_NOTE, /^One line for each place a person gets it from, so a person can have several lines\.$/);
+  });
+
+  await test("who-has: the demo hint about Alex Unread is true (he is in the 'Could not be checked' card)", () => {
+    const hint = demo().hints.find((t) => t.includes("Alex Unread"));
+    assert.match(hint, /'Could not be checked'/);
+    assert.ok(!/listed as 'could not be checked'/.test(hint));
   });
 
   await test("who-has: 20,000 people are analyzed, filtered and counted quickly", () => {
@@ -527,7 +577,7 @@ export async function run(test) {
     const text = copyText(small, { orgName: "Demo Org", when: "Nov 23, 2026, 12:00 PM UTC", timeZone: "UTC" });
     assert.match(text, /^Who has this permission\?\nOrg: Demo Org\nPermission: Delete on Account \(object, API name Account\)\nChecked: Nov 23, 2026, 12:00 PM UTC\n\n2 active users have Delete on Account\./);
     assert.match(text, /WHERE IT COMES FROM[^\n]*\n- Permission set "Cleanup" \[Cleanup\]: 1 user\n- Permission set group "Crew" \[Crew\] \(through "Inner A"\): 1 user\n- Profile "System Administrator": 1 user/);
-    assert.match(text, /NOT COUNTED\nNeeds session activation:\n- Permission set "Session Set": 1 user\nRemoved by muting:\n- Permission set group "Muted Crew": 2 users/);
+    assert.match(text, /NOT COUNTED\nNeeds session activation:\n- Permission set "Session Set": 1 user \(still counted through another place\)\nRemoved by muting:\n- Permission set group "Muted Crew": 2 users: 1 still has it through another place, 1 does not/);
     assert.match(text, /\nPEOPLE\n- Casey Sample \(casey@example\.com\), profile Standard\n    Permission set "Cleanup" \(assigned directly\)\n    Permission set group "Crew", through the permission set "Inner A"\n- Morgan Admin/);
     assert.ok(!/Jordan Sample/.test(text), "inactive users are left out unless counted");
     assert.match(copyText(small, { includeInactive: true }), /3 users have Delete on Account\.[\s\S]*- Jordan Sample[^\n]*\[Inactive\]/);
