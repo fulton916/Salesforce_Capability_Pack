@@ -126,7 +126,7 @@ async function showEveryone() {
   try {
     const raw = await loadEacRaw();
     const built = buildEacRows(raw);
-    eac.config = keepConfig(built.rows, eac.config); // Read again keeps the chosen configuration if it is still there
+    eac.config = keepConfig(built.rows, eac.config); // Pull data again keeps the chosen configuration if it is still there
     Object.assign(eac, {
       rows: built.rows, profileAssignments: built.profileAssignments, profileRows: built.profileRows, noConfig: built.noConfig,
       accessNote: raw.accessNote || "", loaded: true, note: raw.partial || "", limits: new Map(),
@@ -143,7 +143,7 @@ async function showEveryone() {
     box.hidden = false;
   } finally {
     $("#eacLoad").disabled = false;
-    $("#eacLoad").textContent = eac.loaded ? "Read again" : "Show everyone";
+    $("#eacLoad").textContent = eac.loaded ? "Pull data again" : "Pull data";
     $("#eacProgress").textContent = "";
   }
 }

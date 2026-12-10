@@ -1276,7 +1276,7 @@ await test("layout: nothing in the extension folder starts with an underscore (C
 });
 
 await test("layout: every tool folder has its page, and the manifest and menu point at real files", () => {
-  const tools = ["compare-groups", "user-access", "eac", "hierarchy", "record-access", "flow-usage", "who-grants", "audit-trail", "case-routing", "page-details", "error-tracer"];
+  const tools = ["compare-groups", "user-access", "hierarchy", "record-access", "flow-usage", "who-grants", "audit-trail", "case-routing", "eac", "page-details", "error-tracer"];
   const files = walk(extRoot).filter((e) => !e.dir).map((e) => e.path);
   for (const t of tools) {
     for (const f of [`${t}.html`, `${t}.js`, `${t}-read.js`]) assert.ok(files.includes(`tools/${t}/${f}`), `tools/${t}/${f}`);
