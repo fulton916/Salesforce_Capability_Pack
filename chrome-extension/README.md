@@ -639,7 +639,7 @@ push it by policy.
 2. Click **Compare**. Each press reads the org again, so the result is current. While reading big
    groups the page shows "Step n of 5".
 
-The result starts with a sentence saying who has what, for example "Sales Rep has 4 things Sales
+The result starts with a sentence saying who has what, for example "Sales Rep has 3 things Sales
 Manager doesn't. Sales Manager has 21 things Sales Rep doesn't." or "Sales Manager has everything
 Sales Rep has, and 21 more." (or "Both groups have exactly the same access." when nothing differs at all; when neither group has extra but
 some things are set up differently, "Both groups give the same access, but 2 things are set up differently.",
@@ -709,7 +709,7 @@ whatever filters are on below ("Covers all differences, whatever filters are on 
 - "All differences (CSV for Excel)": the whole comparison, differences only, without the Summary rows, so it has as many rows as the report's "All differences (n)" (it has a "Kind of item" column)
 - "Everything (CSV for Excel)": the whole comparison
 
-The report has, in order: the title and the two groups (API name, org and whether it is a sandbox, when it was read, users assigned, status; never the org address or Ids; "Loaded from a saved file" only for a side loaded from one); a red box "These results may be incomplete" with the full warnings (including one for each group that Salesforce has not finished updating), when there are any; the sentence and its explanation; "What each group has extra"; the powerful access only one group has (all of it, with the sentences); every difference, one section per area with the count in the heading, the Difference in words and the API name under each name (fields grouped by object, no cut at 2,000); the other notes; and "How to read this". It is on white paper with dark text whatever your browser's dark mode says, tables repeat their headings on each printed page, rows do not split across pages, and it fits A4 and Letter portrait. The two group colours are never the only sign.
+The report has, in order: the title and the two groups (API name, org and whether it is a sandbox, when it was read, users assigned, status; never the org address or Ids; "Loaded from a saved file" only for a side loaded from one); a red box "These results may be incomplete" with the full warnings (including one for each group that Salesforce has not finished updating), when there are any; the sentence and its explanation; "What each group has extra"; the powerful access only one group has (all of it, with the sentences); every difference, one section per area with the count in the heading, the Difference in words and the API name under each name (fields grouped by object, no cut at 2,000); the other notes; and "How to read this". It is on white paper with dark text whatever your browser's dark mode says, tables repeat their headings on each printed page, rows do not split across pages, a heading and its intro paragraph (never split) stay on the page where their table starts, and it fits A4 and Letter portrait. The two group colours are never the only sign.
 
 **Compare across orgs (sandbox vs production).** Save a group to a file, then load that saved group
 file on either side later, in another org or with no org at all. Items are matched by API name

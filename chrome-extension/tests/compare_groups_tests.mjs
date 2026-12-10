@@ -920,5 +920,6 @@ export async function run(test) {
     const pr = js.slice(js.indexOf("async function printReport"), js.indexOf("function saveReportFile"));
     assert.ok(/closeMenus\(\{ focus: true \}\)/.test(pr) && /\$\("summary", \$\("\.report-menu"\)\)\.focus\(\)/.test(pr), "after printing, focus goes back to Export report");
     assert.ok(/@media print[^]*\.report h2, \.report h3, \.report p\.r-small \{ break-after: avoid/.test(REPORT_CSS), "headings and intro stay with the table");
+    assert.ok(/@media print[^]*\.report p \{ break-inside: avoid/.test(REPORT_CSS), "an intro paragraph is never split across two pages, so the heading, sub-heading and intro move together");
   });
 }
