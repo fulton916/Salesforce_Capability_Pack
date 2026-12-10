@@ -63,6 +63,50 @@ export function objectItems(describe) {
   return picklist(describe, "SobjectType").map((v) => ({ api: v.value, label: v.label || v.value })).sort(byLabel);
 }
 
+/**
+ * The objects to offer for "Access to an object": those with object permissions, plus the objects Salesforce leaves out of that list
+ * (Event, Task, Opportunity Product ...) that do have fields in the FieldPermissions list; those carry `noObjectPermissions: true`.
+ * Event and Task are always added (fallback labels), even when the FieldPermissions list could not be read (`fieldDescribe` null).
+ * An empty first list means it could not be read: nothing is added or flagged then. Pure.
+ */
+export function mergeObjectList(objectList, fieldDescribe) {
+  if (!objectList.length) return objectList;
+  const have = new Set(objectList.map((o) => o.api));
+  const withFields = new Set(picklist(fieldDescribe, "Field").map((v) => v.value.split(".")[0]));
+  const extra = objectItems(fieldDescribe).filter((o) => withFields.has(o.api));
+  for (const [api, label] of [["Event", "Event"], ["Task", "Task"]]) if (!extra.some((o) => o.api === api)) extra.push({ api, label });
+  return [...objectList, ...extra.filter((o) => !have.has(o.api)).map((o) => ({ ...o, noObjectPermissions: true }))].sort(byLabel);
+}
+
+// The system permissions that control Event and Task (the ones confirmed in real orgs).
+const ACTIVITY_PERMISSIONS = {
+  Event: { noun: "event", apis: ["PermissionsActivitiesAccess", "PermissionsEditEvent"], names: ["Access Activities", "Edit Events"] },
+  Task: { noun: "task", apis: ["PermissionsActivitiesAccess", "PermissionsEditTask"], names: ["Access Activities", "Edit Tasks"] },
+};
+
+/**
+ * What to tell the person who picked an object that has no object permissions: {lead, permissions: [{api, label}], after}.
+ * `systemList` is the org's system permission list (null when it could not be read); only permissions found in it get a button (the org's own label). Pure.
+ */
+export function noObjectPermissionsNote(object, systemList) {
+  const name = object.label || object.api;
+  const act = ACTIVITY_PERMISSIONS[object.api];
+  if (!act) {
+    return {
+      lead: `${name} has no object permissions of its own in Salesforce, so no profile or permission set lists Read, Create, Edit or Delete for it. Its access is set another way, often by the record it belongs to.`,
+      permissions: [],
+      after: 'Access to its fields can still be checked with "Access to a field".',
+    };
+  }
+  const permissions = act.apis.map((api) => (systemList || []).find((i) => i.api === api)).filter(Boolean);
+  const base = `Salesforce has no Read, Create, Edit or Delete object permissions for ${name}. These system permissions control it:`;
+  return {
+    lead: permissions.length ? base : `${base} ${andList(act.names)}. Look them up under "A system permission".`,
+    permissions: permissions.map((i) => ({ api: i.api, label: i.label })),
+    after: `Seeing one particular ${act.noun} also depends on who it is assigned to and the record it relates to.`,
+  };
+}
+
 /** Fields of one object that field permissions control, from the FieldPermissions "Field" picklist ("Account.Industry"). */
 export function fieldItems(describe, objectApi) {
   const prefix = `${objectApi}.`;
