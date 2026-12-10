@@ -89,6 +89,7 @@ export function buildLoadResult(details, names, { inPeriod = details.length, che
     groups,
     info: ["The number of failed rows comes from each load's own detail. The rows themselves and the result files are not read.", ...(exports ? [`${nf(exports)} ${exports === 1 ? "export (a query)" : "exports (queries)"} in this period ${exports === 1 ? "was" : "were"} left out: ${exports === 1 ? "it is" : "they are"} not data loads.`] : [])],
     caps,
+    caveats: exports ? [`${nf(exports)} ${exports === 1 ? "export (a query)" : "exports (queries)"} in this period ${exports === 1 ? "was" : "were"} left out: ${exports === 1 ? "it is" : "they are"} not data loads.`] : [],
     notChecked: couldNotRead ? ["some data loads"] : [],
     csvRows: groups.map((g) => [g.object, g.op, formatUtc(g.first), g.who, g.processed, g.failedRows, g.stateWords, g.api, g.says]),
   };

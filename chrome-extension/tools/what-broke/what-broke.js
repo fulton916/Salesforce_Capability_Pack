@@ -8,7 +8,7 @@ import { startLiveReload } from "../../shared/livereload.js";
 import { issueUrl, FEEDBACK_TOOLS, versionText } from "../../shared/feedback.js";
 import {
   PERIODS, DEFAULT_PERIOD, MAX_GROUPS_SHOWN, timeZoneName, periodBounds, formatClock, topSentence, sectionHeadline, sectionTone, TONE_LABEL,
-  summaryText, sectionCsv, whenText, readAtText, nf,
+  summaryText, sectionCsv, sectionNotes, csvFileName, csvButtonNote, apiVersionNote, whenText, readAtText, nf, SESSION_EXPIRED_TEXT,
 } from "./what-broke-logic.js";
 import { runSections } from "./what-broke-read.js";
 import { SECTIONS } from "./what-broke-sections.js";
@@ -44,6 +44,7 @@ try { manifestVersion = chrome.runtime.getManifest().version; } catch { /* dev s
 // Kept in memory for this page only.
 const state = {
   api: null, orgName: "", bounds: null, readAt: null, run: 0, reading: false,
+  versionNote: "", // set when the list of API versions could not be read: said near "Read at", in the copy and in every CSV
   states: new Map(), // section id -> {status, result?, problem?}
   open: new Set(), // details the person opened, so a redraw keeps them open
   shown: new Map(), // section id -> how many lines are drawn
@@ -105,8 +106,8 @@ function drawSection(section) {
     body.push(el("div", { class: "wb-problem" }, st.problem?.raw ? el("details", { class: "tech" }, el("summary", { text: "Technical details" }), el("div", { text: st.problem.raw })) : null));
   }
   if (r) {
-    for (const c of r.caps) body.push(el("p", { class: "cap", text: `Cut short: ${c}` }));
-    for (const c of r.notChecked) body.push(el("p", { class: "cap", text: `We could not check ${c}.` }));
+    for (const c of sectionNotes(st)) body.push(el("p", { class: "cap", text: c }));
+    for (const c of r.caveats || []) body.push(el("p", { class: "hint", text: c }));
     if (!r.groups.length) body.push(el("p", { class: "wb-checked", text: section.checked }));
     if (r.groups.length) {
       const d = remember(`${section.id}:details`, el("details", { class: "fold" }, el("summary", { text: `Show the details (${nf(r.groups.length)} ${r.groups.length === 1 ? "line" : "lines"})` })));
@@ -124,9 +125,24 @@ function drawSection(section) {
   }
   const actions = [];
   if (LINK_HOST && section.setupPath) actions.push(el("a", { href: `https://${LINK_HOST}${section.setupPath}`, target: "_blank", rel: "noopener noreferrer", text: section.setupLabel }));
-  actions.push(el("button", { type: "button", text: "Download CSV for Excel", disabled: !(r && r.csvRows.length), onclick: () => downloadCsv(section) }));
+  const extra = extraNotes();
+  const hasFile = !!(r && (r.csvRows.length || sectionNotes(st, extra).length));
+  actions.push(el("button", { type: "button", text: "Download CSV for Excel", disabled: !hasFile, onclick: () => downloadCsv(section) }));
+  const partial = hasFile ? csvButtonNote(st, extra) : "";
+  if (partial) actions.push(el("span", { class: "hint warn-text csv-note", text: partial }));
   body.push(el("div", { class: "wb-actions" }, actions));
   node.replaceChildren(...body);
+}
+
+/** What holds for every section and every file: the page used the default API version. */
+function extraNotes() {
+  return state.versionNote ? [state.versionNote] : [];
+}
+
+function drawVersionNote() {
+  const box = $("#versionNote");
+  box.textContent = state.versionNote;
+  box.hidden = !state.versionNote;
 }
 
 function drawAnswer() {
@@ -151,6 +167,8 @@ function clearReading(message) {
   state.reading = false;
   state.bounds = null;
   state.readAt = null;
+  state.versionNote = "";
+  drawVersionNote();
   state.states = new Map();
   state.shown = new Map();
   $("#periodLine").textContent = "";
@@ -174,12 +192,18 @@ async function refresh() {
   state.reading = true;
   state.states = new Map(SECTIONS.map((s) => [s.id, { status: "pending" }]));
   state.shown = new Map();
+  state.versionNote = "";
+  drawVersionNote();
   $("#periodLine").textContent = bounds.detail;
   $("#readAt").textContent = "Reading...";
   $("#sections").setAttribute("aria-busy", "true");
   drawAll();
   const { loginLost } = await runSections(state.api, SECTIONS, bounds, {
     isCurrent: () => token === state.run,
+    onVersion: ({ failed, login, version }) => {
+      state.versionNote = login ? SESSION_EXPIRED_TEXT : failed ? apiVersionNote({ versionListFailed: true }, version) : "";
+      drawVersionNote();
+    },
     onUpdate: (id, st) => {
       state.states.set(id, st);
       drawSection(SECTIONS.find((s) => s.id === id));
@@ -206,7 +230,7 @@ document.addEventListener("visibilitychange", drawReadAt);
 // ---------- copy and download ----------
 
 async function copyNow() {
-  const text = summaryText(SECTIONS, state.states, state.bounds || { phrase: "in this period", from: Date.now() }, { org: state.orgName, readAt: state.readAt, tz: TZ });
+  const text = summaryText(SECTIONS, state.states, state.bounds || { phrase: "in this period", from: Date.now() }, { org: state.orgName, readAt: state.readAt, tz: TZ, notes: extraNotes() });
   let ok = false;
   try { await navigator.clipboard.writeText(text); ok = true; } catch { ok = false; }
   $("#copyFallback").hidden = ok;
@@ -222,9 +246,10 @@ function stamp() {
 }
 
 function downloadCsv(section) {
-  const rows = sectionCsv(section, state.states.get(section.id));
+  const st = state.states.get(section.id);
+  const rows = sectionCsv(section, st, extraNotes());
   const url = URL.createObjectURL(new Blob([toCsv(rows)], { type: "text/csv" }));
-  const a = el("a", { href: url, download: `what_broke_${section.id}_${stamp()}.csv` });
+  const a = el("a", { href: url, download: csvFileName(section, st, stamp(), extraNotes()) });
   document.body.append(a);
   a.click();
   a.remove();

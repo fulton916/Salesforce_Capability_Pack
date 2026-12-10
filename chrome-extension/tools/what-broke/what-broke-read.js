@@ -53,11 +53,19 @@ export async function inBatches(items, size, fn) {
  * {status: "pending"} | {status: "ok", result} | {status: "unreadable", problem} | {status: "login", problem}.
  * `isCurrent()` returns false once a newer reading has started: nothing more is delivered then.
  */
-export async function runSections(api, sections, bounds, { onUpdate, isCurrent = () => true, ctx = {} } = {}) {
+export async function runSections(api, sections, bounds, { onUpdate, onVersion, isCurrent = () => true, ctx = {} } = {}) {
   let loginLost = null;
   const say = (id, st) => { if (isCurrent()) onUpdate?.(id, st); };
   // The org's newest API version, once, before any section reads: an older version silently leaves out rows about newer features.
-  await useNewestVersion(api);
+  // useNewestVersion never throws and does not say why a read failed, so the one read of the version list is watched here:
+  // a 401 means the login is gone, which the page says in words of its own.
+  let versionStatus = null;
+  const had = Object.prototype.hasOwnProperty.call(api, "get");
+  const original = api.get;
+  api.get = async function (...args) {
+    try { return await original.apply(this, args); } catch (e) { if (args[0] === "/services/data/") versionStatus = e?.status ?? null; throw e; }
+  };
+  try { await useNewestVersion(api); } finally { if (had) api.get = original; else delete api.get; }
   await Promise.all(sections.map(async (s) => {
     say(s.id, { status: "pending" });
     try {
@@ -68,5 +76,7 @@ export async function runSections(api, sections, bounds, { onUpdate, isCurrent =
       if (problem.login) { loginLost = problem; say(s.id, { status: "login", problem }); } else say(s.id, { status: "unreadable", problem });
     }
   }));
-  return { loginLost };
+  if (versionStatus === 401) api.versionLogin = true; // remembered: a later refresh does not read the list again
+  if (isCurrent()) onVersion?.({ failed: api.versionListFailed === true, login: api.versionLogin === true, version: api.apiVersion });
+  return { loginLost, versionLogin: api.versionLogin === true };
 }

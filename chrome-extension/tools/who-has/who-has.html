@@ -1,0 +1,138 @@
+<!doctype html>
+<!-- Copyright (c) 2026 Sean R Fulton. All rights reserved. No permission is granted to use, copy, modify,
+     or distribute this software without written permission. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Who has this permission?</title>
+<link rel="stylesheet" href="../../shared/pack.css">
+<link rel="stylesheet" href="../../shared/user-picker.css">
+<link rel="stylesheet" href="../../shared/permission-pages.css">
+<link rel="stylesheet" href="who-has.css">
+</head>
+<body>
+<header class="top">
+  <h1>Who has this permission?</h1>
+  <div class="org" id="org">Not connected</div>
+  <div class="feedback-links" id="feedback" aria-label="Feedback"></div>
+</header>
+
+<main>
+  <section class="panel" id="demoHints" hidden>
+    <h2 class="step">Things to try in this demo</h2>
+    <ul class="demo-hints" id="demoHintList"></ul>
+  </section>
+
+  <section class="panel" id="panelPermission">
+    <h2 class="step">Choose the permission</h2>
+    <p class="hint org-only">You get every active user who has it, and how each one gets it.</p>
+    <div class="quick org-only" id="quickRow" hidden>
+      <span class="pick-label">Often asked about</span>
+      <div class="note-actions" id="quick"></div>
+    </div>
+    <fieldset class="kinds org-only" id="kinds">
+      <legend class="pick-label">What kind of permission?</legend>
+      <label class="kind"><input type="radio" name="kind" value="system" checked> <span>A system permission</span> <small>for example Modify All Data or View Setup</small></label>
+      <label class="kind"><input type="radio" name="kind" value="object"> <span>Access to an object</span> <small>Read, Create, Edit, Delete, View All or Modify All</small></label>
+      <label class="kind"><input type="radio" name="kind" value="field"> <span>Access to a field</span> <small>Read or Edit one field</small></label>
+    </fieldset>
+
+    <div class="field org-only" id="systemBox">
+      <label class="pick-label" for="systemInput">System permission</label>
+      <div class="combo">
+        <input type="text" id="systemInput" class="psg-input" role="combobox" aria-expanded="false" aria-autocomplete="list" aria-controls="systemList" autocomplete="off" placeholder="Search by name, for example Modify All Data">
+        <ul class="psg-list" id="systemList" role="listbox" hidden></ul>
+      </div>
+    </div>
+
+    <div class="field org-only" id="objectBox" hidden>
+      <label class="pick-label" for="objectInput">Object</label>
+      <div class="combo">
+        <input type="text" id="objectInput" class="psg-input" role="combobox" aria-expanded="false" aria-autocomplete="list" aria-controls="objectList" autocomplete="off" placeholder="Search by name, for example Account">
+        <ul class="psg-list" id="objectList" role="listbox" hidden></ul>
+      </div>
+      <div class="object-note" id="objectNote" role="status" hidden></div>
+    </div>
+
+    <div class="field org-only" id="fieldBox" hidden>
+      <label class="pick-label" for="fieldInput">Field</label>
+      <div class="combo">
+        <input type="text" id="fieldInput" class="psg-input" role="combobox" aria-expanded="false" aria-autocomplete="list" aria-controls="fieldList" autocomplete="off" placeholder="Pick the object first, then search for the field" disabled>
+        <ul class="psg-list" id="fieldList" role="listbox" hidden></ul>
+      </div>
+    </div>
+
+    <div class="field org-only" id="levelBox" hidden>
+      <label class="pick-label" for="level">Level</label>
+      <select id="level"></select>
+    </div>
+
+    <div class="actions org-only">
+      <button id="find" class="primary" disabled>Find who has it</button>
+      <button id="stop" hidden>Stop</button>
+      <span id="progress" role="status"></span>
+    </div>
+    <div id="error" class="error" hidden></div>
+  </section>
+
+  <section id="results" hidden aria-live="polite">
+    <div class="panel hero">
+      <p class="headline" id="headline"></p>
+      <p class="detail" id="detail" hidden></p>
+      <ul class="reasons" id="reasons" hidden></ul>
+      <ul class="caveats" id="caveats" hidden aria-label="What may make this number wrong"></ul>
+      <label class="check"><input type="checkbox" id="includeInactive"> Include inactive users</label>
+      <div class="resultactions">
+        <button id="copy">Copy for a ticket</button>
+        <button id="csv">Download CSV</button>
+        <span id="copied" role="status"></span>
+      </div>
+      <p class="hint" id="csvNote"></p>
+      <p class="csv-warn" id="csvWarn" hidden></p>
+      <div id="copyFallback" hidden>
+        <p class="hint">Your browser did not allow copying. Select all and copy it yourself.</p>
+        <textarea id="copyText" rows="10" readonly spellcheck="false" aria-label="Text to copy"></textarea>
+      </div>
+    </div>
+
+    <div class="panel">
+      <div class="views" role="tablist" aria-label="View">
+        <button role="tab" id="tabPeople" aria-selected="true" aria-controls="viewPeople">The people</button>
+        <button role="tab" id="tabSources" aria-selected="false" aria-controls="viewSources">Where it comes from</button>
+      </div>
+
+      <div id="viewPeople" role="tabpanel" aria-labelledby="tabPeople">
+        <div class="filters">
+          <label>Search <input type="search" id="filterText" placeholder="Name, username, profile" autocomplete="off"></label>
+          <label>Profile <select id="filterProfile"></select></label>
+          <label>Comes from <select id="filterSource"></select></label>
+          <label class="check"><input type="checkbox" id="filterOutside"> Only people who get it outside their profile</label>
+        </div>
+        <p class="hint" id="shownCount" role="status"></p>
+        <div class="vlist" id="peopleList"></div>
+      </div>
+
+      <div id="viewSources" role="tabpanel" aria-labelledby="tabSources" hidden>
+        <p class="hint">Each profile, permission set or group that gives it, and how many users it gives it to. A person who gets it from several places is counted in each.</p>
+        <ul class="cards" id="sourceList"></ul>
+      </div>
+    </div>
+
+    <div id="apart"></div>
+
+    <details class="panel notes" id="notesPanel">
+      <summary id="notesTitle">Notes</summary>
+      <ul id="notes"></ul>
+      <details class="tech" id="techPanel" hidden>
+        <summary>Technical details</summary>
+        <div id="tech"></div>
+      </details>
+    </details>
+  </section>
+
+  <p class="footer">Read-only: this page only reads from your org and never changes anything. Nothing about the people is saved.</p>
+</main>
+<script type="module" src="who-has.js"></script>
+</body>
+</html>

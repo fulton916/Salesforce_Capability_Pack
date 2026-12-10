@@ -15,6 +15,7 @@ import { FEEDBACK_TOOLS } from "../shared/feedback.js";
 import {
   PERIODS, DEFAULT_PERIOD, periodBounds, formatClock, zonedToMs, soqlDate, htmlToText, plainProblem, tally, topSentence, sectionHeadline, sectionTone,
   summaryText, sectionCsv, whenText, joinWords, countOf, readAtText, formatUtc,
+  decodeName, sectionNotes, csvFileName, csvComplete, csvButtonNote, apiVersionNote, SESSION_EXPIRED_TEXT,
 } from "../tools/what-broke/what-broke-logic.js";
 import { queryRows, runSections, inBatches } from "../tools/what-broke/what-broke-read.js";
 import { SECTIONS } from "../tools/what-broke/what-broke-sections.js";
@@ -167,21 +168,66 @@ export async function run(test) {
   await test("what broke: only real tags are removed; a bare < or > and odd input are kept as text", () => {
     assert.equal(htmlToText("x < y and a > b <3"), "x < y and a > b <3");
     assert.equal(htmlToText("1<2>3"), "1<2>3");
-    assert.equal(htmlToText("a <b> c"), "a c");
+    assert.equal(htmlToText("a <b> c"), "a <b> c", "a one-letter name with no closing half could be a placeholder: kept");
+    assert.equal(htmlToText("a <b>c</b>"), "a c");
     assert.equal(htmlToText("<b>bold</b> and <i"), "bold and <i", "an unclosed tag is kept");
     assert.equal(htmlToText("<a title=\"x>y\">link</a>"), "link", "a > inside quotes does not end the tag");
-    assert.equal(htmlToText("<a href='it's>t</a> z"), "t z", "a quote that never closes does not eat the text");
-    assert.equal(htmlToText("<!-- note -->k"), "k");
+    assert.equal(htmlToText("<a href='it's>t</a> z"), "<a href='it's>t z", "a tag that is not well formed stays; only its lone closing tag goes");
+    assert.equal(htmlToText("<!-- note -->k"), "<!-- note -->k", "a comment is not on the list: kept as typed");
     assert.equal(htmlToText("<"), "<");
-    assert.equal(htmlToText("<<b>>x"), "<>x");
+    assert.equal(htmlToText("<<b>>x"), "<<b>>x");
+    assert.equal(htmlToText("<<span>>x"), "<>x", "a real tag inside odd text is still removed");
     assert.equal(htmlToText("&lt;b&gt; &amp;amp; &#60;"), "<b> &amp; <", "entities turn into letters once, after the tags");
-    assert.equal(htmlToText("a<br>b</p>c<brx>d"), "a b cd");
+    assert.equal(htmlToText("a<br>b</p>c<brx>d"), "a b c<brx>d", "a name that is not on the list stays");
     assert.equal(htmlToText("&bogus; &#99999999999;"), "&bogus; &#99999999999;");
     for (const unit of ["<a", "<a x='", "<a x=\"y>", "a < b ", "<a<b>"]) {
       const t0 = Date.now();
       const out = htmlToText(unit.repeat(100000) + ">");
       assert.ok(typeof out === "string");
       assert.ok(Date.now() - t0 < 2000, `a long odd text stays fast (${JSON.stringify(unit)}: ${Date.now() - t0} ms)`);
+    }
+  });
+
+  const HTML_TABLE = [
+    // [input, output]: org text that looks like a tag but is not, and real tags
+    ["x<y>z", "x<y>z"],
+    ["if (a<b) {return x>y;}", "if (a<b) {return x>y;}"],
+    ["<Account.Name> missing", "<Account.Name> missing"],
+    ["<a href='https://example.com/guide'>SOAP API Developer Guide</a>", "SOAP API Developer Guide"],
+    ["see <a href=\"https://example.com/?a=1&b=2\" target=\"_blank\">the guide</a>.", "see the guide."],
+    ["line one<br>line two<br/>three<br />four", "line one line two three four"],
+    ["first</p><p>second", "first second"],
+    ["<BR>x<Br>y", "x<Br>y"],
+    ["<div class=\"a b\">text</div>", "text"],
+    ["<Name> <Object> <Title> <Label> missing", "<Name> <Object> <Title> <Label> missing"],
+    ["<title>x</title>", "<title>x</title>"],
+    ["List<Account> and Map<Id, Account> and Map<Id, List<Account>>", "List<Account> and Map<Id, Account> and Map<Id, List<Account>>"],
+    ["<b>", "<b>"],
+    ["<i>", "<i>"],
+    ["</b>", "</b>"],
+    ["<b>bold</b>", "bold"],
+    ["<i>x</i> <u>y</u>", "x y"],
+    ["a <b && c> d", "a <b && c> d"],
+    ["a<b c>d", "a<b c>d"],
+    ["<a title=\"x>y\" href='z'>hi</a>", "hi"],
+    ["<script>alert(1)</script>ok", "alert(1)ok"],
+    ["<style>p{color:red}</style>", "p{color:red}"],
+    ["&lt;b&gt;x&lt;/b&gt;", "<b>x</b>"],
+    ["<spanx>t</spanx>", "<spanx>t</spanx>"],
+    ["<span\nclass=x>t</span>", "t"],
+    ["<span class=>t</span>", "<span class=>t"],
+    ["x <= y and y >= z, 5 < 6 > 4", "x <= y and y >= z, 5 < 6 > 4"],
+  ];
+  await test("what broke: htmlToText removes known HTML tags only; text that only looks like a tag stays as typed (table)", () => {
+    for (const [input, output] of HTML_TABLE) assert.equal(htmlToText(input), output, JSON.stringify(input));
+  });
+
+  await test("what broke: htmlToText stays fast on very long input of every odd kind", () => {
+    for (const unit of ["<a x='", "<b ", "<", "<div ", "<a href=\"", "<span class=x ", "</a>", "<br>", "<p><b>"]) {
+      const t0 = Date.now();
+      const out = htmlToText(unit.repeat(150000) + "end");
+      assert.ok(typeof out === "string");
+      assert.ok(Date.now() - t0 < 3000, `${JSON.stringify(unit)}: ${Date.now() - t0} ms`);
     }
   });
 
@@ -528,7 +574,7 @@ export async function run(test) {
     assert.equal(r.things, 4);
     assert.match(r.headline, /^4 deployments did not go through: 2 failed, 1 partly succeeded and 1 canceled\. 1 of them was only a check \(validation\)\.$/);
     const check = r.groups[1];
-    assert.match(check.title, /^Validation \(check only\) by Pat Example$/);
+    assert.match(check.title, /^Validation \(check only\) by Pat Example: 3 failed tests, \d{4}-\d\d-\d\d \d+:\d\d [AP]M$/);
     assert.deepEqual(check.lines.find((l) => l[0] === "Tests that failed"), ["Tests that failed", "3 of 40"]);
     assert.match(check.lines.find((l) => l[0] === "Only a check?")[1], /^Yes, a validation/);
     assert.match(r.groups[0].lines.find((l) => l[0] === "Only a check?")[1], /^No, this was a real deployment/);
@@ -571,7 +617,7 @@ export async function run(test) {
     assert.deepEqual(g.lines.find((l) => l[0] === "Coverage warning"), ["Coverage warning", "ZZ_Low: Coverage is 40%"]);
     assert.deepEqual(g.lines.find((l) => l[0] === "Change set"), ["Change set", "ZZ Spring set"]);
     assert.deepEqual(g.lines.find((l) => l[0] === "Deployment Id"), ["Deployment Id", rows[0].Id]);
-    assert.match(g.title, /\(change set ZZ Spring set\)$/);
+    assert.match(g.title, /^Deployment by Pat Example \(change set ZZ Spring set\): ZZ_Class1 and 6 more, /);
     assert.match(deployQuery(1), /SELECT Id, Status, CheckOnly, ChangeSetName,/);
   });
 
@@ -679,7 +725,7 @@ export async function run(test) {
 
   await test("page: a refresh with a start that cannot be used clears the old reading instead of leaving it on screen", () => {
     const page = read("tools/what-broke/what-broke.js");
-    const fn = /function clearReading\([\s\S]*?\n}\n/.exec(page)?.[0] || "";
+    const fn = /function clearReading\([\s\S]*?\r?\n}\r?\n/.exec(page)?.[0] || "";
     for (const bit of ["state.run++", "state.states = new Map()", "state.bounds = null", '$("#periodLine").textContent = ""', '$("#sections").replaceChildren()', "showError(message)"]) assert.ok(fn.includes(bit), bit);
     assert.match(page, /if \(!bounds\.ok\) \{ clearReading\(bounds\.error\); return; \}/);
   });
@@ -835,11 +881,169 @@ export async function run(test) {
     for (const s of SECTIONS) {
       const st = states.get(s.id);
       if (st.status !== "ok") continue;
-      for (const row of sectionCsv(s, st).slice(1)) assert.equal(row.length, s.csvHeader.length, s.id);
+      for (const row of sectionCsv(s, st).slice(1)) if (!/^Note: /.test(row[0]) || row.length > 1) assert.equal(row.length, s.csvHeader.length, s.id);
     }
     const csv = toCsv([["a"], ["=HYPERLINK(\"x\")"]]);
     assert.ok(csv.includes("'=HYPERLINK"), "a formula in org text is neutralised");
     assert.deepEqual(sectionCsv(deploysSection, bad), [deploysSection.csvHeader], "an unreadable section has a header and no rows");
+  });
+
+  // ---------- what leaves the page says what the page says ----------
+
+  const complete = (extra = {}) => ({ status: "ok", result: { things: 1, headline: "1 thing.", groups: [], info: [], caps: [], notChecked: [], csvRows: [["a", "b"]], ...extra } });
+  const CSV_SECTION = { id: "flows", csvHeader: ["A", "B"] };
+
+  await test("csv: a complete section has no note lines and a plain file name", () => {
+    const st = complete();
+    assert.deepEqual(sectionCsv(CSV_SECTION, st), [["A", "B"], ["a", "b"]]);
+    assert.equal(csvFileName(CSV_SECTION, st, "20261209_0830"), "what_broke_flows_20261209_0830.csv");
+    assert.equal(csvComplete(st), true);
+    assert.equal(csvButtonNote(st), "");
+  });
+
+  await test("csv: something cut or not checked gives -not-complete and note lines that repeat the page's sentences", () => {
+    const st = complete({ caps: ["Only the newest 500 deployments were read."], notChecked: ["scheduled jobs"], gaps: ["The reason could not be read for 1 deployment."] });
+    const rows = sectionCsv(CSV_SECTION, st);
+    assert.deepEqual(rows.slice(0, 2), [["A", "B"], ["a", "b"]]);
+    assert.deepEqual(rows.slice(2), [["Note: Cut short: Only the newest 500 deployments were read."], ["Note: We could not check scheduled jobs."], ["Note: The reason could not be read for 1 deployment."]]);
+    assert.equal(csvFileName(CSV_SECTION, st, "x"), "what_broke_flows_x-not-complete.csv");
+    assert.match(csvButtonNote(st), /Not complete.*-not-complete/);
+    assert.deepEqual(sectionNotes(st), rows.slice(2).map((r) => r[0].slice(6)), "the page, the copy and the file use the same sentences");
+    // A caveat that does not make the answer incomplete does not rename the file.
+    assert.equal(csvComplete(complete({ caveats: ["Flow names come from run labels."] })), true);
+  });
+
+  await test("csv: the API version note reaches every file and makes it not complete", () => {
+    const note = apiVersionNote({ versionListFailed: true }, "67.0");
+    assert.match(note, /used version 67\.0\. Failures in newer features may be missing\.$/);
+    assert.equal(apiVersionNote({ versionListFailed: false }, "67.0"), "");
+    assert.equal(apiVersionNote({}, "67.0"), "");
+    const rows = sectionCsv(CSV_SECTION, complete(), [note]);
+    assert.equal(rows.at(-1)[0], `Note: ${note}`);
+    assert.match(csvFileName(CSV_SECTION, complete(), "x", [note]), /-not-complete\.csv$/);
+  });
+
+  await test("csv and copy: a section with no failures but a gap still says so (the demo's jobs file says scheduled jobs were not checked)", async () => {
+    const jobs = buildJobResult([], null, { scheduledFailed: true });
+    const st = { status: "ok", result: jobs };
+    assert.equal(jobs.csvRows.length, 0);
+    const rows = sectionCsv(jobsSection, st);
+    assert.deepEqual(rows[rows.length - 1], ["Note: We could not check scheduled jobs."]);
+    assert.match(csvFileName(jobsSection, st, "x"), /-not-complete\.csv$/);
+    const text = summaryText([jobsSection], new Map([["jobs", st]]), BOUNDS, { tz: "UTC" });
+    assert.match(text, /Could not check: scheduled jobs/);
+    // and the real demo
+    const states = new Map();
+    await runSections(demoApi("failures", new Date(NOW), { delayMs: 0 }), SECTIONS, BOUNDS, { onUpdate: (id, s) => states.set(id, s) });
+    const file = sectionCsv(jobsSection, states.get("jobs"));
+    assert.ok(file.some((r) => /^Note: We could not check scheduled jobs\.$/.test(r[0])), "the demo's jobs file carries the note");
+  });
+
+  await test("csv and copy: loads that were left out or not read, caps and exports are repeated", () => {
+    const r = buildLoadResult([], new Map(), { inPeriod: 130, checked: 100, couldNotRead: 0, listCapped: true, exports: 2 });
+    const notes = sectionNotes({ status: "ok", result: r });
+    assert.equal(notes.length, 2);
+    assert.match(notes[0], /^Cut short: The list of loads is long/);
+    assert.match(notes[1], /^Cut short: 130 loads ran in this period\. Only the newest 100/);
+    const text = summaryText([loadsSection], new Map([["loads", { status: "ok", result: r }]]), BOUNDS, { tz: "UTC" });
+    assert.match(text, /2 exports \(queries\) in this period were left out/, "an omission the page shows is in the copy too");
+  });
+
+  await test("copy: the API version note is in the copied summary", () => {
+    const states = new Map([["flows", complete()]]);
+    const text = summaryText([{ id: "flows", title: "Flows", short: "flows", noun: ["flow", "flows"], cannotSee: [], checked: "x" }], states, BOUNDS, { tz: "UTC", notes: ["The page used version 67.0."] });
+    assert.ok(text.includes("The page used version 67.0."));
+  });
+
+  await test("version: a list of versions that could not be read is remembered, and a 401 on it is told apart", async () => {
+    const seen = [];
+    const mk = (answer) => fakeApi([[(u) => /^\/services\/data\/?$/.test(u), answer], [() => true, {}]]);
+    const sec = { id: "a", title: "A", short: "a", noun: ["a", "as"], read: async () => ({ things: 0, headline: "", groups: [], info: [], caps: [], notChecked: [], csvRows: [] }) };
+    const down = mk(new SalesforceError("down", { status: 500 }));
+    const out = await runSections(down, [sec], BOUNDS, { onVersion: (v) => seen.push(v) });
+    assert.deepEqual(seen[0], { failed: true, login: false, version: "67.0" });
+    assert.equal(out.versionLogin, false);
+    const gone = mk(new SalesforceError("Your Salesforce session has expired.", { status: 401 }));
+    const out2 = await runSections(gone, [sec], BOUNDS, { onVersion: (v) => seen.push(v) });
+    assert.equal(seen[1].login, true);
+    assert.equal(out2.versionLogin, true);
+    assert.equal(typeof gone.get, "function", "the api's own get is put back");
+    const fine = mk([{ version: "66.0" }, { version: "68.0" }]);
+    await runSections(fine, [sec], BOUNDS, { onVersion: (v) => seen.push(v) });
+    assert.deepEqual(seen[2], { failed: false, login: false, version: "68.0" });
+  });
+
+  await test("page: the version note sits near 'Read at', is cleared with the reading, and the files and the copy carry it", () => {
+    const page = read("tools/what-broke/what-broke.js");
+    const html = read("tools/what-broke/what-broke.html");
+    assert.ok(html.indexOf('id="readAt"') < html.indexOf('id="versionNote"') && html.indexOf('id="versionNote"') < html.indexOf('id="error"'));
+    assert.match(page, /onVersion:/);
+    assert.match(page, /SESSION_EXPIRED_TEXT/);
+    assert.match(page, /sectionCsv\(section, st, extraNotes\(\)\)/);
+    assert.match(page, /csvFileName\(section, st, stamp\(\), extraNotes\(\)\)/);
+    assert.match(page, /notes: extraNotes\(\)/);
+    assert.match(page, /state\.versionNote = "";/);
+    assert.match(SESSION_EXPIRED_TEXT, /session has expired/);
+  });
+
+  await test("names: URL-encoded names are decoded for display, a bad sequence stays as it is", () => {
+    assert.equal(decodeName("SFTL Widget %28Test%29 Layout"), "SFTL Widget (Test) Layout");
+    assert.equal(decodeName("Caf%C3%A9"), "Café");
+    assert.equal(decodeName("100%"), "100%");
+    assert.equal(decodeName("bad %E0%A4%A and %ZZ and %28ok%29"), "bad %E0%A4%A and %ZZ and (ok)");
+    assert.equal(decodeName("%E0%A4%A"), "%E0%A4%A");
+    assert.equal(decodeName(null), "");
+    const r = parseReason(resultBody([compFail(1, { componentType: "Layout", fullName: "Account-SFTL Widget %28Test%29 Layout" })], [{ name: "My%20Test", methodName: "run%28%29", message: "m" }]));
+    assert.equal(r.components[0], "Layout Account-SFTL Widget (Test) Layout line 1: Problem 1");
+    assert.equal(r.tests[0], "My Test.run(): m");
+  });
+
+  await test("deployments: two by the same person have different headings", async () => {
+    const rows = [deployRow(1), deployRow(2), deployRow(3, { NumberComponentErrors: 4, NumberComponentsTotal: 9 })];
+    const bodies = new Map([
+      [rows[0].Id, resultBody([compFail(1, { fullName: "ZZ_Alpha" })])],
+      [rows[1].Id, resultBody([compFail(1, { fullName: "ZZ_Beta" }), compFail(2), compFail(3)])],
+    ]);
+    const api = fakeApi([
+      [(u) => /tooling\/query/.test(u), { done: true, records: rows }],
+      [(u) => /metadata\/deployRequest\//.test(u), (u) => { const id = /deployRequest\/(0Af\w+)/.exec(u.pathname)[1]; if (!bodies.has(id)) throw new SalesforceError("gone", { status: 404 }); return bodies.get(id); }],
+    ]);
+    const r = await deploysSection.read(api, BOUNDS);
+    const titles = r.groups.map((g) => g.title);
+    assert.equal(new Set(titles).size, 3, titles.join(" | "));
+    assert.match(titles[0], /^Deployment by Pat Example: ZZ_Alpha, 2026-12-09 3:29 PM$/);
+    assert.match(titles[1], /: ZZ_Beta and 2 more, /);
+    assert.match(titles[2], /: 4 components with errors, /, "no reason: the number of components and the time");
+  });
+
+  await test("deployments: what could not be read or was cut is in the notes, so the copy and the file say it too", async () => {
+    const rows = [deployRow(1), deployRow(2)];
+    const long = "x".repeat(900);
+    const api = fakeApi([
+      [(u) => /tooling\/query/.test(u), { done: true, records: rows }],
+      [(u) => /metadata\/deployRequest\//.test(u), (u) => { if (u.pathname.includes(rows[1].Id)) throw new SalesforceError("no", { status: 403 }); return resultBody([compFail(1, { problem: long }), ...Array.from({ length: 205 }, (_, i) => compFail(i + 2))]); }],
+    ]);
+    const r = await deploysSection.read(api, BOUNDS);
+    const st = { status: "ok", result: r };
+    const notes = sectionNotes(st);
+    assert.ok(notes.some((n) => /The reason could not be read for 1 deployment;/.test(n)), notes.join("\n"));
+    assert.ok(notes.some((n) => /1 problem text was longer than 400 letters and shortened/.test(n)));
+    assert.ok(notes.some((n) => /6 more problems were found than the 200/.test(n)));
+    assert.match(csvFileName(deploysSection, st, "x"), /-not-complete\.csv$/);
+    const text = summaryText([deploysSection], new Map([["deploys", st]]), BOUNDS, { tz: "UTC" });
+    assert.match(text, /The reason could not be read \(Salesforce did not let you read it\)/, "item: the copied summary says a reason could not be read");
+    assert.match(text, /Not complete: The reason could not be read for 1 deployment/);
+    const many = buildDeployResult(Array.from({ length: MAX_REASONS + 3 }, (_, i) => deployRow(i + 1)), { reasons: new Map() });
+    assert.ok(sectionNotes({ status: "ok", result: many }).some((n) => /newest 20 deployments only; the other 3/.test(n)));
+    const none = buildDeployResult([deployRow(1)], { reasons: new Map([[deployRow(1).Id, parseReason(resultBody([compFail(1)]))]]) });
+    assert.deepEqual(sectionNotes({ status: "ok", result: none }), [], "a complete reading has no notes");
+  });
+
+  await test("flows: names that could not be read are said in the copy as well as on the page", () => {
+    const r = buildFlowResult([{ InterviewLabel: "Run 1 12/9/2026", Error: "boom", CreatedDate: iso(NOW), CreatedBy: { Name: "A" } }], new Map(), { namesFailed: true });
+    const text = summaryText([flowsSection], new Map([["flows", { status: "ok", result: r }]]), BOUNDS, { tz: "UTC" });
+    assert.match(text, /Note: The flows' own names could not be read/);
+    assert.equal(csvComplete({ status: "ok", result: r }), true, "the file is whole; only the names are labels");
   });
 
   // ---------- the demo goes through the real reads ----------
@@ -943,3 +1147,4 @@ export async function run(test) {
     }
   });
 }
+

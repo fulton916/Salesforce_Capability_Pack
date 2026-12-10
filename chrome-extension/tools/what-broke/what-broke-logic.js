@@ -24,6 +24,10 @@
 //     info: [string],               // facts worth saying (where a name came from, who "recorded under" is)
 //     caps: [string],               // a limit was hit: the list is not complete
 //     notChecked: [string],         // a part of this section could not be read ("scheduled jobs")
+//     gaps: [string],               // (optional) a plain sentence for anything else missing from the answer or the file
+//                                   // (a reason that could not be read, a list cut at 200); said on the page, in the copy and in the CSV
+//     caveats: [string],            // (optional) a fact that does not make the answer incomplete but that a reader needs
+//                                   // (said on the page and in the copy)
 //     csvRows: [[...]],
 //   }
 
@@ -132,42 +136,78 @@ export function periodBounds(period, now, custom, tz = timeZoneName()) {
 
 const ENTITIES = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " " };
 
-const MAX_TAG = 2000; // a "tag" longer than this is just text with a < in it; keeps long odd input fast
+// The HTML tag names that are removed (a fixed list). A name that is also an ordinary word in Salesforce text (Name,
+// Object, Title, Label, Type, Map, List, Set, Id ...) is not on it: "<Name>" and "List<Account>" stay as typed.
+const BLOCK_TAGS = new Set(["br", "p", "div", "li", "ul", "ol", "tr", "td", "th", "thead", "tbody", "tfoot", "table", "hr", "blockquote", "pre", "center", "h1", "h2", "h3", "h4", "h5", "h6"]);
+const INLINE_TAGS = new Set(["a", "b", "i", "u", "s", "q", "em", "strong", "span", "code", "font", "small", "big", "sub", "sup", "mark", "del", "ins", "tt", "strike", "kbd", "cite", "abbr", "dfn", "script", "style", "img"]);
+// One-letter names are too often a placeholder ("<b>"), so they are removed only when the other half of the pair is there too.
+const PAIRED_TAGS = new Set(["a", "b", "i", "u", "s", "q"]);
+const OPEN_TAG = /<([A-Za-z][A-Za-z0-9]*)(?=[\s/>])/y;
+const CLOSE_TAG = /<\/([A-Za-z][A-Za-z0-9]*)\s*>/y;
+// What may follow a tag name: attributes (name, or name = "value" / 'value' / value), then "/" and ">". Bounded, so odd input stays fast.
+const TAG_REST = /(?:\s+[A-Za-z_:][-A-Za-z0-9_:.]*(?:\s*=\s*(?:"[^"]{0,2000}"|'[^']{0,2000}'|[^\s"'=<>`]{1,2000}))?){0,60}\s*\/?>/y;
 
-/** Where the tag that starts at `i` (a "<" followed by a letter, "/" or "!") ends: the index of its ">", or -1 when it
- * never closes. A ">" inside quotes does not end it (<a title="x>y">), but a quote that never closes is ignored. */
-function tagEnd(s, i) {
-  const stop = Math.min(s.length, i + MAX_TAG);
-  let quote = "";
-  let quoteAt = -1;
-  for (let k = i + 1; k < stop; k++) {
-    const c = s[k];
-    if (quote) { if (c === quote) quote = ""; continue; }
-    if (c === ">") return k;
-    if (c === "<") return -1; // a new tag opens before this one closed: this "<" was only text
-    if ((c === '"' || c === "'") && s[k - 1] === "=") { quote = c; quoteAt = k; }
-  }
-  if (quote) { // an opening quote never closed: the first ">" after it counts
-    for (let k = quoteAt; k < stop; k++) if (s[k] === ">") return k;
+/** Where the first opening tag of `name` starts in the lower-cased text, or -1. */
+function firstOpenOf(lower, name) {
+  for (let k = lower.indexOf(`<${name}`); k !== -1; k = lower.indexOf(`<${name}`, k + 1)) {
+    if (/[\s/>]/.test(lower[k + name.length + 1] || "")) return k;
   }
   return -1;
 }
 
-/** Salesforce text with tags (the flow Error field holds links) as plain text. Only real tags are removed (a "<" followed
- * by a letter, "/" or "!", up to its ">"); "x < y and a > b <3" is kept as it is. Then the common entities are turned
- * into their letters; the answer is only ever shown with textContent, never as HTML. */
+/** The tag that starts at `i` as {end (index after its ">"), name (lower case), closing}, or null when what is there is
+ * only text. `ctx` holds the lower-cased text and the places of tags already looked for (for the one-letter names). */
+function matchTag(src, i, ctx) {
+  let m;
+  let end;
+  let closing = false;
+  if (src[i + 1] === "/") {
+    CLOSE_TAG.lastIndex = i;
+    m = CLOSE_TAG.exec(src);
+    if (!m) return null;
+    closing = true;
+    end = CLOSE_TAG.lastIndex;
+  } else {
+    OPEN_TAG.lastIndex = i;
+    m = OPEN_TAG.exec(src);
+    if (!m) return null;
+    TAG_REST.lastIndex = OPEN_TAG.lastIndex;
+    if (!TAG_REST.exec(src)) return null;
+    end = TAG_REST.lastIndex;
+  }
+  const raw = m[1];
+  const name = raw.toLowerCase();
+  if (!BLOCK_TAGS.has(name) && !INLINE_TAGS.has(name)) return null;
+  if (raw !== name && raw !== raw.toUpperCase()) return null; // "<Object>", "<Name>": a placeholder, not HTML
+  if (PAIRED_TAGS.has(name)) {
+    ctx.lower ??= src.toLowerCase();
+    if (closing) {
+      if (!(name in ctx.firstOpen)) ctx.firstOpen[name] = firstOpenOf(ctx.lower, name);
+      if (!(ctx.firstOpen[name] >= 0 && ctx.firstOpen[name] < i)) return null;
+    } else {
+      if (!(name in ctx.lastClose)) ctx.lastClose[name] = ctx.lower.lastIndexOf(`</${name}`);
+      if (!(ctx.lastClose[name] > i)) return null;
+    }
+  }
+  return { end, name, closing };
+}
+
+/** Salesforce text with HTML tags (the flow Error field holds links) as plain text. Only real tags are removed: a name
+ * from a fixed list directly followed by white space, "/" or ">", well formed up to its ">" (quotes respected). Anything
+ * else stays as typed ("x<y>z", "a<b) {return x>y;}", "<Account.Name> missing", "List<Account>"). Line breaks and block
+ * tags become a space. Then the common entities are turned into their letters; the answer is only ever shown with
+ * textContent, never as HTML. */
 export function htmlToText(s) {
   const src = String(s ?? "");
   let out = "";
   let at = 0;
-  const lastGt = src.lastIndexOf(">");
+  const ctx = { lower: null, firstOpen: {}, lastClose: {} };
   for (let i = src.indexOf("<"); i !== -1; i = src.indexOf("<", at)) {
-    const next = src[i + 1] || "";
-    const end = i < lastGt && /[A-Za-z/!]/.test(next) ? tagEnd(src, i) : -1;
-    if (end === -1) { out += src.slice(at, i + 1); at = i + 1; continue; }
+    const tag = matchTag(src, i, ctx);
+    if (!tag) { out += src.slice(at, i + 1); at = i + 1; continue; }
     out += src.slice(at, i);
-    if (/^<(br|\/p|\/div|\/li)(?![A-Za-z0-9])/i.test(src.slice(i, i + 12))) out += " ";
-    at = end + 1;
+    if (BLOCK_TAGS.has(tag.name)) out += " ";
+    at = tag.end;
   }
   out += src.slice(at);
   return out
@@ -183,6 +223,12 @@ export function htmlToText(s) {
 }
 
 export const cleanText = (s) => String(s ?? "").replace(/\s+/g, " ").trim();
+
+/** A name that arrived URL-encoded ("SFTL Widget %28Test%29 Layout") as it reads. Only well-formed %XX runs are decoded;
+ * a bad sequence ("%E0%A4%A", "%ZZ") stays as it is. */
+export function decodeName(s) {
+  return String(s ?? "").replace(/(?:%[0-9A-Fa-f]{2})+/g, (m) => { try { return decodeURIComponent(m); } catch { return m; } });
+}
 
 export function parseSfDate(s) {
   if (typeof s !== "string" || !s) return null;
@@ -277,11 +323,13 @@ export function tally(sections, states) {
   return out;
 }
 
+export const SESSION_EXPIRED_TEXT = "Your Salesforce session has expired. Reload the Salesforce tab, then press Refresh.";
+
 /** The answer in one sentence (or two). Never calls a section clean that could not be read. */
 export function topSentence(sections, states, bounds) {
   const t = tally(sections, states);
   const since = bounds?.phrase || "in this period";
-  if (t.login) return "Your Salesforce session has expired. Reload the Salesforce tab, then press Refresh.";
+  if (t.login) return SESSION_EXPIRED_TEXT;
   const bits = [];
   if (t.pending) {
     bits.push(`Still checking: ${t.done} of ${sections.length} done.`);
@@ -296,6 +344,38 @@ export function topSentence(sections, states, bounds) {
   if (t.couldNot.length) bits.push(`We could not check ${joinWords([...new Set(t.couldNot)])}.`);
   if (t.capped) bits.push("Some lists were cut short, so the real numbers may be higher.");
   return bits.join(" ");
+}
+
+/** What is missing or cut from one section's answer, as the plain sentences the page shows under its heading (and the
+ * copy and the CSV repeat): [] when the answer is complete. `extra` is what holds for every section (the API version). */
+export function sectionNotes(st, extra = []) {
+  if (!st || st.status !== "ok") return [];
+  const r = st.result;
+  return [
+    ...(r.caps || []).map((c) => `Cut short: ${c}`),
+    ...(r.notChecked || []).map((c) => `We could not check ${c}.`),
+    ...(r.gaps || []),
+    ...extra,
+  ];
+}
+
+/** True when the CSV of this section is the whole story. */
+export const csvComplete = (st, extra = []) => sectionNotes(st, extra).length === 0;
+
+/** "what_broke_flows_20261209_0830.csv", or "...-not-complete.csv" when something was cut or not checked. */
+export function csvFileName(section, st, stamp, extra = []) {
+  return `what_broke_${section.id}_${stamp}${csvComplete(st, extra) ? "" : "-not-complete"}.csv`;
+}
+
+/** Said next to the Download button of a section. "" when the file is complete. */
+export function csvButtonNote(st, extra = []) {
+  return csvComplete(st, extra) ? "" : "Not complete (see the notes above): the file name ends in -not-complete and its last lines repeat them.";
+}
+
+/** The sentence for "Read at": the page used the default API version because the list of versions could not be read. */
+export function apiVersionNote(api, version) {
+  if (api?.versionListFailed !== true) return "";
+  return `The page could not find the newest version of the Salesforce API, so it used version ${version}. Failures in newer features may be missing.`;
 }
 
 /** One section's own sentence for its heading line. */
@@ -318,12 +398,13 @@ export const TONE_LABEL = { pending: "Checking", failed: "Failed", clean: "Nothi
 // ---------- copy and CSV ----------
 
 /** Plain text for the morning call: the same facts as the page. */
-export function summaryText(sections, states, bounds, { org = "", readAt = null, tz = timeZoneName() } = {}) {
+export function summaryText(sections, states, bounds, { org = "", readAt = null, tz = timeZoneName(), notes = [] } = {}) {
   const lines = [];
   lines.push(`What broke ${bounds.phrase}?${org ? ` (${org})` : ""}`);
   lines.push(`From ${formatClock(bounds.from, tz)} until now. Time zone: ${tz}.${readAt ? ` Read at ${formatClock(readAt, tz)}.` : ""}`);
   lines.push("");
   lines.push(topSentence(sections, states, bounds));
+  for (const n of notes) lines.push(n);
   for (const s of sections) {
     const st = states.get(s.id) || { status: "pending" };
     lines.push("");
@@ -337,6 +418,8 @@ export function summaryText(sections, states, bounds, { org = "", readAt = null,
     }
     for (const c of r.caps || []) lines.push(`  Cut short: ${c}`);
     for (const c of r.notChecked || []) lines.push(`  Could not check: ${c}`);
+    for (const c of r.gaps || []) lines.push(`  Not complete: ${c}`);
+    for (const c of r.caveats || []) lines.push(`  Note: ${c}`);
   }
   const cannot = sections.filter((s) => s.cannotSee?.length);
   if (cannot.length) {
@@ -347,9 +430,10 @@ export function summaryText(sections, states, bounds, { org = "", readAt = null,
   return lines.join("\n");
 }
 
-/** [header, ...rows] for one section's CSV (the page passes it to toCsv). */
-export function sectionCsv(section, st) {
-  return [section.csvHeader, ...(st?.result?.csvRows || [])];
+/** [header, ...rows, ...note lines] for one section's CSV (the page passes it to toCsv). The last lines are "Note: ..."
+ * and repeat what the page says was cut or not checked; a complete file has none. */
+export function sectionCsv(section, st, extra = []) {
+  return [section.csvHeader, ...(st?.result?.csvRows || []), ...sectionNotes(st, extra).map((n) => [`Note: ${n}`])];
 }
 
 // ---------- a reading that has gone stale ----------

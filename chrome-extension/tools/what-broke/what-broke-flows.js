@@ -74,7 +74,8 @@ export function buildFlowResult(rows, labels, { capped = false, namesFailed = fa
         : `Flow names come from the flows themselves for ${nf(fromFlow)} runs and from the label saved with the run for ${nf(fromRun)}; a flow builder can change that label.`,
     "\"Run recorded under\" is the user Salesforce saved with the run. For a flow that starts by itself, such as a scheduled flow, that is not necessarily the person who caused it.",
   ];
-  if (namesFailed) info.push("The flows' own names could not be read, so the labels saved with the runs are shown.");
+  const caveats = [];
+  if (namesFailed) { const w = "The flows' own names could not be read, so the labels saved with the runs are shown."; info.push(w); caveats.push(w); }
   const caps = capped ? [`Only the newest ${nf(MAX_RUNS)} failed runs were read. There are more in this period, so the counts are at least these.`] : [];
   const lines = groups.length;
   return {
@@ -85,6 +86,7 @@ export function buildFlowResult(rows, labels, { capped = false, namesFailed = fa
     groups,
     info,
     caps,
+    caveats,
     notChecked: [],
     csvRows: groups.map((g) => [g.flow, g.lines[0][1], g.lines[1][1], g.times, formatUtc(g.first), formatUtc(g.last), g.lines[2][1]]),
   };
