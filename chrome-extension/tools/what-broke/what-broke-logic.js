@@ -315,6 +315,25 @@ export function isPartial(st) {
   return !!r && !(r.things > 0) && ((r.caps?.length || 0) > 0 || (r.notChecked?.length || 0) > 0);
 }
 
+export const NEWER_FEATURES_TEXT = "Failures in newer features may be missing.";
+
+/** What the read of the API version list means for the whole answer, from ONE place for the page, the copy and the CSV.
+ * `ver` is {failed, login, version} as runSections reports it, {pending: true} while it is not known, or null/undefined when
+ * there is no such information (nothing is said then). Returns {gap, note}: `gap` is true when the answer must not be called
+ * clean (an older API version was used, so rows about newer features may be missing, or the version is not known yet); `note`
+ * is the sentence for near "Read at", the copy and every CSV ("" when there is none).
+ * A lost login on the version list while a section also lost its login is already said by the sections: no gap, no note. */
+export function versionInfo(sections, states, ver) {
+  if (!ver) return { gap: false, note: "" };
+  if (ver.pending) return { gap: true, note: "" };
+  if (ver.failed !== true) return { gap: false, note: "" };
+  if (ver.login) {
+    if (sections.some((s) => states.get(s.id)?.status === "login")) return { gap: false, note: "" };
+    return { gap: true, note: `Your Salesforce session looks expired: the page could not find the newest version of the Salesforce API, so it used version ${ver.version}. ${NEWER_FEATURES_TEXT} Reload the Salesforce tab, then press Refresh.` };
+  }
+  return { gap: true, note: apiVersionNote({ versionListFailed: true }, ver.version) };
+}
+
 /**
  * `states` is a Map id -> {status: "pending" | "ok" | "unreadable" | "login", result?, problem?}; `sections` is the list in order.
  * What the page knows so far, in a shape the sentence and the summary both use. `clean` is only what was checked in full;
@@ -330,7 +349,9 @@ export function tally(sections, states) {
     if (st.status === "login") { out.login = true; out.loginShorts.push(s.short); continue; }
     if (st.status === "unreadable") { out.couldNot.push(s.short); continue; }
     const r = st.result;
-    for (const p of r.notChecked || []) out.couldNot.push(p);
+    // A section with no failure whose coverage phrase already says that some could not be read does not say it twice.
+    const saidByCoverage = !(r.things > 0) && !!r.coverage && (r.caps?.length || 0) > 0;
+    if (!saidByCoverage) for (const p of r.notChecked || []) out.couldNot.push(p);
     if (r.things > 0) {
       if (r.caps?.length) out.capped = true;
       out.total += r.things;
@@ -346,7 +367,7 @@ export const SESSION_EXPIRED_TEXT = "Your Salesforce session has expired. Reload
 
 /** The answer in one sentence (or a few). Never calls a section clean that could not be read or was only partly read. When only
  * some sections lost the login, what the others found comes first and the expiry follows; when all did, only the expiry. */
-export function topSentence(sections, states, bounds) {
+export function topSentence(sections, states, bounds, vi = { gap: false }) {
   const t = tally(sections, states);
   const since = bounds?.phrase || "in this period";
   if (t.login && t.loginShorts.length === sections.length) return SESSION_EXPIRED_TEXT;
@@ -367,7 +388,8 @@ export function topSentence(sections, states, bounds) {
     bits.push(failed);
     if (capTexts.length) bits.push(`We did not check everything: ${joinWords(capTexts)}.`);
   } else if (t.clean.length || t.partial.length) {
-    if (!notFull) bits.push(`Nothing failed ${since}. We checked ${joinWords(t.clean)}.`);
+    if (!notFull && vi.gap) bits.push(`We found nothing that failed ${since} in ${joinWords(t.clean)}, but ${NEWER_FEATURES_TEXT.charAt(0).toLowerCase()}${NEWER_FEATURES_TEXT.slice(1)}`);
+    else if (!notFull) bits.push(`Nothing failed ${since}. We checked ${joinWords(t.clean)}.`);
     else if (!t.partial.length) bits.push(`We found nothing that failed ${since} in ${joinWords(t.clean)}.`);
     else {
       bits.push(`We found nothing that failed ${since}, but we did not check everything${capTexts.length ? `: ${joinWords(capTexts)}` : ""}.`);
@@ -377,6 +399,7 @@ export function topSentence(sections, states, bounds) {
   if (t.couldNot.length) bits.push(`We could not check ${joinWords([...new Set(t.couldNot)])}.`);
   if (expired) bits.push(expired);
   if (t.capped) bits.push("Some lists were cut short, so the real numbers may be higher.");
+  if (vi.gap && (failed || notFull)) bits.push(NEWER_FEATURES_TEXT);
   return bits.join(" ");
 }
 
@@ -415,7 +438,7 @@ export function apiVersionNote(api, version) {
 /** One section's own sentence for its heading line. A section with no failure that was cut short or partly read never says
  * "No X failed": the sentence is made here, from what the result says it covered (`coverage`, optional, a phrase such as
  * "the newest 100 of 400 data loads"), whatever `headline` the section module wrote. */
-export function sectionHeadline(section, st) {
+export function sectionHeadline(section, st, vi = { gap: false }) {
   if (!st || st.status === "pending") return "Checking...";
   if (st.status === "login") return "Not checked: the Salesforce session has expired.";
   if (st.status === "unreadable") return `We could not check ${section.short}. ${st.problem?.message || ""}`.trim();
@@ -425,16 +448,17 @@ export function sectionHeadline(section, st) {
     if (r.caps?.length) return "No failure found in what was read, but the list was cut short.";
     return `No failure found, but ${joinWords(r.notChecked)} could not be checked.`;
   }
+  if (vi.gap && st.status === "ok" && !(st.result.things > 0)) return `No failure found, but ${NEWER_FEATURES_TEXT.charAt(0).toLowerCase()}${NEWER_FEATURES_TEXT.slice(1)}`;
   return st.result.headline;
 }
 
 /** "clean" (nothing failed, all checked), "failed", "partial" (nothing found, not all checked), "unreadable" or "pending":
  * drives the colour and the words next to it. */
-export function sectionTone(st) {
+export function sectionTone(st, vi = { gap: false }) {
   if (!st || st.status === "pending") return "pending";
   if (st.status !== "ok") return "unreadable";
   if (st.result.things > 0) return "failed";
-  return isPartial(st) ? "partial" : "clean";
+  return isPartial(st) || vi.gap ? "partial" : "clean";
 }
 
 export const TONE_LABEL = { pending: "Checking", failed: "Failed", clean: "Nothing failed", partial: "Not fully checked", unreadable: "Could not check" };
@@ -442,20 +466,21 @@ export const TONE_LABEL = { pending: "Checking", failed: "Failed", clean: "Nothi
 // ---------- copy and CSV ----------
 
 /** Plain text for the morning call: the same facts as the page. */
-export function summaryText(sections, states, bounds, { org = "", readAt = null, tz = timeZoneName(), notes = [] } = {}) {
+export function summaryText(sections, states, bounds, { org = "", readAt = null, tz = timeZoneName(), version = null } = {}) {
+  const vi = versionInfo(sections, states, version);
   const lines = [];
   lines.push(`What broke ${bounds.phrase}?${org ? ` (${org})` : ""}`);
   lines.push(`From ${formatClock(bounds.from, tz)} until now. Time zone: ${tz}.${readAt ? ` Read at ${formatClock(readAt, tz)}.` : ""}`);
   lines.push("");
-  lines.push(topSentence(sections, states, bounds));
-  for (const n of notes) lines.push(n);
+  lines.push(topSentence(sections, states, bounds, vi));
+  if (vi.note) lines.push(vi.note);
   for (const s of sections) {
     const st = states.get(s.id) || { status: "pending" };
     lines.push("");
-    lines.push(`${s.title}: ${sectionHeadline(s, st)}`);
+    lines.push(`${s.title}: ${sectionHeadline(s, st, vi)}`);
     if (st.status !== "ok") continue;
     const r = st.result;
-    if (!r.groups.length && !isPartial(st)) lines.push(`  ${s.checked}`);
+    if (!r.groups.length && sectionTone(st, vi) !== "partial") lines.push(`  ${s.checked}`);
     for (const g of r.groups) {
       lines.push(`  - ${g.title} (${whenText(g, tz)})`);
       for (const [label, value] of g.summaryLines || g.lines) lines.push(`      ${label}: ${value}`);

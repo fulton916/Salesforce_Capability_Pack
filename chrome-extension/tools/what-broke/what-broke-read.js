@@ -68,6 +68,9 @@ export async function runSections(api, sections, bounds, { onUpdate, onVersion, 
   };
   await useNewestVersion(watched);
   for (const k of ["newestVersionPromise", "apiVersion", "versionListFailed"]) if (Object.prototype.hasOwnProperty.call(watched, k)) api[k] = watched[k];
+  // Said before any section starts, so no answer is ever drawn without knowing whether an older version was used.
+  const versionLogin = versionStatus === 401;
+  if (isCurrent()) onVersion?.({ failed: api.versionListFailed === true, login: versionLogin, version: api.apiVersion });
   await Promise.all(sections.map(async (s) => {
     say(s.id, { status: "pending" });
     try {
@@ -79,7 +82,5 @@ export async function runSections(api, sections, bounds, { onUpdate, onVersion, 
     }
   }));
   // Not remembered on the api: the page makes a new SfApi for every reading, so a lost login or a failed list is tried again.
-  const versionLogin = versionStatus === 401;
-  if (isCurrent()) onVersion?.({ failed: api.versionListFailed === true, login: versionLogin, version: api.apiVersion });
   return { loginLost, versionLogin };
 }

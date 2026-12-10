@@ -8,7 +8,7 @@ import { startLiveReload } from "../../shared/livereload.js";
 import { issueUrl, FEEDBACK_TOOLS, versionText } from "../../shared/feedback.js";
 import {
   PERIODS, DEFAULT_PERIOD, MAX_GROUPS_SHOWN, timeZoneName, periodBounds, formatClock, topSentence, sectionHeadline, sectionTone, TONE_LABEL,
-  summaryText, sectionCsv, sectionNotes, csvFileName, csvButtonNote, apiVersionNote, whenText, readAtText, nf,
+  summaryText, sectionCsv, sectionNotes, csvFileName, csvButtonNote, versionInfo, whenText, readAtText, nf,
 } from "./what-broke-logic.js";
 import { runSections } from "./what-broke-read.js";
 import { createConnector } from "./what-broke-connect.js";
@@ -45,7 +45,7 @@ try { manifestVersion = chrome.runtime.getManifest().version; } catch { /* dev s
 // Kept in memory for this page only.
 const state = {
   orgName: "", orgKnown: false, bounds: null, readAt: null, run: 0, reading: false,
-  versionNote: "", // set when the list of API versions could not be read: said near "Read at", in the copy and in every CSV
+  version: null, // what the read of the API version list found: null (no reading), {pending: true} or {failed, login, version}
   states: new Map(), // section id -> {status, result?, problem?}
   open: new Set(), // details the person opened, so a redraw keeps them open
   shown: new Map(), // section id -> how many lines are drawn
@@ -87,7 +87,8 @@ function drawGroups(section, groups) {
 
 function drawSection(section) {
   const st = state.states.get(section.id) || { status: "pending" };
-  const tone = sectionTone(st);
+  const vi = vinfo();
+  const tone = sectionTone(st, vi);
   const r = st.status === "ok" ? st.result : null;
   let node = document.getElementById(`sec-${section.id}`);
   if (!node) {
@@ -101,7 +102,7 @@ function drawSection(section) {
     el("h2", { id: `h-${section.id}`, text: section.title }),
     el("span", { class: "tone", text: TONE_LABEL[tone] }),
     r ? el("span", { class: "count", text: `${nf(r.things)} ${r.things === 1 ? section.noun[0] : section.noun[1]}` }) : null));
-  body.push(el("p", { class: "wb-headline", text: sectionHeadline(section, st) }));
+  body.push(el("p", { class: "wb-headline", text: sectionHeadline(section, st, vi) }));
   if (st.status === "unreadable" || st.status === "login") {
     // The words and the colour say "not checked": this is never shown as clean.
     body.push(el("div", { class: "wb-problem" }, st.problem?.raw ? el("details", { class: "tech" }, el("summary", { text: "Technical details" }), el("div", { text: st.problem.raw })) : null));
@@ -136,22 +137,29 @@ function drawSection(section) {
 }
 
 /** What holds for every section and every file: the page used the default API version. */
+function vinfo() {
+  return versionInfo(SECTIONS, state.states, state.version);
+}
+
 function extraNotes() {
-  return state.versionNote ? [state.versionNote] : [];
+  const { note } = vinfo();
+  return note ? [note] : [];
 }
 
 function drawVersionNote() {
+  const { note } = vinfo();
   const box = $("#versionNote");
-  box.textContent = state.versionNote;
-  box.hidden = !state.versionNote;
+  box.textContent = note;
+  box.hidden = !note;
 }
 
 function drawAnswer() {
-  $("#answer").textContent = state.bounds ? topSentence(SECTIONS, state.states, state.bounds) : "Not read yet.";
+  $("#answer").textContent = state.bounds ? topSentence(SECTIONS, state.states, state.bounds, vinfo()) : "Not read yet.";
 }
 
 function drawAll() {
   for (const s of SECTIONS) drawSection(s);
+  drawVersionNote();
   drawAnswer();
 }
 
@@ -168,8 +176,7 @@ function clearReading(message, raw = "", readAtLine = "Nothing is read yet. Choo
   state.reading = false;
   state.bounds = null;
   state.readAt = null;
-  state.versionNote = "";
-  drawVersionNote();
+  state.version = null;
   state.states = new Map();
   state.shown = new Map();
   $("#periodLine").textContent = "";
@@ -179,6 +186,7 @@ function clearReading(message, raw = "", readAtLine = "Nothing is read yet. Choo
   $("#copy").disabled = true;
   $("#copyFallback").hidden = true;
   showError(message, raw);
+  drawVersionNote();
   drawAnswer();
 }
 
@@ -192,8 +200,7 @@ async function refresh() {
   state.reading = true;
   state.states = new Map(SECTIONS.map((s) => [s.id, { status: "pending" }]));
   state.shown = new Map();
-  state.versionNote = "";
-  drawVersionNote();
+  state.version = { pending: true };
   $("#periodLine").textContent = bounds.detail;
   $("#readAt").textContent = "Reading...";
   $("#sections").setAttribute("aria-busy", "true");
@@ -208,14 +215,13 @@ async function refresh() {
   await runSections(got.api, SECTIONS, bounds, {
     isCurrent: () => token === state.run,
     onVersion: ({ failed, login, version }) => {
-      // A lost login is already said in the answer and in each section, so it is not said a third time here.
-      state.versionNote = login ? "" : failed ? apiVersionNote({ versionListFailed: true }, version) : "";
-      drawVersionNote();
+      // versionInfo decides what is said (and keeps a lost login from being said a third time when a section also lost it).
+      state.version = { failed, login, version };
+      drawAll();
     },
     onUpdate: (id, st) => {
       state.states.set(id, st);
-      drawSection(SECTIONS.find((s) => s.id === id));
-      drawAnswer();
+      drawAll(); // a section that lost its login changes what is said about the version list
     },
   });
   if (token !== state.run) return; // a newer reading took over
@@ -238,7 +244,7 @@ document.addEventListener("visibilitychange", drawReadAt);
 // ---------- copy and download ----------
 
 async function copyNow() {
-  const text = summaryText(SECTIONS, state.states, state.bounds || { phrase: "in this period", from: Date.now() }, { org: state.orgName, readAt: state.readAt, tz: TZ, notes: extraNotes() });
+  const text = summaryText(SECTIONS, state.states, state.bounds || { phrase: "in this period", from: Date.now() }, { org: state.orgName, readAt: state.readAt, tz: TZ, version: state.version });
   let ok = false;
   try { await navigator.clipboard.writeText(text); ok = true; } catch { ok = false; }
   $("#copyFallback").hidden = ok;

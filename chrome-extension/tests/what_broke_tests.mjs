@@ -16,7 +16,7 @@ import { FEEDBACK_TOOLS } from "../shared/feedback.js";
 import {
   PERIODS, DEFAULT_PERIOD, periodBounds, formatClock, zonedToMs, soqlDate, htmlToText, plainProblem, tally, topSentence, sectionHeadline, sectionTone, TONE_LABEL,
   summaryText, sectionCsv, whenText, joinWords, countOf, readAtText, formatUtc,
-  decodeName, sectionNotes, csvFileName, csvComplete, csvButtonNote, apiVersionNote, SESSION_EXPIRED_TEXT,
+  versionInfo, decodeName, sectionNotes, csvFileName, csvComplete, csvButtonNote, apiVersionNote, SESSION_EXPIRED_TEXT,
 } from "../tools/what-broke/what-broke-logic.js";
 import { queryRows, runSections, inBatches } from "../tools/what-broke/what-broke-read.js";
 import { SECTIONS } from "../tools/what-broke/what-broke-sections.js";
@@ -893,7 +893,7 @@ export async function run(test) {
       [{ inPeriod: 400, checked: 100, listCapped: true }, "the newest 100 of at least 400 data loads"],
       [{ inPeriod: 100, checked: 97, couldNotRead: 3 }, "97 of 100 data loads"],
       [{ inPeriod: 100, checked: 100, listCapped: true }, "the 100 data loads that were listed"],
-      [{ inPeriod: 120, checked: 90, couldNotRead: 10 }, "the newest 100 of 120 data loads"],
+      [{ inPeriod: 120, checked: 90, couldNotRead: 10 }, "90 of the newest 100 data loads (120 in all)"],
     ];
     for (const [opts, cover] of cases) {
       const st = { status: "ok", result: buildLoadResult([], new Map(), opts) };
@@ -1112,8 +1112,8 @@ export async function run(test) {
 
   await test("copy: the API version note is in the copied summary", () => {
     const states = new Map([["flows", complete()]]);
-    const text = summaryText([{ id: "flows", title: "Flows", short: "flows", noun: ["flow", "flows"], cannotSee: [], checked: "x" }], states, BOUNDS, { tz: "UTC", notes: ["The page used version 67.0."] });
-    assert.ok(text.includes("The page used version 67.0."));
+    const text = summaryText([{ id: "flows", title: "Flows", short: "flows", noun: ["flow", "flows"], cannotSee: [], checked: "x" }], states, BOUNDS, { tz: "UTC", version: { failed: true, login: false, version: "67.0" } });
+    assert.ok(text.includes(apiVersionNote({ versionListFailed: true }, "67.0")));
   });
 
   await test("version: a list of versions that could not be read is remembered, and a 401 on it is told apart", async () => {
@@ -1132,6 +1132,146 @@ export async function run(test) {
     const fine = mk([{ version: "66.0" }, { version: "68.0" }]);
     await runSections(fine, [sec], BOUNDS, { onVersion: (v) => seen.push(v) });
     assert.deepEqual(seen[2], { failed: false, login: false, version: "68.0" });
+  });
+
+  // ---------- the page never claims more than it checked: loads that were not all read, and the API version list ----------
+
+  /** The page's reading of all registered sections against an empty org; `versionStatus` is what the version list answers (0: fine). */
+  async function readEmptyOrg(versionStatus) {
+    const api = {
+      apiVersion: "67.0",
+      async get(p) {
+        if (p === "/services/data/") { if (versionStatus) throw new SalesforceError("x", { status: versionStatus }); return [{ version: "68.0" }]; }
+        if (/jobs\/ingest$/.test(p)) return { done: true, records: [] };
+        return { done: true, totalSize: 0, records: [] };
+      },
+    };
+    const states = new Map();
+    let version = { pending: true };
+    await runSections(api, SECTIONS, BOUNDS, { onUpdate: (id, st) => states.set(id, st), onVersion: (v) => { version = v; } });
+    return { states, version };
+  }
+  /** Everything the page, the copy and the CSV say, from the one version result. */
+  function everything(states, version) {
+    const vi = versionInfo(SECTIONS, states, version);
+    const extra = vi.note ? [vi.note] : [];
+    return {
+      vi, top: topSentence(SECTIONS, states, BOUNDS, vi),
+      tones: SECTIONS.map((s) => sectionTone(states.get(s.id), vi)),
+      heads: SECTIONS.map((s) => sectionHeadline(s, states.get(s.id), vi)),
+      text: summaryText(SECTIONS, states, BOUNDS, { tz: "UTC", version }),
+      csv: SECTIONS.map((s) => ({ name: csvFileName(s, states.get(s.id), "x", extra), rows: sectionCsv(s, states.get(s.id), extra) })),
+    };
+  }
+  const NEWER = "Failures in newer features may be missing.";
+  const cleanState = { status: "ok", result: { things: 0, headline: "h", groups: [], info: [], caps: [], notChecked: [], csvRows: [] } };
+
+  await test("loads: when some of the newest were not readable, the phrase and the cap line give the number that was checked", () => {
+    const r = buildLoadResult([], new Map(), { inPeriod: 400, checked: 97, couldNotRead: 3 });
+    assert.equal(r.coverage, "97 of the newest 100 data loads (400 in all)");
+    assert.equal(r.caps[0], "400 loads ran in this period. Only the newest 100 were looked at; the older 300 were not checked.");
+    assert.match(r.caps[1], /^3 loads could not be read/);
+    const st = { status: "ok", result: r };
+    const states = new Map([["loads", st]]);
+    const one = [loadsSection];
+    const top = topSentence(one, states, BOUNDS);
+    assert.match(top, /only 97 of the newest 100 data loads \(400 in all\) were checked/);
+    assert.equal(sectionHeadline(loadsSection, st), "No failure found in 97 of the newest 100 data loads (400 in all).");
+    assert.ok(!/could not check/i.test(top), `said once, not twice: ${top}`);
+    assert.equal(buildLoadResult([], new Map(), { inPeriod: 400, checked: 97, couldNotRead: 3, listCapped: true }).coverage, "97 of the newest 100 data loads (at least 400 in all)");
+    const four = new Map([["loads", { status: "ok", result: buildLoadResult([], new Map(), { inPeriod: 5, checked: 4, couldNotRead: 1 }) }]]);
+    assert.match(topSentence(one, four, BOUNDS), /only 4 of 5 data loads were checked\.$/);
+    assert.ok(!/could not check/i.test(topSentence(one, four, BOUNDS)));
+    // the copy and the CSV still carry the "could not be read" line
+    assert.match(summaryText(one, states, BOUNDS, { tz: "UTC" }), /3 loads could not be read/);
+    assert.ok(sectionNotes(st).some((n) => /3 loads could not be read/.test(n)));
+  });
+
+  await test("loads: a section that has failures still says that some loads could not be checked", () => {
+    const failing = { status: "ok", result: { things: 1, headline: "1 data load had a problem.", groups: [], info: [], caps: ["3 loads could not be read, so they are not counted."], notChecked: ["some data loads"], csvRows: [] } };
+    assert.match(topSentence([loadsSection], new Map([["loads", failing]]), BOUNDS), /We could not check some data loads\./);
+  });
+
+  await test("version: a list that could not be read never gives 'Nothing failed' (page, badges, headlines, copy and CSV agree)", async () => {
+    const { states, version } = await readEmptyOrg(503);
+    assert.deepEqual(version, { failed: true, login: false, version: "67.0" });
+    const e = everything(states, version);
+    assert.equal(e.top, `We found nothing that failed ${BOUNDS.phrase} in flows, background jobs, data loads and deployments, but failures in newer features may be missing.`);
+    assert.deepEqual(e.tones, SECTIONS.map(() => "partial"));
+    for (const h of e.heads) assert.equal(h, "No failure found, but failures in newer features may be missing.");
+    assert.ok(!/Nothing failed|No data load failed/.test(e.text), "the copy never says clean");
+    assert.ok(e.text.includes(apiVersionNote({ versionListFailed: true }, "67.0")));
+    for (const c of e.csv) {
+      assert.match(c.name, /-not-complete\.csv$/);
+      assert.ok(c.rows.some((r) => r[0] === `Note: ${apiVersionNote({ versionListFailed: true }, "67.0")}`));
+    }
+  });
+
+  await test("version: with failures or other gaps the point is made once at the end; while unknown nothing is clean", () => {
+    const vi = { gap: true, note: "" };
+    const failing = { status: "ok", result: { ...cleanState.result, things: 2 } };
+    const secs = SECTIONS.slice(0, 2);
+    const top = topSentence(secs, new Map([[secs[0].id, failing], [secs[1].id, cleanState]]), BOUNDS, vi);
+    assert.equal(top.split(NEWER).length - 1, 1, top);
+    assert.ok(top.endsWith(NEWER));
+    const part = { status: "ok", result: { ...cleanState.result, caps: ["cut"] } };
+    const top2 = topSentence(secs, new Map([[secs[0].id, part], [secs[1].id, cleanState]]), BOUNDS, vi);
+    assert.equal(top2.split(NEWER).length - 1, 1, top2);
+    const pending = versionInfo(secs, new Map(), { pending: true });
+    assert.match(topSentence(secs, new Map(), BOUNDS, pending), /^Still checking/);
+    const states = new Map(secs.map((s) => [s.id, cleanState]));
+    assert.equal(sectionTone(cleanState, versionInfo(secs, states, { pending: true })), "partial");
+    assert.ok(!/^Nothing failed/.test(topSentence(secs, states, BOUNDS, versionInfo(secs, states, { pending: true }))));
+  });
+
+  await test("version: only the version list got a 401: it counts as a gap and the note says the session looks expired and what to do", async () => {
+    const { states, version } = await readEmptyOrg(401);
+    assert.deepEqual(version, { failed: true, login: true, version: "67.0" });
+    const e = everything(states, version);
+    assert.ok(e.vi.gap);
+    assert.match(e.vi.note, /^Your Salesforce session looks expired/);
+    assert.match(e.vi.note, /version 67\.0/);
+    assert.match(e.vi.note, /Reload the Salesforce tab, then press Refresh\.$/);
+    assert.match(e.top, /but failures in newer features may be missing\.$/);
+    assert.deepEqual(e.tones, SECTIONS.map(() => "partial"));
+    assert.ok(e.text.includes(e.vi.note));
+    for (const c of e.csv) assert.ok(c.rows.some((r) => r[0] === `Note: ${e.vi.note}`) && /-not-complete\.csv$/.test(c.name));
+  });
+
+  await test("version: a 401 on the version list and on the sections is not said a third time", () => {
+    const lost = { status: "login", problem: { message: SESSION_EXPIRED_TEXT } };
+    const all = new Map(SECTIONS.map((s) => [s.id, lost]));
+    const vi = versionInfo(SECTIONS, all, { failed: true, login: true, version: "67.0" });
+    assert.deepEqual(vi, { gap: false, note: "" });
+    assert.equal(topSentence(SECTIONS, all, BOUNDS, vi), SESSION_EXPIRED_TEXT);
+    const some = new Map(SECTIONS.map((s, i) => [s.id, i === 0 ? lost : cleanState]));
+    assert.deepEqual(versionInfo(SECTIONS, some, { failed: true, login: true, version: "67.0" }), { gap: false, note: "" });
+    assert.equal(versionInfo(SECTIONS, some, { failed: true, login: false, version: "67.0" }).gap, true);
+  });
+
+  await test("version: a good read says nothing about the version, and a Refresh after a bad one leaves nothing behind", async () => {
+    const bad = await readEmptyOrg(503);
+    assert.equal(versionInfo(SECTIONS, bad.states, bad.version).gap, true);
+    const good = await readEmptyOrg(0);
+    assert.deepEqual(good.version, { failed: false, login: false, version: "68.0" });
+    const e = everything(good.states, good.version);
+    assert.deepEqual(e.vi, { gap: false, note: "" });
+    assert.equal(e.top, `Nothing failed ${BOUNDS.phrase}. We checked flows, background jobs, data loads and deployments.`);
+    assert.deepEqual(e.tones, SECTIONS.map(() => "clean"));
+    assert.ok(!e.text.includes("newer features"));
+    for (const c of e.csv) { assert.ok(!/-not-complete/.test(c.name)); assert.ok(!c.rows.some((r) => /^Note:/.test(r[0]))); }
+    assert.equal(versionInfo(SECTIONS, good.states, null).gap, false, "no reading, nothing said");
+    const page = read("tools/what-broke/what-broke.js");
+    assert.match(page, /state\.version = \{ pending: true \};/, "every Refresh starts with the version unknown");
+    assert.match(page, /state\.version = null;/, "a cleared reading forgets it");
+  });
+
+  await test("runSections: the version result is known before any section is delivered", async () => {
+    const order = [];
+    const api = { apiVersion: "67.0", async get(p) { if (p === "/services/data/") throw new SalesforceError("x", { status: 503 }); return { done: true, totalSize: 0, records: [] }; } };
+    const sec = { id: "a", title: "A", short: "a", noun: ["a", "as"], read: async () => ({ things: 0, headline: "", groups: [], info: [], caps: [], notChecked: [], csvRows: [] }) };
+    await runSections(api, [sec], BOUNDS, { onUpdate: (id, st) => order.push(st.status), onVersion: () => order.push("version") });
+    assert.equal(order[0], "version");
   });
 
   // ---------- a page left open: the connection is made again for every reading ----------
@@ -1286,8 +1426,9 @@ export async function run(test) {
     assert.doesNotMatch(page, /SESSION_EXPIRED_TEXT/, "a lost login is said in the answer and the sections, not again here");
     assert.match(page, /sectionCsv\(section, st, extraNotes\(\)\)/);
     assert.match(page, /csvFileName\(section, st, stamp\(\), extraNotes\(\)\)/);
-    assert.match(page, /notes: extraNotes\(\)/);
-    assert.match(page, /state\.versionNote = "";/);
+    assert.match(page, /version: state\.version/);
+    assert.match(page, /state\.version = null;/);
+    assert.match(page, /state\.version = \{ pending: true \};/);
     assert.match(SESSION_EXPIRED_TEXT, /session has expired/);
   });
 

@@ -79,10 +79,11 @@ export function buildLoadResult(details, names, { inPeriod = details.length, che
   const caps = [];
   if (listCapped) caps.push(`The list of loads is long and was read only up to ${MAX_LIST_PAGES} pages, so some loads in this period may be missing.`);
   const looked = checked + couldNotRead; // the newest loads asked about
-  if (inPeriod > looked) caps.push(`${nf(inPeriod)} loads ran in this period. Only the newest ${nf(looked)} were checked; the older ${nf(inPeriod - looked)} were not.`);
+  if (inPeriod > looked) caps.push(`${nf(inPeriod)} loads ran in this period. Only the newest ${nf(looked)} were ${couldNotRead ? "looked at" : "checked"}; the older ${nf(inPeriod - looked)} were not${couldNotRead ? " checked" : ""}.`);
   if (couldNotRead) caps.push(`${nf(couldNotRead)} ${couldNotRead === 1 ? "load" : "loads"} could not be read, so ${couldNotRead === 1 ? "it is" : "they are"} not counted.`);
   const total = `${listCapped ? "at least " : ""}${nf(inPeriod)}`;
-  const coverage = inPeriod > looked ? `the newest ${nf(looked)} of ${total} data loads`
+  const coverage = inPeriod > looked
+    ? (couldNotRead ? `${nf(checked)} of the newest ${nf(looked)} data loads (${total} in all)` : `the newest ${nf(looked)} of ${total} data loads`)
     : couldNotRead ? `${nf(checked)} of ${total} data loads`
       : listCapped ? `the ${nf(inPeriod)} data loads that were listed` : "";
   return {
