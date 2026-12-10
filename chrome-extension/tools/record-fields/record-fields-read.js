@@ -6,7 +6,7 @@
 // (SELECT FIELDS(ALL), or explicit field names when Salesforce refuses that): a record GET (/sobjects/<Object>/<Id>)
 // would set the record's LastViewedDate and change the person's "Recently viewed", and this page must not.
 // Nothing is written or stored.
-import { soqlString, chunk } from "../../shared/sfconn.js";
+import { soqlString, chunk, useNewestVersion } from "../../shared/sfconn.js";
 import { NAME_RE, PlainError, lookupTargets } from "./record-fields-logic.js";
 import { looksLikeId } from "../../shared/recordid.js";
 
@@ -128,6 +128,7 @@ async function isDeleted(api, obj, id) {
  *  deleted, not found) and the original error for an expired login (401) or a lost connection. */
 export async function readRecord(api, id, { progress } = {}) {
   if (!looksLikeId(id)) throw new PlainError("That is not a record Id.");
+  await useNewestVersion(api); // before the first versioned read (the describe cache is not keyed by version): fields only the newest version has are then listed
   progress?.("Finding which object this Id belongs to…");
   const objects = (await api.describeGlobal()).sobjects || [];
   const prefix = id.slice(0, 3);
@@ -154,5 +155,5 @@ export async function readRecord(api, id, { progress } = {}) {
   }
   progress?.("Naming the linked records…");
   const { links, problems } = await readLinks(api, fields, record, objects, progress);
-  return { id: typeof record.Id === "string" ? record.Id : id, object: { name: obj.name, label: obj.label }, fields, record, links, problems, notReturned, readAt: new Date() };
+  return { id: typeof record.Id === "string" ? record.Id : id, object: { name: obj.name, label: obj.label }, fields, record, links, problems, notReturned, versionUnknown: api.versionListFailed === true, readAt: new Date() };
 }

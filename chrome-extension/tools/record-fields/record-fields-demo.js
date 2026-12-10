@@ -126,6 +126,7 @@ const fail = (status, message, errorCode) => reply(status, [{ message, errorCode
 export async function demoFetch(url) {
   const u = new URL(url, "https://demo.invalid");
   const p = u.pathname.replace(/^\/services\/data\/v[\d.]+/, "");
+  if (u.pathname === "/services/data/") return reply(200, [{ version: "66.0" }, { version: "67.0" }]);
   if (p === "/sobjects/") return reply(200, { sobjects: OBJECTS });
   let m = /^\/sobjects\/([^/]+)\/describe\/$/.exec(p);
   if (m) return DESCRIBE[m[1]] ? reply(200, { name: m[1], label: OBJECTS.find((o) => o.name === m[1])?.label, fields: DESCRIBE[m[1]] }) : fail(403, "You do not have access to this object.", "INSUFFICIENT_ACCESS");

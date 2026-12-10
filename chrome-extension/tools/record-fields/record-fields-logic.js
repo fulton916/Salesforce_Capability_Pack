@@ -230,6 +230,11 @@ export function linkProblemText(links) {
   return n ? `The names of ${n} linked record${n === 1 ? "" : "s"} could not be read, so ${n === 1 ? "its Id is" : "their Ids are"} shown instead. They are marked on the rows.` : "";
 }
 
+/** One sentence when the org's newest Salesforce version could not be checked, or "". */
+export function versionNoteText(facts) {
+  return facts?.versionUnknown ? "The newest Salesforce version could not be checked, so fields added in the latest release may be missing." : "";
+}
+
 /** One sentence about the fields Salesforce did not return (their queries failed), or "". Says how many. */
 export function notReturnedText(names = []) {
   const n = names.length;

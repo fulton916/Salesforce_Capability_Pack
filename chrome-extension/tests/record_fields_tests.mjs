@@ -13,7 +13,7 @@ import { SfApi } from "../shared/sfconn.js";
 import { toCsv } from "../shared/csv.js";
 import {
   parseInput, errorWords, PlainError, formatValue, formatDate, formatDateTime, formatTime, plainFromHtml, typeWords, buildRows, filterRows, countText,
-  topFacts, copyText, csvRows, lookupTargets, linkProblemText, notReturnedText, NO_RECORD_TYPE, EMPTY_WORD, NOT_RETURNED, HIDDEN_NOTE,
+  topFacts, copyText, csvRows, lookupTargets, linkProblemText, notReturnedText, versionNoteText, NO_RECORD_TYPE, EMPTY_WORD, NOT_RETURNED, HIDDEN_NOTE,
 } from "../tools/record-fields/record-fields-logic.js";
 import { readRecord, splitFields } from "../tools/record-fields/record-fields-read.js";
 import { demoFetch, IDS, DEMO_HINTS, OBJECTS } from "../tools/record-fields/record-fields-demo.js";
@@ -252,6 +252,27 @@ export async function run(test) {
     }
   });
 
+  await test("record-fields: the page asks for the org's newest version once, before the first versioned read, and Refresh does not ask again", async () => {
+    const log = [];
+    const api = demoApi(log);
+    await readRecord(api, IDS.account);
+    await readRecord(api, IDS.account);
+    const lists = log.filter((x) => new URL(x.url).pathname === "/services/data/");
+    assert.equal(lists.length, 1);
+    assert.equal(log.indexOf(lists[0]), 0);
+    assert.equal(api.apiVersion, "67.0");
+    assert.ok(log.slice(1).every((x) => /\/services\/data\/v67\.0\//.test(x.url)));
+    assert.equal((await readRecord(api, IDS.account)).versionUnknown, false);
+  });
+
+  await test("record-fields: when the version list cannot be read the page says so in one plain sentence", async () => {
+    const api = new SfApi({ apiHost: "demo.invalid", sessionId: "demo", fetchImpl: async (url, init) => (new URL(url).pathname === "/services/data/" ? { ok: false, status: 500, text: async () => "[]" } : demoFetch(url, init)) });
+    const facts = await readRecord(api, IDS.account);
+    assert.equal(facts.versionUnknown, true);
+    assert.equal(versionNoteText(facts), "The newest Salesforce version could not be checked, so fields added in the latest release may be missing.");
+    assert.equal(versionNoteText({ versionUnknown: false }), "");
+  });
+
   await test("record-fields: the record is read with a query only; no request goes to /sobjects/<Object>/<Id> (that sets LastViewedDate)", async () => {
     for (const id of [IDS.account, IDS.contact, IDS.case, IDS.task, IDS.opportunity, IDS.big, IDS.notFound, IDS.deleted]) {
       const log = [];
@@ -259,7 +280,7 @@ export async function run(test) {
       assert.ok(log.length >= 3);
       for (const { url } of log) {
         const p = new URL(url).pathname.replace(/^\/services\/data\/v[\d.]+/, "");
-        assert.ok(p === "/sobjects/" || /^\/sobjects\/\w+\/describe\/$/.test(p) || p === "/query/" || p === "/queryAll/", `${id}: ${p}`);
+        assert.ok(new URL(url).pathname === "/services/data/" || p === "/sobjects/" || /^\/sobjects\/\w+\/describe\/$/.test(p) || p === "/query/" || p === "/queryAll/", `${id}: ${p}`);
       }
     }
     const log = [];
