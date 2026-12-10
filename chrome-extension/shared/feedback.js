@@ -15,6 +15,7 @@ export const FEEDBACK_TOOLS = {
   psg: "Compare permission set groups (extension)",
   access: "User access summary and comparison (extension)",
   eac: "Einstein Activity Capture (email and calendar) (extension)",
+  broke: "What broke since yesterday? (extension)",
   hierarchy: "Territory & role hierarchy (extension)",
   record: "Why can a user see this record? (extension)",
   flows: "Where is it used? (extension)",

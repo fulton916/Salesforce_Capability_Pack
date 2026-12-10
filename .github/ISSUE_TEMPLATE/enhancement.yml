@@ -18,6 +18,7 @@ body:
         - Compare permission set groups (extension)
         - User access summary and comparison (extension)
         - Einstein Activity Capture (email and calendar) (extension)
+        - What broke since yesterday? (extension)
         - Territory & role hierarchy (extension)
         - Why can a user see this record? (extension)
         - Where is it used? (extension)

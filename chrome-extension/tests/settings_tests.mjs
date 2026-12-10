@@ -535,7 +535,7 @@ export async function run(test) {
     const st = fakeStorage();
     const store = createSettingsStore(TOOLS, st);
     await store.moveTool("user-access", -1);
-    assert.deepEqual(st.data.toolOrder.slice(0, 3), ["user-access", "compare-groups", "hierarchy"]);
+    assert.deepEqual(st.data.toolOrder.slice(0, 3), ["user-access", "compare-groups", DEFAULT[2]]);
     await store.moveTool("user-access", -1); // already first
     await store.moveTool("error-tracer", 1); // already last
     await store.moveTool("ghost", 1); // unknown
@@ -544,7 +544,7 @@ export async function run(test) {
     assert.deepEqual(st.data.toolOrder, DEFAULT);
     await store.moveTool("compare-groups", 1);
     await store.moveTool("compare-groups", 1);
-    assert.deepEqual(st.data.toolOrder.slice(0, 3), ["user-access", "hierarchy", "compare-groups"]);
+    assert.deepEqual(st.data.toolOrder.slice(0, 3), ["user-access", DEFAULT[2], "compare-groups"]);
   });
 
   await test("order store: placeTool puts a tool at a place (dragging); the same place stores nothing", async () => {

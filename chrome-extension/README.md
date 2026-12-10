@@ -3,7 +3,7 @@
 (Formerly the `sf-psg-compare` folder. Saved group files still use the schema ids `sf-psg-snapshot/1`, `/2` and `/3`.)
 
 A Chrome extension with read-only tools: **Compare permission set groups**, **User access summary and
-comparison**, **Einstein Activity Capture (email and calendar)**, **Territory & role hierarchy**, **Why can a user see this record?**, **Where is it used?**,
+comparison**, **What broke since yesterday?**, **Einstein Activity Capture (email and calendar)**, **Territory & role hierarchy**, **Why can a user see this record?**, **Where is it used?**,
 **Page details for a ticket**, **Error Tracer: read a debug log**, **Where does a user get this permission?**, **Who has this permission?**, **Why can't this user log in?** and
 **Search the Setup Audit Trail** and **Why does this case have this owner?**. A developer tool, **Run a query (SOQL)**, is off until you turn on "Show developer tools in the menu" in Settings.
 
@@ -426,6 +426,28 @@ How it reads: from the permission side, not user by user. It reads every permiss
 Try it: `python dev/dev_server.py --no-org`, then open
 <http://127.0.0.1:8765/tools/who-has/who-has.html?demo=1> (a made-up org with a few thousand made-up people, covering a profile, a direct permission set, a group, muting, a session-based set, an ended assignment, an inactive user, Modify All Data, and a part that could not be read). Not yet checked in the user's own Chrome against a real org.
 
+## What broke since yesterday?
+
+Use it first thing in the morning: it shows what failed in this org since yesterday, in plain words, before users report it.
+It is read-only (only `SELECT` queries and `GET` requests) and nothing is saved. It reads four places side by side, each on its
+own: **Flows**, **Background jobs**, **Data loads** and **Deployments**. Results show as they arrive.
+
+- **The period.** Since yesterday 12:00 AM (the default), the last 24 hours, the last 3 days, the last 7 days, or a date and time you choose. The page states the exact start and your time zone.
+- **The answer at the top**, in one sentence with the total, for example "3 things failed since yesterday, 12:00 AM: 2 flows and 1 data load." A part that could not be read is never counted as clean: the sentence says "We could not check deployments." A list that was only partly checked is never called clean either: with 400 data loads in the period and the newest 100 checked, none failed, the sentence says "We found nothing that failed ..., but we did not check everything: only the newest 100 of 400 data loads were checked." (when some of those 100 could not be read, the numbers say so: "only 97 of the newest 100 data loads (400 in all) were checked") and the section is marked "Not fully checked". If only some parts lost the login, the sentence says what was found, then that the session expired and which parts were not checked. The sentence counts **things** (flows, job classes, loads, deployments); each section says how many **times** they failed.
+- **Each section** shows its count, a plain sentence, the details (open them), a link to the matching Setup page, and a CSV for Excel. A section with nothing says what was checked. A section that could not be read says so in its own colour and words.
+- **A list of API versions that could not be read is not called clean.** The page then uses an older API version, so rows about newer features may be missing. With nothing found the sentence is "We found nothing that failed ..., but failures in newer features may be missing.", every section shows "Not fully checked", and the note near "Read at" (also in the copy and every CSV) explains it. If the session has expired (only that read got a 401) the note says so and asks you to reload the Salesforce tab, then press Refresh; when the sections also lost the login, only their wording is shown.
+- **A file that is not the whole story says so.** When something was cut or not checked (for example scheduled jobs, a deployment whose reason could not be read, or the API version list), the CSV file name ends in `-not-complete` and its last lines start with `Note:` and repeat the page's sentences; the same notes are in the copied summary. A complete file has neither.
+- **Copy a summary** gives plain text for the morning call with the same facts (short: for a deployment, the first problem and how many others). **Download CSV for Excel** in each section holds every fact the page shows, and for a deployment every problem it read.
+- **Deployments say what went wrong.** For the newest 20 failed deployments the page reads the deployment's own result and shows, as text, the first 5 components that failed (type, name, line and problem), the first 5 failed tests and the first 5 code coverage warnings, then "and N more". It also shows the change set's name when there is one and the deployment Id. If one reason cannot be read, that deployment says so and the others still show. A deployment or validation that passed is never read.
+- **A page left open for a day** finds the login again at every Refresh: after the session expired, reload the Salesforce tab (log in if it asks), then press Refresh. If the browser is now logged in to a different org, the page says so and reads nothing.
+- **A page left open past midnight** says "press Refresh for a new reading" next to "Read at", because "since yesterday" has moved on.
+- **A start you cannot use** (empty, in the future, or before the year 2000) shows a plain message and clears the earlier results.
+- **What it cannot see** is written on the page: flows that handle their own error with a fault path, runs Salesforce no longer keeps, and screen flows (not tested).
+
+What each section reads: flow runs that ended in an error (`FlowInterview`, repeats grouped by flow, step and message; the Error text has links in it, so tags are removed and it is shown as text); Apex jobs with a failed status or errors (`AsyncApexJob`, grouped by class) and scheduled jobs in an error state (`CronTrigger`); Bulk API loads (`GET /jobs/ingest`, 2.0 and the older 1.0 ones, which Salesforce lists in no fixed order, then the detail of at most 100 loads in the period, three at a time, because only the detail has the count of failed rows; exports, which are queries and not loads, are left out); deployments that failed, partly succeeded or were canceled (Tooling `DeployRequest`, and for the newest 20 the deployment's result at `/metadata/deployRequest/<id>?includeDetails=true`). Each read has a cap and the page says when it was hit. Nothing is written, and row data and result files are never fetched.
+
+Try it without an org: <http://127.0.0.1:8765/tools/what-broke/what-broke.html?demo=1> (a made-up org with failures of each kind, one made-up org with parts that could not be read, one where nothing failed and one where a long list was only partly checked).
+
 ## Search the Setup Audit Trail
 
 Use it when you need to know **who changed what in Setup**. Setup's "View Setup Audit Trail" page shows only the latest
@@ -552,6 +574,7 @@ push it by policy.
    **Territory & role hierarchy** ("See the whole territory or role tree; export it for Excel"),
    **Why can a user see this record?** ("Explain who can see the record open in this tab, and why"),
    **Where is it used?** ("Find the flows, Apex, page layouts, validation rules and other places that use an object, a field or a record Id"),
+   **What broke since yesterday?** ("See in plain words what failed in this org: flows, background jobs, data loads and deployments"),
    **Einstein Activity Capture (email and calendar)** ("See who is in each configuration and who is not connected; prepare adds, moves and removes for Salesforce Inspector"),
    **Page details for a ticket** ("Copy who you are, which org and which page, to paste into a
    ticket"), **Error Tracer: read a debug log** ("See what failed, where and for which user, from a
@@ -961,7 +984,7 @@ one again, or press **Show all tools**, to bring it back. Each change saves at o
 
 **Change the order.** The menu lists the tools in the order Settings shows them. Moves stay inside a group: a developer tool moves only among developer tools, and the first and last tool of each group have that arrow switched off. Press the up or down arrow beside a tool to move it
 one place (the arrow stays under your keyboard focus, so you can press it again), or drag a row to a new place. The default order is:
-Compare permission set groups, User access summary and comparison, Territory & role hierarchy, Why can a user see this record?,
+Compare permission set groups, User access summary and comparison, What broke since yesterday?, Territory & role hierarchy, Why can a user see this record?,
 Where is it used?, Where does a user get this permission?, Who has this permission?, Why can't this user log in?, Search the Setup Audit Trail, Why does this case have this owner?,
 Einstein Activity Capture (email and calendar), Page details for a ticket, Error Tracer: read a debug log. The developer group has one tool so far: Run a query (SOQL). **Put tools back in the default order** returns both groups to it and does not change which tools are on
 or off. Tools you have turned off still show in Settings, so you can move them and turn them back on.
@@ -1082,6 +1105,7 @@ Each tool has its own folder under `tools/`: `<tool>.html/.js/.css` is the page,
 | `tools/login-check/login-check-logic.js` | Plain words for sign-in statuses, the headline order, login hours and IP ranges, the passkey rule, the copy text and the demo's made-up org. Pure, no browser APIs |
 | `tools/login-check/login-check-read.js` | The queries (`SELECT` only) for the user, lock state, Login History, Verification History, assignments, the org time zone and one profile's Tooling `Metadata`; each part fails on its own |
 | `tools/who-grants/who-grants-read.js` | Reads the user's assignments, groups, parts, muting sets and the object or field permissions for one permission (GET and `SELECT` only; the newest API version for this page only) |
+| `tools/what-broke/what-broke.*`, `what-broke-logic.js`, `what-broke-read.js`, `what-broke-sections.js`, `what-broke-flows.js`, `what-broke-jobs.js`, `what-broke-loads.js`, `what-broke-deploys.js`, `what-broke-demo.js` | The "What broke since yesterday?" page: the frame (period, answer, copy, CSV, the section contract) and one small module per section; the demo is a made-up org behind the same reads. GET and SELECT only |
 | `tools/who-has/who-has.*` | The "Who has this permission?" page (html, js, extra css on top of `shared/pack.css`, `shared/user-picker.css` and `shared/permission-pages.css`) |
 | `tools/who-has/who-has-logic.js` | Turns what was read into the people, the places, what is not counted, the counts, the "at least" / "up to" / "about" wording and the caveats (groups being recalculated, session activation not known), the CSV and the copy text. Pure, no browser APIs |
 | `tools/who-has/who-has-read.js` | Reads every permission set, the groups, the object or field permissions and then the assignments of the places that can give it, in chunks with progress and Stop (GET and `SELECT` only) |
