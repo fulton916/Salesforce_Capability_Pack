@@ -14,14 +14,15 @@ import { TOOLS } from "../shared/tool-list.js";
 import { FEEDBACK_TOOLS } from "../shared/feedback.js";
 import {
   PERIODS, DEFAULT_PERIOD, periodBounds, formatClock, zonedToMs, soqlDate, htmlToText, plainProblem, tally, topSentence, sectionHeadline, sectionTone,
-  summaryText, sectionCsv, whenText, joinWords, countOf,
+  summaryText, sectionCsv, whenText, joinWords, countOf, readAtText, formatUtc,
 } from "../tools/what-broke/what-broke-logic.js";
 import { queryRows, runSections, inBatches } from "../tools/what-broke/what-broke-read.js";
 import { SECTIONS } from "../tools/what-broke/what-broke-sections.js";
 import { flowsSection, buildFlowResult, flowQuery, stripRunStamp, MAX_RUNS } from "../tools/what-broke/what-broke-flows.js";
 import { jobsSection, buildJobResult, jobQuery, scheduledQuery, jobFailed } from "../tools/what-broke/what-broke-jobs.js";
-import { loadsSection, buildLoadResult, loadFailed, MAX_DETAILS, MAX_LIST_PAGES, DETAIL_AT_A_TIME } from "../tools/what-broke/what-broke-loads.js";
-import { deploysSection, buildDeployResult, deployQuery } from "../tools/what-broke/what-broke-deploys.js";
+import { loadsSection, buildLoadResult, loadFailed, listLoads, MAX_DETAILS, MAX_LIST_PAGES, DETAIL_AT_A_TIME } from "../tools/what-broke/what-broke-loads.js";
+import { deploysSection, buildDeployResult, deployQuery, parseReason, reasonPath, DEPLOY_ID, MAX_REASONS, REASONS_AT_A_TIME } from "../tools/what-broke/what-broke-deploys.js";
+import { useNewestVersion } from "../shared/sfconn.js";
 import { demoApi, DEMO_KINDS } from "../tools/what-broke/what-broke-demo.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -128,6 +129,31 @@ export async function run(test) {
 
   // ---------- text from the org ----------
 
+  await test("what broke: a start before the year 2000, in the future or empty is refused with a plain sentence", () => {
+    const now = new Date(Date.UTC(2026, 11, 9, 15, 30));
+    for (const v of ["0001-01-01T00:00", "0099-06-01T10:00", "1999-12-31T23:59"]) {
+      const b = periodBounds("custom", now, v, "UTC");
+      assert.equal(b.ok, false, v);
+      assert.equal(b.error, "Choose a start in the year 2000 or later.");
+    }
+    assert.equal(periodBounds("custom", now, "2000-01-01T00:00", "UTC").ok, true);
+    assert.equal(periodBounds("custom", now, "2027-01-01T00:00", "UTC").error, "The start must be before now.");
+    assert.match(periodBounds("custom", now, "", "UTC").error, /Choose a date and a time/);
+  });
+
+  await test("what broke: the Read at line asks for a new reading once the day has changed", () => {
+    const at = Date.UTC(2026, 11, 9, 15, 30);
+    assert.equal(readAtText(at, at + 3600000, "UTC"), "Read at 2026-12-09 3:30 PM.");
+    assert.match(readAtText(at, Date.UTC(2026, 11, 10, 0, 5), "UTC"), /^Read at 2026-12-09 3:30 PM\. The day has changed since then: press Refresh for a new reading\.$/);
+    // the day is the person's own: 23:30 UTC is already the next day in a zone ahead of UTC
+    assert.match(readAtText(Date.UTC(2026, 11, 9, 23, 0), Date.UTC(2026, 11, 9, 23, 40), "Asia/Tokyo"), /^Read at 2026-12-10 8:00 AM\.$/);
+    assert.match(readAtText(Date.UTC(2026, 11, 9, 14, 0), Date.UTC(2026, 11, 9, 16, 0), "Asia/Tokyo"), /press Refresh/);
+    assert.equal(readAtText(null, at, "UTC"), "");
+    const page = read("tools/what-broke/what-broke.js");
+    assert.ok(page.includes("readAtText(state.readAt"), "the page draws it");
+    assert.ok(/setInterval\(drawReadAt/.test(page), "and keeps it up to date while the page stays open");
+  });
+
   await test("what broke: tags in Salesforce's text become plain text, never HTML", () => {
     assert.equal(htmlToText(FLOW_LINK), "This error occurred when the flow tried to create records: REQUIRED_FIELD_MISSING: Required fields are missing: [Name]. You can look up ExceptionCode values in the SOAP API Developer Guide.");
     assert.equal(htmlToText("a<br>b<br/>c"), "a b c");
@@ -136,6 +162,27 @@ export async function run(test) {
     assert.equal(htmlToText(null), "");
     assert.equal(htmlToText("  two\n\n lines "), "two lines");
     assert.equal(htmlToText("1 < 2"), "1 < 2", "a < that never closes is just a letter");
+  });
+
+  await test("what broke: only real tags are removed; a bare < or > and odd input are kept as text", () => {
+    assert.equal(htmlToText("x < y and a > b <3"), "x < y and a > b <3");
+    assert.equal(htmlToText("1<2>3"), "1<2>3");
+    assert.equal(htmlToText("a <b> c"), "a c");
+    assert.equal(htmlToText("<b>bold</b> and <i"), "bold and <i", "an unclosed tag is kept");
+    assert.equal(htmlToText("<a title=\"x>y\">link</a>"), "link", "a > inside quotes does not end the tag");
+    assert.equal(htmlToText("<a href='it's>t</a> z"), "t z", "a quote that never closes does not eat the text");
+    assert.equal(htmlToText("<!-- note -->k"), "k");
+    assert.equal(htmlToText("<"), "<");
+    assert.equal(htmlToText("<<b>>x"), "<>x");
+    assert.equal(htmlToText("&lt;b&gt; &amp;amp; &#60;"), "<b> &amp; <", "entities turn into letters once, after the tags");
+    assert.equal(htmlToText("a<br>b</p>c<brx>d"), "a b cd");
+    assert.equal(htmlToText("&bogus; &#99999999999;"), "&bogus; &#99999999999;");
+    for (const unit of ["<a", "<a x='", "<a x=\"y>", "a < b ", "<a<b>"]) {
+      const t0 = Date.now();
+      const out = htmlToText(unit.repeat(100000) + ">");
+      assert.ok(typeof out === "string");
+      assert.ok(Date.now() - t0 < 2000, `a long odd text stays fast (${JSON.stringify(unit)}: ${Date.now() - t0} ms)`);
+    }
   });
 
   // ---------- flows ----------
@@ -266,7 +313,7 @@ export async function run(test) {
     const b = r.groups.find((g) => g.title === "ZZ_Batch");
     assert.deepEqual(b.lines.find((l) => l[0] === "Items with errors"), ["Items with errors", "2 of 10"]);
     assert.ok(r.groups.some((g) => g.title === "A future method"));
-    assert.match(r.headline, /^3 job classes failed, 5 runs in all\.$/);
+    assert.match(r.headline, /^3 background jobs failed: 3 Apex classes \(5 runs in all\)\.$/, "the same words as the answer at the top");
     assert.equal(r.notChecked.length, 0);
   });
 
@@ -401,6 +448,72 @@ export async function run(test) {
     assert.match(r.groups[0].lines.find((l) => l[0] === "Started by")[1], /name could not be read \(005000000000009AAA\)/);
   });
 
+  await test("loads: the list has no fixed order, and a full page cap only says some loads may be missing", async () => {
+    const oldFirst = [loadListRow(loadId(3), 300), loadListRow(loadId(1), 10), loadListRow(loadId(2), 20)];
+    const api = loadsApi({ list: oldFirst, pages: 1, detail: (id) => ({ id, numberRecordsProcessed: 1, numberRecordsFailed: 0, state: "JobComplete", operation: "insert", object: "Account" }) });
+    const out = await listLoads(api, BOUNDS.from);
+    assert.deepEqual(out.jobs.map((j) => j.id), [loadId(1), loadId(2), loadId(3)], "newest first whatever order it came in");
+    const r = buildLoadResult([], new Map(), { listCapped: true });
+    assert.match(r.caps[0], /so some loads in this period may be missing\.$/);
+    assert.ok(!/older/i.test(r.caps[0]), "never says the missing ones are older");
+  });
+
+  await test("loads: an older-style (Classic, Bulk API 1.0) load that is Closed is read, said in plain words, and counted when rows failed", async () => {
+    const api = loadsApi({
+      list: [loadListRow(loadId(1), 30, { jobType: "Classic", state: "Closed", operation: "update", object: "Opportunity" })],
+      detail: (id) => ({ id, jobType: "Classic", state: "Closed", numberRecordsProcessed: 40, numberRecordsFailed: 3, operation: "update", object: "Opportunity", createdById: "005000000000001AAA" }),
+    });
+    const r = await loadsSection.read(api, BOUNDS);
+    assert.equal(r.things, 1);
+    const g = r.groups[0];
+    assert.match(g.lines.find((l) => l[0] === "State")[1], /^Finished \(Salesforce says "Closed" even when some rows were refused\)$/);
+    assert.equal(g.lines.find((l) => l[0] === "Bulk API")[1], "1.0 (older style)");
+    assert.ok(!loadsSection.cannotSee.some((c) => /1\.0 loads .*may not be listed/.test(c)), "the untrue sentence is gone");
+    assert.match(loadsSection.checked, /1\.0/);
+    const quiet = buildLoadResult([{ id: loadId(1), jobType: "Classic", state: "Closed", numberRecordsProcessed: 4, numberRecordsFailed: 0, operation: "insert", object: "Lead", _when: NOW }], new Map());
+    assert.equal(quiet.things, 0, "closed with no failed rows is not a failure");
+  });
+
+  await test("loads: exports (query, queryAll) are not data loads: never read, never counted in the loads checked", async () => {
+    const list = [loadListRow(loadId(1), 10), loadListRow(loadId(2), 20, { operation: "query" }), loadListRow(loadId(3), 30, { operation: "queryAll" })];
+    const api = loadsApi({ list, detail: (id) => ({ id, numberRecordsProcessed: 5, numberRecordsFailed: 0, state: "JobComplete", operation: "insert", object: "Account" }) });
+    const r = await loadsSection.read(api, BOUNDS);
+    assert.equal(api.urls.filter((u) => /jobs\/ingest\/750/.test(u)).length, 1, "only the load's detail is read");
+    assert.match(r.headline, /^No data load failed\. 1 load was checked\.$/);
+    assert.ok(loadsSection.cannotSee.some((c) => /Exports .* not data loads/.test(c)));
+    const out = await listLoads(loadsApi({ list, detail: () => ({}) }), BOUNDS.from);
+    assert.equal(out.exports, 2);
+    assert.match(buildLoadResult([{ id: loadId(1), numberRecordsProcessed: 3, numberRecordsFailed: 1, state: "JobComplete", operation: "insert", object: "Account", _when: NOW }], new Map(), { exports: 2 }).info.join(" "), /2 exports \(queries\) in this period were left out/);
+  });
+
+  await test("loads: the CSV holds the state in words, the Bulk API and what Salesforce says", () => {
+    const r = buildLoadResult([{ id: loadId(1), numberRecordsProcessed: 3, numberRecordsFailed: 2, state: "Failed", operation: "insert", object: "Account", errorMessage: "ZZ <b>bad</b> file", _when: NOW }], new Map());
+    assert.equal(r.csvRows[0].length, loadsSection.csvHeader.length);
+    assert.deepEqual(r.csvRows[0].slice(6), ["Failed", "2.0", "ZZ bad file"]);
+    const hdr = loadsSection.csvHeader;
+    for (const [label] of r.groups[0].lines) assert.ok(["Object", "What it did", "Started by", "Rows processed", "Rows that failed", "Bulk API", "State", "Salesforce says"].includes(label), label);
+    assert.ok(hdr.includes("Salesforce says") && hdr.includes("State") && hdr.includes("Bulk API"));
+  });
+
+  await test("jobs: the CSV holds every fact the page shows (run under, items with errors, a scheduled job's state)", () => {
+    const rows = [jobRow(1, { ApexClass: { Name: "ZZ_Batch" }, JobType: "BatchApex", Status: "Completed", NumberOfErrors: 2, TotalJobItems: 10, ExtendedStatus: "ZZ boom", CreatedBy: { Name: "Pat Example" } })];
+    const cron = [{ Id: "08e000000000001", CronJobDetail: { Name: "ZZ Nightly" }, State: "ERROR", NextFireTime: null, PreviousFireTime: iso(NOW - 3600000), CreatedDate: iso(NOW - 99999999) }];
+    const r = buildJobResult(rows, cron, { tz: "UTC" });
+    const h = jobsSection.csvHeader;
+    for (const row of r.csvRows) assert.equal(row.length, h.length);
+    const job = r.csvRows.find((x) => x[0] === "ZZ_Batch");
+    const col = (row, name) => row[h.indexOf(name)];
+    assert.equal(col(job, "Items with errors"), "2 of 10");
+    assert.equal(col(job, "Run under"), "Pat Example");
+    assert.equal(col(job, "Salesforce says"), "ZZ boom");
+    assert.equal(col(job, "Kind"), "Batch");
+    const sch = r.csvRows.find((x) => /ZZ Nightly/.test(x[0]));
+    assert.equal(col(sch, "Kind"), "Scheduled job");
+    assert.equal(col(sch, "State"), "Error: Salesforce stopped running it");
+    assert.equal(col(sch, "Last ran (UTC)"), formatUtc(NOW - 3600000));
+    assert.equal(col(sch, "Next run (UTC)"), "");
+  });
+
   // ---------- deployments ----------
 
   const deployRow = (i, over = {}) => ({
@@ -433,7 +546,145 @@ export async function run(test) {
     assert.match(deploysSection.checked, /failed, partly succeeded or were canceled/);
   });
 
+  const compFail = (n, over = {}) => ({ componentType: "ApexClass", fullName: `ZZ_Class${n}`, lineNumber: n, problem: `Problem ${n}`, problemType: "Error", ...over });
+  const testFail = (n) => ({ name: `ZZ_Test${n}`, methodName: "run", message: `Assertion ${n} failed`, stackTrace: "Class.ZZ_Test.run: line 1" });
+  const resultBody = (comps, tests = [], cov = [], extra = {}) => ({ deployResult: { id: "0Af000000000001", numberTestErrors: tests.length, numberTestsTotal: 9, details: { componentFailures: comps, runTestResult: { failures: tests, codeCoverageWarnings: cov } }, ...extra } });
+  const reasonApi = (answer, extra = []) => fakeApi([
+    [(u) => /\/metadata\/deployRequest\//.test(u), (url) => answer(url.pathname.split("/").pop(), url)],
+    [(u, q) => /\/tooling\/query/.test(u) && /FROM DeployRequest/.test(q), (url, q) => rec(extra)],
+  ]);
+
+  await test("deployments: what went wrong is read from the deployment's own result and shown as text, five at a time", async () => {
+    const body = resultBody([1, 2, 3, 4, 5, 6, 7].map((n) => compFail(n)), [testFail(1), testFail(2)], [{ name: "ZZ_Low", message: "Coverage is 40%" }]);
+    const rows = [deployRow(1, { ChangeSetName: "ZZ Spring set" })];
+    const api = reasonApi(() => body, rows);
+    const r = await deploysSection.read(api, BOUNDS);
+    const get = api.urls.find((u) => /deployRequest/.test(u));
+    assert.equal(get, `/services/data/v67.0/metadata/deployRequest/${rows[0].Id}?includeDetails=true`);
+    const g = r.groups[0];
+    const comps = g.lines.filter((l) => l[0] === "Component problem");
+    assert.equal(comps.length, 5, "the first five");
+    assert.equal(comps[0][1], "ApexClass ZZ_Class1 line 1: Problem 1");
+    assert.deepEqual(g.lines.find((l) => l[0] === "Component problems"), ["Component problems", "and 2 more"]);
+    assert.equal(g.lines.filter((l) => l[0] === "Failed test").length, 2);
+    assert.equal(g.lines.some((l) => l[0] === "Failed tests"), false, "no 'and N more' when all are shown");
+    assert.deepEqual(g.lines.find((l) => l[0] === "Coverage warning"), ["Coverage warning", "ZZ_Low: Coverage is 40%"]);
+    assert.deepEqual(g.lines.find((l) => l[0] === "Change set"), ["Change set", "ZZ Spring set"]);
+    assert.deepEqual(g.lines.find((l) => l[0] === "Deployment Id"), ["Deployment Id", rows[0].Id]);
+    assert.match(g.title, /\(change set ZZ Spring set\)$/);
+    assert.match(deployQuery(1), /SELECT Id, Status, CheckOnly, ChangeSetName,/);
+  });
+
+  await test("deployments: the copied summary has the first problem and the number of others; the CSV has every one", async () => {
+    const body = resultBody([1, 2, 3, 4, 5, 6, 7].map((n) => compFail(n)), [testFail(1), testFail(2), testFail(3)]);
+    const r = await deploysSection.read(reasonApi(() => body, [deployRow(1)]), BOUNDS);
+    const brief = r.groups[0].summaryLines;
+    assert.deepEqual(brief.filter((l) => l[0] === "Component problem"), [["Component problem", "ApexClass ZZ_Class1 line 1: Problem 1 (and 6 more)"]]);
+    assert.deepEqual(brief.filter((l) => l[0] === "Failed test"), [["Failed test", "ZZ_Test1.run: Assertion 1 failed (and 2 more)"]]);
+    const states = new Map([["deploys", { status: "ok", result: r }]]);
+    const text = summaryText([deploysSection], states, BOUNDS, { tz: "UTC" });
+    assert.match(text, /Component problem: ApexClass ZZ_Class1 line 1: Problem 1 \(and 6 more\)/);
+    assert.ok(!text.includes("Problem 2"), "the summary is short");
+    const row = r.csvRows[0];
+    const h = deploysSection.csvHeader;
+    assert.equal(row.length, h.length);
+    assert.equal(row[h.indexOf("Component problems")].split("\n").length, 7, "the CSV lists them all");
+    assert.equal(row[h.indexOf("Failed tests")].split("\n").length, 3);
+    assert.equal(row[h.indexOf("Deployment Id")], deployRow(1).Id);
+    assert.equal(row[h.indexOf("Components in all")], 1);
+    assert.equal(row[h.indexOf("Reason")], "");
+  });
+
+  await test("deployments: real examples read from a developer org come out as plain sentences", () => {
+    const p = parseReason({ deployResult: { details: { componentFailures: [
+      { componentType: "ApexClass", fullName: "ZZ_DoesNotCompile", lineNumber: 1, problem: "Illegal assignment from String to Integer" },
+      { componentType: "CustomObjectTranslation", fullName: "Lead-fr", lineNumber: 3, problem: "Invalid picklist value: AU01 in field: Country__c" },
+      { componentType: "CustomObjectTranslation", fullName: "Lead-fr", lineNumber: 3, problem: "Invalid picklist value: AU02 in field: Country__c" },
+    ], runTestResult: {} } } });
+    assert.deepEqual(p.components, [
+      "ApexClass ZZ_DoesNotCompile line 1: Illegal assignment from String to Integer",
+      "CustomObjectTranslation Lead-fr line 3: Invalid picklist value: AU01 in field: Country__c",
+      "CustomObjectTranslation Lead-fr line 3: Invalid picklist value: AU02 in field: Country__c",
+    ]);
+    // one failure as an object, no line, no details at all, markup in the text
+    assert.deepEqual(parseReason(resultBody(compFail(1, { lineNumber: 0, problem: "<b>Bad</b> <script>x</script>" }))).components, ["ApexClass ZZ_Class1: Bad x"]);
+    assert.equal(parseReason({ deployResult: {} }).totalComponents, 0);
+    assert.equal(parseReason(null).totalTests, 0);
+    assert.ok(parseReason(resultBody([compFail(1, { problem: "x".repeat(5000) })])).components[0].length < 500, "a very long text is cut");
+    assert.equal(parseReason({ deployResult: { errorMessage: "ZZ <i>whole</i> failure" } }).says, "ZZ whole failure");
+  });
+
+  await test("deployments: a reason that cannot be read is said so, on its own; the others still show; a lost login stops the section", async () => {
+    const rows = [deployRow(1), deployRow(2), deployRow(3)];
+    const api = reasonApi((id) => (id === rows[1].Id ? err(404, "NOT_FOUND") : resultBody([compFail(1)])), rows);
+    const r = await deploysSection.read(api, BOUNDS);
+    assert.equal(r.things, 3);
+    assert.ok(r.groups[0].lines.some((l) => l[0] === "Component problem"));
+    const bad = r.groups[1].lines.find((l) => l[0] === "What went wrong");
+    assert.equal(bad[1], "The reason could not be read (Salesforce no longer has it). Open the deployment in Setup for the details.");
+    assert.match(r.headline, /The reason could not be read for 1 of them\./);
+    assert.match(r.csvRows[1][deploysSection.csvHeader.indexOf("Reason")], /^could not be read/);
+    const denied = await deploysSection.read(reasonApi(() => err(403, "INSUFFICIENT_ACCESS"), rows), BOUNDS);
+    assert.match(denied.groups[0].lines.find((l) => l[0] === "What went wrong")[1], /Salesforce did not let you read it/);
+    const lost = reasonApi(() => new SalesforceError("expired", { status: 401 }), rows);
+    await assert.rejects(() => deploysSection.read(lost, BOUNDS), (e) => e.status === 401);
+    const empty = await deploysSection.read(reasonApi(() => resultBody([]), [deployRow(1)]), BOUNDS);
+    assert.match(empty.groups[0].lines.find((l) => l[0] === "What went wrong")[1], /listed no component, test or coverage problem/);
+  });
+
+  await test("deployments: only the newest 20, three at a time, and only from a strict Id; the address is built from nothing else", async () => {
+    const rows = Array.from({ length: 25 }, (_, i) => deployRow(i + 1));
+    const api = reasonApi(() => resultBody([compFail(1)]), rows);
+    const r = await deploysSection.read(api, BOUNDS);
+    assert.equal(api.urls.filter((u) => /deployRequest/.test(u)).length, MAX_REASONS);
+    assert.equal(MAX_REASONS, 20);
+    assert.ok(api.maxInFlight <= REASONS_AT_A_TIME, `saw ${api.maxInFlight} at a time`);
+    assert.match(r.headline, /Reasons were read for the newest 20 only/);
+    assert.ok(!r.groups[24].lines.some((l) => l[0] === "Component problem"), "the 21st shows counts only");
+    assert.equal(DEPLOY_ID.test("0Af000000000001"), true);
+    assert.equal(DEPLOY_ID.test("0Af000000000001AAA"), true);
+    for (const bad of ["", "0Af", "0Af000000000001/../x", "0Af0000000000?x=1", "../0Af000000000001", "0Af000000000001\n", "01p000000000001", "0Af0000000000011"]) assert.equal(DEPLOY_ID.test(bad), false, bad);
+    assert.equal(reasonPath("67.0", "0Af000000000001"), "/services/data/v67.0/metadata/deployRequest/0Af000000000001?includeDetails=true");
+    const odd = reasonApi(() => resultBody([compFail(1)]), [deployRow(1, { Id: "0Af../../../query?q=x" })]);
+    const o = await deploysSection.read(odd, BOUNDS);
+    assert.equal(odd.urls.filter((u) => /deployRequest/.test(u)).length, 0, "an Id that does not match is never put in an address");
+    assert.match(o.groups[0].lines.find((l) => l[0] === "What went wrong")[1], /could not be read/);
+  });
+
+  await test("deployments: a deployment that passed is never fetched, and the cannot-see lines are true to what is read", () => {
+    assert.match(deployQuery(1), /Status IN \('Failed', 'SucceededPartial', 'Canceled'\)/, "Succeeded is never selected");
+    assert.ok(!/Salesforce gave no error text/.test(deploysSection.cannotSee.join(" ")), "the old untrue line is gone");
+    assert.ok(deploysSection.cannotSee.some((c) => /newest 20/.test(c)));
+    const src = read("tools/what-broke/what-broke-deploys.js").replace(/\/\/.*$/gm, "");
+    assert.ok(!/api\.(post|patch|put|delete)\b|method\s*:/i.test(src), "reads only");
+  });
+
   // ---------- the read helpers and the runner ----------
+
+  await test("read: the org's newest API version is asked for once, before any section reads", async () => {
+    const seen = [];
+    const api = fakeApi([
+      [(u) => /^\/services\/data\/?$/.test(u.split("?")[0]), [{ version: "66.0" }, { version: "68.0" }]],
+      [(u) => /\/query\//.test(u), (url) => { seen.push(url.pathname); return rec([]); }],
+    ]);
+    const mk = (id) => ({ id, title: id, short: id, noun: [id, id], checked: "x", cannotSee: [], csvHeader: ["a"], read: async (a) => { await a.get(`/services/data/v${a.apiVersion}/query/?q=x`); return { things: 0, headline: "", groups: [], info: [], caps: [], notChecked: [], csvRows: [] }; } });
+    await runSections(api, [mk("a"), mk("b")], BOUNDS);
+    assert.equal(api.urls.filter((u) => /^\/services\/data\/?$/.test(u)).length, 1, "asked once");
+    assert.equal(api.urls[0], "/services/data/", "before any section");
+    assert.deepEqual(seen, ["/services/data/v68.0/query/", "/services/data/v68.0/query/"]);
+    await runSections(api, [mk("a")], BOUNDS);
+    assert.equal(api.urls.filter((u) => /^\/services\/data\/?$/.test(u)).length, 1, "and not again on a refresh");
+    assert.equal(typeof useNewestVersion, "function");
+  });
+
+  await test("page: a refresh with a start that cannot be used clears the old reading instead of leaving it on screen", () => {
+    const page = read("tools/what-broke/what-broke.js");
+    const fn = /function clearReading\([\s\S]*?\n}\n/.exec(page)?.[0] || "";
+    for (const bit of ["state.run++", "state.states = new Map()", "state.bounds = null", '$("#periodLine").textContent = ""', '$("#sections").replaceChildren()', "showError(message)"]) assert.ok(fn.includes(bit), bit);
+    assert.match(page, /if \(!bounds\.ok\) \{ clearReading\(bounds\.error\); return; \}/);
+  });
+
+  // ---------- (the helpers below) ----------
 
   await test("read: queryRows follows pages up to the cap and reports a cap that was hit", async () => {
     const api = fakeApi([
@@ -600,6 +851,17 @@ export async function run(test) {
     assert.ok(states.get("jobs").result.notChecked.includes("scheduled jobs"), "the scheduled jobs could not be read");
     assert.ok(states.get("loads").result.groups.length >= 2);
     assert.ok(states.get("deploys").result.groups.some((g) => g.only));
+    const dg = states.get("deploys").result.groups;
+    assert.ok(dg.some((g) => g.lines.some((l) => l[0] === "Component problem")), "components with their problems");
+    assert.ok(dg.some((g) => g.lines.some((l) => l[0] === "Failed test")), "failed tests");
+    assert.ok(dg.some((g) => g.lines.some((l) => l[0] === "Coverage warning")), "coverage warnings");
+    assert.ok(dg.some((g) => g.lines.some((l) => l[0] === "Component problems" && /^and \d+ more$/.test(l[1]))), "and N more");
+    assert.ok(dg.some((g) => g.lines.some((l) => l[0] === "What went wrong" && /could not be read/.test(l[1]))), "one whose reason could not be read");
+    assert.ok(dg.some((g) => g.changeSet === "Spring fixes"), "a change set");
+    const lg = states.get("loads").result.groups;
+    assert.ok(lg.some((g) => g.api === "1.0 (older style)"), "an older-style load");
+    assert.ok(!lg.some((g) => g.object === "Account" && g.op === "Insert" && g.processed === 900), "the export is left out");
+    assert.match(states.get("loads").result.headline, /4 loads were checked/);
     const bounds = periodBounds("yesterday", new Date(NOW), "", "UTC");
     assert.match(topSentence(SECTIONS, states, bounds), /things failed since yesterday, 12:00 AM: .*flows.*background jobs.*data loads.*deployments\. We could not check scheduled jobs\.$/);
   });

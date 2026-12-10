@@ -6,7 +6,7 @@
 // A job that threw has Status Failed, its message in ExtendedStatus, NumberOfErrors 0 and no CompletedDate (checked in
 // a real org), so NumberOfErrors alone is never used: a job counts when Status is Failed OR NumberOfErrors is above 0.
 import { queryRows } from "./what-broke-read.js";
-import { cleanText, htmlToText, parseSfDate, groupBy, span, soqlDate, formatUtc, formatClock, countOf, distinctList, nf } from "./what-broke-logic.js";
+import { cleanText, htmlToText, parseSfDate, groupBy, span, soqlDate, formatUtc, formatClock, countOf, distinctList, joinWords, nf } from "./what-broke-logic.js";
 
 export const MAX_JOBS = 2000;
 export const MAX_SCHEDULED = 200;
@@ -43,12 +43,16 @@ export function buildJobResult(rows, scheduledRows, { capped = false, scheduledF
     ];
     if (errors) lines.push(["Items with errors", total ? `${nf(errors)} of ${nf(total)}` : nf(errors)]);
     lines.push(["Run under", distinctList(g.rows.map((j) => j.who)) || "not recorded"]);
-    return { title: g.rows[0].cls, times: g.rows.length, first: t.first, last: t.last, lines, scheduled: false };
+    return {
+      title: g.rows[0].cls, times: g.rows.length, first: t.first, last: t.last, lines, scheduled: false,
+      csv: { kind: g.rows[0].type, state: "", says: distinctList(g.rows.map((j) => j.message), 2) || "no message recorded", items: errors ? (total ? `${nf(errors)} of ${nf(total)}` : nf(errors)) : "", who: distinctList(g.rows.map((j) => j.who)) || "not recorded", lastRan: null, nextRun: null },
+    };
   });
   groups.sort((a, b) => (b.last ?? 0) - (a.last ?? 0));
 
   const sched = (scheduledRows || []).map((r) => {
     const when = parseSfDate(r.PreviousFireTime) ?? parseSfDate(r.CreatedDate);
+    const nextRun = parseSfDate(r.NextFireTime);
     return {
       title: `${cleanText(r.CronJobDetail?.Name) || "A scheduled job"} (scheduled job)`,
       times: 1,
@@ -60,6 +64,7 @@ export function buildJobResult(rows, scheduledRows, { capped = false, scheduledF
         ["Next run", r.NextFireTime ? formatClock(parseSfDate(r.NextFireTime), tz) : "none planned"],
       ],
       scheduled: true,
+      csv: { kind: "Scheduled job", state: "Error: Salesforce stopped running it", says: "", items: "", who: "", lastRan: parseSfDate(r.PreviousFireTime), nextRun },
     };
   });
   const things = groups.length + sched.length;
@@ -69,16 +74,17 @@ export function buildJobResult(rows, scheduledRows, { capped = false, scheduledF
   if (capped) caps.push(`Only the newest ${nf(MAX_JOBS)} failed jobs were read. There are more in this period, so the counts are at least these.`);
   if (scheduledCapped) caps.push(`Only the newest ${nf(MAX_SCHEDULED)} scheduled jobs in an error state were read.`);
   const parts = [];
-  if (groups.length) parts.push(`${countOf(groups.length, ["job class", "job classes"])} failed, ${nf(runs)} ${runs === 1 ? "run" : "runs"} in all`);
+  if (groups.length) parts.push(`${countOf(groups.length, ["Apex class", "Apex classes"])} (${nf(runs)} ${runs === 1 ? "run" : "runs"} in all)`);
   if (sched.length) parts.push(`${countOf(sched.length, ["scheduled job", "scheduled jobs"])} in an error state`);
+  // The same words as the answer at the top: each Apex class and each scheduled job is one background job.
   return {
     things,
-    headline: parts.length ? `${parts.join("; ")}.` : "No background job failed.",
+    headline: parts.length ? `${countOf(things, ["background job", "background jobs"])} failed: ${joinWords(parts)}.` : "No background job failed.",
     groups: all,
     info: ["A job counts as failed when its status is Failed or it reported errors. Jobs are grouped by Apex class."],
     caps,
     notChecked: scheduledFailed ? ["scheduled jobs"] : [],
-    csvRows: all.map((g) => [g.title, g.lines[0][1], g.scheduled ? "" : g.lines[1][1], g.times, formatUtc(g.first), formatUtc(g.last)]),
+    csvRows: all.map((g) => [g.title, g.csv.kind, g.csv.state, g.csv.says, g.csv.items, g.csv.who, g.times, formatUtc(g.first), formatUtc(g.last), formatUtc(g.csv.lastRan), formatUtc(g.csv.nextRun)]),
   };
 }
 
@@ -96,7 +102,7 @@ export const jobsSection = {
   needs: "access to Apex jobs (the permission \"View Setup and Configuration\")",
   setupPath: "/lightning/setup/AsyncApexJobs/home",
   setupLabel: "Open Apex Jobs in Setup",
-  csvHeader: ["Job", "Kind", "Salesforce says", "Times", "First (UTC)", "Last (UTC)"],
+  csvHeader: ["Job", "Kind", "State", "Salesforce says", "Items with errors", "Run under", "Times", "First (UTC)", "Last (UTC)", "Last ran (UTC)", "Next run (UTC)"],
   async read(api, bounds) {
     const { rows, capped } = await queryRows(api, jobQuery(bounds.from), { cap: MAX_JOBS });
     let scheduled = [];

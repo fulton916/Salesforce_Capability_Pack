@@ -119,6 +119,7 @@ export function periodBounds(period, now, custom, tz = timeZoneName()) {
   } else {
     const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/.exec(String(custom || ""));
     if (!m) return { ok: false, error: "Choose a date and a time to start from." };
+    if (Number(m[1]) < 2000) return { ok: false, error: "Choose a start in the year 2000 or later." };
     from = zonedToMs(Number(m[1]), Number(m[2]) - 1, Number(m[3]), Number(m[4]), Number(m[5]), tz);
     if (!Number.isFinite(from)) return { ok: false, error: "Choose a date and a time to start from." };
     if (from >= n) return { ok: false, error: "The start must be before now." };
@@ -131,12 +132,45 @@ export function periodBounds(period, now, custom, tz = timeZoneName()) {
 
 const ENTITIES = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " " };
 
-/** Salesforce text with tags (the flow Error field holds links) as plain text. Tags are removed first, then the common
- * entities are turned into their letters; the answer is only ever shown with textContent, never as HTML. */
+const MAX_TAG = 2000; // a "tag" longer than this is just text with a < in it; keeps long odd input fast
+
+/** Where the tag that starts at `i` (a "<" followed by a letter, "/" or "!") ends: the index of its ">", or -1 when it
+ * never closes. A ">" inside quotes does not end it (<a title="x>y">), but a quote that never closes is ignored. */
+function tagEnd(s, i) {
+  const stop = Math.min(s.length, i + MAX_TAG);
+  let quote = "";
+  let quoteAt = -1;
+  for (let k = i + 1; k < stop; k++) {
+    const c = s[k];
+    if (quote) { if (c === quote) quote = ""; continue; }
+    if (c === ">") return k;
+    if (c === "<") return -1; // a new tag opens before this one closed: this "<" was only text
+    if ((c === '"' || c === "'") && s[k - 1] === "=") { quote = c; quoteAt = k; }
+  }
+  if (quote) { // an opening quote never closed: the first ">" after it counts
+    for (let k = quoteAt; k < stop; k++) if (s[k] === ">") return k;
+  }
+  return -1;
+}
+
+/** Salesforce text with tags (the flow Error field holds links) as plain text. Only real tags are removed (a "<" followed
+ * by a letter, "/" or "!", up to its ">"); "x < y and a > b <3" is kept as it is. Then the common entities are turned
+ * into their letters; the answer is only ever shown with textContent, never as HTML. */
 export function htmlToText(s) {
-  return String(s ?? "")
-    .replace(/<\s*(br|\/p|\/div|\/li)\b[^>]*>/gi, " ")
-    .replace(/<[^>]*>/g, "")
+  const src = String(s ?? "");
+  let out = "";
+  let at = 0;
+  const lastGt = src.lastIndexOf(">");
+  for (let i = src.indexOf("<"); i !== -1; i = src.indexOf("<", at)) {
+    const next = src[i + 1] || "";
+    const end = i < lastGt && /[A-Za-z/!]/.test(next) ? tagEnd(src, i) : -1;
+    if (end === -1) { out += src.slice(at, i + 1); at = i + 1; continue; }
+    out += src.slice(at, i);
+    if (/^<(br|\/p|\/div|\/li)(?![A-Za-z0-9])/i.test(src.slice(i, i + 12))) out += " ";
+    at = end + 1;
+  }
+  out += src.slice(at);
+  return out
     .replace(/&(#x[0-9a-f]+|#\d+|amp|lt|gt|quot|apos|nbsp);/gi, (m, e) => {
       if (e[0] === "#") {
         const code = e[1].toLowerCase() === "x" ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10);
@@ -299,7 +333,7 @@ export function summaryText(sections, states, bounds, { org = "", readAt = null,
     if (!r.groups.length) lines.push(`  ${s.checked}`);
     for (const g of r.groups) {
       lines.push(`  - ${g.title} (${whenText(g, tz)})`);
-      for (const [label, value] of g.lines) lines.push(`      ${label}: ${value}`);
+      for (const [label, value] of g.summaryLines || g.lines) lines.push(`      ${label}: ${value}`);
     }
     for (const c of r.caps || []) lines.push(`  Cut short: ${c}`);
     for (const c of r.notChecked || []) lines.push(`  Could not check: ${c}`);
@@ -316,4 +350,15 @@ export function summaryText(sections, states, bounds, { org = "", readAt = null,
 /** [header, ...rows] for one section's CSV (the page passes it to toCsv). */
 export function sectionCsv(section, st) {
   return [section.csvHeader, ...(st?.result?.csvRows || [])];
+}
+
+// ---------- a reading that has gone stale ----------
+
+/** "Read at 2026-12-09 3:30 PM." and, when the day (in `tz`) is no longer the day of the reading, a prompt to refresh:
+ * "since yesterday" is counted from today, so a page left open past midnight is out of date. */
+export function readAtText(readAt, now, tz = timeZoneName()) {
+  if (!Number.isFinite(readAt)) return "";
+  const day = (ms) => { const c = clockParts(ms, tz); return `${c.y}-${c.mo}-${c.d}`; };
+  const stale = Number.isFinite(now) && day(now) !== day(readAt);
+  return `Read at ${formatClock(readAt, tz)}.${stale ? " The day has changed since then: press Refresh for a new reading." : ""}`;
 }

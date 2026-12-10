@@ -5,7 +5,7 @@
 A Chrome extension with read-only tools: **Compare permission set groups**, **User access summary and
 comparison**, **What broke since yesterday?**, **Einstein Activity Capture (email and calendar)**, **Territory & role hierarchy**, **Why can a user see this record?**, **Where is it used?**,
 **Page details for a ticket**, **Error Tracer: read a debug log**, **Where does a user get this permission?** and
-**Search the Setup Audit Trail** and **Why does this case have this owner?**.
+**Search the Setup Audit Trail** and **Why does this case have this owner?**. A developer tool, **Run a query (SOQL)**, is off until you turn on "Show developer tools in the menu" in Settings.
 
 It works in any org you can log in to. It uses the Salesforce login you already have in the
 browser, so there is nothing to set up in the org. It only reads; it never changes anything.
@@ -299,6 +299,37 @@ Try it: `python dev/dev_server.py --no-org`, then open
 <http://127.0.0.1:8765/tools/error-tracer/error-tracer.html?demo=1> (five made-up logs: a trigger error, a
 validation rule, a failed flow, a clean log and a cut-off one). Not checked against a real org's logs.
 
+## Run a query (SOQL)
+
+A developer tool (turn on "Show developer tools in the menu" in Settings). For people who write SOQL: write a query with help, see the rows, and get them into Excel. It only reads.
+
+1. Open **Run a query (SOQL)** from the Salesforce Capability Pack button. On a page that shows an object or a record, the box starts with a query for that object (`SELECT FIELDS(STANDARD) FROM <object> LIMIT 100`); otherwise it holds a simple example. The org's name is at the top and next to **Run**.
+2. Choose **Ordinary data** or **Setup data (Tooling API)** (Apex classes, custom fields, flows and other setup objects).
+3. Type the query. Object names are suggested after `FROM`; field names (with label and type) for the object in the query as you type, also through relationships (type `Owner.` for the owner's fields, `Contacts` inside `(SELECT ... FROM` for child lists). Up and down arrows choose, Enter or Tab accepts (when the highlighted name is already typed in full, Enter is a new line), Escape closes, Ctrl+Space opens the list. If the names cannot be read, the box still works.
+4. Press **Run** (or Ctrl+Enter). **Stop** keeps the rows read so far.
+
+**Checked before anything is sent.** The query must be one statement that starts with `SELECT`. `FOR VIEW`, `FOR REFERENCE`, `FOR UPDATE`, `UPDATE TRACKING` and `UPDATE VIEWSTAT` are refused, because they change "recently viewed" data or lock rows, and so is anything else that is not a plain read. The page says why in plain words and marks the place. Words inside quotes do not count (`WHERE Name = 'For View'` is fine), and line breaks, extra spaces and comments do not hide a clause. Comments and a final semicolon are blanked out of what is sent.
+
+**The result.** A table with the columns in the order of the query. A related field (`Owner.Name`) is its own column; an aggregate shows its alias (or `expr0`, `expr1`); a child list shows its count and opens under the table, and says when Salesforce cut it off. Ids link to the record; empty values are blank; dates are as Salesforce sent them. Click a heading to sort (again for the other way, a third time for Salesforce's order). The filter box narrows the rows shown. Only the rows on screen are drawn, so a large result stays quick.
+
+**Large results.** Rows are read in steps with progress. At 10,000 rows the read pauses and **Read more** carries on; the page holds at most 200,000 rows. The line above the table always says "Showing X of Y rows" when not everything was read, and why (paused, stopped, failed). `SELECT COUNT()` shows the number; `FIELDS(ALL)` and `FIELDS(STANDARD)` work (Salesforce needs `LIMIT 200` or less for `FIELDS(ALL)`).
+
+**The API version.** The page asks the org for its newest API version before its first request (a query, the object list, a describe, Setup data alike) and says which one it used under the table ("Read with Salesforce API version 68.0."). This matters: through an older version Salesforce silently leaves out rows about objects that exist only in a newer one, and its own total is short by the same rows, so nothing looks wrong. If the list of versions cannot be read, the page uses version 67.0 and says so near the results: rows about newer features may be missing.
+
+**When Salesforce sends fewer rows than it announced.** If a read ends with fewer rows than Salesforce announced (for example 22,354 of 22,424), the page says "22,354 rows read, but Salesforce says there are 22,424." with a warning under it: "Salesforce announced 22,424 rows but sent 22,354. 70 are missing, and the page cannot tell which. Try splitting the query into smaller parts." The warning stays next to Download CSV and Copy for Excel. It is not checked for COUNT(), aggregates, GROUP BY or OFFSET, where the numbers can differ; more rows than the total is no warning.
+
+**An incomplete result looks incomplete everywhere.** After a pause, Stop, a failed Read more, the 200,000-row ceiling or a shortfall, the Download CSV button says "not all", the "Downloaded..." and "Copied..." messages say "Not complete: ...", the file name ends in `-not-all` (nothing is added inside the file), and the list of queries says "4,000 rows read, not all". A new query clears the filter, the sort, the copy-it-yourself box and those messages; so do a failed read and any change of the filter or sort.
+
+**Errors.** Salesforce's message in plain words, with the row and column marked on a copy of the line, and its own text under "Technical details". For a wrong field or object name the page offers the closest real name and a button to use it.
+
+**Download CSV** and **Copy for Excel** (tab separated) use the rows shown now, after the filter and sort, and every column. A child list becomes one cell with one line per child record, written `Field=value; Field=value`. A text value starting with `=`, `+`, `-` or `@` gets a `'` in front so Excel does not run it (the same rule as the other downloads).
+
+**Queries you ran** in this page session are listed to run again. Nothing is saved: closing the page clears the list.
+
+**What this page does not do:** it only reads. It cannot change, create or delete data, and it never stores anything.
+
+Try it without an org: <http://127.0.0.1:8765/tools/query/query.html?demo=1> (made-up accounts, 25,000 made-up contacts, a child list, an error and a refusal).
+
 ## Where does a user get this permission?
 
 Use it when you need to know **where one user gets one permission**: which profile, permission set or permission
@@ -344,10 +375,13 @@ own: **Flows**, **Background jobs**, **Data loads** and **Deployments**. Results
 - **The period.** Since yesterday 12:00 AM (the default), the last 24 hours, the last 3 days, the last 7 days, or a date and time you choose. The page states the exact start and your time zone.
 - **The answer at the top**, in one sentence with the total, for example "3 things failed since yesterday, 12:00 AM: 2 flows and 1 data load." A part that could not be read is never counted as clean: the sentence says "We could not check deployments." The sentence counts **things** (flows, job classes, loads, deployments); each section says how many **times** they failed.
 - **Each section** shows its count, a plain sentence, the details (open them), a link to the matching Setup page, and a CSV for Excel. A section with nothing says what was checked. A section that could not be read says so in its own colour and words.
-- **Copy a summary** gives plain text for the morning call with the same facts.
+- **Copy a summary** gives plain text for the morning call with the same facts (short: for a deployment, the first problem and how many others). **Download CSV for Excel** in each section holds every fact the page shows, and for a deployment every problem it read.
+- **Deployments say what went wrong.** For the newest 20 failed deployments the page reads the deployment's own result and shows, as text, the first 5 components that failed (type, name, line and problem), the first 5 failed tests and the first 5 code coverage warnings, then "and N more". It also shows the change set's name when there is one and the deployment Id. If one reason cannot be read, that deployment says so and the others still show. A deployment or validation that passed is never read.
+- **A page left open past midnight** says "press Refresh for a new reading" next to "Read at", because "since yesterday" has moved on.
+- **A start you cannot use** (empty, in the future, or before the year 2000) shows a plain message and clears the earlier results.
 - **What it cannot see** is written on the page: flows that handle their own error with a fault path, runs Salesforce no longer keeps, and screen flows (not tested).
 
-What each section reads: flow runs that ended in an error (`FlowInterview`, repeats grouped by flow, step and message; the Error text has links in it, so tags are removed and it is shown as text); Apex jobs with a failed status or errors (`AsyncApexJob`, grouped by class) and scheduled jobs in an error state (`CronTrigger`); Bulk API 2.0 loads (`GET /jobs/ingest`, then the detail of at most 100 loads in the period, three at a time, because only the detail has the count of failed rows); deployments that failed, partly succeeded or were canceled (Tooling `DeployRequest`). Each read has a cap and the page says when it was hit. Nothing is written, and row data and result files are never fetched.
+What each section reads: flow runs that ended in an error (`FlowInterview`, repeats grouped by flow, step and message; the Error text has links in it, so tags are removed and it is shown as text); Apex jobs with a failed status or errors (`AsyncApexJob`, grouped by class) and scheduled jobs in an error state (`CronTrigger`); Bulk API loads (`GET /jobs/ingest`, 2.0 and the older 1.0 ones, which Salesforce lists in no fixed order, then the detail of at most 100 loads in the period, three at a time, because only the detail has the count of failed rows; exports, which are queries and not loads, are left out); deployments that failed, partly succeeded or were canceled (Tooling `DeployRequest`, and for the newest 20 the deployment's result at `/metadata/deployRequest/<id>?includeDetails=true`). Each read has a cap and the page says when it was hit. Nothing is written, and row data and result files are never fetched.
 
 Try it without an org: <http://127.0.0.1:8765/tools/what-broke/what-broke.html?demo=1> (a made-up org with failures of each kind, one made-up org with parts that could not be read and one where nothing failed).
 
@@ -887,7 +921,7 @@ one again, or press **Show all tools**, to bring it back. Each change saves at o
 one place (the arrow stays under your keyboard focus, so you can press it again), or drag a row to a new place. The default order is:
 Compare permission set groups, User access summary and comparison, What broke since yesterday?, Territory & role hierarchy, Why can a user see this record?,
 Where is it used?, Where does a user get this permission?, Search the Setup Audit Trail, Why does this case have this owner?,
-Einstein Activity Capture (email and calendar), Page details for a ticket, Error Tracer: read a debug log. **Put tools back in the default order** returns both groups to it and does not change which tools are on
+Einstein Activity Capture (email and calendar), Page details for a ticket, Error Tracer: read a debug log. The developer group has one tool so far: Run a query (SOQL). **Put tools back in the default order** returns both groups to it and does not change which tools are on
 or off. Tools you have turned off still show in Settings, so you can move them and turn them back on.
 
 - Hiding a tool only removes it from the menu. It changes nothing in Salesforce and does not stop anyone opening the tool.
@@ -1004,6 +1038,10 @@ Each tool has its own folder under `tools/`: `<tool>.html/.js/.css` is the page,
 | `tools/who-grants/who-grants-logic.js` | Turns what was read into the answer: places, muting, implied access, session and expired assignments, the copy text, the pick lists. Pure, no browser APIs |
 | `tools/who-grants/who-grants-read.js` | Reads the user's assignments, groups, parts, muting sets and the object or field permissions for one permission (GET and `SELECT` only; the newest API version for this page only) |
 | `tools/what-broke/what-broke.*`, `what-broke-logic.js`, `what-broke-read.js`, `what-broke-sections.js`, `what-broke-flows.js`, `what-broke-jobs.js`, `what-broke-loads.js`, `what-broke-deploys.js`, `what-broke-demo.js` | The "What broke since yesterday?" page: the frame (period, answer, copy, CSV, the section contract) and one small module per section; the demo is a made-up org behind the same reads. GET and SELECT only |
+| `tools/query/query.*` | The "Run a query (SOQL)" page (html, js, extra css on top of `shared/pack.css` and `shared/user-picker.css`) |
+| `tools/query/query-logic.js` | The check before any request, suggestions at the cursor, rows to columns, sorting, filtering, CSV and Excel text, errors in plain words. Pure |
+| `tools/query/query-read.js` | Reads the query in steps (GET only, through `SfApi`) and the object and field lists for suggestions |
+| `tools/query/query-demo.js` | The made-up org behind `?demo=1` |
 | `tools/audit-trail/audit-trail.*` | The "Search the Setup Audit Trail" page (html, js, extra css on top of `shared/pack.css` and `shared/user-picker.css`) |
 | `tools/audit-trail/audit-trail-logic.js` | Period bounds, entries, the search words, the three pick lists and their counts, sorting, the "only part was read" wording, the copy text, the CSV rows and the demo's fake org. Pure, no browser APIs |
 | `tools/case-routing/case-routing.*` | The "Why does this case have this owner?" page (html, js, css on top of `shared/pack.css`) |

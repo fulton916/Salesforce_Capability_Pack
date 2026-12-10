@@ -89,4 +89,12 @@ export const TOOLS = [
     title: "Error Tracer: read a debug log",
     description: "See what failed, where and for which user, from a debug log",
   },
+  {
+    id: "query",
+    page: "tools/query/query.html",
+    title: "Run a query (SOQL)",
+    description: "Write a query with help, see the rows, and get them into Excel",
+    group: "developer",
+    context: true, // the page can start from the object of the Salesforce page that is open
+  },
 ];

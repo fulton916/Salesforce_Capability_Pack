@@ -3,7 +3,7 @@
 
 // What broke since yesterday?: the org reads shared by every section, and the runner. Read-only: GET only, through
 // SfApi (shared/sfconn.js). SOQL is SELECT only. Nothing is stored.
-import { chunk, soqlString } from "../../shared/sfconn.js";
+import { chunk, soqlString, useNewestVersion } from "../../shared/sfconn.js";
 import { plainProblem } from "./what-broke-logic.js";
 
 /** A run of SOQL, following nextRecordsUrl until `cap` rows are held. {rows, capped, total}: `capped` is true only when
@@ -56,6 +56,8 @@ export async function inBatches(items, size, fn) {
 export async function runSections(api, sections, bounds, { onUpdate, isCurrent = () => true, ctx = {} } = {}) {
   let loginLost = null;
   const say = (id, st) => { if (isCurrent()) onUpdate?.(id, st); };
+  // The org's newest API version, once, before any section reads: an older version silently leaves out rows about newer features.
+  await useNewestVersion(api);
   await Promise.all(sections.map(async (s) => {
     say(s.id, { status: "pending" });
     try {

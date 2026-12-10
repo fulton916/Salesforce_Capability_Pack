@@ -8,7 +8,7 @@ import { startLiveReload } from "../../shared/livereload.js";
 import { issueUrl, FEEDBACK_TOOLS, versionText } from "../../shared/feedback.js";
 import {
   PERIODS, DEFAULT_PERIOD, MAX_GROUPS_SHOWN, timeZoneName, periodBounds, formatClock, topSentence, sectionHeadline, sectionTone, TONE_LABEL,
-  summaryText, sectionCsv, whenText, nf,
+  summaryText, sectionCsv, whenText, readAtText, nf,
 } from "./what-broke-logic.js";
 import { runSections } from "./what-broke-read.js";
 import { SECTIONS } from "./what-broke-sections.js";
@@ -144,11 +144,31 @@ function currentBounds() {
   return periodBounds($("#period").value, new Date(), $("#customFrom").value, TZ);
 }
 
+/** The start is not usable: show why, and take the old reading off the screen (it was for another period). Any reading
+ * still arriving is dropped. */
+function clearReading(message) {
+  state.run++;
+  state.reading = false;
+  state.bounds = null;
+  state.readAt = null;
+  state.states = new Map();
+  state.shown = new Map();
+  $("#periodLine").textContent = "";
+  $("#readAt").textContent = "Nothing is read yet. Choose a start, or another period.";
+  $("#sections").replaceChildren();
+  $("#sections").removeAttribute("aria-busy");
+  $("#copy").disabled = true;
+  $("#copyFallback").hidden = true;
+  showError(message);
+  drawAnswer();
+}
+
 async function refresh() {
   if (!state.api) return;
   const bounds = currentBounds();
-  if (!bounds.ok) { showError(bounds.error); return; }
+  if (!bounds.ok) { clearReading(bounds.error); return; }
   showError("");
+  $("#copy").disabled = false;
   const token = ++state.run;
   state.bounds = bounds;
   state.reading = true;
@@ -170,10 +190,18 @@ async function refresh() {
   state.reading = false;
   state.readAt = Date.now();
   $("#sections").removeAttribute("aria-busy");
-  $("#readAt").textContent = `Read at ${formatClock(state.readAt, TZ)}.`;
+  drawReadAt();
   if (loginLost) showError(loginLost.message, loginLost.raw);
   drawAnswer();
 }
+
+/** The "Read at" line; after midnight it asks for a new reading, because "since yesterday" moved on. */
+function drawReadAt() {
+  if (state.reading || !state.readAt) return;
+  $("#readAt").textContent = readAtText(state.readAt, Date.now(), TZ);
+}
+setInterval(drawReadAt, 60 * 1000);
+document.addEventListener("visibilitychange", drawReadAt);
 
 // ---------- copy and download ----------
 
