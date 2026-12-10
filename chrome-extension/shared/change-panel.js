@@ -96,7 +96,8 @@ function el(tag, attrs = {}, ...kids) {
   for (const c of kids.flat()) if (c !== null && c !== undefined && c !== false) n.append(c instanceof Node ? c : document.createTextNode(String(c)));
   return n;
 }
-const table = (head, rows) => el("div", { class: "cp-wrap" }, el("table", {}, el("thead", {}, el("tr", {}, head.map((h) => el("th", { text: h })))), el("tbody", {}, rows.map((r) => el("tr", {}, r.map((c) => (c instanceof Node ? el("td", {}, c) : el("td", { text: c }))))))));
+// On a narrow screen the CSS stacks each row (data-label names each cell); the roles keep it a table for a screen reader.
+const table = (head, rows) => el("div", { class: "cp-wrap" }, el("table", { role: "table" }, el("thead", { role: "rowgroup" }, el("tr", { role: "row" }, head.map((h) => el("th", { role: "columnheader", text: h })))), el("tbody", { role: "rowgroup" }, rows.map((r) => el("tr", { role: "row" }, r.map((c, i) => (c instanceof Node ? el("td", { role: "cell", "data-label": head[i] }, c) : el("td", { role: "cell", "data-label": head[i], text: c }))))))));
 /** A table cell for a value that may have been cut: the shown part, and when it was cut a "Show all" button that swaps in the whole text (text only). */
 function valueCell(shown, full) {
   if (shown === full) return full;
@@ -145,10 +146,10 @@ export function valueShown(describeValue, f, side) {
 }
 
 /** Draws the panel for `plan` (from planUpdate / planCreate) inside `container`. Resolves to { destroy() } once drawn.
- *  options: onDone(result) after a save ends; onStart() when the save begins (after the switch was read again), then either onDone or
- *  onAbort() (the save could not be started after all);
+ *  options: onDone(result) after a save ends; onPress() the moment Save is pressed (before anything is read or sent); onStart() when the save begins
+ *  (after the switch was read again), then either onDone or onAbort() (the save could not be started after all, also when the switch was off at that moment);
  *  describeValue(field, "old" | "new") -> text a person recognises, shown in front of the stored value. */
-export async function mountChangePanel(container, plan, { onDone, onStart, onAbort, describeValue } = {}) {
+export async function mountChangePanel(container, plan, { onDone, onPress, onStart, onAbort, describeValue } = {}) {
   container.replaceChildren();
   container.classList.add("change-panel");
   if (!(await readAllowChanges())) {
@@ -220,8 +221,9 @@ export async function mountChangePanel(container, plan, { onDone, onStart, onAbo
   async function start() {
     if (started) return; // a second click or Enter does nothing
     started = true;
+    try { onPress?.(); } catch { /* the tool's listener must not break the panel */ }
     dropSecondClick();
-    if (!(await readAllowChanges())) { showOff(); return; } // the switch is read again now, not remembered from the preview
+    if (!(await readAllowChanges())) { showOff(); try { onAbort?.(); } catch { /* the tool's listener must not break the panel */ } return; } // the switch is read again now, not remembered from the preview
     try { onStart?.(); } catch { /* the tool's listener must not break the panel */ }
     saveBtn.disabled = false; saveBtn.setAttribute("aria-disabled", "true"); countBox.disabled = true; nameBox.disabled = true;
     error.hidden = true;
@@ -269,7 +271,7 @@ export async function mountChangePanel(container, plan, { onDone, onStart, onAbo
       bad.length ? table(["Record", "Result", "Why", "Salesforce says"], bad.slice(0, SHOWN_RECORDS).map((r) => [r.name, RESULT_WORDS[r.status], r.reason, says(r)])) : null,
       bad.length > SHOWN_RECORDS ? el("p", { class: "hint", text: `Showing the first ${SHOWN_RECORDS} of ${bad.length.toLocaleString("en-US")} records with problems. The download has all of them.` }) : null,
       el("div", { class: "actions" }, dl, create ? null : el("span", { class: "hint", text: "The old-values file from before the save is still available above." })),
-      create ? null : el("p", { class: "hint", text: RESTORE_TEXT })].filter(Boolean));
+      create || !(s.saved || s.unknown) ? null : el("p", { class: "hint", text: RESTORE_TEXT })].filter(Boolean));
     focusTarget = head;
     head.focus();
   }

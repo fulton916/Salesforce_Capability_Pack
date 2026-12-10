@@ -28,4 +28,14 @@
 .change-panel .cp-off:focus { outline: none; }
 .change-panel .cp-results { margin-top: 16px; }
 .change-panel .cp-results:empty { margin: 0; }
-@media (max-width: 480px) { .change-panel { padding: 12px; } .change-panel .cp-wrap table { min-width: 460px; } } /* a narrow screen scrolls the table inside its box instead of squeezing the words */
+@media (max-width: 480px) {
+  .change-panel { padding: 12px; }
+  /* a narrow screen stacks each change (field, old value, new value one under the other) so nothing hides to the right; the header row stays for screen readers */
+  .change-panel .cp-wrap { overflow-x: visible; border: 0; }
+  .change-panel .cp-wrap table, .change-panel .cp-wrap tbody, .change-panel .cp-wrap tr, .change-panel .cp-wrap td { display: block; min-width: 0; max-width: none; width: auto; }
+  .change-panel .cp-wrap thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .change-panel .cp-wrap tr { border: 1px solid var(--line); border-radius: var(--radius); margin: 0 0 8px; padding: 4px 8px; }
+  .change-panel .cp-wrap td { border: 0; padding: 3px 0; overflow-wrap: anywhere; }
+  .change-panel .cp-wrap td:empty { display: none; }
+  .change-panel .cp-wrap td::before { content: attr(data-label); display: block; font-size: 12px; font-weight: 600; color: var(--muted); }
+}

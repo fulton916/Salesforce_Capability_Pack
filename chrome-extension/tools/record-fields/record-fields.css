@@ -61,6 +61,7 @@ button.mini { padding: 2px 10px; font-size: 13px; }
 .fstored-inline { color: var(--muted); font: 12px var(--mono); }
 .frefused { margin-top: 4px; padding: 4px 8px; border-left: 3px solid var(--risk); background: var(--risk-bg); color: var(--text); font-size: 14px; overflow-wrap: anywhere; }
 .fedit { grid-column: 1 / -1; display: grid; gap: 6px; padding: 12px; border: 1px solid var(--line); border-left: 3px solid var(--warn); border-radius: var(--radius); background: var(--panel); }
+.fedit.locked { opacity: .6; }
 .fedit label { font-weight: 600; }
 .fedit input[type="text"], .fedit input[type="date"], .fedit input[type="time"], .fedit input[type="datetime-local"], .fedit input[type="email"], .fedit input[type="tel"], .fedit input[type="url"], .fedit select, .fedit textarea { width: 100%; max-width: 520px; font: inherit; }
 .fedit .checks { display: grid; gap: 4px; max-height: 220px; overflow: auto; padding: 4px 0; }

@@ -11,7 +11,7 @@ import path from "node:path";
 import { SfApi } from "../shared/sfconn.js";
 import { useDevStorage } from "../shared/menu-settings.js";
 import { planUpdate, savePlan, WriteError, canChangeObject } from "../shared/org-write.js";
-import { valueShown, clipPair } from "../shared/change-panel.js";
+import { valueShown, clipPair, RESTORE_TEXT, mountChangePanel } from "../shared/change-panel.js";
 import { createFakeOrg } from "../dev/fake-org.js";
 import { readRecord } from "../tools/record-fields/record-fields-read.js";
 import { buildRows } from "../tools/record-fields/record-fields-logic.js";
@@ -20,6 +20,7 @@ import { readPicklistUi, readLookup } from "../tools/record-fields/record-fields
 import {
   whyNotEditable, inputKind, compoundParents, readInput, readNumber, initialInput, wallToInstant, instantToWall, zoneLabel, picklistChoices, dependentWarnings, recordTypeFor,
   changedSinceRead, changedSinceText, afterSave, refusalWords, lookupObjectOk, pendingLine, numberHint, sentFromPlan, ALTERED_NOTE,
+  timeText, labelsWithNames, TRIM_NOTE, SWITCHED_OFF_NOTE, SWITCHED_OFF_SAVING_NOTE, OFF_AFTER_SAVE_NOTE, OFF_NOTES,
 } from "../tools/record-fields/record-fields-edit-logic.js";
 import { createEditor } from "../tools/record-fields/record-fields-edit.js";
 
@@ -188,7 +189,8 @@ export async function run(test) {
     assert.equal(initialInput(f, "2026-03-01T00:30:00.000+0000", { timeZone: LA }), "2026-02-28T16:30:00");
     assert.equal(initialInput(f, "2026-03-01T00:30:00.000Z", { timeZone: "UTC" }), "2026-03-01T00:30:00");
     assert.equal(initialInput(f, null, { timeZone: LA }), "");
-    assert.equal(initialInput(F("time"), "20:00:00.000Z"), "20:00:00");
+    assert.equal(initialInput(F("time"), "20:00:00.000Z"), "20:00");
+    assert.equal(initialInput(F("time"), "20:00:07.000Z"), "20:00:07");
     assert.equal(initialInput(F("boolean"), true), "true");
     assert.deepEqual(initialInput(F("multipicklist"), "A;B"), ["A", "B"]);
     assert.deepEqual(initialInput(F("multipicklist"), null), []);
@@ -563,7 +565,7 @@ export async function run(test) {
 
   await test("record-fields edit: every alteration of the pending list closes the review; late answers change nothing; a failed read after a save is told (source checks)", () => {
     const src = code(read(ext("tools/record-fields/record-fields-edit.js"))), page = code(read(ext("tools/record-fields/record-fields.js")));
-    assert.equal((src.match(/\btouch\(\);/g) || []).length, 3, "add, make empty and undo all call touch()");
+    assert.equal((src.match(/\btouch\(\);/g) || []).length, 4, "add, make empty, undo and removing a value that is already there all call touch()");
     assert.ok(/function touch\(\)[\s\S]*?mounted\?\.destroy\(\)[\s\S]*?ALTERED_NOTE/.test(src));
     assert.ok(!/catch\(\(\) => \{\}\)/.test(src), "no error is thrown away");
     assert.ok(/pending\.get\(p\.name\) === p/.test(src) && !/pending\.values\(\)\]\.map\(\(p\) => \(\{ name: p\.name, type/.test(src), "only what the plan held is removed and reported");
@@ -606,5 +608,68 @@ export async function run(test) {
     assert.equal(rows.find((r) => r.name === "Phone").value, "1", "this demo org kept the save");
     const other = await readRecord(new SfApi({ apiHost: "demo.invalid", sessionId: "d", fetchImpl: makeDemoFetch() }), IDS.account);
     assert.equal(other.record.Phone, "+1 555 0100", "a new demo org starts clean");
+  });
+
+  // ===== the eleven fixes after the independent test =====
+
+  await test("record-fields edit: the switch-off sentences are true at every moment (a save under way may still finish; nothing is claimed as sent or not sent without certainty)", () => {
+    assert.ok(!/nothing was sent/i.test(SWITCHED_OFF_NOTE), "no claim about sending when no save was being watched");
+    assert.match(SWITCHED_OFF_SAVING_NOTE, /already under way may still finish/);
+    assert.match(OFF_AFTER_SAVE_NOTE, /no more editing/);
+    const src = code(read(ext("tools/record-fields/record-fields-edit.js"))), panel = code(read(ext("shared/change-panel.js")));
+    assert.ok(/onPress: \(\) => lock\(true\)/.test(src) && /onPress\?\.\(\)/.test(panel), "a save counts as running from the press of Save, before the request can leave");
+    assert.ok(/showOff\(\); try \{ onAbort/.test(panel) && /function aborted\(\)/.test(src), "Save pressed with the switch already off: the page says nothing was sent");
+    assert.ok(/if \(saving\) status = \[SWITCHED_OFF_SAVING_NOTE\]/.test(src), "off while saving: the pending list and the panel stay");
+    assert.ok(/off = !allowed/.test(src) && /OFF_AFTER_SAVE_NOTE/.test(src.slice(src.indexOf("async function finished"))), "the result of a save that ended with the switch off is told, saved or not");
+    assert.ok(/allowed \? "" : OFF_AFTER_SAVE_NOTE/.test(src), "the read after a save with the switch off still says the change was saved");
+    for (const f of ["README.md", "CLAUDE.md"]) assert.ok(!/nothing can be sent\. Nothing is stored|editing was closed and nothing was sent/.test(read(ext(f))), `${f} does not claim nothing was sent`);
+  });
+
+  await test("record-fields edit: once the switch is on again, no panel or sentence about 'turned off' is left; an editor open during a save is locked, not lost", () => {
+    const src = code(read(ext("tools/record-fields/record-fields-edit.js")));
+    assert.ok(/status\.every\(\(t\) => OFF_NOTES\.includes\(t\)\)\) status = \[\]/.test(src) && /if \(unused\) \{ mounted\?\.destroy\(\)/.test(src), "an unused panel goes with the switch, the off sentences go when it is on");
+    assert.ok(OFF_NOTES.includes(SWITCHED_OFF_NOTE) && OFF_NOTES.includes(SWITCHED_OFF_SAVING_NOTE));
+    assert.ok(/open\.node\.inert = on/.test(src) && /what you typed stays in it/.test(src), "the open editor is locked with its text during a save");
+  });
+
+  await test("record-fields edit: the restore sentence is shown only when something was saved or may have been", async () => {
+    const panel = code(read(ext("shared/change-panel.js")));
+    assert.ok(/create \|\| !\(s\.saved \|\| s\.unknown\) \? null : el\("p", \{ class: "hint", text: RESTORE_TEXT/.test(panel));
+    assert.ok(RESTORE_TEXT.startsWith("To put the old values back"));
+  });
+
+  await test("record-fields edit: labels the page names twice carry the API name", () => {
+    const fields = [{ name: "A__c", label: "Status" }, { name: "B__c", label: "Status" }, { name: "C__c", label: "Fax" }];
+    assert.deepEqual(labelsWithNames(["A__c", "B__c", "C__c", "Gone__c"], fields), ["Status (A__c)", "Status (B__c)", "Fax", "Gone__c"]);
+  });
+
+  await test("record-fields edit: text with spaces or line breaks at its ends is told it was trimmed; a time reads 08:30", () => {
+    const f = F("textarea", { length: 100 });
+    assert.equal(readInput(f, "  abc\n").note, TRIM_NOTE);
+    assert.equal(readInput(f, "abc").note, "");
+    assert.equal(readInput(F("string"), " x ").value, "x");
+    assert.equal(timeText("08:30:00.000Z"), "08:30");
+    assert.equal(timeText("08:30:15.000Z"), "08:30:15");
+    assert.equal(timeText("08:30"), "08:30");
+    const t = readInput(F("time"), "08:30");
+    assert.deepEqual([t.value, t.display, t.stored], ["08:30:00", "08:30", "08:30:00"]);
+    assert.equal(readInput(F("time"), "08:30:15").display, "08:30:15");
+    const src = code(read(ext("tools/record-fields/record-fields-edit.js")));
+    assert.ok(/validity\.badInput/.test(src) && /needs a real \$\{kind === "datetime" \? "date and time" : "date"\}/.test(src) && /needs a real time/.test(src), "an impossible date, date and time or time is named, not 'Type a value'");
+  });
+
+  await test("record-fields edit: typing the value Salesforce has removes a waiting change and counts as altering the list; Refresh during a preview says the preview was dropped", () => {
+    const src = code(read(ext("tools/record-fields/record-fields-edit.js")));
+    assert.ok(/if \(pending\.has\(name\)\) return unchanged\(\);/.test(src) && /pending\.delete\(name\); refused\.delete\(name\); touch\(\);/.test(src));
+    assert.ok(/if \(r\.state === "empty"\) \{ if \(pending\.has\(name\)\) return unchanged\(\)/.test(src), "Make empty on an empty field with a waiting change removes it too");
+    assert.ok((src.match(/dropped\(\)/g) || []).length >= 3 && /REREAD_NOTE/.test(src));
+  });
+
+  await test("change panel: a narrow screen stacks each change; the table keeps its roles and header for screen readers", () => {
+    const css = read(ext("shared/change-panel.css")), panel = read(ext("shared/change-panel.js"));
+    const narrow = css.slice(css.indexOf("@media (max-width: 480px)"));
+    assert.ok(/td::before \{ content: attr\(data-label\)/.test(narrow) && /tr, \.change-panel \.cp-wrap td \{ display: block/.test(narrow));
+    assert.ok(!/min-width: 460px/.test(css), "no sideways scrolling table at 375px");
+    assert.ok(/role: "columnheader"/.test(panel) && /"data-label": head\[i\]/.test(panel));
   });
 }

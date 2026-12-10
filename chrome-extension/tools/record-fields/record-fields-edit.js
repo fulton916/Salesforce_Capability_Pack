@@ -11,7 +11,7 @@ import { mountChangePanel } from "../../shared/change-panel.js";
 import { formatValue, EMPTY_WORD } from "./record-fields-logic.js";
 import {
   whyNotEditable, compoundParents, inputKind, readInput, initialInput, numberHint, picklistChoices, recordTypeFor, dependentWarnings, pendingLine, changedSinceRead, changedSinceText,
-  afterSave, refusalWords, wallToInstant, zoneLabel, browserZone, DESCRIBE_NOTE, SWITCHED_OFF_NOTE, ALTERED_NOTE, SAVED_NOT_READ_NOTE, sentFromPlan,
+  afterSave, refusalWords, wallToInstant, zoneLabel, browserZone, DESCRIBE_NOTE, SWITCHED_OFF_NOTE, SWITCHED_OFF_SAVING_NOTE, NOT_SENT_OFF_NOTE, OFF_AFTER_SAVE_NOTE, SAVED_READING_NOTE, REREAD_NOTE, OFF_NOTES, ALTERED_NOTE, SAVED_NOT_READ_NOTE, sentFromPlan, timeText, labelsWithNames,
 } from "./record-fields-edit-logic.js";
 import { readPicklistUi, readLookup } from "./record-fields-edit-read.js";
 
@@ -23,6 +23,7 @@ export function createEditor({ el, $, getState, rerender, reload, locale, timeZo
   let allowed = false, objectCheck = { ok: false }, fields = [], byName = new Map(), parents = new Set();
   const pending = new Map(); // field API name -> {name, label, type, value, display, stored, input}
   let pendingId = "", refused = new Map(), general = [], saving = false, mounted = null, open = null, after = null, status = [], warnToken = 0;
+  let lostEditor = "", dropNote = false; // lostEditor: a sentence about an editor that a new read closed; dropNote: a preview was dropped by a read of the same record
   let rev = 0, reviewing = false, reviewOpen = false, switchSeq = 0, prepSeq = 0; // rev: counts alterations of the pending list; reviewOpen: a panel that has not been used yet
   const rowUi = new Map(); // field API name -> {r, btn, pend, refuse}
   const picklists = new Map();
@@ -38,8 +39,13 @@ export function createEditor({ el, $, getState, rerender, reload, locale, timeZo
     watchAllowChanges(async () => {
       const was = allowed;
       await readSwitch();
-      if (was && !allowed) { closeEditor(); pending.clear(); refused.clear(); general = []; reviewOpen = false; rev++; status = [SWITCHED_OFF_NOTE]; }
-      if (!was && allowed) status = [];
+      if (was && !allowed) {
+        const unused = reviewOpen; // a panel nobody has used yet (it would only say "turned off"); a panel with a result stays
+        closeEditor(); rev++; reviewOpen = false;
+        if (saving) status = [SWITCHED_OFF_SAVING_NOTE]; // a save under way may still finish: the panel stays, and its true result is shown when it ends (finished)
+        else { pending.clear(); refused.clear(); general = []; if (unused) { mounted?.destroy(); mounted = null; } status = after && !after.result ? [SAVED_READING_NOTE, OFF_AFTER_SAVE_NOTE] : [SWITCHED_OFF_NOTE]; }
+      }
+      if (!was && allowed && status.every((t) => OFF_NOTES.includes(t))) status = []; // no stale "turned off" sentence, and no panel that says so, once the switch is on again
       if (was !== allowed) { rerender(); if (!allowed) $("#editStatus").focus(); }
     });
     addEventListener("beforeunload", (e) => { if (pending.size) { e.preventDefault(); e.returnValue = ""; } });
@@ -48,9 +54,10 @@ export function createEditor({ el, $, getState, rerender, reload, locale, timeZo
   /** Before a record is drawn: may this object be changed, and are the pending changes for this record? */
   async function prepare(facts) {
     const mine = ++prepSeq;
+    if (open?.held) lostEditor = `The editor of ${rowUi.get(open.name)?.r.label || open.name} was closed when the record was read again, and what you typed in it was not added. Press Change to start again.`;
     closeEditor(); // an editor of the record before is gone with its rows
     fields = facts.fields; byName = new Map(fields.map((f) => [f.name, f])); parents = compoundParents(fields);
-    if (pendingId !== facts.id) { pending.clear(); refused.clear(); general = []; after = after?.id === facts.id ? after : null; mounted?.destroy(); mounted = null; pendingId = facts.id; picklists.clear(); reviewOpen = false; rev++; }
+    if (pendingId !== facts.id) { pending.clear(); refused.clear(); general = []; after = after?.id === facts.id ? after : null; mounted?.destroy(); mounted = null; pendingId = facts.id; picklists.clear(); reviewOpen = false; dropNote = false; rev++; }
     objectCheck = { ok: false };
     if (!allowed) return;
     let check;
@@ -86,7 +93,7 @@ export function createEditor({ el, $, getState, rerender, reload, locale, timeZo
     ui.li.classList.toggle("has-pending", !!p);
     ui.li.classList.toggle("was-saved", !p && !!(mark || auto));
     const strong = (t) => el("strong", { text: t });
-    const line = p ? [strong("Will change to: "), p.display === "" ? EMPTY_WORD : p.display, p.stored ? el("span", { class: "fstored-inline", text: ` (${p.stored})` }) : null]
+    const line = p ? [strong("Will change to: "), p.display === "" ? EMPTY_WORD : p.display, p.stored ? el("span", { class: "fstored-inline", text: ` (${p.stored})` }) : null, p.note ? el("span", { class: "fstored-inline", text: ` ${p.note}` }) : null]
       : mark === "same" ? [strong("Saved. "), "Salesforce now has this value."]
       : mark === "different" ? [strong("Saved, but Salesforce kept a different value. "), "The value above is what it has now."]
       : auto ? [strong("Changed by Salesforce or your org's automation "), "when the record was saved."] : null;
@@ -95,7 +102,7 @@ export function createEditor({ el, $, getState, rerender, reload, locale, timeZo
     ui.refuse.hidden = !why;
     ui.refuse.replaceChildren(...(why || []).map((t) => el("div", { text: t })));
   }
-  const lock = (on) => { saving = on; for (const n of rowUi.keys()) paintRow(n); renderPending(); };
+  const lock = (on) => { saving = on; if (open) { open.node.inert = on; open.node.classList.toggle("locked", on); open.held = open.held || on; if (on) say("A save is running. The editor that is open is locked until it ends; what you typed stays in it."); } for (const n of rowUi.keys()) paintRow(n); renderPending(); }; // an editor open during a save stays, with what was typed, and cannot be used until it ends
 
   // ---------- reading values for the inputs ----------
   function picklistUi(name) {
@@ -129,7 +136,7 @@ export function createEditor({ el, $, getState, rerender, reload, locale, timeZo
     const stale = () => open?.node !== node || getState().facts !== facts || !active(); // closed, replaced, another record, or the switch went off
     ui.li.append(node);
     let ctx = { timeZone, locale, current: record[name], many: (f.referenceTo || []).length > 1, choices: [] };
-    let get, focusEl, ready = true, checked = p?.input && kind === "lookup" ? p.input : null;
+    let get, focusEl, badInput = () => false, ready = true, checked = p?.input && kind === "lookup" ? p.input : null;
     const label = el("label", { for: id, text: `New value of ${r.label}` });
     const start = p ? p.input : initialInput(f, record[name], ctx);
     const addBtn = el("button", { class: "primary", type: "button", text: "Add to changes" });
@@ -192,13 +199,14 @@ export function createEditor({ el, $, getState, rerender, reload, locale, timeZo
       const ta = el("textarea", { id, rows: "5" });
       ta.value = start;
       const count = el("span", { class: "hint" });
-      const upd = () => { count.textContent = f.length > 0 ? `${ta.value.trim().length.toLocaleString("en-US")} of ${f.length.toLocaleString("en-US")} characters` : ""; count.classList.toggle("over", f.length > 0 && ta.value.trim().length > f.length); };
+      const upd = () => { count.textContent = [f.length > 0 ? `${ta.value.trim().length.toLocaleString("en-US")} of ${f.length.toLocaleString("en-US")} characters.` : "", ta.value !== ta.value.trim() ? "Spaces or line breaks at the start or end will be removed, as Salesforce does." : ""].filter(Boolean).join(" "); count.classList.toggle("over", f.length > 0 && ta.value.trim().length > f.length); };
       ta.addEventListener("input", upd); upd(); get = () => ta.value; focusEl = ta; body.push(ta, count);
     } else {
       const types = { datetime: "datetime-local", date: "date", time: "time", email: "email", phone: "tel", url: "url" };
       const input = el("input", { id, type: types[kind] || "text", autocomplete: "off", spellcheck: "false", inputmode: kind === "number" ? "decimal" : null, step: kind === "datetime" || kind === "time" ? "1" : null, min: kind === "date" ? "1700-01-01" : null, max: kind === "date" ? "4000-12-31" : null });
       input.value = start;
       get = () => input.value; focusEl = input; body.push(input);
+      badInput = () => input.validity.badInput;
       if (kind === "number") hint.textContent = `${numberHint(f)}${f.type === "currency" && typeof record.CurrencyIsoCode === "string" ? ` Currency: ${record.CurrencyIsoCode}.` : ""}`;
       else if (f.length > 0 && kind === "text") { const upd = () => { hint.textContent = `${input.value.trim().length.toLocaleString("en-US")} of ${f.length.toLocaleString("en-US")} characters`; hint.classList.toggle("over", input.value.trim().length > f.length); }; input.addEventListener("input", upd); upd(); }
       else if (kind === "time") hint.textContent = "A time of day, kept as typed (it has no time zone).";
@@ -212,17 +220,28 @@ export function createEditor({ el, $, getState, rerender, reload, locale, timeZo
     node.append(...body, hint, err, el("div", { class: "actions" }, addBtn, emptyBtn, cancel));
     if (kind === "lookup") addBtn.disabled = !checked;
     addBtn.disabled = addBtn.disabled || !ready;
+    const unchanged = () => { // the value Salesforce already has: a waiting change for the field is taken away
+      pending.delete(name); refused.delete(name); touch();
+      done(`${r.label} already has that value, so the waiting change was removed.`);
+    };
     const put = (res, input) => {
       if (!res.ok) { err.textContent = res.why; err.hidden = false; focusEl?.focus(); return; }
-      if (sameValue(f.type, record[name], Array.isArray(res.value) ? res.value.join(";") : res.value)) { err.textContent = `${r.label} already has that value.`; err.hidden = false; focusEl?.focus(); return; }
-      pending.set(name, { name, label: r.label, type: f.type, value: res.value, display: res.display, stored: res.stored, input });
+      if (sameValue(f.type, record[name], Array.isArray(res.value) ? res.value.join(";") : res.value)) {
+        if (pending.has(name)) return unchanged();
+        err.textContent = `${r.label} already has that value.`; err.hidden = false; focusEl?.focus(); return;
+      }
+      pending.set(name, { name, label: r.label, type: f.type, value: res.value, display: res.display, stored: res.stored, note: res.note, input });
       touch();
-      done(`${r.label} will change to ${res.display}.`);
+      done(`${r.label} will change to ${res.display}.${res.note ? ` ${res.note}` : ""}`);
     };
     const done = (msg) => { closeEditor(true); paintRow(name); renderPending(); say(msg); updateWarnings(); };
-    addBtn.addEventListener("click", () => { const raw = get(); put(readInput(f, raw, ctx), kind === "lookup" ? raw : raw); });
+    addBtn.addEventListener("click", () => {
+      if (badInput()) { err.textContent = kind === "time" ? `${r.label} needs a real time.` : `${r.label} needs a real ${kind === "datetime" ? "date and time" : "date"}.`; err.hidden = false; focusEl?.focus(); return; } // the browser gives "" for a date such as 30 February
+      const raw = get();
+      put(readInput(f, raw, ctx), raw);
+    });
     emptyBtn?.addEventListener("click", () => {
-      if (r.state === "empty") { err.textContent = `${r.label} is already empty.`; err.hidden = false; return; }
+      if (r.state === "empty") { if (pending.has(name)) return unchanged(); err.textContent = `${r.label} is already empty.`; err.hidden = false; return; }
       pending.set(name, { name, label: r.label, type: f.type, value: null, display: "", stored: "", input: kind === "multipicklist" ? [] : kind === "lookup" ? null : "" });
       touch();
       done(`${r.label} will be made empty.`);
@@ -249,7 +268,7 @@ export function createEditor({ el, $, getState, rerender, reload, locale, timeZo
         const next = names[i + 1] || names[i - 1];
         (next ? $("#pendingList").querySelector(`[data-field="${next}"] button`) : $("#pendingHead"))?.focus();
       });
-      return el("li", { "data-field": p.name }, el("span", { text: pendingLine(p, old ? (old.state === "empty" ? EMPTY_WORD : old.shown) : "") }), undo);
+      return el("li", { "data-field": p.name }, el("span", { text: pendingLine(p, old ? (old.state === "empty" ? EMPTY_WORD : old.shown) : "") + (p.note ? ` ${p.note}` : "") }), undo);
     }));
   }
   async function updateWarnings() {
@@ -270,8 +289,9 @@ export function createEditor({ el, $, getState, rerender, reload, locale, timeZo
   };
   function describeValue(x, side, snapshot) {
     const ui = rowUi.get(x.field), { facts } = getState();
-    if (!ui || !["picklist", "multipicklist", "reference", "datetime"].includes(ui.r.field.type)) return undefined;
+    if (!ui || !["picklist", "multipicklist", "reference", "datetime", "time"].includes(ui.r.field.type)) return undefined;
     if (side === "new") return snapshot.find((p) => p.name === x.field)?.display;
+    if (ui.r.field.type === "time") return x.old ? timeText(x.old) : undefined;
     const v = formatValue(ui.r.field, x.old, { locale, timeZone, record: facts.record, link: facts.links?.[x.old] });
     return v.empty ? undefined : v.shown;
   }
@@ -284,6 +304,11 @@ export function createEditor({ el, $, getState, rerender, reload, locale, timeZo
   async function reviewNow(facts) {
     const { api } = getState(), my = rev, snapshot = [...pending.values()]; // the plan, and later the save, are judged by this list
     const stale = () => getState().facts !== facts || !active();
+    const dropped = () => { // the record was read again (Refresh) while the preview was made: say so, now or when the page is drawn again
+      if (!active() || !pending.size) return;
+      const now = getState().facts;
+      if (now && now.id === pendingId) { status = [REREAD_NOTE]; showStatus(); } else dropNote = true;
+    };
     const altered = () => { reviewOpen = false; status = [ALTERED_NOTE]; showStatus(); };
     closeEditor();
     refused.clear(); general = []; status = []; showStatus(); reviewOpen = false;
@@ -292,20 +317,27 @@ export function createEditor({ el, $, getState, rerender, reload, locale, timeZo
     let plan;
     try { plan = await planUpdate(api, { object: facts.object.name, changes: [{ id: facts.id, values: Object.fromEntries(snapshot.map((p) => [p.name, p.value])) }] }); }
     catch (e) {
-      if (stale()) return;
+      if (stale()) { dropped(); return; }
       if (my !== rev) { altered(); return; }
       status = [e instanceof WriteError ? e.plain : `The preview could not be made: ${e?.message || e}. If you have been away a while, reload the Salesforce tab and try again.`]; showStatus(); return;
     }
-    if (stale()) return; // another record was loaded, or the switch went off, while the preview was made
+    if (stale()) { dropped(); return; } // another record was loaded, or the switch went off, while the preview was made
     if (my !== rev) { altered(); return; }
     const row = plan.rows[0], warn = changedSinceText(changedSinceRead(plan, facts.record));
     status = [warn, row.status === "blocked" ? `Nothing can be saved: ${row.reason}` : row.status === "unchanged" ? "Salesforce already has these values, so there is nothing to save." : ""].filter(Boolean);
     showStatus();
     mounted?.destroy(); mounted = null;
     const sent = sentFromPlan(snapshot, plan); // what the plan held, and nothing else
-    const panel = await mountChangePanel($("#changePanel"), plan, { describeValue: (x, side) => describeValue(x, side, snapshot), onStart: () => lock(true), onAbort: () => lock(false), onDone: (result) => { reviewOpen = false; finished(facts, sent, result).catch((e) => failedAfter(e)); } });
-    if (stale() || my !== rev) { panel.destroy(); if (!stale()) altered(); return; } // altered or left while the panel was being drawn
+    const panel = await mountChangePanel($("#changePanel"), plan, { describeValue: (x, side) => describeValue(x, side, snapshot), onPress: () => lock(true), onAbort: aborted, onDone: (result) => { reviewOpen = false; finished(facts, sent, result).catch((e) => failedAfter(e)); } });
+    if (stale() || my !== rev) { panel.destroy(); if (stale()) dropped(); else altered(); return; } // altered or left while the panel was being drawn
     mounted = panel; reviewOpen = true;
+  }
+  /** The save did not start after all. With the switch off now, nothing was sent, and nothing is kept waiting. */
+  function aborted() {
+    lock(false);
+    if (allowed) return;
+    pending.clear(); refused.clear(); general = []; mounted?.destroy(); mounted = null; reviewOpen = false; rev++;
+    status = [NOT_SENT_OFF_NOTE]; rerender(); showStatus();
   }
   /** Something went wrong after a save ended: say so in plain words, never hide the result in the panel. */
   function failedAfter(e) {
@@ -315,26 +347,28 @@ export function createEditor({ el, $, getState, rerender, reload, locale, timeZo
   }
   async function finished(facts, sent, result) {
     lock(false);
-    const row = result.rows[0], w = refusalWords(row);
+    const row = result.rows[0], w = refusalWords(row), off = !allowed; // off: the switch was turned off while the save ran
+    if (off && row.status !== "saved") { pending.clear(); refused.clear(); } // no more editing, so nothing is kept waiting
     if (row.status === "saved") {
       after = { id: facts.id, sent: sent.map((p) => ({ name: p.name, type: p.type, value: p.value, label: p.label })), before: facts.record };
       for (const p of sent) if (pending.get(p.name) === p) pending.delete(p.name); // only what the plan held
       pendingId = facts.id;
       for (const n of rowUi.keys()) paintRow(n);
       renderPending();
-      if (!(await reload(facts.id))) { status = [SAVED_NOT_READ_NOTE]; showStatus(); $("#editStatus").focus(); } // the change is saved; say so even when the record cannot be read
+      if (!(await reload(facts.id))) { status = [SAVED_NOT_READ_NOTE, ...(allowed ? [] : [OFF_AFTER_SAVE_NOTE])]; showStatus(); $("#editStatus").focus(); } // the change is saved; say so even when the record cannot be read
       return;
     }
     general = w.general; refused = new Map([...w.byField].filter(([n]) => rowUi.has(n)));
     const loose = [...w.byField].filter(([n]) => !rowUi.has(n)).flatMap(([n, t]) => t.map((x) => `${x} (field ${n})`));
-    const lead = row.status === "changed" || row.status === "unknown" ? `${row.reason} Your changes are kept below.` : "Not saved. Your changes are kept below: correct them and review again.";
-    status = [lead, ...general, ...loose];
+    const lead = off ? (row.status === "failed" ? "Not saved." : row.reason) : row.status === "changed" || row.status === "unknown" ? `${row.reason} Your changes are kept below.` : "Not saved. Your changes are kept below: correct them and review again.";
+    const tail = off ? [OFF_AFTER_SAVE_NOTE] : [];
+    status = [...new Set([lead, ...general, ...loose, ...tail])];
     showStatus();
     for (const n of rowUi.keys()) paintRow(n);
     renderPending();
     if (row.status === "changed" || row.status === "unknown") {
       const ok = await reload(facts.id);
-      status = [`${lead} ${ok ? "The record was read again." : "The record could not be read again, so the values shown may be out of date."}`, ...general, ...loose];
+      status = [`${lead} ${ok ? "The record was read again." : "The record could not be read again, so the values shown may be out of date."}`, ...general, ...loose, ...(allowed ? [] : [OFF_AFTER_SAVE_NOTE])];
       showStatus();
     }
   }
@@ -346,15 +380,17 @@ export function createEditor({ el, $, getState, rerender, reload, locale, timeZo
     $("#footer").textContent = allowed ? FOOTER_ON : footerOff;
     note.hidden = !allowed;
     note.textContent = !allowed ? "" : objectCheck.ok ? HELP : `${objectCheck.why} Nothing on this page can be changed.`;
+    if (dropNote) { dropNote = false; if (pending.size) { status = [REREAD_NOTE]; showStatus(); } }
     if (after && after.id === facts.id && !after.result) {
       after.result = afterSave(after.sent, after.before, facts.record, fields);
       const diff = after.sent.filter((s) => after.result.typed.get(s.name) === "different").map((s) => `${s.label}: you sent ${Array.isArray(s.value) ? s.value.join(";") : s.value === null ? "(empty)" : s.value}, Salesforce now has ${rowText(s.name)}. Your org's automation probably changed it.`);
-      const other = after.result.automation.map((n) => byName.get(n)?.label || n);
-      status = [`Saved ${after.sent.length} field${after.sent.length === 1 ? "" : "s"}. The record was read again and shows what Salesforce has now.`, ...diff, other.length ? `Also changed by Salesforce or your org's automation: ${other.join(", ")}.` : ""].filter(Boolean);
+      const other = labelsWithNames(after.result.automation, fields);
+      status = [`Saved ${after.sent.length} field${after.sent.length === 1 ? "" : "s"}. The record was read again and shows what Salesforce has now.`, ...diff, other.length ? `Also changed by Salesforce or your org's automation: ${other.join(", ")}.` : "", allowed ? "" : OFF_AFTER_SAVE_NOTE].filter(Boolean);
       for (const n of rowUi.keys()) paintRow(n);
       showStatus();
       $("#editStatus").focus();
     }
+    if (lostEditor) { status = [...status, lostEditor]; lostEditor = ""; }
     showStatus();
     for (const n of rowUi.keys()) paintRow(n);
     renderPending();

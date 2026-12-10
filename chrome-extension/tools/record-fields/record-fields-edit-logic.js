@@ -9,7 +9,19 @@ import { sameValue } from "../../shared/org-write.js";
 import { formatDateTime, MASTER_RECORD_TYPE_ID } from "./record-fields-logic.js";
 
 export const EDIT_OFF_NOTE = "Editing can be turned on in the extension's Settings (\"Allow changes to Salesforce\").";
-export const SWITCHED_OFF_NOTE = "Changes to Salesforce were turned off in Settings, so editing was closed and nothing was sent.";
+export const SWITCHED_OFF_NOTE = "Changes to Salesforce were turned off in Settings, so editing was closed and the changes that were not saved were dropped. No save was running at that moment.";
+export const SWITCHED_OFF_SAVING_NOTE = "Changes to Salesforce were turned off in Settings. A save that was already under way may still finish: its result is shown here when it ends. No more editing is possible.";
+export const NOT_SENT_OFF_NOTE = "Changes to Salesforce were turned off in Settings just as you pressed Save, so nothing was sent. The changes that were not saved were dropped.";
+export const OFF_AFTER_SAVE_NOTE = "Changes to Salesforce were turned off in Settings meanwhile, so there is no more editing and the changes that were not saved were dropped.";
+export const SAVED_READING_NOTE = "Your change WAS saved. The record is being read again.";
+export const REREAD_NOTE = "The record was read again while the preview was being made, so the preview was dropped. Review your changes again.";
+export const TRIM_NOTE = "Spaces or line breaks at the start or end were removed, as Salesforce does.";
+/** Every sentence the page writes only because the switch went off (a later switch-on clears these and nothing else). */
+export const OFF_NOTES = [SWITCHED_OFF_NOTE, SWITCHED_OFF_SAVING_NOTE, NOT_SENT_OFF_NOTE];
+/** A time of day for reading: "08:30" (seconds only when they are not zero), from "08:30:00.000Z". */
+export const timeText = (s) => { const m = /^(\d\d):(\d\d)(?::(\d\d))?/.exec(String(s ?? "")); return m ? `${m[1]}:${m[2]}${+m[3] ? `:${m[3]}` : ""}` : String(s ?? ""); };
+/** The labels of fields that were changed too, each with its API name in brackets when another field has the same label. */
+export const labelsWithNames = (names, fields) => names.map((n) => { const f = fields.find((x) => x.name === n), l = f?.label || n; return f && fields.filter((x) => (x.label || x.name) === l).length > 1 ? `${l} (${n})` : l; });
 export const ALTERED_NOTE = "Your changes were altered, so review them again.";
 export const SAVED_NOT_READ_NOTE = "Your change WAS saved. The record could not be read again, so the values below are from before the save and may be out of date. Reload the Salesforce tab if you have been away a while, then press Refresh to see what Salesforce has now.";
 /** Of the pending changes taken when the review began (`snapshot`: [{name, ...}]), the ones the plan really held. A save is judged by this, never by what is pending later. */
@@ -199,7 +211,7 @@ export function readInput(f, raw, ctx = {}) {
   }
   if (kind === "time") {
     const m = /^(\d{2}):(\d{2})(?::(\d{2}))?$/.exec(text);
-    return m && +m[1] < 24 && +m[2] < 60 && +(m[3] || 0) < 60 ? good(`${m[1]}:${m[2]}:${m[3] || "00"}`, `${m[1]}:${m[2]}:${m[3] || "00"}`) : bad(`${f.label} needs a time such as 14:30.`);
+    return m && +m[1] < 24 && +m[2] < 60 && +(m[3] || 0) < 60 ? good(`${m[1]}:${m[2]}:${m[3] || "00"}`, timeText(text), `${m[1]}:${m[2]}:${m[3] || "00"}`) : bad(`${f.label} needs a time such as 14:30.`);
   }
   if (kind === "datetime") {
     const zone = ctx.timeZone || browserZone(), w = wallToInstant(text, zone);
@@ -213,7 +225,7 @@ export function readInput(f, raw, ctx = {}) {
   if (f.length > 0 && s.length > f.length) return bad(`${f.label} allows ${f.length.toLocaleString("en-US")} characters, and this has ${s.length.toLocaleString("en-US")}. This page never shortens text.`);
   if (kind === "email" && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(s)) return bad(`${f.label} needs an email address such as name@example.com.`);
   if (kind === "url" && /\s/.test(s)) return bad(`${f.label} needs an address without spaces.`);
-  return good(s, s);
+  return good(s, s, "", typeof raw === "string" && raw !== s ? TRIM_NOTE : "");
 }
 
 /** What the input starts with, from the stored value. */
@@ -223,7 +235,7 @@ export function initialInput(f, stored, ctx = {}) {
   if (kind === "boolean") return stored === true || stored === "true" ? "true" : "false";
   if (kind === "multipicklist") return String(stored).split(";").filter(Boolean);
   if (kind === "datetime") { const ms = Date.parse(String(stored).replace(/([+-]\d\d)(\d\d)$/, "$1:$2")); return Number.isNaN(ms) ? "" : instantToWall(ms, ctx.timeZone || browserZone()); }
-  if (kind === "time") return String(stored).slice(0, 8);
+  if (kind === "time") return timeText(stored);
   return String(stored);
 }
 

@@ -157,6 +157,8 @@ export function makeDemoFetch() {
   const edits = new Map(); // key15(record Id) -> values saved in this demo, on top of the made-up record
   let clock = 0, saved = false;
   const slow = Number(new URLSearchParams(globalThis.location?.search || "").get("slow")) || 0;
+  // ?slowsave=2500: the save request itself answers late (milliseconds), so a save can be seen running, for example to turn the switch off in the middle of it
+  const slowSave = Number(new URLSearchParams(globalThis.location?.search || "").get("slowsave")) || 0;
   const lostReads = new URLSearchParams(globalThis.location?.search || "").has("lostreads"); // ?lostreads=1: after the first save every read fails (to see the page when the record cannot be read again)
   const find = (id) => Object.keys(RECORDS).find((k) => key15(k) === key15(id));
   const rowOf = (id) => { const k = find(id); return k ? [RECORDS[k][0], { ...RECORDS[k][1], ...(edits.get(key15(k)) || {}) }] : null; };
@@ -172,6 +174,7 @@ export function makeDemoFetch() {
     if (init?.body) { // the one save: composite/sobjects
       if (p !== "/composite/sobjects") return fail(405, "The demo does not take that request.", "METHOD_NOT_ALLOWED");
       const body = JSON.parse(init.body);
+      if (slowSave) await new Promise((r) => setTimeout(r, slowSave));
       return reply(200, body.records.map((r) => {
         const { attributes, id, ...values } = r, hit = id ? rowOf(id) : null;
         if (!hit || hit[0] !== attributes.type) return { id: id || null, success: false, errors: [{ statusCode: "ENTITY_IS_DELETED", message: "entity is deleted", fields: [] }] };
