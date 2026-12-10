@@ -1,0 +1,101 @@
+{
+  "_note": "Made-up org for the demo of 'Who has this permission?'. Names are invented, addresses use example.com, Ids are not real. Anything not listed is off. `bulk` adds a few thousand made-up people so the long list can be tried.",
+  "org": { "name": "Demo Org (made up)" },
+  "hints": [
+    "Access to an object, Account, Delete: a profile, a permission set assigned directly, a group, a person covered only by Modify All Data (Jordan Sample, inactive), an integration user and an automated process user (marked as not people), and a few thousand more made-up people. Scroll the list: only the rows on screen are drawn.",
+    "Open 'Where it comes from' (the view by source): each profile, permission set or group, with how many people. Casey Sample and Taylor Sample get it from the group 'Cleanup Crew' through the permission set 'Account Cleanup'.",
+    "Under 'Not counted': a session-based permission set (Support Escalation), an assignment that ended (Quarter End Access) and a group where muting removes it (Sales Operations, so Riley Sample does not get it).",
+    "Part of this org could not be read: the people assigned through the permission set 'Regional Auditors', and Alex Unread's group. So the total says 'At least', and Alex Unread is listed as 'could not be checked'.",
+    "Tick 'Include inactive users' to count the inactive people too. Tick 'Only people who get it outside their profile' to leave out those who have it from their profile alone.",
+    "A system permission: press Modify All Data in the quick row. Morgan Admin has it from a profile, Jordan Sample from a permission set.",
+    "Access to a field, Account, Industry, Read: the note says the object access was not checked for each person.",
+    "Download CSV and Copy for a ticket: the copied text gives the counts by place, and lists the people only when there are few."
+  ],
+  "noObjectPermissions": ["Event", "OpportunityLineItem", "Task"],
+  "systemPermissions": [
+    { "api": "PermissionsActivitiesAccess", "label": "Access Activities" },
+    { "api": "PermissionsApiEnabled", "label": "API Enabled" },
+    { "api": "PermissionsAuthorApex", "label": "Author Apex" },
+    { "api": "PermissionsCustomizeApplication", "label": "Customize Application" },
+    { "api": "PermissionsEditEvent", "label": "Edit Events" },
+    { "api": "PermissionsEditTask", "label": "Edit Tasks" },
+    { "api": "PermissionsExportReport", "label": "Export Reports" },
+    { "api": "PermissionsManageUsers", "label": "Manage Users" },
+    { "api": "PermissionsModifyAllData", "label": "Modify All Data" },
+    { "api": "PermissionsViewAllData", "label": "View All Data" },
+    { "api": "PermissionsViewAllFieldsGlobal", "label": "View All Fields (Global)" },
+    { "api": "PermissionsViewSetup", "label": "View Setup and Configuration" }
+  ],
+  "objects": [
+    { "api": "Account", "label": "Account" },
+    { "api": "Case", "label": "Case" },
+    { "api": "Contact", "label": "Contact" },
+    { "api": "Event", "label": "Event", "noObjectPermissions": true },
+    { "api": "Opportunity", "label": "Opportunity" },
+    { "api": "OpportunityLineItem", "label": "Opportunity Product", "noObjectPermissions": true },
+    { "api": "Task", "label": "Task", "noObjectPermissions": true }
+  ],
+  "fields": {
+    "Account": [
+      { "api": "Account.AnnualRevenue", "label": "Annual Revenue" },
+      { "api": "Account.Industry", "label": "Industry" },
+      { "api": "Account.Rating", "label": "Account Rating" }
+    ],
+    "Case": [{ "api": "Case.Priority", "label": "Priority" }],
+    "Contact": [{ "api": "Contact.Birthdate", "label": "Birthdate" }],
+    "Event": [{ "api": "Event.Subject", "label": "Subject" }],
+    "Opportunity": [{ "api": "Opportunity.Amount", "label": "Amount" }, { "api": "Opportunity.StageName", "label": "Stage" }],
+    "OpportunityLineItem": [{ "api": "OpportunityLineItem.Quantity", "label": "Quantity" }],
+    "Task": [{ "api": "Task.Subject", "label": "Subject" }]
+  },
+  "users": [
+    { "id": "005000000000001", "name": "Casey Sample", "username": "casey.sample@example.com", "isActive": true, "profile": "Standard Sales",
+      "units": [
+        { "kind": "profile", "ref": "ps01" }, { "kind": "set", "ref": "s01" }, { "kind": "group", "ref": "g_crew" }, { "kind": "group", "ref": "g_ops" },
+        { "kind": "set", "ref": "s02" }, { "kind": "set", "ref": "s03", "expires": "2026-09-30T23:59:00Z" }
+      ] },
+    { "id": "005000000000002", "name": "Riley Sample", "username": "riley.sample@example.com", "isActive": true, "profile": "Minimal Access",
+      "units": [{ "kind": "profile", "ref": "ps02" }, { "kind": "group", "ref": "g_ops" }] },
+    { "id": "005000000000003", "name": "Jordan Sample", "username": "jordan.sample@example.com", "isActive": false, "profile": "Standard Sales",
+      "units": [{ "kind": "profile", "ref": "ps01" }, { "kind": "set", "ref": "s04" }] },
+    { "id": "005000000000004", "name": "Morgan Admin", "username": "morgan.admin@example.com", "isActive": true, "profile": "System Administrator",
+      "units": [{ "kind": "profile", "ref": "ps03" }] },
+    { "id": "005000000000005", "name": "Sync Integration", "username": "sync.integration@example.com", "isActive": true, "profile": "Integration Profile", "userType": "CloudIntegrationUser",
+      "units": [{ "kind": "profile", "ref": "ps04" }] },
+    { "id": "005000000000006", "name": "Automated Process", "username": "automated.process@example.com", "isActive": true, "profile": "Automated Process", "userType": "AutomatedProcess",
+      "units": [{ "kind": "set", "ref": "s01" }] },
+    { "id": "005000000000007", "name": "Alex Unread", "username": "alex.unread@example.com", "isActive": true, "profile": "Standard Sales",
+      "units": [{ "kind": "profile", "ref": "ps01" }, { "kind": "group", "ref": "g_unread" }] },
+    { "id": "005000000000008", "name": "Taylor Sample", "username": "taylor.sample@example.com", "isActive": true, "profile": "Standard Sales",
+      "units": [{ "kind": "profile", "ref": "ps01" }, { "kind": "group", "ref": "g_crew" }, { "kind": "set", "ref": "s08" }] }
+  ],
+  "bulk": { "count": 3000, "profile": "ps01", "profileName": "Standard Sales", "direct": "s01", "directEvery": 5, "group": "g_crew", "groupEvery": 11, "inactiveEvery": 40 },
+  "unreadSources": ["s07"],
+  "unreadAggregates": ["g_unread"],
+  "sets": {
+    "ps01": { "label": "Standard Sales", "kind": "profile", "sys": { "PermissionsApiEnabled": true },
+      "obj": { "Account": { "read": true, "create": true, "edit": true }, "Contact": { "read": true } }, "fld": { "Account.Industry": { "read": true } } },
+    "ps02": { "label": "Minimal Access", "kind": "profile", "sys": { "PermissionsApiEnabled": true } },
+    "ps03": { "label": "System Administrator", "kind": "profile",
+      "sys": { "PermissionsModifyAllData": true, "PermissionsViewAllData": true, "PermissionsManageUsers": true, "PermissionsCustomizeApplication": true, "PermissionsAuthorApex": true, "PermissionsViewSetup": true },
+      "obj": { "Account": { "read": true, "create": true, "edit": true, "delete": true, "viewAll": true, "modifyAll": true } },
+      "fld": { "Account.Industry": { "read": true, "edit": true } } },
+    "ps04": { "label": "Integration Profile", "kind": "profile", "obj": { "Account": { "read": true, "delete": true } } },
+    "s01": { "label": "Account Cleanup", "apiName": "Account_Cleanup", "obj": { "Account": { "read": true, "edit": true, "delete": true } } },
+    "s02": { "label": "Support Escalation", "apiName": "Support_Escalation", "session": true, "sys": { "PermissionsViewSetup": true }, "obj": { "Account": { "read": true, "edit": true, "delete": true } } },
+    "s03": { "label": "Quarter End Access", "apiName": "Quarter_End_Access", "obj": { "Account": { "read": true, "delete": true } } },
+    "s04": { "label": "Data Superuser", "apiName": "Data_Superuser", "sys": { "PermissionsModifyAllData": true } },
+    "s05": { "label": "Sales Deleters", "apiName": "Sales_Deleters", "obj": { "Account": { "read": true, "delete": true } } },
+    "s06": { "label": "Sales Data Editors", "apiName": "Sales_Data_Editors", "obj": { "Account": { "read": true, "create": true, "edit": true } }, "fld": { "Account.Industry": { "read": true, "edit": true } } },
+    "s07": { "label": "Regional Auditors", "apiName": "Regional_Auditors", "obj": { "Account": { "read": true, "delete": true } } },
+    "s08": { "label": "Read-Only Auditor", "apiName": "Read_Only_Auditor", "sys": { "PermissionsViewAllData": true } },
+    "mu1": { "label": "Sales Muting", "kind": "muting", "apiName": "Sales_Muting", "obj": { "Account": { "delete": true } } },
+    "agg_ops": { "label": "Sales Operations", "kind": "group", "obj": { "Account": { "read": true, "create": true, "edit": true } }, "fld": { "Account.Industry": { "read": true, "edit": true } } },
+    "agg_crew": { "label": "Cleanup Crew", "kind": "group", "obj": { "Account": { "read": true, "edit": true, "delete": true } } }
+  },
+  "groups": {
+    "g_ops": { "label": "Sales Operations", "apiName": "Sales_Operations", "status": "Updated", "aggregate": "agg_ops", "components": ["s05", "s06"], "muting": ["mu1"] },
+    "g_crew": { "label": "Cleanup Crew", "apiName": "Cleanup_Crew", "status": "Updated", "aggregate": "agg_crew", "components": ["s01"], "muting": [] },
+    "g_unread": { "label": "Regional Reports", "apiName": "Regional_Reports", "status": "Updated", "aggregate": "agg_unread", "components": ["s05"], "muting": [] }
+  }
+}

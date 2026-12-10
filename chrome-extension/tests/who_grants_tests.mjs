@@ -20,6 +20,8 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const ext = (...p) => path.join(here, "..", ...p);
 const read = (f) => readFileSync(f, "utf-8");
 const demo = () => JSON.parse(read(ext("samples", "who_grants_demo.json")));
+// The page code is in who-grants.js plus the search box and permission picker it shares with "Who has this permission?".
+const pageJs = () => [read(ext("tools/who-grants/who-grants.js")), read(ext("shared/combo.js")), read(ext("shared/permission-picker.js"))].join("\n");
 
 // ---------- facts built by hand, for the logic ----------
 
@@ -806,7 +808,7 @@ export async function run(test) {
   });
 
   await test("grants page: links open in a new tab safely, only on a validated host; a typed-over search box hides the answer and Find without a new read", () => {
-    const js = read(ext("tools/who-grants/who-grants.js"));
+    const js = pageJs();
     assert.match(js, /target: "_blank", rel: "noopener noreferrer", "aria-label": l\.label/);
     assert.ok(/LINK_HOST = !DEMO && HOST && isSalesforceHost\(HOST\)/.test(js), "no links in demo mode, and only for a Salesforce host");
     assert.ok(js.includes("setupUrl(LINK_HOST"), "the address comes from the pure function");
@@ -1122,12 +1124,12 @@ export async function run(test) {
   // ===== a stale answer must not win (the page's rule, tested on the pieces it uses) =====
 
   await test("grants page: a late answer is dropped and changing the user or the permission clears the old one (checked in the page code)", () => {
-    const js = read(ext("tools/who-grants/who-grants.js"));
+    const js = pageJs();
     assert.ok(js.includes("if (token !== state.run) return;"));
     assert.ok(/function clearResult\(\) \{\s*state\.run\+\+;/.test(js), "clearResult invalidates an answer still being read");
-    for (const re of [/onPick: \(u\) => \{ state\.user = u; clearResult\(\)/, /onPick: \(i\) => \{ state\.system = i; clearResult\(\)/, /state\.field = f; clearResult\(\)/]) assert.match(js, re);
-    assert.ok(/state\.object = i;[\s\S]{0,200}clearResult\(\)/.test(js));
-    assert.ok(/\$\("#level"\)\.addEventListener\("change"[\s\S]{0,200}renderResult\(\)/.test(js), "a level change redraws without reading");
+    for (const re of [/onPick: \(u\) => \{ state\.user = u; clearResult\(\)/, /onPick: \(i\) => \{ state\.system = i; opts\.onChange\(\)/, /state\.field = f; opts\.onChange\(\)/, /onChange: \(\) => \{ clearResult\(\); updateFind\(\); \}/]) assert.match(js, re);
+    assert.ok(/state\.object = i;[\s\S]{0,300}opts\.onChange\(\)/.test(js));
+    assert.ok(/\$\("#level"\)\.addEventListener\("change"[\s\S]{0,200}opts\.onLevel/.test(js) && /onLevel: \(\) => \{ if \(state\.facts && state\.specBase\) renderResult\(\)/.test(js), "a level change redraws without reading");
     assert.equal((js.match(/addEventListener\("keydown"/g) || []).length, 1, "one combo helper, not four copies");
     assert.ok(/function makeCombo/.test(js) && (js.match(/= makeCombo\(\{/g) || []).length === 4);
   });
@@ -1194,9 +1196,10 @@ export async function run(test) {
     assert.equal(FEEDBACK_TOOLS.grants, "Where does a user get this permission? (extension)");
     for (const f of ["bug.yml", "enhancement.yml"]) {
       const y = read(path.join(here, "../..", ".github/ISSUE_TEMPLATE", f)).replace(/\r\n/g, "\n");
-      assert.ok(y.includes("- Error Tracer: read a debug log (extension)\n        - Where does a user get this permission? (extension)\n        - Search the Setup Audit Trail (extension)\n"), f);
+      // It follows Error Tracer in the form; the tools added after it (Who has this permission? and later ones) are not pinned here.
+      assert.ok(y.includes("- Error Tracer: read a debug log (extension)\n        - Where does a user get this permission? (extension)\n"), f);
     }
-    const js = read(ext("tools/who-grants/who-grants.js"));
+    const js = pageJs();
     assert.ok(js.includes("FEEDBACK_TOOLS.grants"));
     const html = read(ext("tools/who-grants/who-grants.html"));
     assert.ok(html.includes("<title>Where does a user get this permission?</title>"));
@@ -1687,7 +1690,7 @@ export async function run(test) {
   });
 
   await test("grants page: a failed connect hides the org-only parts, keeps the error visible and focuses nothing hidden", () => {
-    const js = read(ext("tools/who-grants/who-grants.js"));
+    const js = pageJs();
     const html = read(ext("tools/who-grants/who-grants.html"));
     const catchPart = js.slice(js.indexOf("state.api = null;"), js.indexOf("connect().then("));
     assert.match(catchPart, /state\.api = null/);
@@ -1791,14 +1794,14 @@ export async function run(test) {
   });
 
   await test("grants objects: the page shows the tag and note, hides Level and Find, and its button only switches the choice (checked in the page code)", () => {
-    const js = read(ext("tools/who-grants/who-grants.js"));
+    const js = pageJs();
     const html = read(ext("tools/who-grants/who-grants.html"));
     assert.match(html, /id="objectNote" role="status"/);
     assert.match(js, /"No object permissions"/);
     assert.match(js, /if \(!state\.object \|\| noObjectPerms\(\)\) return null/, "no spec, so Find stays off");
-    assert.match(js, /\$\("#objectNote"\)\.hidden = !note\.ready \|\| combos\.object\.isDirty\(\)/);
+    assert.match(js, /\$\("#objectNote"\)\.hidden = !picker\.noteVisible\(\)/);
     assert.match(js, /if \(token !== noteRun\) return;/, "a late system list does not draw");
-    const fn = js.slice(js.indexOf("function useSystemPermission"), js.indexOf("function useSystemPermission") + 700);
+    const fn = js.slice(js.indexOf("function useSystem("), js.indexOf("function useSystem(") + 700) + js.slice(js.indexOf("afterUseSystem: () =>"), js.indexOf("afterUseSystem: () =>") + 300);
     assert.ok(!/\brun\(|readGrants/.test(fn), "pressing the button reads nothing");
     assert.match(fn, /\$\("#find"\)\.focus\(\)/);
     assert.match(js, /\bkind === "object" && i\.noObjectPermissions/, "the tag is only for the object kind");

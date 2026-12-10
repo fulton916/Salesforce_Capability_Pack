@@ -4,7 +4,7 @@
 
 A Chrome extension with read-only tools: **Compare permission set groups**, **User access summary and
 comparison**, **Einstein Activity Capture (email and calendar)**, **Territory & role hierarchy**, **Why can a user see this record?**, **Where is it used?**,
-**Page details for a ticket**, **Error Tracer: read a debug log**, **Where does a user get this permission?** and
+**Page details for a ticket**, **Error Tracer: read a debug log**, **Where does a user get this permission?**, **Who has this permission?** and
 **Search the Setup Audit Trail** and **Why does this case have this owner?**.
 
 It works in any org you can log in to. It uses the Salesforce login you already have in the
@@ -49,6 +49,10 @@ Error Tracer: read a debug log:
 Where does a user get this permission?:
 - Does this user get Delete on Account (or View Setup, or Edit on a field), and from which profile, permission set or group?
 - Which permission set inside a group gives it, and did a muting permission set take it away?
+
+Who has this permission?:
+- Who can delete accounts, or has Modify All Data, and how did each of them get it (profile, permission set or group)?
+- Which profiles, permission sets and groups give it, and to how many active users?
 
 Search the Setup Audit Trail:
 - Who changed this permission set, field or user in Setup, and when, over the last few days or weeks, without downloading the Setup Audit Trail file?
@@ -335,6 +339,35 @@ Not checked in this version: permission set licenses, sharing, and access to Ape
 Try it: `python dev/dev_server.py --no-org`, then open
 <http://127.0.0.1:8765/tools/who-grants/who-grants.html?demo=1>. The demo has a made-up org with three users (one inactive) and a list of things to try at the top of the page. Checked read-only in a developer org through the dev server: the lists (system permissions, objects, fields), a profile, a directly assigned set, a group with a muting permission set, a session-based set, an expiry date and access from View All Fields. Checked again after a fix for asking about Modify All Data, View All Data or View All Fields (Global), for a test user and an administrator in a developer org: system permissions, object levels and fields all matched a separate query. Not checked in a real org: a group that is not Updated, an expired or revoked assignment, an inactive user, and View All Data or Modify All Data covering an object. Checked by a tester on 2026-11-24 in real Chromium 141 with a made-up org: the real toolbar popup (opened with `chrome.action.openPopup`, not a physical click), the cookie session lookup, all 8 menu entries, the answer pages, the real Windows clipboard, the Setup link opening, Settings on and off, that nothing is stored, and the 401 and no-cookie messages. Still not checked: the toolbar path against a real org's session, and in the user's own Chrome. If the page cannot connect (no session cookie, expired session, org not reachable), it hides the two steps and shows only what to do (log in to the org in this browser, then reload this page); a raw error text is only ever shown under the folded Technical details.
 
+## Who has this permission?
+
+Use it when an auditor asks **who can do this, and how did they get it**: "who can delete accounts?", "who has Modify All Data?".
+It is the question of "Where does a user get this permission?" the other way round, and it follows the same rules, so the two
+agree for every user. The usual way is to open Setup, find each permission set that gives it and read its Manage Assignments list
+one by one; this page does that for every profile, permission set and group at once.
+
+1. Open **Who has this permission?** from the Salesforce Capability Pack button. Press one of the quick buttons (Modify All Data,
+   View All Data, Manage Users, Customize Application, Author Apex) or choose the kind yourself: **A system permission**,
+   **Access to an object** (then a level: Read, Create, Edit, Delete, View All or Modify All) or **Access to a field** (Read or Edit).
+2. Press **Find who has it**. For a large org the page shows its progress and has a **Stop** button; if you stop, or part of the org
+   could not be read, the answer says **"At least N"**.
+
+The answer starts with one sentence ("214 active users have Delete on Account."). Under it:
+
+- **The people**: name, username, profile and how each one gets it (the profile, a permission set assigned directly, or a group, naming the permission set inside the group). Only the rows on screen are drawn, so thousands of people stay quick. Search by name, username or profile, filter by profile or by where it comes from, or show only people who get it outside their profile. Users that are not people (automated process, integration and site guest users) are marked, not hidden. A row shows its first three places; the rest are named in the CSV and when you hover the row.
+- **Where it comes from**: each profile, permission set or group that gives it, how many users it gives it to, and a link to it in Setup (when the page was opened from a Salesforce tab).
+- **Not counted**: session-based permission sets and groups (they only count after the person activates them), assignments that ended or are not active, groups where muting removes it or that do not pass it on, and people who could not be checked.
+- **Include inactive users** counts inactive users too (they cannot log in, so they are left out by default).
+
+The rules are the ones of "Where does a user get this permission?": a group's combined permission set (with muting applied) is the truth for what a group gives; View All Data and Modify All Data cover object Read, View All, Create, Edit, Delete and Modify All as there, and View All Fields covers a field's Read, and the page names them ("which includes Modify All Data"). For a field, Read (or Edit) on its object is needed for the field access to work; **that was not checked for each person** here, and the page says so.
+
+**Download CSV** gives one row per person and place (the filters apply). **Copy for a ticket** copies the org name, the permission, the answer, the counts by place and what was not counted; it lists the people only when there are 25 or fewer, and otherwise says to use the CSV.
+
+How it reads: from the permission side, not user by user. It reads every permission set, the groups and what is inside them, the object or field permissions of the one object or field, and then the assignments of only the profiles, permission sets and groups that have the permission or could cover it, 100 at a time, page after page. The people come with the assignments. Everything is a read (GET and SELECT); nothing is stored. A permission set or group you are not allowed to see cannot be found from this side. Not checked in this version: permission set licenses, sharing, and access to Apex classes and Visualforce pages.
+
+Try it: `python dev/dev_server.py --no-org`, then open
+<http://127.0.0.1:8765/tools/who-has/who-has.html?demo=1> (a made-up org with a few thousand made-up people, covering a profile, a direct permission set, a group, muting, a session-based set, an ended assignment, an inactive user, Modify All Data, and a part that could not be read). Not yet checked in the user's own Chrome against a real org.
+
 ## Search the Setup Audit Trail
 
 Use it when you need to know **who changed what in Setup**. Setup's "View Setup Audit Trail" page shows only the latest
@@ -464,7 +497,8 @@ push it by policy.
    **Page details for a ticket** ("Copy who you are, which org and which page, to paste into a
    ticket"), **Error Tracer: read a debug log** ("See what failed, where and for which user, from a
    debug log") and **Where does a user get this permission?** ("Find every profile, permission set and group that
-   gives a user one permission") and **Search the Setup Audit Trail** ("Find who changed what in Setup, without
+   gives a user one permission"), **Who has this permission?** ("List every active user who has one permission, and
+   how each one gets it") and **Search the Setup Audit Trail** ("Find who changed what in Setup, without
    downloading a file") and **Why does this case have this owner?** ("Find out why a case went to its owner or queue: owner history, assignment rule, flows and Omni-Channel"). On any other tab the buttons are greyed out; go to a Salesforce tab and click the icon again.
    The record button reads the record Id from the address of the tab. On a Salesforce tab with no
    record open it stays enabled, says "Open a record first", and the page opens with an empty record
@@ -869,7 +903,7 @@ one again, or press **Show all tools**, to bring it back. Each change saves at o
 **Change the order.** The menu lists the tools in the order Settings shows them. Moves stay inside a group: a developer tool moves only among developer tools, and the first and last tool of each group have that arrow switched off. Press the up or down arrow beside a tool to move it
 one place (the arrow stays under your keyboard focus, so you can press it again), or drag a row to a new place. The default order is:
 Compare permission set groups, User access summary and comparison, Territory & role hierarchy, Why can a user see this record?,
-Where is it used?, Where does a user get this permission?, Search the Setup Audit Trail, Why does this case have this owner?,
+Where is it used?, Where does a user get this permission?, Who has this permission?, Search the Setup Audit Trail, Why does this case have this owner?,
 Einstein Activity Capture (email and calendar), Page details for a ticket, Error Tracer: read a debug log. **Put tools back in the default order** returns both groups to it and does not change which tools are on
 or off. Tools you have turned off still show in Settings, so you can move them and turn them back on.
 
@@ -986,6 +1020,12 @@ Each tool has its own folder under `tools/`: `<tool>.html/.js/.css` is the page,
 | `tools/who-grants/who-grants.*` | The "Where does a user get this permission?" page (html, js, extra css on top of `shared/pack.css` and `shared/user-picker.css`) |
 | `tools/who-grants/who-grants-logic.js` | Turns what was read into the answer: places, muting, implied access, session and expired assignments, the copy text, the pick lists. Pure, no browser APIs |
 | `tools/who-grants/who-grants-read.js` | Reads the user's assignments, groups, parts, muting sets and the object or field permissions for one permission (GET and `SELECT` only; the newest API version for this page only) |
+| `tools/who-has/who-has.*` | The "Who has this permission?" page (html, js, extra css on top of `shared/pack.css`, `shared/user-picker.css` and `shared/permission-pages.css`) |
+| `tools/who-has/who-has-logic.js` | Turns what was read into the people, the places, what is not counted, the counts and "at least" wording, the CSV and the copy text. Pure, no browser APIs |
+| `tools/who-has/who-has-read.js` | Reads every permission set, the groups, the object or field permissions and then the assignments of the places that can give it, in chunks with progress and Stop (GET and `SELECT` only) |
+| `tools/who-has/who-has-list.js` | The list that draws only the rows on screen |
+| `shared/permission-logic.js`, `shared/permission-read.js` | What "Where does a user get this permission?" and "Who has this permission?" share: the pick lists, Setup links, which permissions cover which, muting, what one assignment gives, and the permission reads |
+| `shared/permission-picker.js`, `shared/combo.js`, `shared/permission-pages.css` | The "choose the permission" boxes, the search box helper and their styles, used by both pages |
 | `tools/audit-trail/audit-trail.*` | The "Search the Setup Audit Trail" page (html, js, extra css on top of `shared/pack.css` and `shared/user-picker.css`) |
 | `tools/audit-trail/audit-trail-logic.js` | Period bounds, entries, the search words, the three pick lists and their counts, sorting, the "only part was read" wording, the copy text, the CSV rows and the demo's fake org. Pure, no browser APIs |
 | `tools/case-routing/case-routing.*` | The "Why does this case have this owner?" page (html, js, css on top of `shared/pack.css`) |

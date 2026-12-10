@@ -1,34 +1,6 @@
 /* Copyright (c) 2026 Sean R Fulton. All rights reserved. No permission is granted to use, copy, modify,
    or distribute this software without written permission. */
-/* Additions for the "Where does a user get this permission?" page. pack.css and user-picker.css (shared) come first. */
-.field { margin: 12px 0; max-width: 560px; }
-.field .combo input { width: 100%; }
-#level { padding: 8px 12px; font-size: 15px; min-width: 200px; }
-fieldset.kinds { border: 0; margin: 0 0 8px; padding: 0; display: grid; gap: 8px; }
-fieldset.kinds legend { padding: 0; }
-label.kind { display: flex; align-items: baseline; gap: 8px; cursor: pointer; flex-wrap: wrap; }
-label.kind span { font-weight: 600; }
-label.kind small { color: var(--muted); }
-.object-note { margin: 8px 0 0; background: var(--panel); border: 1px solid var(--line); border-left: 3px solid var(--warn); border-radius: var(--radius); padding: 4px 12px; font-size: 14px; }
-.object-note p { margin: 8px 0; }
-.note-actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0; }
-.tag-inactive.tag-note { color: var(--muted); background: transparent; border-color: var(--line); }
-.psg-list .dev.api { font: 12px var(--mono); }
-.psg-list li.none { color: var(--muted); cursor: default; }
-.demo-hints { margin: 0; padding-left: 20px; font-size: 14px; }
-.demo-hints li { margin: 4px 0; }
-
-.hero { text-align: left; }
-.headline { font-size: 20px; font-weight: 600; margin: 0; overflow-wrap: anywhere; text-align: left; }
-.headline.yes { color: var(--good); }
-.headline.no, .headline.muted, .headline.notWorking { color: var(--risk); }
-.headline.unsure { color: var(--text); padding-left: 12px; border-left: 3px dashed var(--muted); }
-.inactive-note { background: var(--panel); border: 1px solid var(--line); border-left: 3px solid var(--warn); border-radius: var(--radius); padding: 8px 12px; margin: 12px 0 0; max-width: 700px; text-align: left; }
-.resultactions { display: flex; gap: 12px; align-items: center; justify-content: flex-start; margin-top: 12px; }
-#copied { color: var(--good); font-size: 14px; }
-#copyFallback { margin-top: 12px; text-align: left; }
-#copyFallback textarea { width: 100%; font: 13px var(--mono); }
-
+/* Additions for the "Where does a user get this permission?" page. pack.css, user-picker.css and permission-pages.css (shared) come first. */
 .section h2 { margin-bottom: 4px; }
 .section .hint { margin: 0 0 12px; }
 .cards { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
@@ -42,12 +14,6 @@ label.kind small { color: var(--muted); }
 details.notes details.tech { margin-top: 12px; font-size: 12px; }
 details.notes details.tech div { font-family: var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; margin-top: 4px; }
 
-/* "Open in Setup": small, quiet links. The card's own link has a line of its own under the title and API name (same place for short and long titles);
-   the permission sets a card names are listed once, each with its link after it. */
-.setup-link { font-size: 12px; font-weight: 400; color: var(--muted); text-decoration: underline; }
-.setup-link:hover, .setup-link:focus-visible { color: inherit; }
-.card .own-link { margin-top: 4px; }
-.card .named { margin-top: 4px; }
 .card .named-label { margin: 0; }
 .named-items { list-style: none; margin: 4px 0 0; padding: 0 0 0 12px; display: grid; gap: 4px; font-size: 14px; }
 .named-items li { overflow-wrap: anywhere; }

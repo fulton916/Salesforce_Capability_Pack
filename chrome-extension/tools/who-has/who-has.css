@@ -1,0 +1,45 @@
+/* Copyright (c) 2026 Sean R Fulton. All rights reserved. No permission is granted to use, copy, modify,
+   or distribute this software without written permission. */
+/* Additions for the "Who has this permission?" page. pack.css, user-picker.css and permission-pages.css (shared) come first. */
+.quick { margin: 8px 0 12px; }
+.quick .pick-label { display: block; }
+.detail { margin: 8px 0 0; max-width: 760px; }
+.reasons { margin: 8px 0 0; padding-left: 20px; font-size: 14px; max-width: 760px; }
+.headline.no { color: var(--text); }
+.headline.atLeast { color: var(--text); padding-left: 12px; border-left: 3px dashed var(--warn); }
+.headline.unsure { color: var(--text); padding-left: 12px; border-left: 3px dashed var(--muted); }
+label.check { display: flex; align-items: center; gap: 8px; margin-top: 12px; cursor: pointer; }
+#stop { margin-left: 8px; }
+
+.views { display: flex; gap: 8px; margin-bottom: 12px; border-bottom: 1px solid var(--line); }
+.views button { border: 0; border-bottom: 3px solid transparent; background: transparent; padding: 8px 12px; font: inherit; font-weight: 600; cursor: pointer; color: var(--muted); }
+.views button[aria-selected="true"] { color: var(--text); border-bottom-color: var(--accent, currentColor); }
+
+.filters { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: end; margin-bottom: 8px; }
+.filters label { display: grid; gap: 2px; font-size: 13px; color: var(--muted); }
+.filters label.check { display: flex; margin: 0; color: inherit; }
+.filters input[type="search"], .filters select { padding: 6px 8px; font-size: 14px; min-width: 180px; max-width: 100%; }
+
+.vlist { height: 480px; overflow: auto; border: 1px solid var(--line); border-radius: var(--radius); position: relative; }
+.vspace { position: relative; }
+.vrows { position: absolute; left: 0; right: 0; top: 0; }
+.prow { box-sizing: border-box; padding: 4px 12px; line-height: 1.3; border-bottom: 1px solid var(--line); overflow: hidden; font-size: 14px; }
+.prow p, .prow .who { margin: 0; }
+.prow .who { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: baseline; }
+.prow .nm { font-weight: 600; overflow-wrap: anywhere; }
+.prow .sub { color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
+.prow .how { margin: 0; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.prow .more { color: var(--muted); font-size: 13px; margin: 0; }
+.tag-inactive.tag-person { color: var(--muted); background: transparent; border-color: var(--line); }
+
+.src { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.src li { border: 1px solid var(--line); border-left: 3px solid var(--good); border-radius: var(--radius); padding: 8px 12px; display: grid; gap: 2px; }
+.src .title { font-weight: 600; overflow-wrap: anywhere; }
+.src .count { font-size: 14px; }
+.src .api { font: 12px var(--mono); color: var(--muted); overflow-wrap: anywhere; }
+.src .note { font-size: 13px; color: var(--muted); margin: 0; }
+.apart-panel li { border-left-color: var(--warn); }
+.apart-panel.muted li, .apart-panel.notPassed li { border-left-color: var(--risk); }
+.apart-panel.notSure li { border-left: 3px dashed var(--muted); }
+details.notes details.tech { margin-top: 12px; font-size: 12px; }
+details.notes details.tech div { font-family: var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; margin-top: 4px; }
