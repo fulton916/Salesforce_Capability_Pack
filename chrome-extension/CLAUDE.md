@@ -7,9 +7,9 @@
 
 ## What this is
 
-A Chrome MV3 extension (plain ES modules, no build step, no dependencies) with read-only tools,
+A Chrome MV3 extension (plain ES modules, no build step, no dependencies) with tools that are read-only unless the person turns on "Allow changes to Salesforce" in Settings (none uses it yet),
 named in the toolbar menu "Compare permission set groups", "User access summary and comparison", "What broke since yesterday?", "Einstein Activity Capture (email and calendar)", "Territory & role hierarchy", "Why can a user see this record?", "All fields of this record", "Where is it used?", "Where does a user get this permission?", "Who has this permission?", "Search the Setup Audit Trail", "Why does this case have this owner?", "Page details for a ticket", "Error Tracer: read a debug log" and, as a developer tool, "Run a query (SOQL)". It reads the
-org through the REST API with the user's existing browser session and never writes to the org. One exception to "GET only", approved by the user: a fixed read-only Metadata API `readMetadata` request for allow-listed types (today `SharingRules`, `AssignmentRules` and `EscalationRules`), see `shared/metadata-read.js` and the record access section.
+org through the REST API with the user's existing browser session and never writes to the org unless that switch is on (see "Allow changes to Salesforce"). One exception to "GET only", approved by the user: a fixed read-only Metadata API `readMetadata` request for allow-listed types (today `SharingRules`, `AssignmentRules` and `EscalationRules`), see `shared/metadata-read.js` and the record access section.
 Visible text says "license"; data keys keep the old `licence` spelling so saved files still load.
 Visible text avoids "PSG" and "snapshot" (say "saved group file"); code and developer docs may use them.
 
@@ -629,6 +629,28 @@ A read-only page, `tools/case-routing/case-routing.html` (GitHub issue 30), for 
 - The dev-server tests (`tests/dev_server_tests.mjs`) start `dev/dev_server.py`, which creates `dev/__pycache__` unless `PYTHONDONTWRITEBYTECODE=1` is set (CI sets it). A `__pycache__` folder inside the extension breaks the layout test; delete it, or run `PYTHONDONTWRITEBYTECODE=1 node tests/run_tests.mjs`.
 - Tests: `tests/case_routing_tests.mjs`. Rules that matter: GET and SELECT only plus the fixed Metadata read; org text only through `el()` / `textContent`; nothing stored; the session id never touched; the flow section never states a flow as the cause.
 
+## Allow changes to Salesforce (`shared/org-write.js`, `shared/change-panel.js`, the Settings switch)
+
+The switch `allowChanges` (Settings, off, read by `readAllowChanges`, watched by `watchAllowChanges`, both in `shared/menu-settings.js`) is the one gate for every change. It counts for every org in the browser, production too, and survives an update. `shared/org-write.js` is the only code that sends a change: PATCH (update) and POST (create) to `/services/data/vNN.N/composite/sobjects`, `allOrNone` false, at most 200 records a request, 2,000 a run, header `Sforce-Auto-Assign: FALSE` (without it Salesforce runs assignment rules and moves owners), every request with `redirect: "error"`. The switch is read again before every request. Read the header of that file; it lists every step. No tool uses it yet.
+
+**A later tool must:**
+1. Pass plain data in (strings, numbers, true/false, empty, a list of strings for a multi-select). The input is copied once and anything else is refused.
+2. Ask `canChangeObject(object, describe)` before it shows a change button (the allow list is `CHANGEABLE_STANDARD` plus plain `__c`).
+3. Hide its change buttons with `hideUnlessAllowed(...elements)` from `shared/change-panel.js`.
+4. Make a plan with `planUpdate(api, {object, changes})` or `planCreate(api, {object, records})`. Only a plan from there can be saved.
+5. Show it with `mountChangePanel(container, plan, {onDone})`. The panel calls `savePlan` after the typed confirmation.
+6. Import `shared/change-panel.css`, and add its folder name to `TOOLS_USING_CHANGES` in `tests/org_write_tests.mjs` (the scan fails for any tool folder that imports these files and is not listed).
+
+**Never add:** a delete, an upsert, a deploy, an Apex or Tooling call, a way to pass in an address, method or header, a duplicate-rule bypass, a retry after a send, a second place that calls `fetch` with a method, anything that stores the switch outside `menu-settings.js`, a change to users, permissions, sharing or settings, or a redirect that is followed. Do not weaken a check to make a tool work; change the tool.
+
+**Picklist values:** the API accepts any value for an unrestricted picklist, so a tool must check the value against the picklist itself. `org-write.js` checks the field and its type, not whether a picklist value is a sensible one.
+
+**Named actions** (unfreeze a user, add to Einstein Activity Capture) go in `NAMED_ACTIONS`, each with its fixed object, kind and fields; it is empty today and `action` is refused.
+
+**Dev server:** `python dev/dev_server.py --target-org <alias> --allow-changes` forwards only PATCH and POST to that composite address, with fixed checks (`tests/dev_server_write_check.py`). It refuses `--no-org`, a second org and any org that is not Developer Edition. The panel can be seen without a flag in demo mode.
+
+**How to test:** the offline tests (`tests/org_write_tests.mjs`, `tests/org_write_hardening_tests.mjs`, `tests/dev_server_tests.mjs`) use a fake org. A live test of a change runs only in a throwaway Developer Edition org the user named, never in a sandbox or production, and never without the user's go-ahead.
+
 ## Run a query (SOQL) (first developer tool)
 
 `tools/query/query.html` (GitHub issue 131), `group: "developer"`, `context: true` (starts from the object of the Salesforce page: `contextFromParams` + `starterQuery`). Bar: Salesforce Inspector Reloaded's Data Export.
@@ -663,7 +685,7 @@ A read-only page, `tools/case-routing/case-routing.html` (GitHub issue 30), for 
 
 1. Keep `compare-groups-logic.js` free of browser and network APIs; it is what the tests exercise.
 2. Keep every org call a read (`query`, `count`, `describe`). Do not add DML, Metadata API
-   deploys, or anything that changes the org. The one exception is `readMetadata` in `shared/metadata-read.js` (a fixed, allow-listed, read-only Metadata API request; the only place a request method is set).
+   deploys, or anything that changes the org. The only way to change the org is `shared/org-write.js` (see "Allow changes to Salesforce"). The other exception is `readMetadata` in `shared/metadata-read.js` (a fixed, allow-listed, read-only Metadata API request; the only place a request method is set).
 3. Match items across orgs by API name (namespace included), never by Id.
 4. Never insert org data with `innerHTML`; use the `el()` helper.
 5. If you change the snapshot shape, bump `SNAPSHOT_SCHEMA`, keep `validateSnapshot` in step, and
@@ -690,8 +712,9 @@ Every place a new tool is registered (a test, `settings: every tool is named ...
 
 ## Guardrails
 
+- Writes: read-only unless the person turns on "Allow changes to Salesforce". The only code that sends a change is `shared/org-write.js`; see that section. Never add another way to send (a test scans every source file).
 - No telemetry, no remote code (MV3 forbids it), no requests to any host but the org. The one other thing allowed is opening a github.com new-issue tab (`feedback.js`) that the user submits themselves; no org data in it (no host, org name, user names or page URL), no GitHub API calls, no tokens.
-- `chrome.storage` is used only by `shared/menu-settings.js`, only for three values: the list of hidden tool ids (`hiddenTools`), the order of the tool ids (`toolOrder`) and the developer switch (`showDeveloperTools`, a boolean), local area only; the sync area is never used. Never store the session id, host, org data or user names; no `localStorage` anywhere. A test checks that the store is the only file that uses browser storage; the other guards still ban it in every other file.
+- `chrome.storage` is used only by `shared/menu-settings.js`, only for four values: the list of hidden tool ids (`hiddenTools`), the order of the tool ids (`toolOrder`), the developer switch (`showDeveloperTools`, a boolean) and the changes switch (`allowChanges`, a boolean, off unless exactly `true`), local area only; the sync area is never used. Never store the session id, host, org data or user names; no `localStorage` anywhere. A test checks that the store is the only file that uses browser storage; the other guards still ban it in every other file.
 - Do not commit snapshots taken from a real org. `.gitignore` ignores `snapshots/` and
   `psg_*.json` outside `samples/`.
 - Verified against a live sandbox (read-only, through the dev server): fields, objects, system

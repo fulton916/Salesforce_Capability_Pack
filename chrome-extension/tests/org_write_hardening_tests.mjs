@@ -170,6 +170,25 @@ export async function run(test) {
     assert.ok(auths.every((x) => x === "Bearer fake-session"));
   });
 
+  await test("connection: every request, reads and sends, is made with redirect \"error\" so a redirect is never followed", async () => {
+    withSwitch(true);
+    const org = createFakeOrg({ records: accounts(2) });
+    const calls = [];
+    const real = org.api.fetch;
+    org.api.fetch = (u, i) => { calls.push({ method: i?.method || "GET", redirect: i?.redirect }); return real(u, i); };
+    const plan = await planUpdate(org.api, { object: "Account", changes: idsOf(org).map((id) => ({ id, values: { Phone: "777" } })) });
+    await savePlan(plan, { count: "2" });
+    assert.ok(calls.some((c) => c.method === "GET") && calls.some((c) => c.method === "PATCH"), JSON.stringify(calls));
+    assert.ok(calls.every((c) => c.redirect === "error"), JSON.stringify(calls));
+    const org2 = createFakeOrg({ records: [] });
+    const calls2 = [];
+    const real2 = org2.api.fetch;
+    org2.api.fetch = (u, i) => { calls2.push({ method: i?.method || "GET", redirect: i?.redirect }); return real2(u, i); };
+    const plan2 = await planCreate(org2.api, { object: "Account", records: [{ Name: "ZZ New" }] });
+    await savePlan(plan2, { count: "1" });
+    assert.ok(calls2.some((c) => c.method === "POST") && calls2.every((c) => c.redirect === "error"), JSON.stringify(calls2));
+  });
+
   await test("connection: the describe is read through the private connection, never taken from the caller's cache", async () => {
     withSwitch(true);
     const org = createFakeOrg({ records: accounts(1) });

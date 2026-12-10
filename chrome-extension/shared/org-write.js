@@ -29,6 +29,7 @@
 //     showed, every field one that was checked, at most 200 records, at most 2,000 in the run. If not, nothing is sent.
 //   - per group of 200: the records are read again; any record whose value for a field being changed, or whose
 //     SystemModstamp/LastModifiedDate, differs from the preview is not sent. The signed-in user and org must be the preview's.
+// Every request (reads and sends) is made with `redirect: "error"`, so a redirect is never followed.
 // After a send nothing is ever retried. An answer that never arrives is reported as unknown (updates are read again to find out).
 // Stops: three groups in a row with problems, an expired login, a lost connection, the switch turned off, the Stop button.
 //
@@ -268,7 +269,7 @@ function connect(api) {
   if (!goodBase(base) || typeof sessionId !== "string" || !sessionId || typeof send !== "function") throw new WriteError("BAD_CONNECTION", "This tool saves only to a Salesforce address (https) that you are signed in to, and this connection is not one.");
   if (typeof apiVersion !== "string" || !VERSION.test(apiVersion)) throw new WriteError("BAD_VERSION", "The API version is not one this tool can write with.");
   const get = async (path) => {
-    const res = await send(base + path, { headers: { Authorization: `Bearer ${sessionId}`, Accept: "application/json" } });
+    const res = await send(base + path, { redirect: "error", headers: { Authorization: `Bearer ${sessionId}`, Accept: "application/json" } });
     const { ok, status } = res, text = await res.text();
     let body = null;
     try { body = text ? JSON.parse(text) : null; } catch { /* not JSON */ }
@@ -502,8 +503,8 @@ async function sendBatch(st, idxs, sentBefore, timeoutMs) {
   const timer = setTimeout(() => ctl.abort(), timeoutMs);
   try {
     const res = kind === "update"
-      ? await send(url, { method: "PATCH", headers, body, signal: ctl.signal })
-      : await send(url, { method: "POST", headers, body, signal: ctl.signal });
+      ? await send(url, { method: "PATCH", redirect: "error", headers, body, signal: ctl.signal })
+      : await send(url, { method: "POST", redirect: "error", headers, body, signal: ctl.signal });
     return { status: res.status, text: await res.text() };
   } finally { clearTimeout(timer); }
 }

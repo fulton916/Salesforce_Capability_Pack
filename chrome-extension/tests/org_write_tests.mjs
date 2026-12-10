@@ -857,7 +857,7 @@ export async function run(test) {
     }
     assert.deepEqual(bad, [], `another way to send:\n${bad.join("\n")}`);
     assert.deepEqual(hits.map((h) => h.replace(/:\d+:.*/, "")), ["shared/metadata-read.js", "shared/org-write.js", "shared/org-write.js"], hits.join(" | "));
-    assert.ok(/org-write\.js:\d+: \? await send\(url, \{ method: "PATCH", headers, body, signal: ctl\.signal \}\)$/.test(hits[1]) && /org-write\.js:\d+: : await send\(url, \{ method: "POST", headers, body, signal: ctl\.signal \}\);$/.test(hits[2]), hits.join(" | "));
+    assert.ok(/org-write\.js:\d+: \? await send\(url, \{ method: "PATCH", redirect: "error", headers, body, signal: ctl\.signal \}\)$/.test(hits[1]) && /org-write\.js:\d+: : await send\(url, \{ method: "POST", redirect: "error", headers, body, signal: ctl\.signal \}\);$/.test(hits[2]), hits.join(" | "));
     // any call of a fetch function: only the shared connection code, the two fenced senders, live reload and the demo/sample loads of the tools
     for (const f of sourceFiles()) {
       const rel = path.relative(ext(), f).replace(/\\/g, "/");

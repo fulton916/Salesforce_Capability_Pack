@@ -87,6 +87,19 @@ def start(allow, login=True):
 
 
 def call(port, method, path, body=None, headers=None, host=True, raw_headers=None):
+    """One request. A refusal is sent before the server reads the body; on Windows the server then closes with unread data and
+    the system may reset the connection before this side has read the answer (WinError 10053/10054, about 1 run in 5). That is
+    a property of the connection, not of what is checked, so a reset is tried again (at most 5 times). Every check below
+    still needs the real status, and `seen` still proves that nothing reached the org."""
+    for attempt in range(5):
+        try:
+            return call_once(port, method, path, body, headers, host, raw_headers)
+        except (ConnectionError, http.client.RemoteDisconnected):
+            if attempt == 4:
+                raise
+
+
+def call_once(port, method, path, body=None, headers=None, host=True, raw_headers=None):
     c = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
     c.putrequest(method, path, skip_host=True, skip_accept_encoding=True)
     if host:
