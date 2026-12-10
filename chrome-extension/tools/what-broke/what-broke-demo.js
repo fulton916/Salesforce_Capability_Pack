@@ -10,13 +10,14 @@ export const DEMO_KINDS = [
   { value: "failures", label: "An org where things failed (every kind, repeats, one part that could not be read)" },
   { value: "unreadable", label: "An org where two parts could not be read" },
   { value: "quiet", label: "An org where nothing failed" },
+  { value: "partial", label: "An org where nothing failed, but a long list was only partly checked (400 data loads, 100 checked)" },
 ];
 export const DEMO_HINTS = [
   "Change the period to see the start and the time zone change. The sentence at the top counts things, and each section says how many times.",
   "The Flows section groups repeats: one flow that failed four times at the same step shows as one line. Open a section to see its details.",
   "Scheduled jobs could not be read in the first made-up org, so the top sentence says so instead of calling background jobs clean.",
   "Deployments say what went wrong: the components and tests that failed (the first five, then \"and N more\"). One deployment's reason could not be read, and the page says so. Data loads include an older-style (Bulk API 1.0) load; an export is left out.",
-  "Use the made-up org list to see two other cases: parts that could not be read, and an org where nothing failed.",
+  "Use the made-up org list to see three other cases: parts that could not be read, an org where nothing failed, and an org where nothing failed in the 100 data loads that were checked but 300 more were not (the page says \"Not fully checked\", never \"Nothing failed\").",
 ];
 
 const iso = (ms) => new Date(ms).toISOString().replace("Z", "+0000");
@@ -61,7 +62,12 @@ const cronRows = (now) => [{
   NextFireTime: null, PreviousFireTime: iso(now - 700 * MIN), CreatedDate: iso(now - 40 * 24 * 60 * MIN),
 }];
 
-function loadList(now, quiet) {
+function loadList(now, quiet, kind) {
+  if (kind === "partial") {
+    // 400 made-up loads in the period, none of them with a refused row: only the newest 100 are ever looked into.
+    const jobs = Array.from({ length: 400 }, (_, i) => ({ id: `750DEMO${String(i + 1).padStart(8, "0")}`, operation: "insert", object: "Account", createdById: i % 2 ? U.sam : U.riley, createdDate: iso(now - (10 + i) * MIN), state: "JobComplete", jobType: "V2Ingest", contentType: "CSV", apiVersion: 67.0 }));
+    return { jobs, details: Object.fromEntries(jobs.map((j) => [j.id, { numberRecordsProcessed: 50, numberRecordsFailed: 0 }])) };
+  }
   const mk = (id, op, obj, minsAgo, who) => ({ id, operation: op, object: obj, createdById: who, createdDate: iso(now - minsAgo * MIN), systemModstamp: iso(now - (minsAgo - 2) * MIN), state: "JobComplete", jobType: "V2Ingest", contentType: "CSV", apiVersion: 67.0 });
   const jobs = [
     mk("750DEMO00000001", "insert", "Account", 90, U.riley),
@@ -120,10 +126,10 @@ function deployReason(id) {
 /** An object that answers GET like SfApi does, from the made-up org `kind` ("failures", "unreadable" or "quiet"). */
 export function demoApi(kind = "failures", now = new Date(), { delayMs = 0 } = {}) {
   const t = now.getTime();
-  const quiet = kind === "quiet";
+  const quiet = kind === "quiet" || kind === "partial";
   const wait = (ms) => (ms ? new Promise((r) => setTimeout(r, ms)) : Promise.resolve());
   const noAccess = () => new SalesforceError("insufficient access rights on object id", { status: 403, errorCode: "INSUFFICIENT_ACCESS" });
-  const { jobs, details } = loadList(t, quiet);
+  const { jobs, details } = loadList(t, quiet, kind);
   return {
     apiVersion: "67.0",
     calls: 0,
@@ -134,13 +140,14 @@ export function demoApi(kind = "failures", now = new Date(), { delayMs = 0 } = {
       const q = url.searchParams.get("q") || "";
       if (p.endsWith("/jobs/ingest")) {
         await wait(delayMs * 2);
+        if (kind === "partial") return { done: true, nextRecordsUrl: null, records: jobs };
         // no fixed order, like the real list: the pages are not newest first
         if (url.searchParams.get("page") === "2") return { done: true, nextRecordsUrl: null, records: [jobs[1], jobs[5], jobs[3]] };
         return { done: false, nextRecordsUrl: `${p}?page=2`, records: [jobs[4], jobs[2], jobs[0]] };
       }
       const detail = /\/jobs\/ingest\/([A-Za-z0-9]+)$/.exec(p);
       if (detail) {
-        await wait(delayMs);
+        await wait(kind === "partial" ? 0 : delayMs);
         const j = jobs.find((x) => x.id === detail[1]);
         if (!j) throw new SalesforceError("The requested resource does not exist", { status: 404, errorCode: "NOT_FOUND" });
         return { ...j, ...details[j.id], numberRecordsFailed: details[j.id].numberRecordsFailed, retries: 0 };

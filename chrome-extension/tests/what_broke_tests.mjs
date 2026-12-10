@@ -14,7 +14,7 @@ import { toCsv } from "../shared/csv.js";
 import { TOOLS } from "../shared/tool-list.js";
 import { FEEDBACK_TOOLS } from "../shared/feedback.js";
 import {
-  PERIODS, DEFAULT_PERIOD, periodBounds, formatClock, zonedToMs, soqlDate, htmlToText, plainProblem, tally, topSentence, sectionHeadline, sectionTone,
+  PERIODS, DEFAULT_PERIOD, periodBounds, formatClock, zonedToMs, soqlDate, htmlToText, plainProblem, tally, topSentence, sectionHeadline, sectionTone, TONE_LABEL,
   summaryText, sectionCsv, whenText, joinWords, countOf, readAtText, formatUtc,
   decodeName, sectionNotes, csvFileName, csvComplete, csvButtonNote, apiVersionNote, SESSION_EXPIRED_TEXT,
 } from "../tools/what-broke/what-broke-logic.js";
@@ -378,9 +378,9 @@ export async function run(test) {
     const p = await jobsSection.read(partial, { ...BOUNDS });
     assert.equal(p.things, 0);
     assert.deepEqual(p.notChecked, ["scheduled jobs"]);
-    assert.equal(sectionTone({ status: "ok", result: p }), "unreadable", "never shown as clean");
+    assert.equal(sectionTone({ status: "ok", result: p }), "partial", "never shown as clean");
     const states = new Map([["jobs", { status: "ok", result: p }]]);
-    assert.match(topSentence([jobsSection], states, BOUNDS), /We found nothing that failed since yesterday, 12:00 AM in background jobs\. We could not check scheduled jobs\./);
+    assert.equal(topSentence([jobsSection], states, BOUNDS), "We found nothing that failed since yesterday, 12:00 AM, but we did not check everything. We could not check scheduled jobs.");
     const lost = fakeApi([[(u, q) => /FROM AsyncApexJob/.test(q), rec([])], [(u, q) => /FROM CronTrigger/.test(q), new SalesforceError("e", { status: 401 })]]);
     await assert.rejects(() => jobsSection.read(lost, BOUNDS), (e) => e.status === 401);
   });
@@ -777,7 +777,9 @@ export async function run(test) {
     const out = await runSections({}, [a, b], BOUNDS, { onUpdate: (id, st) => states.set(id, st) });
     assert.equal(states.get("a").status, "login");
     assert.ok(out.loginLost.message.includes("session has expired"));
-    assert.match(topSentence([a, b], states, BOUNDS), /^Your Salesforce session has expired\. Reload the Salesforce tab, then press Refresh\.$/);
+    assert.match(topSentence([a, b], states, BOUNDS), /^We found nothing that failed since yesterday, 12:00 AM in beta. Your Salesforce session expired, so we could not check alpha. Reload the Salesforce tab, then press Refresh.$/);
+    const all = new Map([["a", states.get("a")], ["b", { status: "login", problem: states.get("a").problem }]]);
+    assert.equal(topSentence([a, b], all, BOUNDS), SESSION_EXPIRED_TEXT, "every section lost the login: the one message");
   });
 
   await test("runner: after a newer reading starts, nothing from the old one is delivered", async () => {
@@ -845,6 +847,164 @@ export async function run(test) {
     assert.equal(sectionTone({ status: "pending" }), "pending");
     assert.match(sectionHeadline(SECS[3], bad), /^We could not check deployments\. no$/);
     assert.equal(sectionHeadline(SECS[0], { status: "pending" }), "Checking...");
+  });
+
+  // ---------- a list that was only partly checked is never called clean (issue 124) ----------
+
+  const loads400 = (extra = {}) => buildLoadResult([], new Map(), { inPeriod: 400, checked: 100, ...extra });
+  const partialOk = (things = 0, extra = {}) => ({ status: "ok", result: { things, headline: "No flow ended in an error.", groups: [], info: [], caps: ["Cut."], notChecked: [], csvRows: [], ...extra } });
+  const lostLogin = { status: "login", problem: { message: SESSION_EXPIRED_TEXT, raw: "INVALID_SESSION_ID" } };
+  const FAILS = /\bnothing failed|\bno [a-z ]+ (failed|ended in an error)\b/i;
+
+  await test("partial: 100 of 400 data loads checked, none failed: the sentence, badge and headline say it was not everything", () => {
+    const r = loads400();
+    assert.equal(r.things, 0);
+    assert.equal(r.coverage, "the newest 100 of 400 data loads");
+    const st = { status: "ok", result: r };
+    assert.equal(sectionTone(st), "partial");
+    assert.equal(TONE_LABEL.partial, "Not fully checked");
+    assert.equal(sectionHeadline(loadsSection, st), "No failure found in the newest 100 of 400 data loads.");
+    const sec = (id, short) => ({ id, short, title: short, noun: [short, short] });
+    const four = [sec("flows", "flows"), sec("jobs", "background jobs"), loadsSection, sec("deploys", "deployments")];
+    const states = new Map([["flows", ok(0)], ["jobs", ok(0)], ["loads", st], ["deploys", ok(0)]]);
+    const b = periodBounds("7d", new Date(NOW), "", "UTC");
+    assert.equal(topSentence(four, states, b), "We found nothing that failed in the last 7 days, but we did not check everything: only the newest 100 of 400 data loads were checked. We checked flows, background jobs and deployments in full.");
+  });
+
+  await test("partial: combined with a failure, an unreadable section, another partly checked kind and a lost login", () => {
+    const sec = (id, short) => ({ id, short, title: short, noun: [short.slice(0, -1), short] });
+    const secs = [sec("flows", "flows"), sec("jobs", "background jobs"), { ...loadsSection, noun: ["data load", "data loads"] }, sec("deploys", "deployments")];
+    const run = (...sts) => topSentence(secs, new Map(secs.map((s, i) => [s.id, sts[i]])), BOUNDS);
+    const L = { status: "ok", result: loads400() };
+    assert.equal(run(ok(2), ok(0), L, ok(0)), "2 things failed since yesterday, 12:00 AM: 2 flows. We did not check everything: only the newest 100 of 400 data loads were checked.");
+    assert.equal(run(ok(0), ok(0), L, bad), "We found nothing that failed since yesterday, 12:00 AM, but we did not check everything: only the newest 100 of 400 data loads were checked. We checked flows and background jobs in full. We could not check deployments.");
+    const J = partialOk(0, { caps: ["Only the newest 200 scheduled jobs were read."] });
+    assert.equal(run(ok(0), J, L, ok(0)), "We found nothing that failed since yesterday, 12:00 AM, but we did not check everything: background jobs were only partly checked and only the newest 100 of 400 data loads were checked. We checked flows and deployments in full.");
+    assert.equal(run(ok(0), ok(0), L, lostLogin), "We found nothing that failed since yesterday, 12:00 AM, but we did not check everything: only the newest 100 of 400 data loads were checked. We checked flows and background jobs in full. Your Salesforce session expired, so we could not check deployments. Reload the Salesforce tab, then press Refresh.");
+    // the only sections that are partial through a part that could not be read: named once, never clean
+    assert.equal(run(ok(0), ok(0, { notChecked: ["scheduled jobs"] }), ok(0), ok(0)), "We found nothing that failed since yesterday, 12:00 AM, but we did not check everything. We checked flows, data loads and deployments in full. We could not check scheduled jobs.");
+    // a cap on a section that DID find failures keeps the old sentence about higher numbers
+    assert.match(run(ok(1, { caps: ["cut"] }), ok(0), ok(0), ok(0)), /Some lists were cut short, so the real numbers may be higher\.$/);
+  });
+
+  await test("partial: every way a data load list can be partly checked is called partly checked", () => {
+    const cases = [
+      [{ inPeriod: 400, checked: 100 }, "the newest 100 of 400 data loads"],
+      [{ inPeriod: 400, checked: 100, listCapped: true }, "the newest 100 of at least 400 data loads"],
+      [{ inPeriod: 100, checked: 97, couldNotRead: 3 }, "97 of 100 data loads"],
+      [{ inPeriod: 100, checked: 100, listCapped: true }, "the 100 data loads that were listed"],
+      [{ inPeriod: 120, checked: 90, couldNotRead: 10 }, "the newest 100 of 120 data loads"],
+    ];
+    for (const [opts, cover] of cases) {
+      const st = { status: "ok", result: buildLoadResult([], new Map(), opts) };
+      assert.equal(sectionTone(st), "partial", JSON.stringify(opts));
+      assert.equal(sectionHeadline(loadsSection, st), `No failure found in ${cover}.`, JSON.stringify(opts));
+      assert.ok(!FAILS.test(sectionHeadline(loadsSection, st)));
+    }
+    // fully read: clean, with the section's own sentence
+    const full = { status: "ok", result: buildLoadResult([], new Map(), { inPeriod: 5, checked: 5 }) };
+    assert.equal(sectionTone(full), "clean");
+    assert.equal(sectionHeadline(loadsSection, full), "No data load failed. 5 loads were checked.");
+    // only the scheduled jobs could not be read
+    const j = { status: "ok", result: buildJobResult([], [], { scheduledFailed: true }) };
+    assert.equal(sectionTone(j), "partial");
+    assert.equal(sectionHeadline(jobsSection, j), "No failure found, but scheduled jobs could not be checked.");
+    // the scheduled list was cut with nothing in the rows that failed
+    const c = { status: "ok", result: buildJobResult([], [], { scheduledCapped: true }) };
+    assert.equal(sectionTone(c), "partial");
+    assert.equal(sectionHeadline(jobsSection, c), "No failure found in what was read, but the list was cut short.");
+    // a partly read section that DID find failures is a failure, with its own headline
+    assert.equal(sectionTone({ status: "ok", result: loads400({ inPeriod: 400 }) }), "partial");
+  });
+
+  await test("partial: still checking does not call anything partial clean either", () => {
+    const pending = { status: "pending" };
+    const L = { status: "ok", result: loads400() };
+    const s = topSentence(SECS, new Map(SECS.map((x, i) => [x.id, [ok(0), pending, L, pending][i]])), BOUNDS);
+    assert.equal(s, "Still checking: 2 of 4 done. We have not checked everything so far: only the newest 100 of 400 data loads were checked.");
+    assert.ok(!FAILS.test(s));
+    assert.equal(topSentence(SECS, new Map(SECS.map((x, i) => [x.id, [ok(1), pending, L, pending][i]])), BOUNDS), "Still checking: 2 of 4 done. So far 1 thing failed since yesterday, 12:00 AM: 1 flow. We have not checked everything so far: only the newest 100 of 400 data loads were checked.");
+    assert.equal(sectionHeadline(loadsSection, pending), "Checking...");
+  });
+
+  await test("login: one section lost the login and the others were read: what was found comes first, then the expiry and what was not checked", () => {
+    const run = (...sts) => topSentence(SECS, new Map(SECS.map((s, i) => [s.id, sts[i]])), BOUNDS);
+    assert.equal(run(ok(2), lostLogin, ok(0), ok(1)), "3 things failed since yesterday, 12:00 AM: 2 flows and 1 deployment. Your Salesforce session expired, so we could not check background jobs. Reload the Salesforce tab, then press Refresh.");
+    assert.equal(run(ok(0), lostLogin, ok(0), ok(0)), "We found nothing that failed since yesterday, 12:00 AM in flows, data loads and deployments. Your Salesforce session expired, so we could not check background jobs. Reload the Salesforce tab, then press Refresh.");
+    assert.equal(run(lostLogin, lostLogin, ok(1), bad), "1 thing failed since yesterday, 12:00 AM: 1 data load. We could not check deployments. Your Salesforce session expired, so we could not check flows and background jobs. Reload the Salesforce tab, then press Refresh.");
+    assert.equal(run(ok(1), lostLogin, { status: "pending" }, ok(0)), "Still checking: 3 of 4 done. So far 1 thing failed since yesterday, 12:00 AM: 1 flow. Your Salesforce session expired, so we could not check background jobs. Reload the Salesforce tab, then press Refresh.");
+    // every section lost it: the one message, said once
+    assert.equal(run(lostLogin, lostLogin, lostLogin, lostLogin), SESSION_EXPIRED_TEXT);
+    // each section keeps its own clear state
+    assert.equal(sectionTone(lostLogin), "unreadable");
+    assert.equal(sectionHeadline(SECS[1], lostLogin), "Not checked: the Salesforce session has expired.");
+    const page = read("tools/what-broke/what-broke.js");
+    assert.doesNotMatch(page, /showError\(loginLost/, "the expiry is not said again in the error box");
+  });
+
+  await test("partial: copied summary and CSV say the same as the page", () => {
+    const L = { status: "ok", result: loads400() };
+    const secs = [{ ...loadsSection, noun: ["data load", "data loads"] }];
+    const states = new Map([["loads", L]]);
+    const text = summaryText(secs, states, { ...BOUNDS }, { tz: "UTC" });
+    assert.ok(text.includes(topSentence(secs, states, BOUNDS)));
+    assert.ok(text.includes("Data loads: No failure found in the newest 100 of 400 data loads."));
+    assert.ok(!FAILS.test(text), text);
+    assert.ok(!text.includes(loadsSection.checked), "no \"we checked ...\" line for a list that was only partly read");
+    assert.match(text, /Cut short: 400 loads ran in this period\. Only the newest 100 were checked/);
+    const csv = toCsv(sectionCsv(loadsSection, L));
+    assert.match(csv, /Note: Cut short: 400 loads ran in this period/);
+    assert.ok(!FAILS.test(csv), csv);
+    assert.match(csvFileName(loadsSection, L, "x"), /-not-complete\.csv$/);
+  });
+
+  await test("partial: for EVERY registered section, caps (or notChecked) with 0 things never gives a 'nothing failed' sentence, badge, headline, copy or CSV", () => {
+    assert.ok(SECTIONS.length >= 4);
+    for (const s of SECTIONS) {
+      for (const [label, extra] of [["caps", { caps: ["Only the newest 5 were read."] }], ["notChecked", { notChecked: ["a part"] }], ["both", { caps: ["Only the newest 5 were read."], notChecked: ["a part"] }]]) {
+        // the section's own module may well say "No X failed": the frame must not let that through
+        const result = { things: 0, headline: `No ${s.noun[0]} failed. Nothing failed here.`, groups: [], info: [], csvRows: [], ...{ caps: [], notChecked: [] }, ...extra };
+        const st = { status: "ok", result };
+        const states = new Map(SECTIONS.map((x) => [x.id, x.id === s.id ? st : ok(0)]));
+        const where = `${s.id}/${label}`;
+        const first = topSentence(SECTIONS, states, BOUNDS);
+        assert.ok(!FAILS.test(first), `${where}: ${first}`);
+        assert.ok(first.startsWith("We found nothing that failed"), `${where}: ${first}`);
+        assert.ok(/did not check everything/.test(first), `${where}: ${first}`);
+        assert.notEqual(sectionTone(st), "clean", where);
+        assert.equal(TONE_LABEL[sectionTone(st)], "Not fully checked", where);
+        const head = sectionHeadline(s, st);
+        assert.ok(!FAILS.test(head) && /^No failure found/.test(head), `${where}: ${head}`);
+        const text = summaryText(SECTIONS, states, BOUNDS, { tz: "UTC" });
+        const mine = text.split("\n").filter((l) => l.startsWith(`${s.title}:`)).join("\n");
+        assert.ok(!FAILS.test(mine), `${where}: ${mine}`);
+        assert.ok(!FAILS.test(first) && !text.includes("Here."), where);
+        assert.ok(!FAILS.test(toCsv(sectionCsv(s, st))), where);
+        // while the others are still being read
+        const pend = new Map(SECTIONS.map((x) => [x.id, x.id === s.id ? st : { status: "pending" }]));
+        assert.ok(!FAILS.test(topSentence(SECTIONS, pend, BOUNDS)), where);
+        // with a lost login elsewhere, or a failure elsewhere
+        const other = SECTIONS.find((x) => x.id !== s.id);
+        const withLogin = new Map(states); withLogin.set(other.id, lostLogin);
+        assert.ok(!FAILS.test(topSentence(SECTIONS, withLogin, BOUNDS)), where);
+        const withFail = new Map(states); withFail.set(other.id, ok(1));
+        assert.ok(!FAILS.test(topSentence(SECTIONS, withFail, BOUNDS)), where);
+      }
+      // and fully read with nothing failed IS clean
+      assert.equal(sectionTone(ok(0)), "clean");
+    }
+  });
+
+  await test("demo: a made-up org where nothing failed in the 100 loads checked of 400 says 'Not fully checked', through the real reads", async () => {
+    const states = new Map();
+    await runSections(demoApi("partial", new Date(NOW)), SECTIONS, { from: NOW - 3 * 86400000, tz: "UTC", phrase: "since yesterday, 12:00 AM" }, { onUpdate: (id, st) => states.set(id, st) });
+    const loads = states.get("loads");
+    assert.equal(loads.status, "ok");
+    assert.equal(sectionTone(loads), "partial");
+    assert.equal(sectionHeadline(loadsSection, loads), "No failure found in the newest 100 of 400 data loads.");
+    for (const id of ["flows", "jobs", "deploys"]) assert.equal(sectionTone(states.get(id)), "clean", id);
+    const first = topSentence(SECTIONS, states, { phrase: "since yesterday, 12:00 AM" });
+    assert.equal(first, "We found nothing that failed since yesterday, 12:00 AM, but we did not check everything: only the newest 100 of 400 data loads were checked. We checked flows, background jobs and deployments in full.");
   });
 
   // ---------- copied text and CSV ----------
@@ -1123,7 +1283,7 @@ export async function run(test) {
     const html = read("tools/what-broke/what-broke.html");
     assert.ok(html.indexOf('id="readAt"') < html.indexOf('id="versionNote"') && html.indexOf('id="versionNote"') < html.indexOf('id="error"'));
     assert.match(page, /onVersion:/);
-    assert.match(page, /SESSION_EXPIRED_TEXT/);
+    assert.doesNotMatch(page, /SESSION_EXPIRED_TEXT/, "a lost login is said in the answer and the sections, not again here");
     assert.match(page, /sectionCsv\(section, st, extraNotes\(\)\)/);
     assert.match(page, /csvFileName\(section, st, stamp\(\), extraNotes\(\)\)/);
     assert.match(page, /notes: extraNotes\(\)/);
@@ -1216,7 +1376,7 @@ export async function run(test) {
   });
 
   await test("demo: a second made-up org has unreadable sections and a third where nothing failed", async () => {
-    assert.deepEqual(DEMO_KINDS.map((k) => k.value), ["failures", "unreadable", "quiet"]);
+    assert.deepEqual(DEMO_KINDS.map((k) => k.value), ["failures", "unreadable", "quiet", "partial"]);
     const run2 = async (kind) => {
       const states = new Map();
       await runSections(demoApi(kind, new Date(NOW)), SECTIONS, { from: NOW - 3 * 86400000, tz: "UTC", phrase: "since yesterday, 12:00 AM" }, { onUpdate: (id, st) => states.set(id, st) });

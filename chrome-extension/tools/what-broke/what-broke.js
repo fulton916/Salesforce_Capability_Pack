@@ -8,7 +8,7 @@ import { startLiveReload } from "../../shared/livereload.js";
 import { issueUrl, FEEDBACK_TOOLS, versionText } from "../../shared/feedback.js";
 import {
   PERIODS, DEFAULT_PERIOD, MAX_GROUPS_SHOWN, timeZoneName, periodBounds, formatClock, topSentence, sectionHeadline, sectionTone, TONE_LABEL,
-  summaryText, sectionCsv, sectionNotes, csvFileName, csvButtonNote, apiVersionNote, whenText, readAtText, nf, SESSION_EXPIRED_TEXT,
+  summaryText, sectionCsv, sectionNotes, csvFileName, csvButtonNote, apiVersionNote, whenText, readAtText, nf,
 } from "./what-broke-logic.js";
 import { runSections } from "./what-broke-read.js";
 import { createConnector } from "./what-broke-connect.js";
@@ -109,7 +109,7 @@ function drawSection(section) {
   if (r) {
     for (const c of sectionNotes(st)) body.push(el("p", { class: "cap", text: c }));
     for (const c of r.caveats || []) body.push(el("p", { class: "hint", text: c }));
-    if (!r.groups.length) body.push(el("p", { class: "wb-checked", text: section.checked }));
+    if (!r.groups.length && tone !== "partial") body.push(el("p", { class: "wb-checked", text: section.checked }));
     if (r.groups.length) {
       const d = remember(`${section.id}:details`, el("details", { class: "fold" }, el("summary", { text: `Show the details (${nf(r.groups.length)} ${r.groups.length === 1 ? "line" : "lines"})` })));
       d.append(...drawGroups(section, r.groups).filter(Boolean));
@@ -205,10 +205,11 @@ async function refresh() {
   if (got.problem) { clearReading(got.problem.message, got.problem.raw, "Nothing is read yet."); return; }
   if (!state.orgKnown && !DEMO) await showOrg(got.api);
   if (token !== state.run) return;
-  const { loginLost } = await runSections(got.api, SECTIONS, bounds, {
+  await runSections(got.api, SECTIONS, bounds, {
     isCurrent: () => token === state.run,
     onVersion: ({ failed, login, version }) => {
-      state.versionNote = login ? SESSION_EXPIRED_TEXT : failed ? apiVersionNote({ versionListFailed: true }, version) : "";
+      // A lost login is already said in the answer and in each section, so it is not said a third time here.
+      state.versionNote = login ? "" : failed ? apiVersionNote({ versionListFailed: true }, version) : "";
       drawVersionNote();
     },
     onUpdate: (id, st) => {
@@ -222,7 +223,7 @@ async function refresh() {
   state.readAt = Date.now();
   $("#sections").removeAttribute("aria-busy");
   drawReadAt();
-  if (loginLost) showError(loginLost.message, loginLost.raw);
+  // A lost login is said once in the answer and in each section it hit (with its technical details), not again in a box.
   drawAnswer();
 }
 

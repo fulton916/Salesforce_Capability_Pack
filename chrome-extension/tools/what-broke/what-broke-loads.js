@@ -81,8 +81,13 @@ export function buildLoadResult(details, names, { inPeriod = details.length, che
   const looked = checked + couldNotRead; // the newest loads asked about
   if (inPeriod > looked) caps.push(`${nf(inPeriod)} loads ran in this period. Only the newest ${nf(looked)} were checked; the older ${nf(inPeriod - looked)} were not.`);
   if (couldNotRead) caps.push(`${nf(couldNotRead)} ${couldNotRead === 1 ? "load" : "loads"} could not be read, so ${couldNotRead === 1 ? "it is" : "they are"} not counted.`);
+  const total = `${listCapped ? "at least " : ""}${nf(inPeriod)}`;
+  const coverage = inPeriod > looked ? `the newest ${nf(looked)} of ${total} data loads`
+    : couldNotRead ? `${nf(checked)} of ${total} data loads`
+      : listCapped ? `the ${nf(inPeriod)} data loads that were listed` : "";
   return {
     things: groups.length,
+    coverage,
     headline: groups.length
       ? `${countOf(groups.length, ["data load", "data loads"])} had a problem${rowsFailed ? `, ${nf(rowsFailed)} ${rowsFailed === 1 ? "row" : "rows"} refused in all` : ""}. ${nf(checked)} ${checked === 1 ? "load was" : "loads were"} checked.`
       : `No data load failed. ${nf(checked)} ${checked === 1 ? "load was" : "loads were"} checked.`,
