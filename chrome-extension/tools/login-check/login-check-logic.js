@@ -133,17 +133,44 @@ export function statusInfo(status) {
   return { kind: "other", ok: false, words: `Failed (Salesforce says: ${own})`, own };
 }
 
-/** How the person or system signed in, in plain words, and whether it was an integration (no person at a browser). */
+// Sign-in types and subtypes, decided on LoginType and LoginSubType separately (pairs seen in real orgs).
+// Programs: types that only programs use, and Remote Access sign-ins that need no person at a browser.
+const PROGRAM_TYPES = new Set(["other apex api", "partner product", "networks portal api only", "datajunction", "db replication", "sync",
+  "ajax toolkit", "apex office toolkit", "excel integration", "outlook integration", "salesforce outlook integration", "sales anywhere"]);
+const PROGRAM_OAUTH = /jwt|client credentials|saml bearer|username-password|refresh token|device/;
+// Background: Salesforce's own sign-in, or a one-time login link. Not proof that the person could type their login.
+const BACKGROUND_OAUTH = /^(internal salesforce authentication|oauth otp login)$/;
+const PERSON_OAUTH = /^oauth (web server|user-agent)/;
+
+/**
+ * How the person or system signed in, in plain words. `role`: "person" (a person at a browser; also every unknown pair, so a
+ * failure is never hidden), "program" (an integration or API) or "background" (Salesforce's own sign-in or a one-time login
+ * link). `integration` is true for both program and background. `via`: through what, when it was not the login page or
+ * single sign-on (for a connected app, its name), else null.
+ */
 export function howInfo(row) {
-  const type = String(row.type || "");
-  const sub = String(row.subType || "");
-  const t = `${type} ${sub}`.toLowerCase();
-  if (/saml|sso|single sign/.test(t)) return { how: "Single sign-on", integration: false };
-  if (/communit|site/.test(t)) return { how: "Experience site sign-in", integration: false };
-  if (/jwt|refresh|client credentials|username.?password|saml bearer|device|\bapi\b|apex|soap|rest/.test(t)) return { how: sub ? `Integration or API (${sub})` : `Integration or API (${type})`, integration: true };
-  if (/remote access|oauth/.test(t)) return { how: `Connected app (${sub || type})`, integration: false };
-  if (type.toLowerCase() === "application") return { how: sub ? `Browser sign-in (${sub})` : "Browser sign-in", integration: false };
-  return { how: type || sub || "Unknown", integration: false };
+  const type = String(row.type || "").trim();
+  const sub = String(row.subType || "").trim();
+  const t = type.toLowerCase();
+  const s = sub.toLowerCase();
+  const oauthSide = /^remote access|^oauth/.test(t);
+  if (oauthSide && BACKGROUND_OAUTH.test(s)) {
+    return { how: s.startsWith("oauth otp") ? `One-time login link (${sub})` : `Salesforce's own sign-in (${sub})`, role: "background", integration: true, via: null };
+  }
+  if (PROGRAM_TYPES.has(t) || /apex api/.test(t) || (oauthSide && PROGRAM_OAUTH.test(s))) {
+    return { how: `Integration or API (${sub || type})`, role: "program", integration: true, via: null };
+  }
+  if (oauthSide) {
+    const app = String(row.application || "").trim();
+    const via = app && app.toUpperCase() !== "N/A" ? `the connected app "${app}"` : `a connected app (${sub || type})`;
+    return { how: `Connected app (${sub || type})`, role: "person", integration: false, via };
+  }
+  if (t === "application") return { how: sub ? `Browser sign-in (${sub})` : "Browser sign-in", role: "person", integration: false, via: null };
+  if (/sso|saml|single sign/.test(t)) return { how: "Single sign-on", role: "person", integration: false, via: null };
+  if (/communit|portal|site|experience/.test(t)) return { how: "Experience site sign-in", role: "person", integration: false, via: null };
+  const known = /lightning login|passwordless|certificate/.test(t);
+  const how = type || sub || "Unknown";
+  return { how, role: "person", integration: false, via: known || type ? how : null };
 }
 
 /** The sign-in rows with plain words added, newest first. Pure. */
@@ -153,7 +180,9 @@ export function annotateLogins(rows) {
     .map((r) => {
       const status = statusInfo(r.statusText);
       const how = howInfo(r);
-      return { ...r, status, ...how, integration: how.integration || status.program === true };
+      // A refusal that only a program meets stays a program's, whatever the type says.
+      const role = how.role === "background" ? "background" : how.role === "program" || status.program === true ? "program" : "person";
+      return { ...r, status, ...how, role, integration: role !== "person" };
     });
 }
 
@@ -317,9 +346,23 @@ export function agoWords(ms) {
   return n(Math.floor(days / 365.25), "year");
 }
 
+// What to do for an old failure after the "try now" step: the same advice without asking them to try a second time.
+const OLD_TODO = {
+  wrongPassword: ["If they have forgotten their password, send a password reset (Setup > Users > the user > Reset Password).",
+    "Several wrong passwords in a row can lock the account."],
+  verification: ["At that sign-in they need to finish the verification step (the code Salesforce sends or asks for). A new sign-in starts a new verification."],
+  hours: ["If it is refused again, ask them to sign in during the profile's login hours, or change the hours on the profile (Setup > Profiles > Login Hours)."],
+  ip: ["If it is refused again, ask them to sign in from an allowed network, or add their address to the profile's login IP ranges or the org's trusted IP ranges."],
+};
+
 const TRY_NOW_FIRST = ["Ask them to try to sign in now. Then press Refresh (or look again) here to see whether that attempt worked."];
 
-const failureReasonWords = (row, tz) => `${row.status.own === row.status.words ? row.status.own : row.status.words} (${stamp(row.time, tz)})`;
+const isRefresh = (row) => /refresh token/i.test(String(row.subType || ""));
+const failureReasonWords = (row, tz) => {
+  if (row.role === "background") return `a background sign-in was refused, Salesforce says: "${row.status.own}" (${stamp(row.time, tz)})`;
+  if (isRefresh(row)) return `an app's saved refresh token was refused, Salesforce says: "${row.status.own}" (${stamp(row.time, tz)})`;
+  return `${row.status.own === row.status.words ? row.status.own : row.status.words} (${stamp(row.time, tz)})`;
+};
 
 /**
  * Turn the facts into the answer. `ctx`: {now: Date, timeZone: display time zone}.
@@ -378,20 +421,25 @@ export function analyze(facts, ctx = {}) {
   let lastSuccess = null;
   let newest = null;
   let programFailures = [];
+  let backgroundFailures = [];
+  let programs = [];
+  let background = [];
   let programOnly = false;
   if (facts.logins.state === "read") {
-    const people = logins.filter((r) => !r.integration);
-    const programs = logins.filter((r) => r.integration);
+    const people = logins.filter((r) => r.role === "person");
+    programs = logins.filter((r) => r.role === "program");
+    background = logins.filter((r) => r.role === "background");
     newest = people[0] || null;
     lastFailure = people.find((r) => !r.status.ok) || null;
     lastSuccess = people.find((r) => r.status.ok) || null;
     programFailures = programs.filter((r) => !r.status.ok);
-    programOnly = !people.length && programs.length > 0;
+    backgroundFailures = background.filter((r) => !r.status.ok);
+    programOnly = !people.length && (programs.length > 0 || background.length > 0);
     if (!logins.length) checked.push("Login History: no sign-ins of this user were found.");
     else checked.push(`Login History: the last ${logins.length} sign-in${logins.length === 1 ? "" : "s"} (${logins.filter((r) => !r.status.ok).length} failed).`);
     if (newest && !newest.status.ok) {
       const k = newest.status.kind;
-      const when = stamp(newest.time, tz);
+      const when = `${stamp(newest.time, tz)}${newest.via ? `, through ${newest.via}` : ""}`;
       const old = isOld(newest.time, now);
       const ago = old ? agoWords(ageMs(newest.time, now)) : "";
       const past = (what) => (old ? `The last sign-in was refused ${ago} because ${what} (${when}).` : `The last sign-in was refused because ${what} (${when}).`);
@@ -433,9 +481,12 @@ export function analyze(facts, ctx = {}) {
       }
       if (old) {
         // An old failure is not today's problem until someone tries again: the first step is to try now, then look again here.
-        text += " There has been no sign-in attempt by this person since, so this may not be the reason now.";
+        // When another reason that holds now is already the main answer (the same state, or any other), only say what happened and when.
+        const otherNow = reasons.some((r) => !r.secondary);
+        if (!otherNow) text += " Login History shows no sign-in attempt by this person since, so this may not be the reason now.";
         const TRY_AGAIN = "Ask them to try again now.";
-        todoK = [...TRY_NOW_FIRST, ...todoK.map((t) => (t.startsWith(TRY_AGAIN) ? t.slice(TRY_AGAIN.length).trim() : t)).filter(Boolean)];
+        const rest = todoK === KIND_TODO[k] && OLD_TODO[k] ? OLD_TODO[k] : todoK.map((t) => (t.startsWith(TRY_AGAIN) ? t.slice(TRY_AGAIN.length).trim() : t)).filter(Boolean);
+        todoK = [...TRY_NOW_FIRST, ...rest];
         tone = "warn";
       }
       add({ key, tone, text, todo: todoK, link: k === "hours" ? "profile" : "user", row: newest, history: true });
@@ -449,16 +500,23 @@ export function analyze(facts, ctx = {}) {
   } else {
     cannotSee.push("Login History (it could not be read, so failed sign-ins are not known).");
   }
-  if (programFailures.length) {
-    const recent = programFailures.filter((r) => isRecent(r.time, now));
-    const plural = (n) => `sign-in${n === 1 ? "" : "s"}`;
-    const who = "by a program (an integration or API signing in as this user)";
+  const plural = (n) => `sign-in${n === 1 ? "" : "s"}`;
+  const lateRows = (rows, who, extra) => {
+    const recent = rows.filter((r) => isRecent(r.time, now));
     const lead = recent.length
       ? `${recent.length} ${plural(recent.length)} ${who} failed in the last ${RECENT_DAYS} days (latest: ${failureReasonWords(recent[0], tz)}).`
-      : `${programFailures.length} ${plural(programFailures.length)} ${who} failed in the rows read, the latest more than ${RECENT_DAYS} days ago (${failureReasonWords(programFailures[0], tz)}).`;
+      : `${rows.length} ${plural(rows.length)} ${who} failed in the rows read, the latest more than ${RECENT_DAYS} days ago (${failureReasonWords(rows[0], tz)}).`;
+    return `${lead}${extra}`;
+  };
+  if (programFailures.length) {
+    const lock = programFailures.some((r) => r.status.kind === "wrongPassword" && !isRefresh(r)) ? " Repeated wrong passwords from a program can lock this user too." : "";
+    const refresh = programFailures.some(isRefresh) ? " A refused refresh token is an app trying to renew its own saved sign-in, not the person typing a password." : "";
+    add({ key: "integration", tone: "warn", secondary: true, text: lateRows(programFailures, "by a program (an integration or API signing in as this user)", `${lock}${refresh}`), todo: [], link: null });
+  }
+  if (backgroundFailures.length) {
     add({
-      key: "integration", tone: "warn", secondary: true,
-      text: `${lead}${programFailures.some((r) => r.status.kind === "wrongPassword") ? " Repeated wrong passwords from a program can lock this user too." : ""}`,
+      key: "background", tone: "warn", secondary: true,
+      text: lateRows(backgroundFailures, "in the background (by Salesforce itself or from a one-time login link)", " These are not the person typing their login."),
       todo: [], link: null,
     });
   }
@@ -467,10 +525,17 @@ export function analyze(facts, ctx = {}) {
     const n = logins.length;
     const limit = facts.logins.limit;
     const atLimit = Boolean(limit) && n >= limit;
+    const bgWords = "background sign-in" + (background.length === 1 ? "" : "s") + " by Salesforce itself or from a one-time login link";
+    const who = programs.length && background.length ? `${programs.length} by a program, ${background.length} ${bgWords}`
+      : programs.length ? (n === 1 ? "it is by a program" : "all are by a program")
+        : (n === 1 ? `it is a ${bgWords}` : `all are ${bgWords}`);
+    const said = [];
+    if (programs.length) said.push(programFailures.length ? `Programs signing in as this user did fail (${programFailures.length} of ${n}).` : "Programs signing in as this user did not fail in these rows.");
+    if (background.length) said.push(backgroundFailures.length ? `Background sign-ins did fail (${backgroundFailures.length} of ${n}).` : "Background sign-ins did not fail in these rows.");
     add({
       key: "programOnly", tone: "unsure", link: "user", meaning: "a reason there",
-      text: `No sign-in by this person was found in the ${n} sign-in row${n === 1 ? "" : "s"} read (${n === 1 ? "it is" : "all are"} by a program), so we cannot say why they cannot log in. `
-        + (programFailures.length ? `Programs signing in as this user did fail (${programFailures.length} of ${n}).` : "Programs signing in as this user did not fail in these rows.")
+      text: `No sign-in by this person was found in the ${n} sign-in row${n === 1 ? "" : "s"} read (${who}), so we cannot say why they cannot log in. `
+        + said.join(" ")
         + (atLimit ? ` The list is at its limit of ${limit} rows, so older sign-ins by the person may exist.` : ""),
       todo: [
         "Ask the person exactly what they see (the message and the time). Then look for that time in Login History and in Setup's Identity Verification History.",
@@ -641,6 +706,7 @@ const DEMO_HINTS = [
   "Pete Program: a program was refused (security token, old SOAP sign-in); these go under what else was found, not the headline.",
   "Olga Old: the last sign-in by the person failed five weeks ago and there has been none since, so the page says it may not be the reason now.",
   "Pam Programonly: only programs signed in as this user (wrong passwords), so the page says no sign-in by the person was found.",
+  "Bram Background: a wrong password 90 minutes ago, then a newer background sign-in (Salesforce's own) that worked; the wrong password stays the headline and the background row is tagged.",
 ];
 
 const mins = (n, now) => new Date(now.getTime() - n * 60000).toISOString();
@@ -736,6 +802,12 @@ export function demoModel(now = new Date()) {
       row(now, 25, { type: "Other Apex API", subType: "SOAP API", statusText: "Invalid Password", application: "N/A", browser: "CURL", platform: "Unknown", ip: "203.0.113.60" }),
       row(now, 55, { type: "Other Apex API", subType: "SOAP API", statusText: "Invalid Password", application: "N/A", browser: "CURL", platform: "Unknown", ip: "203.0.113.60" }),
       row(now, 300, { type: "Remote Access 2.0", subType: "OAuth JWT Bearer", application: "Nightly sync", browser: "", platform: "" })] },
+  });
+  put(17, "Bram Background", "bram.background@example.com", {
+    logins: { state: "read", limit: 50, rows: [
+      row(now, 10, { type: "Remote Access 2.0", subType: "Internal Salesforce Authentication", application: "Salesforce Mobile", browser: "", platform: "" }),
+      row(now, 90, { statusText: "Invalid Password" }),
+      row(now, 3000)] },
   });
   const users = Object.values(facts).map((f) => ({ ...f.user, isActive: f.user.isActive }));
   return { org: { name: "Demo org (made up)" }, hints: DEMO_HINTS, users, facts };

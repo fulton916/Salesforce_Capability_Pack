@@ -64,10 +64,11 @@ const FAIL_TEXT = {
   wrongPassword: "Invalid Password", locked: "Password Lockout", hours: "Restricted Time", ip: "Restricted IP", sso: "Failed: SAML assertion invalid",
   verification: "Failed: Computer activation required", inactive: "Failed: user inactive", frozen: "Failed: user frozen", noAccess: "Failed: No Salesforce.com access", other: "Failed: something odd",
 };
-const HISTORIES = ["none", "success", "recovered", ...Object.keys(FAIL_TEXT), "programOnly", "programWrongPassword", "programSuccess", "oldWrongPassword", "oldHours", "unreadable"];
+const HISTORIES = ["none", "success", "recovered", ...Object.keys(FAIL_TEXT), "programOnly", "programWrongPassword", "programSuccess", "backgroundOnly", "backgroundFailed", "backgroundNewerSuccess", "programAndBackground", "uiPasswordFailure", "oauthPersonFailure", "oldWrongPassword", "oldHours", "unreadable"];
 const LOCKS = ["unreadable", "free", "frozen", "locked", "both"];
 const PROFILES = ["noHours", "inside", "outside", "unclearDay", "unreadable"];
 
+const BG_ROW = { type: "Remote Access 2.0", subType: "Internal Salesforce Authentication", application: "Salesforce Mobile", browser: "", platform: "" };
 function historyFacts(h) {
   if (h === "unreadable") return { state: "unreadable", rows: [], raw: "denied" };
   let rows = [];
@@ -77,6 +78,12 @@ function historyFacts(h) {
   else if (h === "programOnly") rows = [mkRow(30, { type: "Other Apex API", subType: "SOAP API", statusText: "Failed: SOAP Login Disabled" })];
   else if (h === "programWrongPassword") rows = [mkRow(30, { type: "Other Apex API", subType: "SOAP API", statusText: "Invalid Password" }), mkRow(90, { type: "Other Apex API", subType: "SOAP API", statusText: "Invalid Password" })];
   else if (h === "programSuccess") rows = [mkRow(30, { type: "Remote Access 2.0", subType: "OAuth JWT Bearer" })];
+  else if (h === "backgroundOnly") rows = [mkRow(30, BG_ROW)];
+  else if (h === "backgroundFailed") rows = [mkRow(30, { ...BG_ROW, statusText: "Invalid Password" })];
+  else if (h === "backgroundNewerSuccess") rows = [mkRow(10, BG_ROW), mkRow(90, { statusText: "Invalid Password" }), mkRow(3000)];
+  else if (h === "programAndBackground") rows = [mkRow(30, BG_ROW), mkRow(40, { type: "Other Apex API", subType: "SOAP API", statusText: "Invalid Password" })];
+  else if (h === "uiPasswordFailure") rows = [mkRow(30, { subType: "UI Username-Password", statusText: "Invalid Password" }), mkRow(3000)];
+  else if (h === "oauthPersonFailure") rows = [mkRow(30, { type: "Remote Access 2.0", subType: "OAuth Web Server", application: "Test App", statusText: "Invalid Password" }), mkRow(3000)];
   else if (h === "oldWrongPassword") rows = [mkRow(8 * 1440, { statusText: "Invalid Password" }), mkRow(9 * 1440)];
   else if (h === "oldHours") rows = [mkRow(40 * 1440, { statusText: FAIL_TEXT.hours }), mkRow(41 * 1440)];
   return { state: "read", rows, limit: 50 };
@@ -168,10 +175,21 @@ export function checkCombo(c) {
     if (/\.\s*\.(?!\.)|,\s*,|\(\s*\)|\s{2,}/.test(t)) fail(`doubled punctuation or space in: ${t}`);
   }
   if (/undefined|null|NaN|\[object|\.\s*\.(?!\.)|\n- \n|\n-\s*$/.test(copy)) fail("broken copied text");
+  // (4b) a state that holds now is not followed by "may not be the reason now"; the same advice is never given twice
+  if (/may not be the reason now/.test(top) && (frozen || locked || !c.active || hoursOutside)) fail("'may not be the reason now' while a reason holds now");
+  if (r.todo.filter((t) => /^Ask them to try/.test(t)).length > 1) fail("asks them to try more than once");
+  if (r.todo.some((t) => /^Ask them to try to sign in now/.test(t)) && r.todo.some((t) => /Ask them to try (their password )?again/.test(t))) fail("asks them to try twice in different words");
   // (5) What to do is never empty
   if (!r.todo.length || r.todo.some((t) => !String(t).trim())) fail("What to do is empty");
   // (6) a program's sign-ins are never the person's: no last failure or success, no "their last sign-in worked"
-  if (c.hist.startsWith("program")) {
+  const notPersonOnly = ["programOnly", "programWrongPassword", "programSuccess", "backgroundOnly", "backgroundFailed", "programAndBackground"].includes(c.hist);
+  if (c.hist === "backgroundNewerSuccess") {
+    if (!r.lastFailure || r.lastFailure.status.kind !== "wrongPassword") fail("the person's failure was lost behind a newer background success");
+    if (r.headline.key === "recovered" || r.headline.key === "nothing") fail("a background success hid the person's failure");
+    if (!r.logins.some((x) => x.role === "background")) fail("the background row is not tagged");
+  } else if (c.hist === "uiPasswordFailure" || c.hist === "oauthPersonFailure") {
+    if (!r.lastFailure || r.lastFailure.role !== "person") fail("a person's failure was hidden as a program's");
+  } else if (notPersonOnly) {
     if (r.lastFailure || r.lastSuccess) fail("a program row became the person's last failure or success");
     if (/Their last sign-in worked|last sign-in attempt failed/i.test(r.headline.text) || (["programOnly", "nothing"].includes(r.headline.key) && /wrong password/i.test(r.headline.text))) fail("a program row was blamed on the person");
     if (r.headline.key === "recovered" || r.headline.key.startsWith("last-")) fail("a program row became the reason");
@@ -179,11 +197,15 @@ export function checkCombo(c) {
       if (!/No sign-in by this person was found in the \d+ sign-in rows? read/.test(r.headline.text)) fail("program-only headline lacks the plain statement");
       if (/reset/i.test(r.todo.join(" "))) fail("advice to reset the user's password for a program's failure");
       if (!/fix the password or token saved in that program/.test(r.todo.join(" ")) && c.hist === "programWrongPassword") fail("no advice for the program");
+      const head = r.headline.text.split(", so we cannot")[0];
+      if (c.hist.startsWith("background") && /by a program|Programs signing/.test(r.headline.text)) fail("background rows called a program");
+      if (c.hist === "programAndBackground" && !/1 by a program, 1 background sign-in by Salesforce itself/.test(head)) fail("mixed rows are not described as they are");
+      if (/all are by a program/.test(head) && r.logins.some((x) => x.role !== "program")) fail("'all are by a program' with background rows among them");
     }
   } else if (c.hist === "oldWrongPassword" || c.hist === "oldHours") {
     const stale = r.headline.key.startsWith("last-");
     if (stale && !/\d+ (days?|weeks?|months?) ago/.test(r.headline.text)) fail("an old failure without how long ago");
-    if (stale && !/no sign-in attempt by this person since, so this may not be the reason now/.test(r.headline.text)) fail("an old failure presented as current");
+    if (stale && !/Login History shows no sign-in attempt by this person since, so this may not be the reason now/.test(r.headline.text)) fail("an old failure presented as current");
     if (stale && !/^Ask them to try to sign in now/.test(r.todo[0])) fail("an old failure does not start with try now");
     if (stale && r.headline.tone === "bad") fail("an old failure has the bad tone");
   }
@@ -741,12 +763,12 @@ export async function run(test) {
 
   await test("demo: covers every case in the brief, and every user answers", () => {
     const names = Object.values(demo.facts).map((f) => f.user.name);
-    for (const n of ["Ines", "Frank", "Lena", "Walt", "Hana", "Ivan", "Vera", "Sam", "Fiona", "Nora", "Paul", "Una", "Automated", "Pete", "Olga", "Pam"]) assert.ok(names.some((x) => x.startsWith(n)), n);
-    assert.equal(demo.users.length, 16);
+    for (const n of ["Ines", "Frank", "Lena", "Walt", "Hana", "Ivan", "Vera", "Sam", "Fiona", "Nora", "Paul", "Una", "Automated", "Pete", "Olga", "Pam", "Bram"]) assert.ok(names.some((x) => x.startsWith(n)), n);
+    assert.equal(demo.users.length, 17);
     assert.equal(demo.users.filter((u) => !u.isActive).length, 1);
     const keys = Object.values(demo.facts).map((f) => analyze(f, { now: NOW, timeZone: TZ }).headline.key);
     for (const k of ["inactive", "frozen", "locked", "last-wrongPassword", "hoursNow", "last-ip", "last-verification", "last-sso", "recovered", "nothing", "system"]) assert.ok(keys.includes(k), k);
-    assert.equal(demo.hints.length, 16);
+    assert.equal(demo.hints.length, 17);
     const seen = new Set(Object.values(demo.facts).flatMap((f) => f.logins.rows.map((x) => x.statusText)));
     for (const t of ["Success", "Invalid Password", "Restricted Time", "Restricted IP", "Failed: Computer activation required", "Failed: API security token required", "Failed: SOAP Login Disabled"]) assert.ok(seen.has(t), `demo uses the real text ${t}`);
   });
@@ -883,7 +905,7 @@ export async function run(test) {
     // one minute over: old
     const over = an(withRows(row(7 * DAY + 60000)));
     assert.equal(over.headline.key, "last-wrongPassword");
-    assert.match(over.headline.text, /^The last sign-in attempt by this person failed 7 days ago \(Dec 2, 2026, 7:59 PM UTC\): wrong password\. There has been no sign-in attempt by this person since, so this may not be the reason now\.$/);
+    assert.match(over.headline.text, /^The last sign-in attempt by this person failed 7 days ago \(Dec 2, 2026, 7:59 PM UTC\): wrong password\. Login History shows no sign-in attempt by this person since, so this may not be the reason now\.$/);
     assert.notEqual(over.headline.tone, "bad");
     assert.equal(over.todo[0], "Ask them to try to sign in now. Then press Refresh (or look again) here to see whether that attempt worked.");
     assert.ok(over.todo.some((t) => /forgotten/.test(t)), "the advice for that kind of failure follows");
@@ -919,7 +941,7 @@ export async function run(test) {
     const r = an(f);
     assert.equal(r.headline.key, "frozen");
     assert.equal(r.headline.text, "This user is frozen, so they cannot sign in.");
-    assert.ok(r.alsoFound.some((t) => /failed 5 weeks ago/.test(t) && /may not be the reason now/.test(t)));
+    assert.ok(r.alsoFound.some((t) => /failed 5 weeks ago/.test(t) && !/may not be the reason now|no sign-in attempt/.test(t)), "an old failure beside a current reason just says what happened");
     const i = withRows(rows); i.user.isActive = false;
     assert.equal(an(i).headline.key, "inactive");
     const h = withRows(rows, { profile: { state: "read", loginHours: week(60, 120), ipRanges: [] }, orgTimeZone: "UTC" });
@@ -953,7 +975,7 @@ export async function run(test) {
     const r = an(f);
     const c = copyText(f, r, { now: NOW, timeZone: TZ, orgName: "O" });
     assert.match(c, /Reason: The last sign-in attempt by this person failed 5 weeks ago \(Nov 4, 2026/);
-    assert.ok(c.includes("There has been no sign-in attempt by this person since, so this may not be the reason now."));
+    assert.ok(c.includes("Login History shows no sign-in attempt by this person since, so this may not be the reason now."));
     assert.ok(c.includes("- Ask them to try to sign in now."));
     assert.ok(c.includes("Address that was refused: 203.0.113.9"), "the address belongs to the reason, which is the address");
     assert.equal(r.ips.state, "none");
@@ -966,6 +988,166 @@ export async function run(test) {
     assert.equal(pam.headline.key, "programOnly");
     assert.match(pam.headline.text, /^No sign-in by this person was found in the 3 sign-in rows read \(all are by a program\)/);
     assert.ok(!/example\.com/.test(JSON.stringify(pam.headline)));
+  });
+
+  // ===== who signed in: person, program or background, from type and subtype separately =====
+
+  await test("login-check: every type and subtype pair seen in real orgs is sorted into person, program or background", () => {
+    const person = [["Application", ""], ["Application", "UI Password Reset"], ["Application", "UI Username-Password"], ["SAML Sfdc Initiated SSO", ""],
+      ["SAML Idp Initiated SSO", ""], ["Third Party SSO", ""], ["Lightning Login", ""], ["Passwordless Login", ""], ["Passwordless Login via Passkeys", ""],
+      ["Certificate-based login", ""], ["Customer Portal", ""], ["Communities Login", ""], ["Remote Access 2.0", "OAuth Web Server"],
+      ["Remote Access 2.0", "OAuth Web Server for Hybrid Apps"], ["Remote Access 2.0", "OAuth User-Agent"], ["Remote Access Client", "OAuth Web Server"],
+      ["Brand New Type", ""], ["Remote Access 2.0", "OAuth Something New"], ["Remote Access 2.0", ""]];
+    const program = [["Other Apex API", ""], ["Other Apex API", "SOAP API"], ["Partner Product", ""], ["Networks Portal API Only", ""], ["DataJunction", ""],
+      ["DB Replication", ""], ["Sync", ""], ["AJAX Toolkit", ""], ["Apex Office Toolkit", ""], ["Excel Integration", ""], ["Outlook Integration", ""],
+      ["Salesforce Outlook Integration", ""], ["Sales Anywhere", ""], ["Remote Access 2.0", "OAuth JWT Bearer"], ["Remote Access 2.0", "OAuth Client Credentials"],
+      ["Remote Access 2.0", "OAuth SAML Bearer"], ["Remote Access 2.0", "OAuth Username-Password"], ["Remote Access 2.0", "OAuth Refresh Token"],
+      ["Remote Access 2.0", "OAuth Refresh Token for Hybrid Apps"], ["Remote Access 2.0", "OAuth Device Flow"], ["Remote Access Client", "OAuth Refresh Token"]];
+    const background = [["Remote Access 2.0", "Internal Salesforce Authentication"], ["Remote Access 2.0", "OAuth OTP Login"]];
+    for (const [t, st] of person) { const h = howInfo({ type: t, subType: st }); assert.equal(h.role, "person", `${t} | ${st}`); assert.equal(h.integration, false, `${t} | ${st}`); }
+    for (const [t, st] of program) { const h = howInfo({ type: t, subType: st }); assert.equal(h.role, "program", `${t} | ${st}`); assert.equal(h.integration, true); }
+    for (const [t, st] of background) { const h = howInfo({ type: t, subType: st }); assert.equal(h.role, "background", `${t} | ${st}`); assert.equal(h.integration, true); }
+    // unknown types keep Salesforce's own words; SAML Bearer is not "Single sign-on"
+    assert.equal(howInfo({ type: "Brand New Type", subType: "" }).how, "Brand New Type");
+    assert.ok(!/Single sign-on/.test(howInfo({ type: "Remote Access 2.0", subType: "OAuth SAML Bearer" }).how));
+    assert.equal(howInfo({ type: "SAML Idp Initiated SSO", subType: "" }).how, "Single sign-on");
+    assert.equal(howInfo({ type: "Application", subType: "UI Username-Password" }).how, "Browser sign-in (UI Username-Password)");
+    // through what: nothing for the login page and single sign-on, the app's name for a connected app
+    assert.equal(howInfo({ type: "Application", subType: "" }).via, null);
+    assert.equal(howInfo({ type: "SAML Idp Initiated SSO", subType: "" }).via, null);
+    assert.equal(howInfo({ type: "Remote Access 2.0", subType: "OAuth Web Server", application: "Acme Mobile" }).via, 'the connected app "Acme Mobile"');
+    assert.equal(howInfo({ type: "Lightning Login", subType: "" }).via, "Lightning Login");
+    // a refusal that only a program meets stays a program, even for a person's type
+    const [r] = annotateLogins([{ time: NOW.toISOString(), type: "Application", subType: "", statusText: "Failed: API security token required" }]);
+    assert.equal(r.role, "program");
+  });
+
+  await test("login-check: UI Username-Password with Invalid Password is the person's failure and the main answer", () => {
+    const r = an(withRows([at(60000, { subType: "UI Username-Password", statusText: "Invalid Password" }), at(3600000)]));
+    assert.equal(r.headline.key, "last-wrongPassword");
+    assert.equal(r.lastFailure.role, "person");
+    assert.equal(r.headline.text, "The last sign-in attempt failed (Dec 9, 2026, 7:59 PM UTC): wrong password.");
+  });
+
+  await test("login-check: a background or program success newer than the person's failure never hides it", () => {
+    const BG = { type: "Remote Access 2.0", subType: "Internal Salesforce Authentication", application: "Salesforce Mobile" };
+    const OTP = { type: "Remote Access 2.0", subType: "OAuth OTP Login", application: "Salesforce Mobile" };
+    for (const newer of [BG, OTP, { type: "Remote Access 2.0", subType: "OAuth JWT Bearer", application: "Nightly sync" }, PROG]) {
+      const r = an(withRows([at(10 * 60000, newer), at(90 * 60000, { statusText: "Invalid Password" }), at(3 * 3600000)]));
+      assert.equal(r.headline.key, "last-wrongPassword", newer.subType);
+      assert.equal(r.lastFailure.id, `0Yc${90 * 60000}`);
+      assert.equal(r.lastSuccess.id, `0Yc${3 * 3600000}`, "the person's own last success, not the background one");
+      assert.ok(!/worked/.test(r.headline.text));
+    }
+    // the list tags each row: person no tag, program, background
+    const roles = an(withRows([at(10 * 60000, BG), at(20 * 60000, PROG), at(30 * 60000)])).logins.map((x) => x.role);
+    assert.deepEqual(roles, ["background", "program", "person"]);
+    assert.match(read(ext("tools", "login-check", "login-check.js")), /x\.role === "program"[\s\S]*"Program"[\s\S]*"Background"/);
+  });
+
+  await test("login-check: the newest attempt through a connected app says through which app", () => {
+    const r = an(withRows([at(30 * 60000, { type: "Remote Access 2.0", subType: "OAuth Web Server", application: "Acme Mobile", statusText: "Invalid Password" }), at(3600000)]));
+    assert.equal(r.headline.text, 'The last sign-in attempt failed (Dec 9, 2026, 7:30 PM UTC, through the connected app "Acme Mobile"): wrong password.');
+    const o = an(withRows([at(30 * DAY, { type: "Remote Access 2.0", subType: "OAuth Web Server", application: "Acme Mobile", statusText: "Invalid Password" }), at(31 * DAY)]));
+    assert.match(o.headline.text, /failed 4 weeks ago \(Nov 9, 2026, 8:00 PM UTC, through the connected app "Acme Mobile"\): wrong password\./);
+    const sso = an(withRows([at(30 * 60000, { type: "SAML Idp Initiated SSO", statusText: "Failed: SAML assertion invalid" }), at(3600000)]));
+    assert.ok(!/through/.test(sso.headline.text));
+  });
+
+  await test("login-check: only background rows, and background plus program rows, are described as they are", () => {
+    const BG = { type: "Remote Access 2.0", subType: "Internal Salesforce Authentication", application: "Salesforce Mobile" };
+    const one = an(withRows([at(60000, BG)]));
+    assert.equal(one.headline.key, "programOnly");
+    assert.equal(one.headline.text, "No sign-in by this person was found in the 1 sign-in row read (it is a background sign-in by Salesforce itself or from a one-time login link), so we cannot say why they cannot log in. Background sign-ins did not fail in these rows.");
+    const two = an(withRows([at(60000, BG), at(120000, { ...BG, subType: "OAuth OTP Login", statusText: "Invalid Password" })]));
+    assert.equal(two.headline.text, "No sign-in by this person was found in the 2 sign-in rows read (all are background sign-ins by Salesforce itself or from a one-time login link), so we cannot say why they cannot log in. Background sign-ins did fail (1 of 2).");
+    assert.ok(!/by a program/.test(two.headline.text) && !/fix the password or token saved in that program/.test(two.todo.join(" ")));
+    assert.ok(two.alsoFound.some((t) => /in the background \(by Salesforce itself or from a one-time login link\) failed in the last 7 days \(latest: a background sign-in was refused, Salesforce says: "Invalid Password"/.test(t) && /not the person typing their login/.test(t)));
+    const mixed = an(withRows([at(60000, BG), at(120000, { ...PROG, statusText: "Invalid Password" })]));
+    assert.equal(mixed.headline.text, "No sign-in by this person was found in the 2 sign-in rows read (1 by a program, 1 background sign-in by Salesforce itself or from a one-time login link), so we cannot say why they cannot log in. Programs signing in as this user did fail (1 of 2). Background sign-ins did not fail in these rows.");
+    assert.ok(!/all are by a program/.test(mixed.headline.text));
+    assert.equal(mixed.lastFailure, null);
+    assert.equal(mixed.lastSuccess, null);
+    const c = copyText(withRows([at(60000, BG)]), one, { now: NOW, timeZone: TZ });
+    assert.ok(c.includes(one.headline.text));
+  });
+
+  await test("login-check: a refused refresh token is worded as an app renewing its own sign-in", () => {
+    const r = an(withRows([at(60000, { type: "Remote Access 2.0", subType: "OAuth Refresh Token", application: "Acme Mobile", statusText: "Failed: something odd" }), at(3600000)]));
+    const t = r.alsoFound.find((x) => /by a program/.test(x));
+    assert.match(t, /an app's saved refresh token was refused, Salesforce says: "Failed: something odd"/);
+    assert.match(t, /not the person typing a password/);
+    assert.ok(!/Repeated wrong passwords/.test(t));
+  });
+
+  // ===== old failures: certainty, a state that holds now, no repeated advice =====
+
+  await test("login-check: an old failure says Login History shows none since, not that none was tried", () => {
+    const r = an(withRows([at(20 * DAY, { statusText: "Invalid Password" }), at(21 * DAY)]));
+    assert.equal(r.headline.text, "The last sign-in attempt by this person failed 2 weeks ago (Nov 19, 2026, 8:00 PM UTC): wrong password. Login History shows no sign-in attempt by this person since, so this may not be the reason now.");
+    assert.ok(!/There has been no sign-in/.test(r.headline.text));
+    // a newer program or background row is not a sign-in by the person
+    const BG = { type: "Remote Access 2.0", subType: "Internal Salesforce Authentication" };
+    assert.match(an(withRows([at(60000, BG), at(20 * DAY, { statusText: "Invalid Password" })])).headline.text, /Login History shows no sign-in attempt by this person since/);
+  });
+
+  await test("login-check: a state that holds now is not followed by 'may not be the reason now' (locked, frozen, inactive, outside hours, and any other current reason)", () => {
+    const old = (status) => [at(14 * DAY, { statusText: status }), at(15 * DAY)];
+    const gone = (r, kind) => {
+      const t = [r.headline.text, ...r.alsoFound].join(" ");
+      assert.ok(!/may not be the reason now|no sign-in attempt by this person since/.test(t), `${kind}: ${t}`);
+      assert.ok(r.alsoFound.some((x) => /2 weeks ago/.test(x)), `${kind}: what happened and when is still said`);
+    };
+    const lockedF = withRows(old("Password Lockout"), { userLogin: { state: "read", isFrozen: false, isPasswordLocked: true } });
+    const lockedNow = an(lockedF);
+    assert.equal(lockedNow.headline.text, "This user is locked out after too many wrong passwords.");
+    assert.equal(lockedNow.alsoFound[0], "The last sign-in was refused 2 weeks ago because the account is locked out (Nov 25, 2026, 8:00 PM UTC).");
+    gone(lockedNow, "locked");
+    gone(an(withRows(old("Failed: user frozen"), { userLogin: { state: "read", isFrozen: true, isPasswordLocked: false } })), "frozen");
+    const inactive = withRows(old("Failed: user inactive"));
+    inactive.user.isActive = false;
+    gone(an(inactive), "inactive");
+    const hoursNow = an(withRows(old("Restricted Time"), { profile: { state: "read", loginHours: week(60, 120), ipRanges: [] }, orgTimeZone: "UTC" }));
+    assert.equal(hoursNow.headline.key, "hoursNow");
+    gone(hoursNow, "hours");
+    // another current reason is the main answer: the old wrong password is just said, with when
+    const wrongFrozen = an(withRows(old("Invalid Password"), { userLogin: { state: "read", isFrozen: true, isPasswordLocked: false } }));
+    assert.equal(wrongFrozen.alsoFound[0], "The last sign-in attempt by this person failed 2 weeks ago (Nov 25, 2026, 8:00 PM UTC): wrong password.");
+    gone(an(withRows(old("Invalid Password"), { userLogin: { state: "read", isFrozen: false, isPasswordLocked: true } })), "wrong password, locked");
+    const copy = copyText(lockedF, lockedNow, { now: NOW, timeZone: TZ });
+    for (const t of lockedNow.alsoFound) assert.ok(copy.includes(t));
+    // the state is no longer true: the tail stays
+    assert.match(an(withRows(old("Password Lockout"))).headline.text, /The lock has ended since\. Login History shows no sign-in attempt by this person since, so this may not be the reason now\.$/);
+  });
+
+  await test("login-check: what to do for an old failure asks them to try once, for every kind", () => {
+    const kinds = { "Invalid Password": "wrongPassword", "Failed: Computer activation required": "verification", "Restricted Time": "hours", "Restricted IP": "ip",
+      "Failed: SAML assertion invalid": "sso", "Failed: No Salesforce.com access": "noAccess", "Failed: something odd": "other", "Password Lockout": "locked",
+      "Failed: user inactive": "inactive", "Failed: user frozen": "frozen" };
+    for (const [text, kind] of Object.entries(kinds)) {
+      const f = withRows([at(20 * DAY, { statusText: text }), at(21 * DAY)], { orgTimeZone: "UTC" });
+      // for the hours case, the current day's hours are only half given, so we cannot tell whether now is inside
+      if (kind === "hours") f.profile = { state: "read", loginHours: { ...week(0, 1440), wednesdayStart: 480, wednesdayEnd: null }, ipRanges: [] };
+      const r = an(f);
+      assert.ok(r.todo.length >= 1, kind);
+      assert.match(r.todo[0], /^Ask them to try to sign in now\./, kind);
+      const tries = r.todo.filter((t) => /\b(try|tries)\b/i.test(t));
+      assert.equal(tries.length, 1, `${kind}: ${r.todo.join(" / ")}`);
+    }
+    const wp = an(withRows([at(20 * DAY, { statusText: "Invalid Password" }), at(21 * DAY)]));
+    assert.deepEqual(wp.todo, ["Ask them to try to sign in now. Then press Refresh (or look again) here to see whether that attempt worked.",
+      "If they have forgotten their password, send a password reset (Setup > Users > the user > Reset Password).", "Several wrong passwords in a row can lock the account."]);
+    // a recent failure keeps the plain advice
+    assert.equal(an(withRows([at(60000, { statusText: "Invalid Password" }), at(3600000)])).todo[0], "Ask them to try their password again. If they have forgotten it, send a password reset (Setup > Users > the user > Reset Password).");
+  });
+
+  await test("login-check: the demo has a background success newer than a person's failure", () => {
+    const r = an(byName("Bram"));
+    assert.equal(r.headline.key, "last-wrongPassword");
+    assert.equal(r.logins[0].role, "background");
+    assert.equal(r.logins[0].status.ok, true);
+    assert.ok(!/worked/.test(r.headline.text));
+    assert.ok(demo.hints.some((h) => /^Bram Background/.test(h)));
   });
 
   // ===== the rule: never claim more than was read =====

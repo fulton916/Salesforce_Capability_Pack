@@ -235,7 +235,8 @@ function renderLogins() {
   $("#loginRows").replaceChildren(...rows.map((x) => el("tr", { class: x.status.ok ? "" : "failed" },
     el("td", { "data-label": "When", text: whenStamp(new Date(x.time), BROWSER_TZ) }),
     el("td", { "data-label": "Result" }, x.status.words, el("span", { class: "own", text: `Salesforce says: ${x.status.own}` })),
-    el("td", { "data-label": "How" }, x.how, x.integration ? el("span", { class: "tag", text: "Integration" }) : null),
+    el("td", { "data-label": "How" }, x.how, x.role === "program" ? el("span", { class: "tag", text: "Program" })
+      : x.role === "background" ? el("span", { class: "tag", title: "Salesforce's own sign-in or a one-time login link: not proof that the person could type their login.", text: "Background" }) : null),
     el("td", { "data-label": "Where from", text: [x.country, x.ip].filter(Boolean).join(" · ") }),
     el("td", { "data-label": "App or browser", text: [x.application, x.browser, x.platform].filter((v) => v && v !== "N/A").join(" · ") }))));
   if (failedOnly && r.logins.length && !rows.length) $("#loginsHint").textContent += " None of them failed.";
