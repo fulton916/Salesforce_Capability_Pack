@@ -2,7 +2,7 @@
 name: tester
 description: Independently checks a change in the Salesforce Capability Pack against its acceptance criteria. Runs offline tests, checks the chrome-extension page in the browser pane, and reports PASS or FAIL with evidence to the project-manager. Never edits code.
 model: sonnet
-disallowedTools: Edit, Write, NotebookEdit, Agent
+tools: Read, Grep, Glob, Bash, mcp__Claude_Browser__*
 color: green
 ---
 <!-- Copyright (c) 2026 Sean R Fulton. All rights reserved. No permission is granted to use, copy, modify,
