@@ -25,7 +25,7 @@ import {
 import { knownKind, kindName, splitWords } from "../tools/audit-trail/audit-trail-kinds.js";
 import {
   FLOW_NAMES_TYPE, NOT_RECORDED, FLOW_TIP, PEOPLE_NOTE, FLOW_LIMIT_TEXT, flowRowsOutside, outsideCount, flowOutsideNote, emptyCarriesOutside, peopleNoteApplies, howSortKey, FLOW_CSV_HEADER, parseFlowDisplay, compareFlowNames, flowRows, flowRow, inPeriod, unrecordedCount, flowPersonNote, flowWho, flowStatusLine, flowReadingLine,
-  flowProgressText, flowPartialNote, flowEmptyText, flowTicketText, flowShownText, flowCsvRows,
+  flowProgressText, flowPartialNote, flowEmptyText, flowTicketText, flowShownText, flowCsvRows, whenWords, whenUtcWords, isBetween,
 } from "../tools/audit-trail/audit-trail-flownames.js";
 import { createPipeline } from "../tools/audit-trail/audit-trail-pipeline.js";
 import { readAuditTrail, buildQuery, buildWhere, typeCondition, offsetUrl, isTransient, plainProblem, plainUserSearchProblem, REQUEST_LIMIT_TEXT } from "../tools/audit-trail/audit-trail-read.js";
@@ -2537,7 +2537,7 @@ ${x.meta.hay}`;
     assert.equal(by.next.howText, "Version 2 was saved under a new name.");
     assert.equal(by.next.userName, "Sam Rivera");
     assert.equal(by.next.userId, U2);
-    assert.equal(by.same.howText, `Changed between ${t(10)} and ${t(20)}. Salesforce did not say who did it.`);
+    assert.equal(by.same.howText, "The name differs between two changes to version 2. Salesforce did not say who did it.");
     assert.equal(by.same.userId, "");
     assert.equal(flowWho(by.same), NOT_RECORDED);
     assert.equal(by.gap.howText, "Version 2 had the old name and version 9 has the new one, so the name had changed by version 9. Salesforce did not say who did it.");
@@ -2903,15 +2903,58 @@ ${x.meta.hay}`;
     assert.ok(!flowTicketText(by.renamed, { tz: "UTC" }).includes("About these people"));
     const ctx = { periodDetail: "x", who: null, filters: emptyFilters(), tz: "UTC", checked: 1, unrecorded: 0, cov: { status: "complete", checked: 1, total: 1, fromMs: null, toMs: 1, oldestMs: 0 } };
     const csv = flowCsvRows(rows, ctx);
-    const head = csv.find((r) => r[0] === "When (your time)");
+    const head = csv.find((r) => r[0] === "When, or latest it can have changed (your time)");
     assert.equal(head[head.length - 1], "About the people on these lines");
     const col = (r) => r[head.length - 1];
-    assert.equal(col(csv.find((r) => r[7] === by.same.flow.how)), PEOPLE_NOTE);
-    assert.equal(col(csv.find((r) => r[7] === by.next.flow.how)), "");
-    assert.equal(col(csv.find((r) => r[7] === by.renamed.flow.how)), "");
+    assert.equal(col(csv.find((r) => r[9] === by.same.flow.how)), PEOPLE_NOTE);
+    assert.equal(col(csv.find((r) => r[9] === by.next.flow.how)), "");
+    assert.equal(col(csv.find((r) => r[9] === by.renamed.flow.how)), "");
     assert.ok(csv.filter((r) => r.length === head.length).every((r) => r.length === FLOW_CSV_HEADER.length));
     const page = read(ext("tools/audit-trail/audit-trail.js"));
     assert.ok(/if \(peopleNoteApplies\(e\)\) basis\.push\(fact\("About these people", PEOPLE_NOTE\)\)/.test(page), "the opened row");
+  });
+
+  await test("flow names: rows of the rules same and gap say Between two times everywhere, never one exact time (issue 166)", () => {
+    const f = FN.api(7);
+    const ch = compareFlowNames(flowEntries([
+      { at: 0, text: FN.ver("Created", 1, "A\nOne", f) }, { at: 10, text: FN.ver("Created", 2, "B", f), by: U2 }, { at: 20, text: FN.ver("Activated", 2, "C\nTwo", f), by: U1 },
+      { at: 30, text: FN.ver("Created", 9, "D", f) }, { at: 40, text: FN.ren("D", "E", f), by: null },
+    ]));
+    const rows = flowRows(ch, { tz: "UTC" });
+    const by = Object.fromEntries(rows.map((r) => [r.flow.rule, r]));
+    assert.deepEqual(Object.keys(by).sort(), ["gap", "next", "renamed", "same"]);
+    assert.ok(isBetween("same") && isBetween("gap") && !isBetween("next") && !isBetween("again") && !isBetween("renamed"));
+    const s1 = "2026-11-01 00:00:10", s2 = "2026-11-01 00:00:20";
+    assert.equal(whenWords(by.same, "UTC"), `Between ${s1} and ${s2}`);
+    assert.equal(whenUtcWords(by.same), `Between ${s1} UTC and ${s2} UTC`);
+    assert.equal(whenWords(by.gap, "UTC"), "Between 2026-11-01 00:00:20 and 2026-11-01 00:00:30");
+    assert.equal(whenWords(by.next, "UTC"), s1, "other rules are unchanged");
+    assert.equal(whenWords(by.renamed, "UTC"), "2026-11-01 00:00:40");
+    assert.equal(by.same.ms, Date.parse("2026-11-01T00:00:20Z"), "sorting and the period stay on the later time");
+    assert.ok(!by.same.flow.how.includes(s1) && !by.same.flow.how.includes(s2), "how it is known does not repeat the two times");
+    const tt = flowTicketText(by.same, { tz: "UTC" });
+    assert.ok(tt.includes(`When: Between ${s1} and ${s2} (UTC), Between ${s1} UTC and ${s2} UTC\n`));
+    assert.ok(!tt.includes(`When: ${s2}`));
+    assert.ok(tt.includes("Old name: B\n") && tt.includes("New name: C Two\n"), "a line end in a name is a space in the ticket text");
+    assert.ok(flowTicketText(by.gap, { tz: "UTC" }).includes("Old name: C Two\n"));
+    assert.ok(flowTicketText(by.next, { tz: "UTC" }).includes(`When: ${s1} (UTC), ${s1} UTC\n`));
+    for (const r of rows) assert.equal(flowTicketText(r, { tz: "UTC" }).split("\n").filter((l) => /^(Old|New) name: /.test(l)).length, 2);
+    const ctx = { periodDetail: "x", who: null, filters: emptyFilters(), tz: "UTC", checked: 1, unrecorded: 0, cov: { status: "complete", checked: 1, total: 1, fromMs: null, toMs: 1, oldestMs: 0 } };
+    const shown = flowShownText(rows, ctx);
+    assert.ok(shown.includes(`Between ${s1} and ${s2} | Not recorded | Old name: B | New name: C Two |`));
+    assert.ok(!shown.includes(`\n${s2} | `), "no exact time for this row");
+    const csv = flowCsvRows(rows, ctx);
+    const head = csv.find((r) => r[0] === "When, or latest it can have changed (your time)");
+    assert.deepEqual(head.slice(0, 4), ["When, or latest it can have changed (your time)", "When, or latest it can have changed (UTC)", "Earliest it can have changed (your time)", "Earliest it can have changed (UTC)"]);
+    const line = (r) => csv.find((x) => x[6] === r.flow.oldName && x[7] === r.flow.newName);
+    assert.deepEqual(line(by.same).slice(0, 4), [s2, `${s2} UTC`, s1, `${s1} UTC`], "the later time, plain, then the earliest");
+    assert.deepEqual(line(by.gap).slice(0, 4), ["2026-11-01 00:00:30", "2026-11-01 00:00:30 UTC", "2026-11-01 00:00:20", "2026-11-01 00:00:20 UTC"]);
+    assert.deepEqual(line(by.next).slice(2, 4), ["", ""]);
+    assert.deepEqual(line(by.renamed).slice(2, 4), ["", ""]);
+    assert.equal(csv.filter((r) => r.length === head.length).length, rows.length + 1, "all rows have the same width " + csv.filter((r) => r.length === head.length).length + " " + rows.length);
+    const page = read(ext("tools/audit-trail/audit-trail.js"));
+    assert.ok(page.includes("whenWords(e, TZ)") && page.includes("whenUtcWords(e)") && /isBetween\(f\.rule\)/.test(page), "table cell and opened row use the words");
+    assert.ok(!/text: formatLocal\(e\.ms\)[^\n]*\n[^\n]*"Who"[^\n]*personLabel/.test(page), "the flow table row has no exact time");
   });
 
   await test("flow names: one note under the box (FLOW_TIP), none repeated near the results, and 'quicker' is not said of this type", () => {
@@ -2946,7 +2989,7 @@ ${x.meta.hay}`;
     const text = flowTicketText(one, { orgName: "Demo org", tz: "UTC" });
     assert.equal(text, [
       "Flow name change (from the Setup Audit Trail)", "Org: Demo org", "When: 2026-11-01 00:00:10 (UTC), 2026-11-01 00:00:10 UTC", "Who: Sam Rivera (sam@example.com)",
-      "Old name: =Old\nname", 'New name: New "name"', `Flow API name: ${f}`, "How it is known: Version 2 was saved under a new name.",
+      "Old name: =Old name", 'New name: New "name"', `Flow API name: ${f}`, "How it is known: Version 2 was saved under a new name.",
       "Based on these changes in the audit trail:",
       `- 2026-11-01 00:00:00 | Alex Example (alex@example.com) | ${FN.ver("Created", 1, "=Old name", f)}`,
       `- 2026-11-01 00:00:10 | Sam Rivera (sam@example.com) | ${FN.ver("Created", 2, 'New "name"', f)}`,
@@ -2975,11 +3018,11 @@ ${x.meta.hay}`;
     const many = flowShownText(Array.from({ length: COPY_LIMIT + 5 }, (_, i) => ({ ...rows[0], seq: i })), ctx);
     assert.ok(many.includes(`${COPY_LIMIT + 5} name changes match. This text has the first ${COPY_LIMIT}. Download the CSV to get all of them.`));
     const csv = flowCsvRows(rows, ctx);
-    const head = csv.find((r) => r[0] === "When (your time)");
+    const head = csv.find((r) => r[0] === "When, or latest it can have changed (your time)");
     assert.deepEqual(head, FLOW_CSV_HEADER);
     for (const col of ["Old name", "New name", "Flow API name", "How it is known"]) assert.ok(head.includes(col), col);
-    const line = csv.find((r) => r[4] === "=Old\nname");
-    assert.deepEqual(line, ["2026-11-01 00:00:10", "2026-11-01 00:00:10 UTC", "Sam Rivera (sam@example.com)", "sam@example.com", "=Old\nname", 'New "name"', f, "Version 2 was saved under a new name.",
+    const line = csv.find((r) => r[6] === "=Old\nname");
+    assert.deepEqual(line, ["2026-11-01 00:00:10", "2026-11-01 00:00:10 UTC", "", "", "Sam Rivera (sam@example.com)", "sam@example.com", "=Old\nname", 'New "name"', f, "Version 2 was saved under a new name.",
       `2026-11-01 00:00:00 | Alex Example (alex@example.com) | ${FN.ver("Created", 1, "=Old name", f)}`, `2026-11-01 00:00:10 | Sam Rivera (sam@example.com) | ${FN.ver("Created", 2, 'New "name"', f)}`, ""]);
     assert.ok(csv.some((r) => r[0] === "Name changes in this file" && r[1] === "2"));
     assert.ok(csv.some((r) => r[0] === "Type of change" && r[1] === "Flow name changes"));

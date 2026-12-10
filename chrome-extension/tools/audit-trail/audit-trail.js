@@ -17,7 +17,7 @@ import {
 } from "./audit-trail-logic.js";
 import {
   FLOW_NAMES_TYPE, NOT_RECORDED, FLOW_TIP, FLOW_COLUMNS, compareFlowNames, flowRows, flowRowsOutside, outsideCount, flowOutsideNote, emptyCarriesOutside, peopleNoteApplies, PEOPLE_NOTE, unrecordedCount, flowPersonNote, flowStatusLine, flowReadingLine, flowProgressText, flowPartialNote,
-  flowEmptyText, flowTicketText, flowShownText, flowCsvRows, flowWho, flowEvidenceLine, FLOW_PERSON_HINT,
+  flowEmptyText, whenWords, whenUtcWords, isBetween, flowTicketText, flowShownText, flowCsvRows, flowWho, flowEvidenceLine, FLOW_PERSON_HINT,
 } from "./audit-trail-flownames.js";
 import { startLiveReload } from "../../shared/livereload.js";
 import { issueUrl, FEEDBACK_TOOLS, versionText } from "../../shared/feedback.js";
@@ -605,7 +605,10 @@ function flowTableRow(e) {
   const f = e.flow;
   const open = () => { state.openSeq = state.openSeq === e.seq ? null : e.seq; drawTable(); };
   return el("tr", { class: `entry${e.seq === state.openSeq ? " open" : ""}`, onclick: open },
-    el("td", { class: "when", "data-label": "When" }, el("button", { type: "button", class: "link", "data-fk": `r:${e.seq}:when`, "aria-expanded": String(e.seq === state.openSeq), text: formatLocal(e.ms), onclick: (ev) => { ev.stopPropagation(); open(); } })),
+    el("td", { class: `when${isBetween(f.rule) ? " between" : ""}`, "data-label": "When" }, el("button", { type: "button", class: "link", "data-fk": `r:${e.seq}:when`, "aria-expanded": String(e.seq === state.openSeq), onclick: (ev) => { ev.stopPropagation(); open(); } },
+      ...(isBetween(f.rule)
+        ? ["Between ", el("span", { class: "tm", text: formatLocal(f.evidence[0].ms, TZ) }), " and ", el("span", { class: "tm", text: formatLocal(f.evidence[1].ms, TZ) })] // the name of the button is the same words as whenWords gives
+        : [whenWords(e, TZ)]))),
     el("td", { "data-label": "Who" }, hl(personLabel(e))),
     el("td", { class: "what flowwhat", "data-label": "What changed" },
       el("span", { class: "fn-line" }, el("span", { class: "fn-lab", text: "Old name" }), el("span", { class: "fn-name old" }, hl(f.oldName))),
@@ -628,7 +631,7 @@ function flowDetailRow(e) {
   if (peopleNoteApplies(e)) basis.push(fact("About these people", PEOPLE_NOTE));
   return el("tr", { class: "detailrow" }, el("td", { colspan: String(columns().length), class: "detail" },
     el("dl", { class: "facts" },
-      fact("When (your time)", `${formatLocal(e.ms)} (${TZ})`), fact("When (UTC)", formatUtc(e.ms)),
+      fact("When (your time)", `${whenWords(e, TZ)} (${TZ})`), fact("When (UTC)", whenUtcWords(e)),
       fact("Who", flowWho(e)), fact("Username", e.username),
       fact("Old name", f.oldName), fact("New name", f.newName), fact("Flow API name", f.api), fact("How it is known", f.how), ...basis),
     el("div", { class: "btns" },

@@ -193,7 +193,22 @@ export function howKnown(c, tz) {
   if (c.rule === "next") return `Version ${c.version} was saved under a new name.`;
   if (c.rule === "again") return `Version ${c.version} was saved again under a new name.`;
   if (c.rule === "gap") return `Version ${c.refVersion} had the old name and version ${c.version} has the new one, so the name had changed by version ${c.version}. Salesforce did not say who did it.`;
-  return `Changed between ${formatLocal(c.evidence[0].ms, tz)} and ${formatLocal(c.evidence[1].ms, tz)}. Salesforce did not say who did it.`;
+  return `The name differs between two changes to version ${c.version}. Salesforce did not say who did it.`;
+}
+
+/** True for the rules whose change happened somewhere between two pieces of evidence ("same", "gap"): no exact time may be given for them. */
+export const isBetween = (rule) => rule === "same" || rule === "gap";
+
+/** The When of a row in words: one exact time, or for "same" and "gap" rows "Between <first time> and <second time>" (your time). */
+export function whenWords(row, tz) {
+  const f = row.flow;
+  return isBetween(f.rule) ? `Between ${formatLocal(f.evidence[0].ms, tz)} and ${formatLocal(f.evidence[1].ms, tz)}` : formatLocal(row.ms, tz);
+}
+
+/** The same in UTC. */
+export function whenUtcWords(row) {
+  const f = row.flow;
+  return isBetween(f.rule) ? `Between ${formatUtc(f.evidence[0].ms)} and ${formatUtc(f.evidence[1].ms)}` : formatUtc(row.ms);
 }
 
 const KIND_ORDER = { renamed: 0, next: 1, again: 2, gap: 3, same: 4 };
@@ -358,10 +373,10 @@ export function flowTicketText(row, { orgName = "", tz } = {}) {
   const lines = ["Flow name change (from the Setup Audit Trail)"];
   if (orgName) lines.push(`Org: ${orgName}`);
   lines.push(
-    `When: ${formatLocal(row.ms, tz)} (${tz || "your time zone"}), ${formatUtc(row.ms)}`,
+    `When: ${whenWords(row, tz)} (${tz || "your time zone"}), ${whenUtcWords(row)}`,
     `Who: ${flowWho(row)}`,
-    `Old name: ${f.oldName}`,
-    `New name: ${f.newName}`,
+    `Old name: ${oneLine(f.oldName)}`,
+    `New name: ${oneLine(f.newName)}`,
     `Flow API name: ${f.api}`,
     `How it is known: ${f.how}`,
     "Based on these changes in the audit trail:");
@@ -403,12 +418,12 @@ export function flowShownText(rows, ctx) {
   const n = Math.min(rows.length, COPY_LIMIT);
   for (let i = 0; i < n; i++) {
     const r = rows[i];
-    lines.push(`${formatLocal(r.ms, tz)} | ${flowWho(r)} | Old name: ${oneLine(r.flow.oldName)} | New name: ${oneLine(r.flow.newName)} | Flow API name: ${r.flow.api} | ${r.flow.how}`);
+    lines.push(`${whenWords(r, tz)} | ${flowWho(r)} | Old name: ${oneLine(r.flow.oldName)} | New name: ${oneLine(r.flow.newName)} | Flow API name: ${r.flow.api} | ${r.flow.how}`);
   }
   return lines.join("\n");
 }
 
-export const FLOW_CSV_HEADER = ["When (your time)", "When (UTC)", "Who", "Username", "Old name", "New name", "Flow API name", "How it is known", "Based on (first change in the audit trail)", "Based on (second change in the audit trail)", "About the people on these lines"];
+export const FLOW_CSV_HEADER = ["When, or latest it can have changed (your time)", "When, or latest it can have changed (UTC)", "Earliest it can have changed (your time)", "Earliest it can have changed (UTC)", "Who", "Username", "Old name", "New name", "Flow API name", "How it is known", "Based on (first change in the audit trail)", "Based on (second change in the audit trail)", "About the people on these lines"];
 
 /** Rows for toCsv: the notes first, then every name change given. */
 export function flowCsvRows(rows, ctx) {
@@ -422,7 +437,8 @@ export function flowCsvRows(rows, ctx) {
   out.push(FLOW_CSV_HEADER);
   for (const r of rows) {
     const ev = r.flow.evidence.map((x) => flowEvidenceLine(x, tz));
-    out.push([formatLocal(r.ms, tz), formatUtc(r.ms), flowWho(r), r.username, r.flow.oldName, r.flow.newName, r.flow.api, r.flow.how, ev[0] || "", ev[1] || "", peopleNoteApplies(r) ? PEOPLE_NOTE : ""]);
+    const between = isBetween(r.flow.rule);
+    out.push([formatLocal(r.ms, tz), formatUtc(r.ms), between ? formatLocal(r.flow.evidence[0].ms, tz) : "", between ? formatUtc(r.flow.evidence[0].ms) : "", flowWho(r), r.username, r.flow.oldName, r.flow.newName, r.flow.api, r.flow.how, ev[0] || "", ev[1] || "", peopleNoteApplies(r) ? PEOPLE_NOTE : ""]);
   }
   return out;
 }

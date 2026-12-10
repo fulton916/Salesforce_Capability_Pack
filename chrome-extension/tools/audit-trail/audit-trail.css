@@ -93,6 +93,9 @@ dl.facts dd { margin: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
 .fn-name.new { font-weight: 600; }
 td .sub.apiname { display: block; margin-top: 4px; font: 12px var(--mono); color: var(--muted); overflow-wrap: anywhere; }
 td.howcell { font-size: 14px; }
+td.when.between { white-space: normal; }
+td.when.between .tm { white-space: nowrap; text-decoration: underline; } /* inline, so each time keeps the link underline (an inline-block loses it) */
+td.when.between button.link { text-align: left; }
 #flowNote, #flowPerson { margin: 0 0 12px; max-width: 760px; }
 
 @media (max-width: 800px) {
