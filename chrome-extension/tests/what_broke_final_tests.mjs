@@ -286,6 +286,32 @@ export async function run(test) {
   const STATE = { jobs: "State", loads: "State", deploys: "Result", logins: "What happened", approvals: "Waiting since", quiet: "Not signed in since" };
   const cap = (s) => String(s).toLowerCase();
 
+  await test("exports left out: said once on the page (info + caveats) and once in the copy, for 0, 1 and 3", () => {
+    const cases = [[0, null], [1, "1 export (a query) in this period was left out, because it is not a data load."], [3, "3 exports (queries) in this period were left out, because they are not data loads."]];
+    for (const [n, sentence] of cases) {
+      const r = buildLoadResult([], new Map(), { exports: n });
+      const page = [...r.info, ...r.caveats, ...r.caps, ...r.gaps];
+      const copy = summaryText([loadsSection], new Map([["loads", { status: "ok", result: r }]]), BOUNDS, { tz: "UTC" });
+      const count = (t, x) => t.split(x).length - 1;
+      if (!sentence) { assert.ok(!page.join(" ").includes("left out"), "0 exports: nothing said"); assert.ok(!copy.includes("exports")); continue; }
+      assert.equal(page.filter((t) => t === sentence).length, 1, `${n}: once on the page`);
+      assert.equal(count(copy, sentence), 1, `${n}: once in the copy`);
+    }
+  });
+
+  await test("no sentence is in both info and caveats/caps/gaps of one result, all sections, every demo org", async () => {
+    for (const kind of ["failures", "unreadable", "quiet", "partial"]) {
+      const st = new Map();
+      await runSections(demoApi(kind, new Date(NOW)), SECTIONS, BOUNDS, { onUpdate: (id, x) => st.set(id, x), ctx: { now: NOW } });
+      for (const s of SECTIONS) {
+        const r = st.get(s.id)?.result;
+        if (!r) continue;
+        const all = [...(r.info || []), ...(r.caveats || []), ...(r.caps || []), ...(r.gaps || [])];
+        assert.equal(new Set(all).size, all.length, `${kind}/${s.id}: a sentence is shown twice`);
+      }
+    }
+  });
+
   await test("every list entry of every section, every demo org: who (or 'not recorded'), when and state are on the page, in the copy and in the CSV", async () => {
     let entries = 0;
     for (const kind of ["failures", "unreadable", "quiet", "partial"]) {

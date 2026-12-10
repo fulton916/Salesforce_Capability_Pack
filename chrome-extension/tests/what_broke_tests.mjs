@@ -533,7 +533,7 @@ export async function run(test) {
     assert.ok(loadsSection.cannotSee.some((c) => /Exports .* not data loads/.test(c)));
     const out = await listLoads(loadsApi({ list, detail: () => ({}) }), BOUNDS.from);
     assert.equal(out.exports, 2);
-    assert.match(buildLoadResult([{ id: loadId(1), numberRecordsProcessed: 3, numberRecordsFailed: 1, state: "JobComplete", operation: "insert", object: "Account", _when: NOW }], new Map(), { exports: 2 }).info.join(" "), /2 exports \(queries\) in this period were left out/);
+    assert.match(buildLoadResult([{ id: loadId(1), numberRecordsProcessed: 3, numberRecordsFailed: 1, state: "JobComplete", operation: "insert", object: "Account", _when: NOW }], new Map(), { exports: 2 }).caveats.join(" "), /2 exports \(queries\) in this period were left out, because they are not data loads\./);
   });
 
   await test("loads: the CSV holds the state in words, the Bulk API and what Salesforce says", () => {
