@@ -259,6 +259,8 @@ export function createSettingsStore(tools, storage = browserStorage()) {
     },
     // "Allow changes to Salesforce". Strict: a failed read is OFF (never the last value). Not part of getState.
     getAllowChanges() { return queued(() => readAllowChanges(storage)); },
+    // Same value, but a read that fails throws (for the Settings page to tell "cannot read" from "off"). Never used to allow anything.
+    getAllowChangesStrict() { return queued(async () => (storage ? (await storage.get(ALLOW_KEY))?.[ALLOW_KEY] === true : false)); },
     // Only a real boolean is accepted. Throws (and changes nothing) if there is no storage or the browser refuses the save.
     setAllowChanges(on) {
       return queued(async () => {

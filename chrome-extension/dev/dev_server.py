@@ -38,7 +38,7 @@ One more switch, for testing the pack's change panel (shared/org-write.js) again
 Without it everything except GET is refused. With it, and only then, PATCH and POST to exactly
 /sf/services/data/vNN.N/composite/sobjects are forwarded (updating or creating records, at most 200 per request,
 allOrNone false, the header Sforce-Auto-Assign: FALSE required, a JSON body of at most 1 MB, no query string, same-origin and
-Host checks as for GET). Nothing else is forwarded: no DELETE, no PUT, no other path, never the second org (/sf2/). The flag is
+Host checks as for GET, and record types that are custom objects (ending in __c) or on the ordinary standard list read from shared/org-write.js). Nothing else is forwarded: no DELETE, no PUT, no other path, never the second org (/sf2/). The flag is
 refused at start unless the org's OrganizationType, read from the org, is "Developer Edition" (so never production or a
 sandbox), and it cannot be combined with --no-org. /__changes tells a page whether the flag is on.
 
@@ -113,6 +113,20 @@ WRITE_NAME = re.compile(r"^[A-Za-z][A-Za-z0-9_]*$")
 WRITE_ID = re.compile(r"^[a-zA-Z0-9]{15}(?:[a-zA-Z0-9]{3})?$")
 
 
+def standard_objects() -> frozenset:
+    """The ordinary standard objects the page may change, read from shared/org-write.js (CHANGEABLE_STANDARD) so the list is written once.
+    An empty answer (the list cannot be read) leaves only custom objects (names ending in __c): fail-closed."""
+    try:
+        text = (EXT / "shared" / "org-write.js").read_text(encoding="utf-8")
+        m = re.search(r"CHANGEABLE_STANDARD\s*=\s*Object\.freeze\(\[(.*?)\]\)", text, re.S)
+        return frozenset(re.findall(r'"([A-Za-z][A-Za-z0-9_]*)"', m.group(1))) if m else frozenset()
+    except OSError:
+        return frozenset()
+
+
+WRITE_STANDARD = standard_objects()
+
+
 def write_body_ok(method: str, raw: bytes):
     """True when `raw` is a body the dev server may forward for this method; otherwise a short reason. Fail-closed."""
     try:
@@ -132,6 +146,8 @@ def write_body_ok(method: str, raw: bytes):
         t = r["attributes"]["type"]
         if not isinstance(t, str) or len(t) > 80 or not WRITE_NAME.fullmatch(t):
             return "a record type is not a plain API name"
+        if not t.endswith("__c") and t not in WRITE_STANDARD:
+            return "a record type is not an ordinary business object or a custom object"
         if any(not isinstance(k, str) or (k not in ("attributes", "id") and not WRITE_NAME.fullmatch(k)) for k in r):
             return "a field name is not a plain API name"
         has_id = "id" in r
@@ -318,21 +334,32 @@ def make_handler(login: OrgLogin | None, port: int, login2: OrgLogin | None = No
 
         def write(self, method: str):
             """The one write (PATCH or POST to the composite sobjects address), only with --allow-changes. Fail-closed."""
+            def deny(code: int, msg: str):
+                # A refused body is read (up to the limit) before the answer, so the connection is not reset under the 403 (Windows does that).
+                try:
+                    n = int(self.headers.get("Content-Length") or 0)
+                    if 0 < n:
+                        self.rfile.read(min(n, WRITE_MAX_BODY))
+                except (ValueError, OSError):
+                    pass
+                self.close_connection = True
+                return self.refuse(code, msg)
+
             if not allow_changes or login is None or not WRITE_PATH.fullmatch(self.path):
-                return self.refuse(405, "Read-only dev server: only GET is forwarded")
+                return deny(405, "Read-only dev server: only GET is forwarded")
             if self.headers.get("Host") not in allowed_hosts or cross_site(self.headers, port):
-                return self.refuse(403, "Cross-site request refused")
+                return deny(403, "Cross-site request refused")
             if self.headers.get_all("Transfer-Encoding") or len(self.headers.get_all("Content-Length") or []) != 1:
                 return self.refuse(411, "A single Content-Length is required")
             ctype = (self.headers.get("Content-Type") or "").split(";")[0].strip().lower()
             if ctype != "application/json" or self.headers.get_all("Sforce-Auto-Assign") != ["FALSE"]:
-                return self.refuse(403, "Content-Type application/json and Sforce-Auto-Assign: FALSE are required")
+                return deny(403, "Content-Type application/json and Sforce-Auto-Assign: FALSE are required")
             try:
                 n = int(self.headers["Content-Length"])
             except ValueError:
                 return self.refuse(400, "Bad Content-Length")
             if not 1 <= n <= WRITE_MAX_BODY:
-                return self.refuse(413, "The body is empty or too large")
+                return deny(413, "The body is empty or too large")
             raw = self.rfile.read(n)
             ok = write_body_ok(method, raw)
             if ok is not True:
