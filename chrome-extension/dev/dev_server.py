@@ -150,8 +150,9 @@ def forward_path_ok(api_path: str) -> bool:
 
     Refused: a '.' or '..' segment (also percent-encoded, also encoded twice), a backslash, an encoded slash,
     control characters, a ';' (path parameters such as '..;' that some servers treat as '..'), a '%' still
-    left after decoding (such as %u002e, which some servers decode), and anything that does not start with
-    /services/data/ once decoded. Also refused (compared in lower case, any API version, empty segments skipped): a
+    left after decoding (such as %u002e, which some servers decode), any character outside ASCII letters, digits
+    and / . _ - ~ , : (so a space, '+', '?', a non-breaking space or a zero-width or full-width look-alike cannot
+    disguise a segment), and anything that does not start with /services/data/ once decoded. Also refused (compared in lower case, any API version, empty segments skipped): a
     Tooling API path whose segment after 'tooling' starts with 'execute' or 'run' (executeAnonymous, runTests and the like
     run code in the org); /tooling/query and /tooling/sobjects stay allowed. The query string after '?' is never checked.
     """
@@ -167,6 +168,8 @@ def forward_path_ok(api_path: str) -> bool:
     else:
         return False
     if ";" in path or "%" in path:
+        return False
+    if not re.fullmatch(r"[A-Za-z0-9/._~,:-]+", path):
         return False
     if "\\" in path or path.count("/") != slashes or any(ord(c) < 32 or ord(c) == 127 for c in path):
         return False
@@ -184,14 +187,13 @@ def forward_path_ok(api_path: str) -> bool:
 def cross_site(headers, port: int) -> bool:
     """True when a request to a forwarding route looks like it came from another site (a web page, not our own pages).
 
-    Refused: Sec-Fetch-Site present and not 'same-origin' ('none' too), or Origin present and not http://127.0.0.1:PORT
-    or http://localhost:PORT. A request with neither header (curl, the tests) is not refused.
+    Refused: any copy of Sec-Fetch-Site that is not 'same-origin' ('none' too), or any copy of Origin that is not
+    http://127.0.0.1:PORT or http://localhost:PORT. A request with neither header (curl, the tests) is not refused.
     """
-    site = headers.get("Sec-Fetch-Site")
-    if site is not None and site.strip().lower() != "same-origin":
+    own = (f"http://127.0.0.1:{port}", f"http://localhost:{port}")
+    if any(v.strip().lower() != "same-origin" for v in headers.get_all("Sec-Fetch-Site") or []):
         return True
-    origin = headers.get("Origin")
-    return origin is not None and origin.strip() not in (f"http://127.0.0.1:{port}", f"http://localhost:{port}")
+    return any(v.strip() not in own for v in headers.get_all("Origin") or [])
 
 
 def make_handler(login: OrgLogin | None, port: int, login2: OrgLogin | None = None):

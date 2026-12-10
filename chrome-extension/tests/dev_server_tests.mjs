@@ -144,6 +144,13 @@ export async function run(test) {
         "/sf/services/data/v67.0/ToolIng/ExecuteAnonymous",
         "/sf/services/data/v67.0/%74ooling/executeAnonymous",
         "/sf2/services/data/v67.0/tooling/executeAnonymous",
+        "/sf/services/data/v67.0/tooling/%20executeAnonymous",
+        "/sf/services/data/v67.0/tooling/%C2%A0executeAnonymous",
+        "/sf/services/data/v67.0/tooling/+executeAnonymous",
+        "/sf/services/data/v67.0/tooling/%EF%BC%A5xecuteAnonymous",
+        "/sf/services/data/v67.0/tooling/%3FexecuteAnonymous",
+        "/sf/services/data/v67.0/tooling/%E2%80%8BexecuteAnonymous",
+        "/sf2/services/data/v67.0/tooling/%20executeAnonymous",
       ];
       for (const p of bad) assert.equal(await get(port, p), 403, p);
       const good = [
@@ -166,7 +173,14 @@ export async function run(test) {
         { Origin: "https://evil.example" }, { Origin: "null" }, { Origin: `http://127.0.0.1:${port + 1}` },
         { Origin: `https://127.0.0.1:${port}` }, { "Sec-Fetch-Site": "same-origin", Origin: "https://evil.example" },
       ];
+      // a second copy of a header counts too: good first, bad second
+      const dupHeaders = [
+        { "Sec-Fetch-Site": ["same-origin", "cross-site"] }, { Origin: [own, "https://evil.example"] },
+        { "Sec-Fetch-Site": ["same-origin", "same-origin"], Origin: [own, "null"] },
+      ];
       for (const r of routes) {
+        for (const h of dupHeaders) assert.equal(await get(port, r, h), 403, `${r} ${JSON.stringify(h)}`);
+        assert.equal(await get(port, r, { Origin: [own, own] }), 503, `${r} two good copies`);
         for (const h of badHeaders) assert.equal(await get(port, r, h), 403, `${r} ${JSON.stringify(h)}`);
         for (const h of [{}, { "Sec-Fetch-Site": "same-origin" }, { Origin: own }, { Origin: `http://localhost:${port}` }, { "Sec-Fetch-Site": "same-origin", Origin: own }]) {
           assert.equal(await get(port, r, h), 503, `${r} ${JSON.stringify(h)}`); // passes; no org
