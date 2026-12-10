@@ -23,6 +23,10 @@ import {
   noneFoundText, aboutThem, personEmptied, focusAfterSearch, clearLabel, madeLine, readLineText, BY_HINT, OLD_ALL_TEXT, OLD_START_TEXT,
 } from "../tools/audit-trail/audit-trail-logic.js";
 import { knownKind, kindName, splitWords } from "../tools/audit-trail/audit-trail-kinds.js";
+import {
+  FLOW_NAMES_TYPE, NOT_RECORDED, FLOW_TIP, PEOPLE_NOTE, FLOW_LIMIT_TEXT, flowRowsOutside, outsideCount, flowOutsideNote, emptyCarriesOutside, peopleNoteApplies, howSortKey, FLOW_CSV_HEADER, parseFlowDisplay, compareFlowNames, flowRows, flowRow, inPeriod, unrecordedCount, flowPersonNote, flowWho, flowStatusLine, flowReadingLine,
+  flowProgressText, flowPartialNote, flowEmptyText, flowTicketText, flowShownText, flowCsvRows,
+} from "../tools/audit-trail/audit-trail-flownames.js";
 import { createPipeline } from "../tools/audit-trail/audit-trail-pipeline.js";
 import { readAuditTrail, buildQuery, buildWhere, typeCondition, offsetUrl, isTransient, plainProblem, plainUserSearchProblem, REQUEST_LIMIT_TEXT } from "../tools/audit-trail/audit-trail-read.js";
 
@@ -548,9 +552,8 @@ ${x.meta.hay}`;
     assert.deepEqual(widerSearches({ period: "all", type: "all" }), { longer: false, allTypes: false });
     assert.equal(choiceName("Last 7 days", "Flows"), "Last 7 days, Flows");
     assert.equal(earlierChoiceText("Last 7 days, Flows"), "These results are still for the earlier choice: Last 7 days, Flows. Press Search to look again.");
-    assert.match(FLOWS_TIP, /^Looking for a name change\? Type renamed\./);
-    assert.match(FLOWS_TIP, /each version of a flow keeps its own name/);
-    assert.match(FLOWS_TIP, /search for the flow's API name and compare the names its versions had/);
+    assert.match(FLOWS_TIP, /^Looking for a name change\? Choose Flow name changes in Type of change\./);
+    assert.match(FLOWS_TIP, /without a "Renamed" line/);
   });
 
   // ===== the reader =====
@@ -858,11 +861,12 @@ ${x.meta.hay}`;
   // ===== the type of change =====
 
   await test("audit: the type of change goes into the WHERE as a fixed list of Action LIKE patterns, together with the period and the person", () => {
-    assert.deepEqual(CHANGE_TYPES.map((t) => t.label), ["All changes", "Flows", "Permission sets and profiles", "Fields and picklists", "Page layouts and Lightning pages", "Apex and Lightning code", "Logging in as another user"]);
+    assert.deepEqual(CHANGE_TYPES.map((t) => t.label), ["All changes", "Flows", "Flow name changes", "Permission sets and profiles", "Fields and picklists", "Page layouts and Lightning pages", "Apex and Lightning code", "Logging in as another user"]);
     assert.equal(DEFAULT_TYPE, "all");
     assert.equal(typeCondition("all"), "");
     assert.equal(typeCondition(undefined), "");
     assert.equal(typeCondition("flows"), "(Action LIKE '%flow%' OR Action LIKE '%interaction%')");
+    assert.equal(typeCondition("flownames"), "(Action LIKE '%interactiondef%')");
     assert.equal(typeCondition("permissions"), "(Action LIKE '%permset%' OR Action LIKE '%permissionset%' OR Action LIKE '%profile%' OR Action LIKE '%setupentityaccess%' OR Action LIKE '%permissionselfhealing%')");
     assert.equal(typeCondition("fields"), "(Action LIKE '%CF%' OR Action LIKE '%picklist%' OR Action LIKE '%customfield%' OR Action LIKE '%unipick%')");
     assert.equal(typeCondition("layouts"), "(Action LIKE '%layout%' OR Action LIKE '%flexipage%')");
@@ -1266,19 +1270,19 @@ ${x.meta.hay}`;
 
   await test("audit: the demo has a flow that was renamed, and a flow whose name changed with a new version and has no Renamed change", async () => {
     const d = demo();
-    assert.equal(d.entries.length, 487, "480 made-up changes and seven flow changes");
+    assert.equal(d.entries.length, 518, "480 made-up changes, seven flow changes, 23 more flow changes for the name changes and 8 for the flow saved again and the minus traces");
     const flows = d.entries.filter((x) => /interactiondef/i.test(x.action));
     assert.ok(flows.some((x) => x.action === "renamedinteractiondefinition" && /^Renamed flow from "[^"]+" to "[^"]+" for flow with Unique Name "[A-Za-z_]+"$/.test(x.display)));
-    const lead = flows.filter((x) => /Unique Name "Lead_Routing"/.test(x.display));
+    const lead = flows.filter((x) => /Unique Name "Lead_Routing"/.test(x.display) && /^(created|activated)interactiondefversion$/.test(x.action));
     assert.ok(lead.length >= 2 && !lead.some((x) => x.action === "renamedinteractiondefinition"), "the name changed, and no Renamed change was written");
     assert.ok(new Set(lead.map((x) => /version #\d+ "([^"]+)"/.exec(x.display)[1])).size >= 2, "each version keeps its own name");
     const got = [];
     await readAuditTrail(demoApi(demoRecords(d, new Date()), { pageSize: 40 }), { type: "flows" }, { onPage: (b) => got.push(...b) });
     const f = emptyFilters();
     f.search = "renamed";
-    assert.equal(runFilters(got, f).shown.length, 1, "typing renamed finds the one Renamed change");
+    assert.equal(runFilters(got, f).shown.length, d.entries.filter((x) => x.action === "renamedinteractiondefinition").length, "typing renamed finds the Renamed changes");
     f.search = "lead_routing";
-    assert.equal(runFilters(got, f).shown.length, lead.length);
+    assert.equal(runFilters(got, f).shown.length, flows.filter((x) => /Unique Name "Lead_Routing"/.test(x.display)).length);
     for (const h of d.hints) assert.ok(h.length < 330, h);
   });
 
@@ -1892,7 +1896,7 @@ ${x.meta.hay}`;
 
   await test("audit: the tool folder has exactly its files, a license line, no import from another tool, and a read-only, text-only page", () => {
     const dir = ext("tools", "audit-trail");
-    assert.deepEqual(readdirSync(dir).sort(), ["audit-trail-kinds.js", "audit-trail-logic.js", "audit-trail-pipeline.js", "audit-trail-read.js", "audit-trail.css", "audit-trail.html", "audit-trail.js"]);
+    assert.deepEqual(readdirSync(dir).sort(), ["audit-trail-flownames.js", "audit-trail-kinds.js", "audit-trail-logic.js", "audit-trail-pipeline.js", "audit-trail-read.js", "audit-trail.css", "audit-trail.html", "audit-trail.js"]);
     for (const f of readdirSync(dir)) {
       const text = read(path.join(dir, f));
       assert.match(text.slice(0, 400), /Copyright \(c\) 2026 Sean R Fulton\. All rights reserved/, f);
@@ -2079,10 +2083,11 @@ ${x.meta.hay}`;
       page: read(ext("tools/audit-trail/audit-trail.js")),
       logic: read(ext("tools/audit-trail/audit-trail-logic.js")),
       kinds: read(ext("tools/audit-trail/audit-trail-kinds.js")),
+      flownames: read(ext("tools/audit-trail/audit-trail-flownames.js")),
     };
     // Visible text: string literals (and the text between tags) of the files, without comments and the code names inside them.
     const literals = (code) => [...code.replace(/^\s*\/\/.*$/gm, "").replace(/\/\*[\s\S]*?\*\//g, "").matchAll(/"((?:[^"\\\n]|\\.)*)"|`((?:[^`\\]|\\.)*)`/g)].map((m) => m[1] ?? m[2]).filter((s) => /[A-Za-z]{3,} [A-Za-z]{2,}/.test(s) && !/^[\w./#:\-[\]=>*, ]+$/.test(s) || /\s[A-Za-z]+\s/.test(s));
-    const visible = [files.html, ...literals(files.page), ...literals(files.logic)].join("\n");
+    const visible = [files.html, ...literals(files.page), ...literals(files.logic), ...literals(files.flownames)].join("\n");
     const banned = [/\bentries\b/i, /\bentry\b/i, /\brecords?\b/i, /\bheld\b/i, /\bcoverage\b/i, /\bmemory\b/i, /What to read/i, /Show the audit trail/i, /Delegate user/i, /Source namespace prefix/i, /Kind code/i, /Recorded maker/i, /Only entries that have/i, /Show API names/i, /\bSection\b(?! ")/, /\bread older\b/i];
     // Allowed because they are about the code, not shown: error text from Salesforce is passed on as is.
     const allow = (line) => /Salesforce said|raw|SELECT|e\.status|errorCode|throw new|detail/.test(line) || /^\s*import /.test(line);
@@ -2239,7 +2244,7 @@ ${x.meta.hay}`;
     const nowEnd = buildCoverage({ status: "complete", checked: 4, total: 4, oldestMs: 1, fromMs: Date.parse("2026-11-29T00:00:00Z"), toMs: Date.parse("2026-12-06T10:00:00Z"), nowMs: now });
     assert.equal(allCheckedText(nowEnd, "UTC"), "All 4 changes from 2026-11-29 00:00:00 to 2026-12-06 10:00:00 were checked.", "an end of now is shown as it is");
     const page = read(ext("tools/audit-trail/audit-trail.js"));
-    assert.ok(page.includes("toExclusive: !!b?.to") && page.includes("nowMs: state.startedAt"));
+    assert.ok(page.includes("toExclusive: !flowView() && !!b?.to") && page.includes("nowMs: state.startedAt"));
   });
 
   await test("audit: after When, Type or Person changed, the notice does not tell the person to press a button that is hidden", () => {
@@ -2292,6 +2297,719 @@ ${x.meta.hay}`;
     const t0 = performance.now();
     topEntries(make((i) => base - i * 1000), "when", "asc", 200);
     assert.ok(performance.now() - t0 < 500);
+  });
+
+  // ===== flow name changes (issue 166) =====
+
+  const FN = {
+    api: (n) => `Flow_${n}`,
+    ver: (verb, n, name, api) => `${verb} flow version #${n} "${name}" for flow with Unique Name "${api}"`,
+    ren: (a, b, api) => `Renamed flow from "${a}" to "${b}" for flow with Unique Name "${api}"`,
+    flowDel: (name, api) => `Deleted flow with Name "${name}" and Unique Name "${api}"`,
+  };
+  /** Specs oldest first ({at: seconds after 2026-11-01T00:00:00Z, text, by}) as entries newest first, the order Salesforce sends (equal moments: later spec = higher Id = newer). */
+  const flowEntries = (specs) => {
+    const base = Date.parse("2026-11-01T00:00:00Z");
+    const recs = specs.map((s, i) => rec(i + 1, new Date(base + s.at * 1000).toISOString().replace(/\.\d{3}Z$/, "Z"), {
+      Action: /^Renamed/.test(s.text) ? "renamedinteractiondefinition" : "createdinteractiondefversion", Section: "Flows", Display: s.text,
+      CreatedById: s.by === null ? null : s.by || U1, CreatedBy: s.by === null ? null : { Name: s.by === U2 ? "Sam Rivera" : "Alex Example", Username: s.by === U2 ? "sam@example.com" : "alex@example.com" },
+    }));
+    recs.sort((a, b) => (a.CreatedDate < b.CreatedDate ? 1 : a.CreatedDate > b.CreatedDate ? -1 : a.Id < b.Id ? 1 : -1));
+    return recs.map((r, i) => entryFromRecord(r, i));
+  };
+  const shape = (c) => `${c.rule}|${c.api}|${c.oldName}>${c.newName}`;
+  const compare = (specs, o) => compareFlowNames(flowEntries(specs), o).map(shape).sort();
+
+  await test("flow names: the texts are read exactly; names with quotes, brackets, colons, line ends and double spaces stay as written; texts without a name say nothing", () => {
+    assert.deepEqual(parseFlowDisplay(FN.ver("Created", 22, "Case Approval", "Case_Approval")), { kind: "version", verb: "Created", version: 22, minus: false, name: "Case Approval", api: "Case_Approval" });
+    assert.equal(parseFlowDisplay(FN.ver("Deleted", -22, "X", "A")).version, 22, "a minus sign is dropped from the number");
+    assert.equal(parseFlowDisplay(FN.ver("Deleted", -22, "X", "A")).minus, true, "but it is remembered: it is the trace of saving over a version");
+    assert.equal(parseFlowDisplay(FN.ver("Deleted", 22, "X", "A")).minus, false);
+    assert.equal(parseFlowDisplay(FN.ver("Created", 22, "X", "A")).minus, false);
+    assert.equal(parseFlowDisplay(FN.ver("Deleted", 22, "X", "A")).version, 22, "a positive number in a deleted text is the same version");
+    for (const verb of ["Created", "Activated", "Deactivated", "Deleted"]) assert.equal(parseFlowDisplay(FN.ver(verb, 3, "N", "A")).verb, verb);
+    const odd = 'Say "hi" [now]: it\'s  here\nsecond line " for flow with Unique Name "x';
+    assert.equal(parseFlowDisplay(FN.ver("Created", 5, odd, "Odd_Flow")).name, odd);
+    assert.deepEqual(parseFlowDisplay(FN.ren("A  b", 'C "d"', "F1")), { kind: "renamed", oldName: "A  b", newName: 'C "d"', api: "F1" });
+    assert.deepEqual(parseFlowDisplay(FN.flowDel("N", "F1")), { kind: "flowDeleted", api: "F1" });
+    for (const nothing of [
+      'Activated "System Mode without Sharing" for version #4 of flow with Unique Name "Lead_Routing"',
+      FN.flowDel("N", "F1").replace("Deleted", "Created"), FN.flowDel("N", "F1").replace("Deleted", "Activated"), FN.flowDel("N", "F1").replace("Deleted", "Deactivated"),
+      "Changed something else", "", null, undefined,
+      FN.ren('A" to "B', 'C" to "D', "F1"), // two possible places to cut: not guessed
+      FN.ver("Created", 0, "N", "A"), FN.ver("Created", 3, "N", "has space"),
+      `${FN.ren("A", "B", "F1")}\n`,
+    ]) assert.equal(parseFlowDisplay(nothing), null, String(nothing));
+  });
+
+  await test("flow names: rule 1 (Renamed lines): a different old and new name is a change, the same name is not, one written twice within 2 seconds counts once", () => {
+    const f = FN.api(1);
+    assert.deepEqual(compare([{ at: 0, text: FN.ren("A", "B", f) }]), [`renamed|${f}|A>B`]);
+    assert.deepEqual(compare([{ at: 0, text: FN.ren("A", "A", f) }]), [], "the same old and new name");
+    assert.deepEqual(compare([{ at: 0, text: FN.ren("A", "B", f) }, { at: 0, text: FN.ren("A", "B", f) }]), [`renamed|${f}|A>B`], "twice in the same second");
+    assert.deepEqual(compare([{ at: 0, text: FN.ren("A", "B", f) }, { at: 2, text: FN.ren("A", "B", f) }]), [`renamed|${f}|A>B`], "2 seconds apart");
+    assert.deepEqual(compare([{ at: 0, text: FN.ren("A", "B", f) }, { at: 3, text: FN.ren("A", "B", f) }]), [`renamed|${f}|A>B`, `renamed|${f}|A>B`], "3 seconds apart: two renames");
+    assert.equal(compare([{ at: 0, text: FN.ren("A", "B", f) }, { at: 1, text: FN.ren("B", "A", f) }, { at: 2, text: FN.ren("A", "B", f) }]).length, 3, "back and forth is three renames");
+    assert.equal(compare([{ at: 0, text: FN.ren("A", "B", f) }, { at: 0, text: FN.ren("A", "B", FN.api(2)) }]).length, 2, "another flow is another rename");
+    const twice = compareFlowNames(flowEntries([{ at: 0, text: FN.ren("A", "B", f), by: U1 }, { at: 1, text: FN.ren("A", "B", f), by: U2 }]));
+    assert.equal(twice.length, 1);
+    assert.equal(twice[0].ms, Date.parse("2026-11-01T00:00:01Z"), "the newest of the two stands");
+    assert.equal(twice[0].person.userId, U2);
+  });
+
+  await test("flow names: rule 2: a new version with another name, from version N-1 (the person who saved it) or from a lower one (no person, only when everything was read)", () => {
+    const f = FN.api(1);
+    const specs = [{ at: 0, text: FN.ver("Created", 1, "A", f) }, { at: 10, text: FN.ver("Created", 2, "B", f), by: U2 }];
+    const next = compareFlowNames(flowEntries(specs));
+    assert.deepEqual(next.map(shape), [`next|${f}|A>B`]);
+    assert.equal(next[0].person.userId, U2, "who saved version 2");
+    assert.equal(next[0].version, 2);
+    assert.equal(next[0].refVersion, 1);
+    assert.deepEqual(next[0].evidence.map((e) => e.display), [FN.ver("Created", 1, "A", f), FN.ver("Created", 2, "B", f)]);
+    assert.deepEqual(compare([{ at: 0, text: FN.ver("Created", 1, "A", f) }, { at: 10, text: FN.ver("Created", 2, "A", f) }]), [], "the same name");
+    assert.deepEqual(compare([{ at: 0, text: FN.ver("Created", 1, "A", f) }, { at: 10, text: FN.ver("Created", 2, "a", f) }]), [`next|${f}|A>a`], "capitals count");
+    assert.equal(compare([{ at: 0, text: FN.ver("Created", 1, "A b", f) }, { at: 10, text: FN.ver("Created", 2, "A  b", f) }]).length, 1, "a double space counts");
+    const gap = [{ at: 0, text: FN.ver("Created", 3, "A", f) }, { at: 10, text: FN.ver("Created", 6, "B", f), by: U2 }];
+    const g = compareFlowNames(flowEntries(gap));
+    assert.deepEqual(g.map(shape), [`gap|${f}|A>B`]);
+    assert.equal(g[0].person, null, "nobody is named as the one who changed it");
+    assert.equal(g[0].refVersion, 3);
+    assert.deepEqual(compare(gap, { complete: false }), [], "not everything was read: no claim over a gap");
+    assert.deepEqual(compare([{ at: 10, text: FN.ver("Created", 6, "B", f) }]), [], "no earlier version known: nothing to compare");
+    assert.deepEqual(compare([{ at: 0, text: FN.ver("Created", 1, "A", f) }, { at: 5, text: FN.ver("Created", 4, "B", f) }, { at: 10, text: FN.ver("Created", 5, "B", f) }]), [`gap|${f}|A>B`], "version 5 matches the closest lower version, 4");
+  });
+
+  await test("flow names: reused version numbers: a deleted version ends that version and still tells its name; a new version with the same number is compared with the version below it", () => {
+    const f = FN.api(1);
+    const reuse = [
+      { at: 0, text: FN.ver("Created", 3, "Notice", f) }, { at: 10, text: FN.ver("Created", 4, "Notice", f) },
+      { at: 20, text: FN.ver("Deleted", 4, "Notice", f) }, { at: 30, text: FN.ver("Created", 4, "Reminder", f), by: U2 },
+    ];
+    const r = compareFlowNames(flowEntries(reuse));
+    assert.deepEqual(r.map(shape), [`next|${f}|Notice>Reminder`], "not a change of version 4 itself: it was deleted and made again");
+    assert.equal(r[0].person.userId, U2);
+    assert.deepEqual(compare(reuse.filter((x) => !/Deleted/.test(x.text))), [`again|${f}|Notice>Reminder`], "without the deletion it would be the same version saved again under another name");
+    assert.deepEqual(compare([{ at: 0, text: FN.ver("Created", 1, "A", f) }, { at: 10, text: FN.ver("Deleted", 1, "A", f) }, { at: 20, text: FN.ver("Created", 1, "B", f) }]), [], "a plain deletion, then the same number with another name: nothing from that version, and no lower version to compare with");
+    assert.deepEqual(compare([{ at: 0, text: FN.ver("Created", 1, "A", f) }, { at: 10, text: FN.ver("Deleted", 1, "A", f) }, { at: 20, text: FN.ver("Created", 1, "B", f) }, { at: 30, text: FN.ver("Created", 1, "C", f) }]), [`again|${f}|B>C`], "the new version 1 is known again from its own Created line, not from the deleted one");
+    assert.deepEqual(compare([{ at: 0, text: FN.ver("Deleted", 5, "Triage", f) }, { at: 10, text: FN.ver("Created", 6, "Triage Intake", f) }]), [`next|${f}|Triage>Triage Intake`], "a deleted version is the before");
+    assert.deepEqual(compare([{ at: 0, text: FN.ver("Created", 2, "A", f) }, { at: 10, text: FN.ver("Deleted", 2, "B", f) }]), [], "a deletion is never a change by itself");
+    assert.deepEqual(compare([{ at: 0, text: FN.ver("Created", 2, "A", f) }, { at: 10, text: FN.ver("Deleted", 2, "A", f) }, { at: 20, text: FN.ver("Activated", 2, "B", f) }]), [], "after a plain deletion nothing earlier of that version is compared");
+    assert.deepEqual(compare([{ at: 0, text: FN.ver("Created", 2, "A", f) }, { at: 10, text: FN.ver("Deleted", 2, "B", f) }, { at: 20, text: FN.ver("Created", 3, "B", f) }]), [], "the name a deleted version had is the name known for it");
+  });
+
+  await test("flow names: a minus deletion (#-N) is only the trace of saving over a version: ignored completely; saved again under a new name is one change by the person who saved it", () => {
+    const f = FN.api(1);
+    const c = (n, name, at, by) => ({ at, text: FN.ver("Created", n, name, f), by });
+    const d = (n, name, at, by) => ({ at, text: FN.ver("Deleted", n, name, f), by });
+    // Created #1 A, Deleted #-1 A, Created #1 B, Deleted #-1 B: exactly one change, with the second person
+    const a = compareFlowNames(flowEntries([c(1, "A", 0, U1), d(-1, "A", 5, U1), c(1, "B", 10, U2), d(-1, "B", 15, U2)]));
+    assert.deepEqual(a.map(shape), [`again|${f}|A>B`]);
+    assert.equal(a[0].person.userId, U2, "the person who saved it again");
+    assert.equal(a[0].ms, Date.parse("2026-11-01T00:00:10Z"), "when the Created line was written");
+    assert.deepEqual(a[0].evidence.map((e) => e.display), [FN.ver("Created", 1, "A", f), FN.ver("Created", 1, "B", f)], "the entry before and this one: the minus traces are not evidence");
+    assert.equal(a[0].version, 1);
+    // the minus trace that carries the OLD name after the new one is there: still one change, not two
+    assert.deepEqual(compare([c(1, "A", 0), c(1, "B", 10), d(-1, "A", 15)]), [`again|${f}|A>B`]);
+    assert.deepEqual(compare([c(1, "A", 0), c(1, "B", 10), d(-1, "A", 15), d(-1, "B", 16), d(-1, "A", 17)]), [`again|${f}|A>B`], "any number of minus traces, any names");
+    // the minus entries change nothing by themselves: not a change, not a before name, not the end of a version
+    assert.deepEqual(compare([c(1, "A", 0), d(-1, "B", 10)]), [], "a minus line with another name is not a change");
+    assert.deepEqual(compare([c(1, "A", 0), d(-1, "B", 10), c(2, "A", 20)]), [], "and not the name version 1 had");
+    assert.deepEqual(compare([c(1, "A", 0), d(-1, "A", 10), { at: 20, text: FN.ver("Activated", 1, "B", f) }]), [`same|${f}|A>B`], "it does not end the version: a later Activated line is still compared");
+    assert.deepEqual(compare([d(-1, "Z", 0), c(1, "A", 10), d(-1, "B", 20), c(2, "A", 30)]), []);
+    // Created #1 A, Deactivated #1 B, Deleted #-1 A, Created #1 B: exactly one "changed between" change
+    const b = compareFlowNames(flowEntries([c(1, "A", 0), { at: 10, text: FN.ver("Deactivated", 1, "B", f) }, d(-1, "A", 15), c(1, "B", 20)]));
+    assert.deepEqual(b.map(shape), [`same|${f}|A>B`]);
+    assert.equal(b[0].person, null, "nobody is named for a change known only between two times");
+    // Created #3 A, Created #3 B, Deleted #-3 A, Created #4 B: one change, not two
+    const e = compareFlowNames(flowEntries([c(3, "A", 0), c(3, "B", 10, U2), d(-3, "A", 15), c(4, "B", 20)]));
+    assert.deepEqual(e.map(shape), [`again|${f}|A>B`]);
+    assert.equal(e[0].version, 3);
+    // a plain deletion then Created with another name: none from that version
+    assert.deepEqual(compare([c(3, "A", 0), d(3, "A", 10), c(3, "B", 20)]), []);
+    assert.deepEqual(compare([c(3, "A", 0), { at: 5, text: FN.flowDel("A", f) }, c(3, "B", 20)]), [], "or after the flow was deleted");
+    // the same name saved again is no change, and a name changing back is a second change
+    assert.deepEqual(compare([c(1, "A", 0), c(1, "A", 10)]), []);
+    assert.deepEqual(compare([c(1, "A", 0), c(1, "B", 10), c(1, "A", 20)]), [`again|${f}|A>B`, `again|${f}|B>A`]);
+    // a Renamed line with the new name between the two lines is shown instead
+    assert.deepEqual(compare([c(1, "A", 0), { at: 5, text: FN.ren("A", "B", f) }, c(1, "B", 10)]), [`renamed|${f}|A>B`]);
+    // a stopped search: only evidence newer than the oldest change read counts, the same promise as for the other rules
+    const all = flowEntries([c(1, "A", 0), c(1, "B", 100), c(1, "C", 200)]);
+    assert.deepEqual(compareFlowNames(all, { complete: false }).map(shape), [`again|${f}|B>C`], "the oldest line read (A) is never the evidence: a Renamed line just before it may not have been read");
+    assert.deepEqual(compareFlowNames(all.slice(0, 2), { complete: false }).map(shape), [], "B is now the oldest line read");
+    assert.deepEqual(compareFlowNames(all, { complete: true }).map(shape).sort(), [`again|${f}|A>B`, `again|${f}|B>C`]);
+    assert.equal(howSortKey({ rule: "again", version: 3, ms: 5 }).startsWith("2|"), true);
+  });
+
+  await test("flow names: the 'how it is known' column sorts by kind, then by version NUMBER (6 before 26), then by time", () => {
+    const f = FN.api(1);
+    const mk = (rule, version, ms) => ({ rule, api: f, oldName: "A", newName: "B", ms, seq: ms, id: `0Ym${ms}`, person: null, evidence: [{ ms }, { ms }], version, refVersion: version });
+    const rows = [mk("next", 26, 1), mk("next", 6, 2), mk("renamed", null, 3), mk("again", 10, 4), mk("next", 100, 5), mk("same", 2, 6), mk("again", 9, 7), mk("gap", 4, 8)].map((c) => flowRow(c, "UTC"));
+    const asc = sortEntries(rows, "how", "asc").map((r) => `${r.flow.rule}${r.flow.version ?? ""}`);
+    assert.deepEqual(asc, ["renamed", "next6", "next26", "next100", "again9", "again10", "gap4", "same2"]);
+    assert.deepEqual(sortEntries(rows, "how", "desc").map((r) => `${r.flow.rule}${r.flow.version ?? ""}`), asc.slice().reverse());
+    assert.ok(rows.every((r) => r.howKey !== ""), "nothing sorts last because it is empty");
+    const same = [mk("next", 6, 20), mk("next", 6, 10)].map((c) => flowRow(c, "UTC"));
+    assert.deepEqual(sortEntries(same, "how", "asc").map((r) => r.ms), [10, 20], "the same kind and number: by time");
+  });
+
+  await test("flow names: rule 3: the same version shows another name later (no person, the two times are known); a deletion in between, or a deleted flow, ends it", () => {
+    const f = FN.api(1);
+    const same = [{ at: 0, text: FN.ver("Created", 2, "Quote", f), by: U1 }, { at: 100, text: FN.ver("Activated", 2, "Quote (approved)", f), by: U2 }];
+    const r = compareFlowNames(flowEntries(same));
+    assert.deepEqual(r.map(shape), [`same|${f}|Quote>Quote (approved)`]);
+    assert.equal(r[0].person, null, "never named");
+    assert.equal(r[0].ms, Date.parse("2026-11-01T00:01:40Z"), "its later time");
+    assert.deepEqual(r[0].evidence.map((e) => e.userId), [U1, U2], "the two entries and who made them are evidence only");
+    assert.equal(compare([...same, { at: 200, text: FN.ver("Deactivated", 2, "Quote (approved)", f) }]).length, 1, "the third entry changes nothing");
+    assert.equal(compare([...same, { at: 200, text: FN.ver("Deactivated", 2, "Quote", f) }]).length, 2, "and going back is a second change");
+    assert.deepEqual(compare([same[0], { at: 50, text: FN.ver("Deleted", 2, "Quote", f) }, same[1]]), [], "deleted in between");
+    assert.deepEqual(compare([same[0], { at: 50, text: FN.flowDel("Quote", f) }, same[1]]), [], "the flow was deleted in between");
+    assert.deepEqual(compare([{ at: 0, text: FN.ver("Created", 1, "Old", f) }, { at: 10, text: FN.flowDel("Old", f) }, { at: 20, text: FN.ver("Created", 2, "New", f) }]), [], "a deleted flow forgets what was known");
+    assert.deepEqual(compare([{ at: 0, text: FN.ver("Created", 1, "Old", f) }, { at: 10, text: FN.flowDel("Old", f) }, { at: 20, text: FN.ver("Created", 1, "New", f) }]), []);
+    assert.deepEqual(compare([same[0], { at: 5, text: `Activated "System Mode without Sharing" for version #2 of flow with Unique Name "${f}"` }]), [], "the system mode line has no name");
+  });
+
+  await test("flow names: a Renamed line with the same new name between the two pieces of evidence is shown instead of the version change (2 seconds of margin)", () => {
+    const f = FN.api(1);
+    const pair = (renAt, to) => [{ at: 0, text: FN.ver("Created", 1, "A", f) }, { at: renAt, text: FN.ren("A", to, f) }, { at: 100, text: FN.ver("Created", 2, "B", f) }];
+    assert.deepEqual(compare(pair(50, "B")), [`renamed|${f}|A>B`], "only the Renamed one");
+    assert.deepEqual(compare(pair(0, "B")), [`renamed|${f}|A>B`], "at the first evidence");
+    assert.deepEqual(compare(pair(101, "B")), [`renamed|${f}|A>B`], "1 second after the second evidence");
+    assert.deepEqual(compare(pair(102, "B")), [`renamed|${f}|A>B`], "2 seconds after");
+    assert.deepEqual(compare(pair(103, "B")), [`next|${f}|A>B`, `renamed|${f}|A>B`], "3 seconds after: both");
+    assert.deepEqual(compare([{ at: 4, text: FN.ver("Created", 1, "A", f) }, { at: 2, text: FN.ren("A", "B", f) }, { at: 100, text: FN.ver("Created", 2, "B", f) }]), [`renamed|${f}|A>B`], "2 seconds before the first evidence");
+    assert.equal(compare([{ at: 10, text: FN.ver("Created", 1, "A", f) }, { at: 7, text: FN.ren("A", "B", f) }, { at: 100, text: FN.ver("Created", 2, "B", f) }]).length, 2, "3 seconds before: both");
+    assert.equal(compare(pair(50, "C")).length, 2, "another new name is not the same change");
+    assert.deepEqual(compare([{ at: 0, text: FN.ver("Created", 1, "A", f) }, { at: 50, text: FN.ren("B", "B", f) }, { at: 100, text: FN.ver("Created", 2, "B", f) }]), [`next|${f}|A>B`], "a rename to the same name explains nothing");
+    assert.deepEqual(compare([{ at: 0, text: FN.ver("Created", 1, "A", f) }, { at: 50, text: FN.ren("A", "B", FN.api(2)) }, { at: 100, text: FN.ver("Created", 2, "B", f) }]), [`next|${f}|A>B`, `renamed|${FN.api(2)}|A>B`], "a rename of another flow explains nothing");
+    assert.deepEqual(compare([{ at: 0, text: FN.ver("Created", 1, "A", f) }, { at: 50, text: FN.ren("A", "B", f) }, { at: 100, text: FN.ver("Activated", 1, "B", f) }]), [`renamed|${f}|A>B`], "the same for rule 3");
+    assert.equal(compare([{ at: 0, text: FN.ver("Created", 1, "A", f) }, { at: 100, text: FN.ver("Activated", 1, "B", f) }, { at: 150, text: FN.ren("A", "B", f) }]).length, 2, "a rename long after the two");
+    assert.deepEqual(compare([{ at: 0, text: FN.ver("Created", 1, "A", f) }, { at: 50, text: FN.ren("A", "B", f) }, { at: 100, text: FN.ver("Created", 5, "B", f) }]), [`renamed|${f}|A>B`], "a gap is explained too");
+  });
+
+  await test("flow names: the result does not depend on the order the changes are given in, and a flow outside the period still supplies the earlier name", () => {
+    const f = FN.api(1);
+    const specs = [
+      { at: 0, text: FN.ver("Created", 1, "A", f) }, { at: 10, text: FN.ver("Created", 2, "B", f) }, { at: 20, text: FN.ver("Activated", 2, "C", f) },
+      { at: 30, text: FN.ren("C", "D", f) }, { at: 30, text: FN.ren("C", "D", f) }, { at: 40, text: FN.ver("Created", 4, "D", FN.api(2)) },
+    ];
+    const list = flowEntries(specs);
+    const want = compareFlowNames(list).map(shape);
+    assert.equal(want.length, 3);
+    for (let r = 1; r <= 5; r++) {
+      const mixed = list.slice().sort((a, b) => ((a.seq * 7919 * r) % 31) - ((b.seq * 7919 * r) % 31) || a.seq - b.seq);
+      assert.deepEqual(compareFlowNames(mixed).map(shape), want);
+    }
+    assert.deepEqual(compareFlowNames([]), []);
+    assert.deepEqual(compareFlowNames(list.map((e) => ({ ...e, ms: null }))), [], "changes without a time are not used");
+    const all = compareFlowNames(flowEntries([{ at: 0, text: FN.ver("Created", 1, "Old name", f) }, { at: 100 * 86400, text: FN.ver("Created", 2, "New name", f) }]));
+    assert.equal(all.length, 1);
+    const from = Date.parse("2026-11-01T00:00:00Z") + 90 * 86400000;
+    assert.equal(flowRows(all, { fromMs: from, toMs: null, tz: "UTC" }).length, 1, "the earlier name was outside the period");
+    assert.equal(flowRows(all, { fromMs: from + 20 * 86400000, toMs: null, tz: "UTC" }).length, 0);
+  });
+
+  await test("flow names: the period lists a change by its own time (the later time for the same version), the start is included and the end is not", () => {
+    const f = FN.api(1);
+    const t0 = Date.parse("2026-11-01T00:00:00Z");
+    const ch = compareFlowNames(flowEntries([{ at: 0, text: FN.ver("Created", 2, "Quote", f) }, { at: 1000, text: FN.ver("Activated", 2, "Quote 2", f) }]));
+    assert.equal(ch[0].rule, "same");
+    assert.equal(flowRows(ch, { fromMs: t0 + 500000, toMs: null, tz: "UTC" }).length, 1, "the first piece of evidence is before the start, the later time is inside");
+    assert.equal(flowRows(ch, { fromMs: t0 + 1000000, toMs: null, tz: "UTC" }).length, 1, "the later time is the start: included");
+    assert.equal(flowRows(ch, { fromMs: t0 + 1000001, toMs: null, tz: "UTC" }).length, 0, "the later time is before the start");
+    assert.equal(flowRows(ch, { fromMs: null, toMs: t0 + 500000, tz: "UTC" }).length, 0, "the first piece of evidence is inside, the later time is not");
+    assert.equal(flowRows(ch, { fromMs: null, toMs: t0 + 1000000, tz: "UTC" }).length, 0, "the end is not included");
+    assert.equal(flowRows(ch, { fromMs: null, toMs: t0 + 1000001, tz: "UTC" }).length, 1);
+    assert.equal(flowRows(ch, { tz: "UTC" }).length, 1, "no limits");
+    assert.ok(inPeriod(5, 5, 6) && !inPeriod(6, 5, 6) && !inPeriod(4, 5, null) && inPeriod(4, null, null));
+  });
+
+  await test("flow names: a row looks like any change on the page (same fields), the person is Not recorded where it is so, and how it is known is in plain words", () => {
+    const f = FN.api(1);
+    const t = (a) => formatLocal(Date.parse("2026-11-01T00:00:00Z") + a * 1000, "UTC");
+    const ch = compareFlowNames(flowEntries([
+      { at: 0, text: FN.ver("Created", 1, "A", f) }, { at: 10, text: FN.ver("Created", 2, "B", f), by: U2 }, { at: 20, text: FN.ver("Activated", 2, "C", f), by: U1 },
+      { at: 30, text: FN.ver("Created", 9, "D", f) }, { at: 40, text: FN.ren("D", "E", f), by: null },
+    ]));
+    const rows = flowRows(ch, { tz: "UTC" });
+    const by = Object.fromEntries(rows.map((r) => [r.flow.rule, r]));
+    assert.deepEqual(Object.keys(by).sort(), ["gap", "next", "renamed", "same"]);
+    assert.equal(by.next.howText, "Version 2 was saved under a new name.");
+    assert.equal(by.next.userName, "Sam Rivera");
+    assert.equal(by.next.userId, U2);
+    assert.equal(by.same.howText, `Changed between ${t(10)} and ${t(20)}. Salesforce did not say who did it.`);
+    assert.equal(by.same.userId, "");
+    assert.equal(flowWho(by.same), NOT_RECORDED);
+    assert.equal(by.gap.howText, "Version 2 had the old name and version 9 has the new one, so the name had changed by version 9. Salesforce did not say who did it.");
+    assert.equal(by.gap.flow.refVersion, 2);
+    assert.equal(by.gap.userId, "");
+    assert.equal(by.renamed.howText, "Salesforce recorded the rename.");
+    assert.equal(flowWho(by.renamed), NOT_RECORDED, "a Renamed line with nobody recorded");
+    assert.equal(flowWho(by.next), "Sam Rivera (sam@example.com)");
+    assert.equal(flowWho({ userName: "", userId: U1 }), hiddenLabel(U1));
+    for (const r of rows) {
+      assert.equal(r.kind, "Flow name change");
+      assert.equal(typeof r.dl, "string");
+      assert.ok(r.meta && typeof r.meta.hay === "string");
+      assert.equal(r.delegate, "");
+      assert.equal(r.namespace, "");
+      assert.ok(Number.isFinite(r.ms) && Number.isInteger(r.seq) && r.id);
+    }
+    assert.equal(unrecordedCount(rows), 3);
+    const byHow = sortEntries(rows, "how", "asc");
+    assert.ok(byHow.every((r, i) => i === 0 || byHow[i - 1].howKey <= r.howKey), "sorted by how it is known");
+    assert.equal(sortEntries(rows, "when", "desc")[0].ms, Math.max(...rows.map((r) => r.ms)));
+  });
+
+  await test("flow names: the seq and Id of a row stay the same while older changes arrive (an open row stays open); the oldest change read is never used as evidence when not everything was read", () => {
+    const f = FN.api(1);
+    const all = flowEntries([{ at: 0, text: FN.ver("Created", 1, "A", f) }, { at: 100, text: FN.ver("Created", 2, "B", f) }, { at: 200, text: FN.ver("Created", 3, "C", f) }, { at: 300, text: FN.ver("Created", 4, "D", f) }]);
+    const a = compareFlowNames(all.slice(0, 3), { complete: false });
+    const b = compareFlowNames(all, { complete: false });
+    assert.deepEqual(a.map((c) => c.id), [], "a new version is only claimed when it was seen deleted or the flow was seen deleted: an older line not read may have made the same number before (then the full comparison says saved again)");
+    assert.deepEqual(b.map((c) => c.id), []);
+    assert.deepEqual(compareFlowNames(all, { complete: true }).map((c) => c.id), [all[0].id, all[1].id, all[2].id]);
+    const sh = (list, complete) => compareFlowNames(list, { complete }).map(shape).sort();
+    const seen = flowEntries([{ at: 0, text: FN.ver("Created", 1, "A", f) }, { at: 50, text: FN.ver("Created", 2, "B", f) }, { at: 100, text: FN.ver("Deleted", 3, "C", f) }, { at: 200, text: FN.ver("Created", 3, "D", f) }, { at: 300, text: FN.ver("Created", 4, "E", f) }]);
+    assert.deepEqual(sh(seen, true), [`next|${f}|A>B`, `next|${f}|B>D`, `next|${f}|D>E`]);
+    assert.deepEqual(sh(seen, false), [`next|${f}|B>D`], "version 3 was seen deleted: certainly new; version 4 was never seen: not claimed");
+    assert.deepEqual(sh(seen.slice(0, 3), false), [], "the version below is not read: nothing to compare with");
+    const gone = flowEntries([{ at: 0, text: FN.ver("Created", 1, "A", f) }, { at: 50, text: FN.flowDel("A", f) }, { at: 100, text: FN.ver("Created", 1, "X", f) }, { at: 200, text: FN.ver("Created", 2, "Y", f) }]);
+    assert.deepEqual(sh(gone, true), [`next|${f}|X>Y`]);
+    assert.deepEqual(sh(gone, false), [`next|${f}|X>Y`], "everything after a deleted flow is new");
+    assert.deepEqual(sh(gone.slice(0, 3), false), [`next|${f}|X>Y`]);
+  });
+
+  /** A seeded list of changes to flows, with ties, reused numbers, saves over the same version with their minus traces (also carrying the old name), renames, twice-written renames, plain deletions and deleted flows. */
+  function randomFlowSpecs(seed, steps) {
+    let x = seed;
+    const rnd = (n) => { x = (x * 1103515245 + 12345) % 2147483648; return Math.floor((x / 2147483648) * n); };
+    const pool = ["A", "B", "C", 'D "q"', "A  a"];
+    const flows = [FN.api(1), FN.api(2), FN.api(3)].map((api) => ({ api, live: new Map() }));
+    const out = [];
+    let at = 0;
+    for (let i = 0; i < steps; i++) {
+      at += rnd(4); // equal moments are common
+      const fl = flows[rnd(flows.length)];
+      const by = [U1, U2, null][rnd(3)];
+      const pick = rnd(10);
+      const nums = [1, 2, 3, 4, 5, 6, 9];
+      if (pick <= 2) {
+        const free = nums.filter((n) => !fl.live.has(n));
+        if (!free.length) continue;
+        const n = free[rnd(free.length)];
+        const name = pool[rnd(pool.length)];
+        fl.live.set(n, name);
+        out.push({ at, text: FN.ver("Created", n, name, fl.api), by });
+        if (rnd(3) === 0) out.push({ at: at + rnd(3), text: FN.ver("Deleted", -n, pool[rnd(pool.length)], fl.api), by }); // the trace Salesforce leaves, with any name
+      } else if (pick === 3 && fl.live.size) { // saved over the same version, often under another name, with minus traces before and after
+        const keys = [...fl.live.keys()];
+        const n = keys[rnd(keys.length)];
+        const name = rnd(2) ? fl.live.get(n) : pool[rnd(pool.length)];
+        if (rnd(2)) out.push({ at, text: FN.ver("Deleted", -n, rnd(2) ? fl.live.get(n) : name, fl.api), by });
+        fl.live.set(n, name);
+        out.push({ at: at + rnd(2), text: FN.ver("Created", n, name, fl.api), by });
+        if (rnd(2)) out.push({ at: at + 1 + rnd(3), text: FN.ver("Deleted", -n, pool[rnd(pool.length)], fl.api), by });
+      } else if (pick <= 5 && fl.live.size) {
+        const keys = [...fl.live.keys()];
+        const n = keys[rnd(keys.length)];
+        const name = rnd(3) ? fl.live.get(n) : pool[rnd(pool.length)];
+        fl.live.set(n, name);
+        out.push({ at, text: FN.ver(rnd(2) ? "Activated" : "Deactivated", n, name, fl.api), by });
+      } else if (pick === 6 && fl.live.size) {
+        const keys = [...fl.live.keys()];
+        const n = keys[rnd(keys.length)];
+        if (rnd(3)) { out.push({ at, text: FN.ver("Deleted", -n, pool[rnd(pool.length)], fl.api), by }); continue; } // only a trace: the version stays
+        out.push({ at, text: FN.ver("Deleted", n, fl.live.get(n), fl.api), by });
+        fl.live.delete(n);
+      } else if (pick <= 8) {
+        const a = pool[rnd(pool.length)];
+        const b = pool[rnd(pool.length)];
+        out.push({ at, text: FN.ren(a, b, fl.api), by });
+        if (rnd(2)) out.push({ at: at + rnd(3), text: FN.ren(a, b, fl.api), by }); // written twice
+      } else if (rnd(6) === 0) {
+        out.push({ at, text: FN.flowDel("x", fl.api), by });
+        fl.live.clear();
+      }
+    }
+    return out.sort((p, q) => p.at - q.at);
+  }
+  const changeKey = (c) => `${c.rule}|${c.api}|${c.oldName}>${c.newName}|${c.id}`;
+
+  await test("flow names: a search that stopped at ANY point gives no change the full comparison does not give (random lists with reused numbers, ties and twice-written renames)", () => {
+    let checked = 0;
+    let withChanges = 0;
+    let minus = 0;
+    let again = 0;
+    let partialAgain = 0;
+    for (let seed = 1; seed <= 60; seed++) {
+      const list = flowEntries(randomFlowSpecs(seed, 40));
+      minus += list.filter((e) => /^Deleted flow version #-/.test(e.display)).length;
+      again += compareFlowNames(list, { complete: true }).filter((c) => c.rule === "again").length;
+      const full = new Set(compareFlowNames(list, { complete: true }).map(changeKey));
+      for (const k of compareFlowNames(list, { complete: false }).map(changeKey)) assert.ok(full.has(k), `seed ${seed}: ${k} only without the whole read`);
+      if (full.size) withChanges++;
+      for (let cut = 0; cut <= list.length; cut++) {
+        for (const c of compareFlowNames(list.slice(0, cut), { complete: false })) {
+          assert.ok(full.has(changeKey(c)), `seed ${seed}, newest ${cut} of ${list.length}: ${changeKey(c)} is not in the full result`);
+          checked++;
+          if (c.rule === "again") partialAgain++;
+        }
+      }
+    }
+    assert.ok(withChanges >= 40 && checked > 1000, `${withChanges} lists with changes, ${checked} changes checked`);
+    assert.ok(minus >= 100 && again >= 30 && partialAgain >= 100, `minus traces ${minus}, saved again ${again}, saved again in a stopped search ${partialAgain}`);
+  });
+
+  await test("flow names: the demo: every rule is there, and a search that stopped at any point of the demo list gives no change the full comparison contradicts", async () => {
+    const d = demo();
+    const now = new Date("2026-11-25T12:00:00Z");
+    const recs = demoRecords(d, now);
+    const got = [];
+    await readAuditTrail(demoApi(recs, { pageSize: 40 }), { type: "flownames" }, { onPage: (b) => got.push(...b) });
+    assert.equal(got.length, d.entries.filter((x) => /interactiondef/i.test(x.action)).length, "everything about flows is read, whatever the period");
+    const full = compareFlowNames(got, { complete: true });
+    const by = (api) => full.filter((c) => c.api === api).map((c) => `${c.rule}:${c.oldName}>${c.newName}`);
+    assert.deepEqual(by("Case_Approval_Flow"), ["renamed:Case Approval>Case Approval Flow"], "the rename and the version with the new name: only the Renamed one");
+    assert.deepEqual(by("Lead_Routing"), ["next:Lead Routing>Lead Routing (new)"], "no Renamed line");
+    assert.deepEqual(by("Order_Intake"), ["gap:Order Intake>Order Intake and Pricing"]);
+    assert.deepEqual(by("Quote_Builder"), ["same:Quote Builder>Quote Builder (approved)"]);
+    assert.deepEqual(by("Renewal_Notice"), ["next:Renewal Notice>Renewal Reminder"], "number 4 was used again after a deletion");
+    assert.deepEqual(by("Claims_Triage"), ["next:Claims Triage>Claims Triage Intake"], "the deleted version had the old name");
+    assert.deepEqual(by("Case_Closer"), ["next:Closed Case Notice>Case Closure Notice"], "the earlier name is older than 30 days");
+    assert.deepEqual(by("Welcome_Message"), ['next:Welcome "New" Customer [draft]>Welcome  "New"  Customer: final']);
+    assert.deepEqual(by("Account_Cleanup"), ["renamed:Account Cleanup>Account Clean-up"], "written twice, once");
+    assert.deepEqual(by("Task_Reminder"), [], "a rename to the same name");
+    assert.deepEqual(by("Old_Survey"), [], "deleted and made again");
+    assert.deepEqual(by("Opportunity_Alert"), ["renamed:Opportunity Alert>Opportunity Alerts"]);
+    assert.deepEqual(by("Invoice_Review"), ["again:Invoice Review>Invoice Review Final"], "saved again under a new name; the minus trace that still carries the old name afterwards is no second change");
+    assert.deepEqual(by("Refund_Request"), [], "only minus traces of saving over the same version, same name");
+    assert.equal(full.length, 11);
+    assert.equal(full.filter((c) => c.person === null).length, 2, "the gap and the same version have nobody");
+    const rows = (days) => flowRows(full, { fromMs: now.getTime() - days * 86400000, toMs: null, tz: "UTC" }).map((r) => r.flow.api).sort();
+    assert.equal(rows(30).length, 11, "all of them are inside 30 days");
+    assert.deepEqual(rows(7), ["Account_Cleanup", "Case_Approval_Flow", "Invoice_Review", "Order_Intake", "Quote_Builder", "Welcome_Message"]);
+    const ids = new Set(full.map(changeKey));
+    let n = 0;
+    for (let cut = 0; cut <= got.length; cut++) {
+      for (const c of compareFlowNames(got.slice(0, cut), { complete: false })) { assert.ok(ids.has(changeKey(c)), `newest ${cut} of ${got.length}: ${changeKey(c)}`); n++; }
+    }
+    assert.ok(n >= 10, String(n));
+    assert.ok(compareFlowNames(got, { complete: false }).length < full.length, "without the whole read the gap is not claimed");
+  });
+
+  await test("flow names: the type reads without a period or a person in the query, and every person fits that read", () => {
+    const t = typeOf("flownames");
+    assert.equal(t.label, "Flow name changes");
+    assert.equal(CHANGE_TYPES[CHANGE_TYPES.findIndex((x) => x.id === "flows") + 1].id, "flownames", "right after Flows");
+    assert.equal(FLOW_NAMES_TYPE, "flownames");
+    const person = { id: U1, username: "alex@example.com", name: "Alex Example" };
+    for (const choice of ["by", "to", "either"]) {
+      const r = readFor({ person, choice }, "flownames");
+      assert.deepEqual([r.userId, r.delegateUser, r.cover], ["", "", { kind: "all" }], choice);
+      assert.ok(coverageFits(r.cover, { person, choice }));
+    }
+    assert.equal(readFor({ person, choice: "by" }, "flows").userId, U1, "other types still narrow the read");
+    assert.equal(readFor({ person, choice: "by" }).userId, U1);
+    assert.equal(buildQuery({ type: "flownames" }), "SELECT Id, Action, Section, Display, CreatedDate, CreatedById, CreatedBy.Name, CreatedBy.Username, DelegateUser, ResponsibleNamespacePrefix FROM SetupAuditTrail WHERE (Action LIKE '%interactiondef%') ORDER BY CreatedDate DESC, Id DESC");
+  });
+
+  await test("flow names: with a person picked, only the changes they made are listed, nobody-recorded rows are left out and counted; words search old name, new name, API name and person", () => {
+    const f = FN.api(1);
+    const ch = compareFlowNames(flowEntries([
+      { at: 0, text: FN.ver("Created", 1, "Alpha Name", f), by: U1 }, { at: 10, text: FN.ver("Created", 2, "Beta Name", f), by: U2 },
+      { at: 20, text: FN.ver("Created", 3, "Beta Name", f), by: U1 }, { at: 30, text: FN.ver("Activated", 3, "Gamma Name", f), by: U1 },
+      { at: 40, text: FN.ren("Gamma Name", "Delta Name", FN.api(2)), by: U1 }, { at: 50, text: FN.ren("X", "Y", FN.api(3)), by: null },
+    ]));
+    const rows = flowRows(ch, { tz: "UTC" });
+    assert.equal(rows.length, 4);
+    const sam = { id: U2, name: "Sam Rivera", username: "sam@example.com" };
+    const alex = { id: U1, name: "Alex Example", username: "alex@example.com" };
+    const pipe = createPipeline();
+    const run = (who, search = "") => {
+      const filters = emptyFilters();
+      filters.search = search;
+      pipe.setSource(rows.slice());
+      pipe.configure(who, filters);
+      pipe.finish();
+      return pipe.shown.map((r) => r.flow.newName).sort();
+    };
+    assert.deepEqual(run(null), ["Beta Name", "Delta Name", "Gamma Name", "Y"]);
+    assert.deepEqual(run({ person: sam, choice: "by" }), ["Beta Name"]);
+    assert.deepEqual(run({ person: alex, choice: "by" }), ["Delta Name"], "made by Alex; the same-version change and the nobody row are left out");
+    assert.equal(unrecordedCount(rows), 2);
+    assert.equal(flowPersonNote(2, { person: alex, choice: "by" }), "2 name changes have no person recorded, so they are left out while a person is picked.");
+    assert.equal(flowPersonNote(1, { person: alex, choice: "by" }), "1 name change has no person recorded, so it is left out while a person is picked.");
+    assert.equal(flowPersonNote(0, { person: alex, choice: "by" }), "");
+    assert.equal(flowPersonNote(3, null), "", "nobody picked: nothing is left out");
+    assert.deepEqual(run(null, "alpha"), ["Beta Name"], "the old name");
+    assert.deepEqual(run(null, "gamma"), ["Delta Name", "Gamma Name"], "the new name of one and the old name of another");
+    assert.deepEqual(run(null, "delta"), ["Delta Name"], "the new name");
+    assert.deepEqual(run(null, "flow_3"), ["Y"], "the API name");
+    assert.deepEqual(run(null, "sam rivera"), ["Beta Name"], "the person");
+    assert.deepEqual(run(null, "sam@example.com"), ["Beta Name"]);
+    assert.deepEqual(run(null, "beta -sam"), ["Gamma Name"], "left out words work");
+    assert.deepEqual(run(null, "zzz"), []);
+    assert.ok(!entryMatches(parseSearch("renamed"), rows[0]), "Salesforce's own codes are not searched for this type");
+  });
+
+  await test("flow names: the lines above the table, for every state, count name changes and say how much was checked", () => {
+    const tz = "UTC";
+    const base = { fromMs: null, toMs: Date.parse("2026-11-25T12:00:00Z"), oldestMs: Date.parse("2026-06-01T08:00:00Z"), maxHeld: MAX_HELD };
+    const done = { ...base, status: "complete", checked: 13204, total: 13204, canMore: false };
+    assert.equal(flowStatusLine({ shown: 5, total: 5, checked: 13204, cov: done, tz }), "Found 5 name changes. All 13,204 changes to flows from 2026-06-01 08:00:00 to 2026-11-25 12:00:00 were checked.");
+    assert.equal(flowStatusLine({ shown: 1, total: 1, checked: 1, cov: { ...done, checked: 1 }, tz }), "Found 1 name change. All 1 change to flows from 2026-06-01 08:00:00 to 2026-11-25 12:00:00 was checked.");
+    assert.equal(flowStatusLine({ shown: 2, total: 5, checked: 13204, cov: done, tz }), "Found 2 of the 5 name changes. All 13,204 changes to flows from 2026-06-01 08:00:00 to 2026-11-25 12:00:00 were checked.");
+    assert.equal(flowStatusLine({ shown: 0, total: 0, checked: 13204, cov: done, tz }), "Found 0 name changes.");
+    assert.equal(flowStatusLine({ shown: 0, total: 10, checked: 13204, cov: done, tz }), "Found 0 of the 10 name changes. All 13,204 changes to flows from 2026-06-01 08:00:00 to 2026-11-25 12:00:00 were checked.", "words that match nothing: of the name changes in the period");
+    assert.ok(flowStatusLine({ shown: 0, total: 1, checked: 3, cov: done, tz }).startsWith("Found 0 of the 1 name change."));
+    for (const status of ["stopped", "failed", "short"]) {
+      const s = flowStatusLine({ shown: 3, total: 3, checked: 4000, cov: { ...done, status, checked: 4000, total: 13204, canMore: true }, tz });
+      assert.equal(s, "Found 3 name changes so far. Not everything was checked: 4,000 of 13,204, back to 2026-06-01 08:00:00. Name changes may be missing.", status);
+    }
+    assert.match(flowStatusLine({ shown: 0, total: 0, checked: 10, cov: { ...done, status: "limit", checked: 10 }, tz }), /^Found 0 name changes so far\. Not everything was checked.*Name changes may be missing\.$/);
+    assert.equal(flowReadingLine(1), "Found 1 name change so far.");
+    assert.equal(flowReadingLine(0), "Found 0 name changes so far.");
+    assert.equal(flowProgressText({ checked: 4000, total: 13204, found: 2 }), "Looking through the changes... 4,000 of 13,204 checked. 2 name changes found so far.");
+    assert.equal(flowProgressText({ checked: 4000, total: null, found: 1, keep: true }), "Searching on through older changes... 4,000 checked. 1 name change found so far.");
+    assert.equal(flowProgressText({ checked: 0, total: null }), "Looking through the changes... 0 checked.");
+    assert.equal(flowStatusLine({ shown: 1, total: 1, checked: 1, cov: null, tz }), "");
+  });
+
+  await test("flow names: the notice above the results, for every status, on the page and in copy and CSV, always says name changes may be missing and names no useless button", () => {
+    const tz = "UTC";
+    const cov = (status, o = {}) => ({ status, checked: 4000, total: 13204, oldestMs: Date.parse("2026-09-01T10:00:00Z"), maxHeld: MAX_HELD, canMore: true, ...o });
+    assert.equal(flowPartialNote(cov("complete"), tz), null);
+    assert.equal(flowPartialNote(null, tz), null);
+    assert.equal(flowPartialNote(cov("stopped"), tz, { onPage: true }), 'You stopped the search. Not everything was checked. Changes older than 2026-09-01 10:00:00 were NOT checked. Name changes may be missing. Press "Keep searching" to go on.');
+    assert.match(flowPartialNote(cov("stopped"), tz, { onPage: true, keepOk: false }), /Press Search to search again\.$/);
+    assert.ok(!/Keep searching/.test(flowPartialNote(cov("stopped"), tz, { onPage: true, keepOk: false })));
+    assert.match(flowPartialNote(cov("failed"), tz, { onPage: true }), /^The search stopped because of a problem\./);
+    assert.match(flowPartialNote(cov("short"), tz, { onPage: true }), /^Salesforce sent fewer changes than it counted\./);
+    assert.match(flowPartialNote(cov("stopped", { canMore: false }), tz, { onPage: true }), /Press Search to search again\.$/);
+    assert.equal(flowPartialNote(cov("running"), tz, { onPage: true }), "Still searching. Older changes have not been checked yet. Name changes may be missing.");
+    assert.equal(flowPartialNote(cov("limit", { checked: MAX_HELD }), tz, { onPage: true }), "The search stopped at 1,000,000 changes, which is the most this page can hold. Changes older than 2026-09-01 10:00:00 were NOT checked. Name changes may be missing.");
+    for (const status of ["stopped", "failed", "short", "running", "limit"]) {
+      for (const onPage of [true, false]) {
+        const n = flowPartialNote(cov(status), tz, { onPage });
+        assert.ok(n.includes("Name changes may be missing."), `${status} ${onPage}`);
+        assert.ok(!/shorter period|type of change/.test(n), `${status}: a shorter period does not help, everything is read: ${n}`);
+        if (!onPage && status !== "limit") assert.ok(n.includes("4,000 of 13,204"), `${status}: the numbers are in the copy`);
+      }
+    }
+  });
+
+  await test("flow names: nothing found is never worded as proof, and says what the page cannot see", () => {
+    const tz = "UTC";
+    const done = { status: "complete", checked: 120, total: 120, fromMs: null, toMs: Date.parse("2026-11-25T12:00:00Z"), oldestMs: Date.parse("2026-06-01T08:00:00Z") };
+    const none = flowEmptyText({ checked: 120, cov: done, tz, total: 0, base: 0, periodDetail: "Last 30 days, from 2026-10-26 12:00:00 until now" });
+    assert.equal(none, `No flow name changes were found for the period you chose (Last 30 days, from 2026-10-26 12:00:00 until now). All 120 changes to flows from 2026-06-01 08:00:00 to 2026-11-25 12:00:00 were checked. ${FLOW_LIMIT_TEXT}`);
+    assert.match(FLOW_LIMIT_TEXT, /only sees what Salesforce wrote in about 180 days/);
+    assert.match(FLOW_LIMIT_TEXT, /before a flow's first change in the audit trail cannot be seen/);
+    assert.ok(!/no name (ever )?changed|never changed|none changed|no flow was renamed/i.test(none));
+    assert.equal(flowEmptyText({ checked: 0, cov: { ...done, checked: 0 }, tz, total: 0, base: 0, periodDetail: "x" }), `No changes to flows were found in the audit trail. ${FLOW_LIMIT_TEXT}`);
+    assert.equal(flowEmptyText({ checked: 50, cov: { ...done, status: "stopped", checked: 50, total: 120 }, tz, total: 0, base: 0 }), "Nothing found yet. Only part of the audit trail was checked: 50 of 120, back to 2026-06-01 08:00:00. Name changes may be missing.");
+    assert.equal(flowEmptyText({ checked: 50, cov: null, tz, total: 0, base: 0 }), "Nothing found yet. Only part of the audit trail was checked. Name changes may be missing.");
+    assert.equal(flowEmptyText({ checked: 120, cov: done, tz, total: 4, base: 0, person: "Alex Example (alex@example.com)", unrecorded: 3 }), "Nothing found. None of the 4 name changes were made by Alex Example (alex@example.com). 3 name changes have no person recorded, so they are left out while a person is picked.");
+    assert.equal(flowEmptyText({ checked: 120, cov: done, tz, total: 1, base: 0, person: "Alex" }), "Nothing found. None of the 1 name change was made by Alex.");
+    assert.equal(flowEmptyText({ checked: 120, cov: done, tz, total: 4, base: 4 }), "Nothing found. None of the 4 name changes match your words. Clear the words to see them.");
+    assert.equal(flowEmptyText({ checked: 120, cov: done, tz, total: 1, base: 1 }), "Nothing found. The 1 name change does not match your words. Clear the words to see it.");
+    assert.equal(flowEmptyText({ checked: 120, cov: done, tz, total: 0, base: 0, oldAll: true }), OLD_ALL_TEXT);
+  });
+
+  await test("flow names: nothing found words the period for every choice of When, never as 'in Last 24 hours'", () => {
+    const tz = "UTC";
+    const done = { status: "complete", checked: 120, total: 120, fromMs: null, toMs: Date.parse("2026-11-25T12:00:00Z"), oldestMs: Date.parse("2026-06-01T08:00:00Z") };
+    for (const label of PERIODS.map((p) => p.label)) {
+      const t = flowEmptyText({ checked: 120, cov: done, tz, total: 0, base: 0, periodDetail: label });
+      assert.ok(t.startsWith(`No flow name changes were found for the period you chose (${label}).`), t);
+      assert.ok(!/ were found in /.test(t), t);
+    }
+    for (const detail of ["Last 24 hours, from 2026-11-24 12:00:00 until now", "From 2026-11-01 to 2026-11-10, whole days in your time zone", "Everything Salesforce keeps (about 180 days)"]) {
+      assert.ok(flowEmptyText({ checked: 120, cov: done, tz, total: 0, base: 0, periodDetail: detail }).includes(`(${detail}).`));
+    }
+    assert.ok(flowEmptyText({ checked: 120, cov: done, tz, total: 0, base: 0 }).startsWith("No flow name changes were found for the period you chose. "), "no period given: no empty brackets");
+  });
+
+  await test("flow names: name changes the period leaves out are counted (also for the person picked), worded once with the right singular and plural, and put in the copy and the CSV", () => {
+    assert.equal(flowOutsideNote(0), "");
+    assert.equal(flowOutsideNote(15), "15 more name changes are outside this period. To see them, choose Everything Salesforce keeps in When and press Search.");
+    assert.equal(flowOutsideNote(1), "1 more name change is outside this period. To see it, choose Everything Salesforce keeps in When and press Search.");
+    assert.equal(flowOutsideNote(1234), "1,234 more name changes are outside this period. To see them, choose Everything Salesforce keeps in When and press Search.");
+    assert.equal(flowOutsideNote(2, { forCopy: true }), "2 more name changes are outside this period and are not in this list.");
+    assert.equal(flowOutsideNote(1, { forCopy: true }), "1 more name change is outside this period and is not in this list.");
+    assert.ok(PERIODS.some((p) => p.label.startsWith("Everything Salesforce keeps")), "the words name a real choice in When");
+    const f = FN.api(1);
+    const ch = compareFlowNames(flowEntries([
+      { at: 0, text: FN.ver("Created", 1, "A", f), by: U1 }, { at: 10, text: FN.ver("Created", 2, "B", f), by: U2 }, { at: 20, text: FN.ver("Created", 3, "C", f), by: U1 },
+      { at: 30, text: FN.ver("Created", 4, "D", f), by: U2 }, { at: 40, text: FN.ren("D", "E", f), by: null },
+    ]));
+    assert.equal(ch.length, 4);
+    const t0 = Date.parse("2026-11-01T00:00:00Z");
+    const period = { fromMs: t0 + 25000, toMs: null, tz: "UTC" };
+    assert.equal(flowRows(ch, period).length, 2);
+    const out = flowRowsOutside(ch, period);
+    assert.equal(out.length, 2, "the two before the start");
+    assert.equal(flowRows(ch, period).length + out.length, ch.length, "every change is inside or outside, never both");
+    assert.equal(flowRowsOutside(ch, { tz: "UTC" }).length, 0, "no limits: nothing is outside");
+    assert.equal(flowRowsOutside(ch, { fromMs: null, toMs: t0 + 20000, tz: "UTC" }).length, 3, "the end is not included");
+    const alex = { id: U1, name: "Alex Example", username: "alex@example.com" };
+    const sam = { id: U2, name: "Sam Rivera", username: "sam@example.com" };
+    assert.equal(outsideCount(out, null), 2);
+    assert.equal(outsideCount(out, { person: sam, choice: "by" }), 1, "only the outside change Sam made");
+    assert.equal(outsideCount(out, { person: alex, choice: "by" }), 1);
+    assert.equal(outsideCount(out, { person: { id: "005000000000099AAA", name: "Nobody Else", username: "none@example.com" }, choice: "by" }), 0);
+    assert.equal(outsideCount([], null), 0);
+    // nothing inside the period: the nothing-found text says it, once
+    const done = { status: "complete", checked: 120, total: 120, fromMs: null, toMs: Date.parse("2026-11-25T12:00:00Z"), oldestMs: Date.parse("2026-06-01T08:00:00Z") };
+    const none = flowEmptyText({ checked: 120, cov: done, tz: "UTC", total: 0, base: 0, periodDetail: "Last 24 hours", outside: 15 });
+    assert.equal(none, `No flow name changes were found for the period you chose (Last 24 hours). All 120 changes to flows from 2026-06-01 08:00:00 to 2026-11-25 12:00:00 were checked. ${flowOutsideNote(15)} ${FLOW_LIMIT_TEXT}`);
+    assert.equal(none.split("outside this period").length, 2, "said once");
+    assert.ok(!flowEmptyText({ checked: 120, cov: done, tz: "UTC", total: 0, base: 0, periodDetail: "x", outside: 0 }).includes("outside this period"));
+    assert.ok(emptyCarriesOutside({ cov: done, total: 0, oldAll: false }));
+    assert.ok(!emptyCarriesOutside({ cov: done, total: 3, oldAll: false }) && !emptyCarriesOutside({ cov: done, total: 0, oldAll: true }) && !emptyCarriesOutside({ cov: { ...done, status: "stopped" }, total: 0, oldAll: false }) && !emptyCarriesOutside({ cov: null, total: 0, oldAll: false }));
+    // copy and CSV
+    const rows = flowRows(ch, period);
+    const ctx = { periodDetail: "Last 24 hours", who: null, filters: emptyFilters(), tz: "UTC", checked: 10, unrecorded: 0, outside: 2, cov: done };
+    const shown = flowShownText(rows, ctx);
+    assert.ok(shown.includes("Outside the period: 2 more name changes are outside this period and are not in this list."));
+    assert.ok(!flowShownText(rows, { ...ctx, outside: 0 }).includes("Outside the period"));
+    assert.ok(flowCsvRows(rows, ctx).some((r) => r[0] === "Outside the period" && r[1] === "2 more name changes are outside this period and are not in this list."));
+    assert.ok(!flowCsvRows(rows, { ...ctx, outside: 0 }).some((r) => r[0] === "Outside the period"));
+    // the page says it only when the search is over, near the results, and the nothing-found text carries it when nothing is inside
+    const page = read(ext("tools/audit-trail/audit-trail.js"));
+    assert.ok(page.includes("flowRowsOutside(changes, period)") && page.includes("outsideCount(state.flow.outside, whoOf())"), "counted with the person filter");
+    assert.ok(/const settled = flow && state\.pipe\.idle && !state\.reading && !!state\.cov;/.test(page), "not while searching");
+    assert.ok(page.includes("emptyCarriesOutside(") && page.includes("outside: outsideNow()"), "once: in the nothing-found text when nothing is inside");
+    assert.ok(/outside: flowView\(\) && !state\.reading && state\.cov \? outsideNow\(\) : 0/.test(page), "copy and CSV");
+  });
+
+  await test("flow names: the evidence lines name people: where nobody is recorded for the change, copy, CSV and the open row say those people made those changes, not necessarily the name change", () => {
+    const f = FN.api(1);
+    const ch = compareFlowNames(flowEntries([
+      { at: 0, text: FN.ver("Created", 2, "Quote", f), by: U1 }, { at: 100, text: FN.ver("Activated", 2, "Quote (approved)", f), by: U2 },
+      { at: 200, text: FN.ver("Created", 3, "X", FN.api(2)), by: U1 }, { at: 300, text: FN.ver("Created", 4, "Y", FN.api(2)), by: U2 },
+      { at: 400, text: FN.ren("P", "Q", FN.api(3)), by: null },
+    ]));
+    const rows = flowRows(ch, { tz: "UTC" });
+    const by = Object.fromEntries(rows.map((r) => [r.flow.rule, r]));
+    assert.deepEqual(Object.keys(by).sort(), ["next", "renamed", "same"]);
+    assert.equal(PEOPLE_NOTE, "The people on these lines made those changes, not necessarily the name change.");
+    assert.equal(peopleNoteApplies(by.same), true, "nobody recorded, the lines name two people");
+    assert.equal(peopleNoteApplies(by.next), false, "a person is recorded for this change");
+    assert.equal(peopleNoteApplies(by.renamed), false, "nobody recorded and nobody named on the line either");
+    assert.ok(flowTicketText(by.same, { tz: "UTC" }).includes(`About these people: ${PEOPLE_NOTE}`));
+    assert.ok(!flowTicketText(by.next, { tz: "UTC" }).includes("About these people"));
+    assert.ok(!flowTicketText(by.renamed, { tz: "UTC" }).includes("About these people"));
+    const ctx = { periodDetail: "x", who: null, filters: emptyFilters(), tz: "UTC", checked: 1, unrecorded: 0, cov: { status: "complete", checked: 1, total: 1, fromMs: null, toMs: 1, oldestMs: 0 } };
+    const csv = flowCsvRows(rows, ctx);
+    const head = csv.find((r) => r[0] === "When (your time)");
+    assert.equal(head[head.length - 1], "About the people on these lines");
+    const col = (r) => r[head.length - 1];
+    assert.equal(col(csv.find((r) => r[7] === by.same.flow.how)), PEOPLE_NOTE);
+    assert.equal(col(csv.find((r) => r[7] === by.next.flow.how)), "");
+    assert.equal(col(csv.find((r) => r[7] === by.renamed.flow.how)), "");
+    assert.ok(csv.filter((r) => r.length === head.length).every((r) => r.length === FLOW_CSV_HEADER.length));
+    const page = read(ext("tools/audit-trail/audit-trail.js"));
+    assert.ok(/if \(peopleNoteApplies\(e\)\) basis\.push\(fact\("About these people", PEOPLE_NOTE\)\)/.test(page), "the opened row");
+  });
+
+  await test("flow names: one note under the box (FLOW_TIP), none repeated near the results, and 'quicker' is not said of this type", () => {
+    const page = read(ext("tools/audit-trail/audit-trail.js"));
+    const html = read(ext("tools/audit-trail/audit-trail.html"));
+    assert.ok(!/FLOW_READ_NOTE/.test(page) && !/FLOW_READ_NOTE/.test(read(ext("tools/audit-trail/audit-trail-flownames.js"))), "the second, near-identical note is gone");
+    assert.ok(page.includes("t === FLOW_NAMES_TYPE ? FLOW_TIP"), "under the box");
+    assert.ok(!/\$\("#flowNote"\)\.textContent = flow \?/.test(page), "near the results only the outside-the-period line");
+    assert.ok(html.includes("Choosing a type of change makes the search quicker, except Flow name changes, which always reads everything Salesforce keeps."));
+    assert.ok(!html.includes("<li>Choosing a type of change makes the search quicker.</li>"));
+  });
+
+  await test("flow names: the Person box follows the type chosen in the box now, and the choice made before comes back", () => {
+    const page = read(ext("tools/audit-trail/audit-trail.js"));
+    assert.ok(/const flowLocked = \(\) => \$\("#type"\)\.value === FLOW_NAMES_TYPE;/.test(page), "locked by the box, not by the search on screen");
+    assert.ok(!/searchedBefore\(\) && flowView\(\)\)/.test(page));
+    assert.ok(/keptChoice: null/.test(page) && /if \(state\.keptChoice === null\) state\.keptChoice = state\.choice;/.test(page), "the choice is kept when this type is chosen");
+    assert.ok(/else if \(state\.keptChoice !== null\) \{\s*state\.choice = state\.keptChoice;\s*state\.keptChoice = null;/.test(page), "and brought back when another type is chosen");
+    assert.ok(/const whoOf = \(\) => \{ const w = state\.filters\.who; return w && flowView\(\) && w\.choice !== "by" \? \{ person: w\.person, choice: "by" \} : w; \};/.test(page), "the flow results on screen keep listing changes made by the person");
+    assert.ok(/who: whoOf\(\)/.test(page) && page.includes("filterChips({ ...state.filters, who: whoOf() }"), "the line, chips and exports follow the search on screen");
+    const html = read(ext("tools/audit-trail/audit-trail.html"));
+    assert.ok(html.includes('id="choiceBox"') && html.includes('id="choiceHint"'));
+  });
+
+  await test("flow names: copy for a ticket, the copied list and the CSV carry old name, new name, API name, how it is known and the changes they rest on", () => {
+    const f = FN.api(1);
+    const ch = compareFlowNames(flowEntries([
+      { at: 0, text: FN.ver("Created", 1, "=Old\nname", f), by: U1 }, { at: 10, text: FN.ver("Created", 2, 'New "name"', f), by: U2 }, { at: 50, text: FN.ren("A", "B", FN.api(2)), by: null },
+    ]));
+    const rows = flowRows(ch, { tz: "UTC" });
+    const one = rows.find((r) => r.flow.rule === "next");
+    const text = flowTicketText(one, { orgName: "Demo org", tz: "UTC" });
+    assert.equal(text, [
+      "Flow name change (from the Setup Audit Trail)", "Org: Demo org", "When: 2026-11-01 00:00:10 (UTC), 2026-11-01 00:00:10 UTC", "Who: Sam Rivera (sam@example.com)",
+      "Old name: =Old\nname", 'New name: New "name"', `Flow API name: ${f}`, "How it is known: Version 2 was saved under a new name.",
+      "Based on these changes in the audit trail:",
+      `- 2026-11-01 00:00:00 | Alex Example (alex@example.com) | ${FN.ver("Created", 1, "=Old name", f)}`,
+      `- 2026-11-01 00:00:10 | Sam Rivera (sam@example.com) | ${FN.ver("Created", 2, 'New "name"', f)}`,
+      `Note: ${FLOW_LIMIT_TEXT}`,
+    ].join("\n"));
+    const ren = rows.find((r) => r.flow.rule === "renamed");
+    assert.match(flowTicketText(ren, { tz: "UTC" }), /Who: Not recorded\n/);
+    assert.equal(flowTicketText(ren, { tz: "UTC" }).split("\n").filter((l) => l.startsWith("- ")).length, 1, "one change when Salesforce wrote the rename");
+    const ctx = {
+      periodDetail: "Last 30 days, from 2026-10-26 until now", who: null, filters: emptyFilters(), tz: "UTC", checked: 1200, unrecorded: 0,
+      cov: { status: "complete", checked: 1200, total: 1200, fromMs: null, toMs: Date.parse("2026-11-25T12:00:00Z"), oldestMs: Date.parse("2026-06-01T00:00:00Z") },
+    };
+    const shown = flowShownText(rows, ctx);
+    assert.match(shown, /^Setup Audit Trail: flow name changes\nPeriod listed: Last 30 days/);
+    assert.ok(shown.includes("Type of change: Flow name changes") && shown.includes("Person: Everyone") && shown.includes("Words: none"));
+    assert.ok(shown.includes(`What was read: ${FLOW_TIP}`) && shown.includes(`Limit: ${FLOW_LIMIT_TEXT}`));
+    assert.ok(shown.includes("Changes checked: All 1,200 changes to flows from 2026-06-01 00:00:00 to 2026-11-25 12:00:00 were checked."));
+    assert.ok(shown.includes("2 name changes match."));
+    assert.ok(shown.includes(`2026-11-01 00:00:10 | Sam Rivera (sam@example.com) | Old name: =Old name | New name: New "name" | Flow API name: ${f} | Version 2 was saved under a new name.`), "one line per change");
+    assert.ok(!/NOTE:/.test(shown));
+    const part = flowShownText(rows, { ...ctx, cov: { ...ctx.cov, status: "stopped", checked: 40, total: 1200, canMore: true, maxHeld: MAX_HELD }, who: { person: { id: U1, name: "Alex Example", username: "alex@example.com" }, choice: "by" }, unrecorded: 2, filters: { ...emptyFilters(), search: "old" } });
+    assert.ok(/NOTE: You stopped the search\..*Name changes may be missing\./.test(part));
+    assert.ok(part.includes("Changes checked: NOT everything (see the note)."));
+    assert.ok(part.includes("Person: Alex Example (alex@example.com) (changes made by them)") && part.includes("Words: old"));
+    assert.ok(part.includes("Left out: 2 name changes have no person recorded"));
+    const many = flowShownText(Array.from({ length: COPY_LIMIT + 5 }, (_, i) => ({ ...rows[0], seq: i })), ctx);
+    assert.ok(many.includes(`${COPY_LIMIT + 5} name changes match. This text has the first ${COPY_LIMIT}. Download the CSV to get all of them.`));
+    const csv = flowCsvRows(rows, ctx);
+    const head = csv.find((r) => r[0] === "When (your time)");
+    assert.deepEqual(head, FLOW_CSV_HEADER);
+    for (const col of ["Old name", "New name", "Flow API name", "How it is known"]) assert.ok(head.includes(col), col);
+    const line = csv.find((r) => r[4] === "=Old\nname");
+    assert.deepEqual(line, ["2026-11-01 00:00:10", "2026-11-01 00:00:10 UTC", "Sam Rivera (sam@example.com)", "sam@example.com", "=Old\nname", 'New "name"', f, "Version 2 was saved under a new name.",
+      `2026-11-01 00:00:00 | Alex Example (alex@example.com) | ${FN.ver("Created", 1, "=Old name", f)}`, `2026-11-01 00:00:10 | Sam Rivera (sam@example.com) | ${FN.ver("Created", 2, 'New "name"', f)}`, ""]);
+    assert.ok(csv.some((r) => r[0] === "Name changes in this file" && r[1] === "2"));
+    assert.ok(csv.some((r) => r[0] === "Type of change" && r[1] === "Flow name changes"));
+    assert.ok(toCsv(csv).includes("'=Old\nname"), "a name that starts with = is guarded");
+    assert.ok(!csv.some((r) => r[0] === "Note"), "complete: no note");
+    assert.ok(flowCsvRows(rows, { ...ctx, cov: { ...ctx.cov, status: "failed", canMore: true, checked: 5, total: 9, oldestMs: 1, maxHeld: MAX_HELD } }).some((r) => r[0] === "Note" && /Name changes may be missing/.test(r[1])));
+    assert.equal(flowCsvRows([], ctx).filter((r) => r.length === FLOW_CSV_HEADER.length).length, 1, "only the header");
+  });
+
+  await test("flow names: the page: a new Type of change, the lists and ticks are hidden and emptied for it, a search of this type is for it alone, and its words are in the page", () => {
+    const page = read(ext("tools/audit-trail/audit-trail.js"));
+    const html = read(ext("tools/audit-trail/audit-trail.html"));
+    assert.ok(html.includes('id="flowNote"') && html.includes('id="flowPerson"') && html.includes('id="flowHow"'));
+    assert.match(html, /<li id="flowHow">[^<]*"Renamed"[^<]*always reads everything Salesforce keeps[^<]*about 180 days[^<]*not proof that no name changed\.<\/li>/);
+    assert.ok(/const flowView = \(\) => state\.asked\?\.type === FLOW_NAMES_TYPE/.test(page), "what is drawn follows the search that was made, not the box");
+    assert.ok(page.includes("forgetHiddenFilters") && page.includes('$("#facets").hidden = flow') && page.includes('$(".ticks").hidden = flow'));
+    assert.ok(/forgetHiddenFilters\(\); \/\/ the lists and ticks are not shown/.test(page));
+    assert.ok(/from: flow \? null : bounds\.from, to: flow \? null : bounds\.to/.test(page), "the period is not in the query for this type");
+    assert.ok(page.includes("readFor(state.filters.who, typeId)"));
+    assert.ok(/e\.flow \? flowTableRow\(e\) : entryRow\(e\)/.test(page) && /e\.flow \? flowDetailRow\(e\) : detailRow\(e\)/.test(page));
+    assert.ok(page.includes("flowShownText(") && page.includes("flowCsvRows(") && page.includes("flowTicketText("), "copy, CSV and ticket text of this type");
+    assert.ok(page.includes("flowEmptyText(") && page.includes("flowStatusLine(") && page.includes("flowPartialNote(") && page.includes("flowProgressText"));
+    assert.ok(page.includes("FLOW_NAMES_TYPE ? FLOW_TIP"));
+    assert.ok(/choiceBox"\)\.hidden = !who \|\| locked/.test(page), "Which changes is hidden for this type");
+    assert.ok(page.includes('flowLocked() ? "by" : state.choice'));
+    assert.ok(/if \(flow\) \{[\s\S]*?flowEmptyText\([\s\S]*?return;\s*\}/.test(page), "no wider-search buttons for this type");
+    const detail = page.slice(page.indexOf("function flowDetailRow"), page.indexOf("function fact"));
+    assert.ok(!/Only this person|Hide this kind|Only this kind/.test(detail), "no filter buttons that would hide rows silently");
+    assert.ok(page.includes('"Old name"') && page.includes('"New name"') && page.includes("Flow API name: "));
+    assert.ok(demo().hints.some((h) => /Flow name changes/.test(h)));
   });
 
 }
