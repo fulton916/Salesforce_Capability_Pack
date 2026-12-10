@@ -28,6 +28,7 @@ body:
         - Who has this permission? (extension)
         - Search the Setup Audit Trail (extension)
         - Why does this case have this owner? (extension)
+        - Why can't this user log in? (extension)
         - Run a query (SOQL) (extension)
         - Extension menu / other
         - sf-country-state-codes

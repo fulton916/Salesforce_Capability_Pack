@@ -524,6 +524,32 @@ profile, permission set and group that gives it, including what muting removes, 
 - Errors: `errorWords(e, fallback)` -> `{message, raw}` (logic). Only a 401 and a `PlainError` (the reader's deliberate messages, and `findSession`'s, wrapped in `connect`) keep their own words; any other error (a TypeError included) shows the fallback and its text goes only under the folded Technical details. A failed `connect()` sets `state.api = null`, hides every `.org-only` part (boxes, kinds, hint, the Find row), keeps `#error` (its own panel part, not org-only) visible with "Log in to the org in this browser, then reload this page.", and focuses nothing. Sentences that join names use the right singular or plural (`pick`, `notPassedText`).
 - Rules that matter: GET only; org text only through `textContent` / `el()`; matching by API name (the answer is for one org); nothing stored; the session id is never touched. The tests include a recording fetch that fails on any method but GET and a static scan for write words.
 
+## Why can't this user log in? (issue 123)
+
+A read-only page, `tools/login-check/login-check.html`, for one user: one headline with the reason in plain words, what to
+do, the recent sign-ins, the passkey rule and the profile's login hours and IP ranges, and a copy for a ticket. Links
+`shared/pack.css` and `shared/user-picker.css` and adds `login-check.css`. The bar it was built against: Setup > the user's
+record with its Login History list.
+
+- `login-check-read.js` -- `readLoginFacts(api, user)` returns facts (`schema: "sf-login-check/1"`). Only the `User` row is fatal;
+  `userLogin`, `logins`, `verifications`, `profile`, `grants` and the org time zone are each `part()`s that become
+  `{state: "unreadable", raw}` when they fail, so the answer says so and never shows them as fine. Queries (SELECT only):
+  `User` (with `UserType`), `UserLogin` (`IsFrozen`, `IsPasswordLocked`; a user with no row and a system `UserType` such as `AutomatedProcess` gives `{state: "none", system: true}`, any other missing row stays unreadable), `LoginHistory` (newest 50), `VerificationHistory` (newest 20),
+  `PermissionSetAssignment` with `PermissionSet.Permissions{ModifyAllData,ViewAllData,CustomizeApplication,AuthorApex}` (a group's
+  assignment carries its combined permission set, so one query covers profile, sets and groups; the date columns fall back off if
+  the org refuses them), `Organization.TimeZoneSidKey`, and Tooling `SELECT Id, Metadata FROM Profile WHERE Id = ...` (one row at a time;
+  `Metadata.loginHours` is null when not set, `loginIpRanges` a list). Does not use the who-grants reader: that one answers one
+  permission with every muting detail; this page needs only four permissions, in one query.
+- `login-check-logic.js` -- pure. `statusInfo` (Salesforce status text to a kind and plain words; an unknown text is shown as it is; `program: true` for "Failed: API security token required" and "Failed: SOAP Login Disabled": `annotateLogins` marks those rows as programs, so they are never the headline and go under "also found"),
+  `howInfo` (decides on LoginType and LoginSubType separately, from tables: `role` is "person" (also every unknown pair), "program" or "background" (Remote Access 2.0 with Internal Salesforce Authentication or OAuth OTP Login); `integration` is true for both of the last two; `via` says through what when it was not the login page or single sign-on, for a connected app its name), `analyze` (headline order: inactive, frozen, locked,
+  system user ("This is a system user. Nobody signs in as it."), now outside login hours, the newest person's failed attempt by kind (more than `RECENT_DAYS` = 7 days old it says how long ago, that Login History shows none since and that it may not be the reason now (that tail is left out when another reason that holds now is already the main answer), with "try now, then press Find out why again" first, said once (`OLD_TODO`), and tone `warn`; exactly 7 days is still current), a success after a failure within 7 days (the same constant), only program rows (`programOnly`: no sign-in by the person found in N rows, programs did or did not fail, the list's limit, no advice to change the password), nothing found; rows with `role` program or background are never `newest`, `lastFailure` or `lastSuccess`, only "also found" ("failed in the last 7 days" only when true, else "the latest more than 7 days ago"); every unreadable or unclear part (lock state, Login History, profile, "now inside the hours?") is named in the headline text even when a reason is found, and listed in `result.unread`; a history reason that the present state contradicts gets its own key `last-<kind>-ended` and the sentence says so; `result.claims` lists what the answer says about the state, as data; `tests/login_check_tests.mjs` checks 2500 combinations against these rules), `signInRule` (passkey rule, help article 005388907, no dates), login hours (text values such as "480", minutes
+  after midnight in the org's time zone; start equal to end, seen as "0" and "0", is CLOSED that day; both null is NO LIMIT that day even when other days are set; 0 to 1440 is all day; only a half-set or unreadable day is "unclear", never guessed), `copyText` (no IP address
+  unless the reason is the IP address), and `demoModel` (seventeen made-up users, dated from now, using the real status texts). `IsPasswordLocked` outranks the history: after 10 wrong passwords the history still said only "Invalid Password", and a test pins that the lock headline wins.
+- Checked with real sign-ins in a developer org: login hours values (above), the status texts "Success", "Invalid Password",
+  "Restricted Time", "Restricted IP", "Failed: Computer activation required", "Failed: API security token required" and
+  "Failed: SOAP Login Disabled" (the comment above `statusInfo` lists which were seen), and the lock state after 10 wrong
+  passwords. Not verified: the Setup links; the other status texts (lockout, SSO, inactive, frozen, no access) are matched loosely.
+
 ## What broke since yesterday? (morning page)
 
 `tools/what-broke/what-broke.html` (GitHub issue 124, part 1 of 2). Read-only: GET and SELECT only through `SfApi`; nothing stored; org text only with `textContent`.
@@ -642,7 +668,7 @@ Every place a new tool is registered (a test, `settings: every tool is named ...
 4. `.github/ISSUE_TEMPLATE/bug.yml` and `enhancement.yml`: the same label as a dropdown option.
 5. `README.md` (repo root: the tool list), `chrome-extension/README.md` (the intro, the menu buttons, the default order in "Choose which tools show in the menu", and a section for the tool) and the root `CLAUDE.md` (the chrome-extension line).
 6. This file: a section for the tool. `package.json` description (and `manifest.json` description only if it names tools).
-7. Tests: `tests/<id>_tests.mjs`, added to `tests/run_tests.mjs`. Derive any list of tools from `TOOLS`; do not write a count.
+7. Tests: `tests/<id>_tests.mjs`, added to `tests/run_tests.mjs`. Derive any list of tools from `TOOLS`; do not write a count. The layout test in `tests/run_tests.mjs` ("every tool folder has its page") already takes its list from `TOOLS`, so it needs no edit.
 
 ## Guardrails
 

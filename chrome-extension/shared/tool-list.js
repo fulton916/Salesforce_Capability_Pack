@@ -62,6 +62,12 @@ export const TOOLS = [
     description: "List every active user who has one permission, and how each one gets it",
   },
   {
+    id: "login-check",
+    page: "tools/login-check/login-check.html",
+    title: "Why can't this user log in?",
+    description: "Find out why a user cannot sign in (inactive, frozen, locked, login hours, IP address, verification) and what to do",
+  },
+  {
     id: "audit-trail",
     page: "tools/audit-trail/audit-trail.html",
     title: "Search the Setup Audit Trail",
