@@ -8,7 +8,7 @@ import { startLiveReload } from "../../shared/livereload.js";
 import { issueUrl, FEEDBACK_TOOLS, versionText } from "../../shared/feedback.js";
 import { readRecord } from "./record-fields-read.js";
 import { DEMO_HINTS, IDS, demoFetch } from "./record-fields-demo.js";
-import { buildRows, filterRows, countText, topFacts, copyText, csvRows, parseInput, createRunTracker, runLookup, recordHeading, errorWords, linkProblemText, notReturnedText, versionNoteText, EMPTY_WORD, HIDDEN_NOTE } from "./record-fields-logic.js";
+import { buildRows, filterRows, countText, topFacts, copyText, csvRows, guardedCount, guardNote, parseInput, createRunTracker, runLookup, recordHeading, errorWords, linkProblemText, notReturnedText, versionNoteText, EMPTY_WORD, HIDDEN_NOTE } from "./record-fields-logic.js";
 
 const params = new URLSearchParams(location.search);
 const DEMO = params.has("demo");
@@ -98,7 +98,7 @@ function rowItem(r) {
       el("button", { class: "mini", type: "button", "aria-label": `Copy the stored value of ${r.label}`, text: "Copy", onclick: () => copy(r.stored, `stored value of ${r.label}`, code) })));
   }
   if (r.note) valueBox.append(el("div", { class: "fnote", text: r.note }));
-  const canCopy = r.state === "value";
+  const canCopy = r.state === "value" && !r.file; // a file field holds no value to copy
   return el("li", { class: "frow" },
     el("div", { class: "fname" }, el("span", { class: "flabel", text: r.label }), el("code", { class: "fapi", text: r.name }), el("span", { class: "ftype", text: r.typeText })),
     valueBox,
@@ -114,6 +114,7 @@ function applyFilter() {
   $("#count").textContent = countText(shown.length, state.rows.length);
   $("#noMatch").hidden = shown.length > 0;
   $("#copyAll").disabled = $("#csv").disabled = !shown.length;
+  $("#guardNote").textContent = guardNote(guardedCount(shown));
   const all = shown.length === state.rows.length; // the buttons say which fields they take: the shown ones, which may be all
   $("#copyAll").textContent = all ? "Copy all fields" : (shown.length === 1 ? "Copy the shown field" : `Copy the ${shown.length} shown fields`);
   $("#csv").textContent = all ? "Download all fields for Excel" : (shown.length === 1 ? "Download the shown field for Excel" : `Download the ${shown.length} shown fields for Excel`);

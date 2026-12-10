@@ -10,10 +10,10 @@ import path from "node:path";
 import { TOOLS } from "../shared/tool-list.js";
 import { FEEDBACK_TOOLS } from "../shared/feedback.js";
 import { SfApi } from "../shared/sfconn.js";
-import { toCsv } from "../shared/csv.js";
+import { toCsv, csvGuards } from "../shared/csv.js";
 import {
   parseInput, createRunTracker, runLookup, recordHeading, errorWords, PlainError, formatValue, formatDate, formatDateTime, formatTime, plainFromHtml, typeWords, buildRows, filterRows, countText,
-  topFacts, copyText, csvRows, lookupTargets, linkProblemText, notReturnedText, versionNoteText, NO_RECORD_TYPE, EMPTY_WORD, NOT_RETURNED, HIDDEN_NOTE,
+  topFacts, copyText, csvRows, guardedCount, guardNote, lookupTargets, linkProblemText, notReturnedText, versionNoteText, NO_RECORD_TYPE, EMPTY_WORD, NOT_RETURNED, HIDDEN_NOTE,
 } from "../tools/record-fields/record-fields-logic.js";
 import { readRecord, splitFields } from "../tools/record-fields/record-fields-read.js";
 import { demoFetch, IDS, DEMO_HINTS, OBJECTS } from "../tools/record-fields/record-fields-demo.js";
@@ -238,6 +238,41 @@ export async function run(test) {
     const danger = csvRows([{ label: "=HYPERLINK()", name: "A__c", typeText: "Text", state: "value", shown: "@SUM(1)", stored: "+1" }]);
     const file = toCsv(danger);
     assert.ok(file.includes("'=HYPERLINK()") && file.includes("'@SUM(1)") && file.includes("'+1"));
+  });
+
+  await test("record-fields: a plain negative number is not guarded in the file, a text that could calculate still is, and the page note counts exactly those", async () => {
+    for (const ok of ["-96.797", "-1", "-1,234", "-1,234,567.5", "-5%", "-0.5%", "-12345"]) assert.equal(csvGuards(ok), false, ok);
+    for (const bad of ["-1-2", "-1+cmd", "-", "-.", "--1", "-1 USD", "-1,2,3", "-1,23", "-,1", "-.5", "+1", "+1-555-0100", "=1+1", "@SUM(1)", "\tx", "\rx", "-1%%", "-1.", "-1e5"]) assert.equal(csvGuards(bad), true, bad);
+    assert.equal(csvGuards("1-2"), false);
+    assert.equal(csvGuards(-5), false, "only text is guarded");
+    const file = toCsv([["-96.797", "+1-555-0100", "-1-2", "=A1"]]);
+    assert.ok(file.includes("-96.797,'+1-555-0100,'-1-2,'=A1"), file);
+    const row = (shown, stored = "") => ({ label: "L", name: "A__c", typeText: "Text", state: "value", shown, stored });
+    assert.equal(guardedCount([row("-96.797"), row("hello")]), 0);
+    assert.equal(guardNote(0), "");
+    assert.equal(guardedCount([row("=1+1", "+1"), row("-96.797"), row("-1-2")]), 3);
+    assert.equal(guardNote(2), "In the file, 2 values that start with =, +, - or @ get an apostrophe in front, so Excel shows them as text and does not calculate them.");
+    assert.equal(guardNote(1), "In the file, 1 value that starts with =, +, - or @ gets an apostrophe in front, so Excel shows it as text and does not calculate it.");
+  });
+
+  await test("record-fields: a file field has no Copy button, but is still found, counted, copied all and downloaded", async () => {
+    const { facts, rows } = await load(IDS.account);
+    const f = rows.find((r) => r.name === "Brochure__c");
+    assert.equal(f.file, true);
+    assert.equal(rows.filter((r) => r.file).length, rows.filter((r) => r.type === "base64").length);
+    assert.equal(filterRows(rows, "brochure", false).length, 1);
+    assert.ok(copyText(facts, rows, rows.length, FMT).includes("[Brochure__c]: File content (not downloaded)"));
+    assert.ok(csvRows([f])[1].includes("File content (not downloaded)"));
+    assert.ok(read(ext("tools/record-fields/record-fields.js")).includes('r.state === "value" && !r.file'), "the row builds no Copy button for a file");
+  });
+
+  await test("record-fields: an object whose label equals its API name is named once", async () => {
+    const o = OBJECTS.find((x) => x.name === "Archive__x");
+    const saved = o.label;
+    o.label = "Archive__x";
+    try {
+      await assert.rejects(readRecord(demoApi(), IDS.noRead), (e) => /^Archive__x records cannot be read this way/.test(e.message));
+    } finally { o.label = saved; }
   });
 
   // ===== the reads and every error sentence =====

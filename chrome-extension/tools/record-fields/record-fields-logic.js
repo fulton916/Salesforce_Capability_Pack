@@ -6,6 +6,7 @@
 // Each row keeps the field's whole description in `field` (including `updateable`), so later work can use it.
 import { looksLikeId, recordIdFromUrl } from "../../shared/recordid.js";
 import { searchWords } from "../../shared/pick.js";
+import { csvGuards } from "../../shared/csv.js";
 
 export const NAME_RE = /^[A-Za-z][A-Za-z0-9_]*$/; // an object or field API name: the only kind that goes into a path or a query
 export const EMPTY_WORD = "(empty)";
@@ -202,7 +203,7 @@ export function buildRows(facts, opts = {}) {
     const link = f.type === "reference" && typeof v === "string" ? links[v] : undefined;
     const fv = has ? formatValue(f, v, { ...opts, record, link }) : { shown: NOT_RETURNED, stored: "", empty: false, note: "" };
     const row = {
-      name: f.name, label: f.label || f.name, type: f.type, typeText: typeWords(f, parent?.label || ""), updateable: f.updateable === true,
+      name: f.name, label: f.label || f.name, type: f.type, typeText: typeWords(f, parent?.label || ""), updateable: f.updateable === true, file: f.type === "base64",
       partOf: parent ? parent.name : "", field: f, value: v, state: !has ? "notReturned" : fv.empty ? "empty" : "value",
       shown: fv.shown, stored: fv.stored, note: fv.note, long: fv.shown.split("\n").length > 4 || fv.shown.length > 240,
     };
@@ -248,6 +249,16 @@ export function copyText(facts, shownRows, totalRows, opts = {}) {
 /** Rows for the CSV: the same fields as "Copy" (the shown ones). Label, API name, type, value, stored value. */
 export function csvRows(shownRows) {
   return [["Label", "API name", "Type", "Value", "Stored value"], ...shownRows.map((r) => [r.label, r.name, r.typeText, r.state === "empty" ? "" : r.shown, r.stored])];
+}
+
+/** How many values in the file get an apostrophe in front (the rule is `csvGuards` in shared/csv.js). */
+export function guardedCount(shownRows) {
+  return csvRows(shownRows).slice(1).reduce((n, r) => n + r.filter(csvGuards).length, 0);
+}
+
+/** The sentence by the download button, or "" when no value is changed. */
+export function guardNote(n) {
+  return n ? `In the file, ${n} value${n === 1 ? "" : "s"} that start${n === 1 ? "s" : ""} with =, +, - or @ get${n === 1 ? "s" : ""} an apostrophe in front, so Excel shows ${n === 1 ? "it" : "them"} as text and does not calculate ${n === 1 ? "it" : "them"}.` : "";
 }
 
 /** The Ids of the lookups to name: {byObject: Map(object API name -> [ids]), unresolved: [ids]}.

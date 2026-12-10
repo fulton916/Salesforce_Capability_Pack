@@ -136,7 +136,7 @@ export async function readRecord(api, id, { progress } = {}) {
   if (!obj) {
     throw new PlainError(`No object that you can read in this org uses the Id prefix "${prefix}". The Id may belong to another org, or to an object you are not allowed to read.`);
   }
-  const what = `${obj.label} (${obj.name})`;
+  const what = obj.label === obj.name ? obj.name : `${obj.label} (${obj.name})`; // never "Account (Account)"
   if (!NAME_RE.test(obj.name) || obj.retrieveable === false) {
     throw new PlainError(`${what} records cannot be read this way: Salesforce does not let this page read their fields.`);
   }

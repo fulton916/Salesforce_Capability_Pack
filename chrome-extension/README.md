@@ -562,7 +562,7 @@ without an open record.
 - **Search and hide empty.** One box finds by label, API name or value (also the name shown for a lookup and the label of a picklist); every word must match, in any order.
   **Hide empty fields** hides the fields with no value. A line says "Showing 14 of 212 fields".
 - **Copy and Excel.** Each row has **Copy** for its value (and one for its stored value). **Copy the shown fields** and **Download for Excel** both take the fields currently shown (the button says how many,
-  or "all fields"): label, API name, type, value and stored value. The file is a CSV where a cell that begins with = + - or @ is made safe for Excel.
+  or "all fields"): label, API name, type, value and stored value. The file is a CSV where a cell that begins with = + - or @ gets an apostrophe in front so Excel shows it as text (a plain negative number such as -96.797 does not), and the page says how many values that is, by the download button.
 - **When it cannot read.** Each of these gets its own sentence: an Id with no object (the prefix is not used by any object you can read), an object whose fields cannot be read this way, a record you are not
   allowed to read, a deleted record (found in the Recycle Bin), a record Salesforce cannot find for you (typo, gone for good or not visible to you), an expired login (reload the Salesforce tab) and a lost connection. Names
   of lookups that could not be read are counted in one sentence above the list. Nothing that could not be read is shown as empty; a field the record did not return says "Not returned by Salesforce".
@@ -1174,7 +1174,7 @@ Each tool has its own folder under `tools/`: `<tool>.html/.js/.css` is the page,
 | `tools/audit-trail/audit-trail-read.js` | The query text and the pager (`SELECT COUNT()`, then `SELECT` pages with progress, Stop, a 50,000 cap, the continuation for older entries and plain errors). GET only |
 | `shared/urlcontext.js` | Turns a Salesforce page address into an object and field. Pure |
 | `shared/sfread.js` | `readOrg`: the org name and edition shown in each page's header |
-| `shared/csv.js` | `toCsv`: CSV with a BOM, formula-guarded. Pure |
+| `shared/csv.js` | `toCsv`: CSV with a BOM, formula-guarded (a plain negative number is not guarded); `csvGuards`: the rule. Pure |
 | `shared/pack.css` | The stylesheet every page loads first |
 | `shared/sfconn.js` | Session lookup and REST client (query with paging, describe, and `getText` for a plain-text GET such as a log body) |
 | `tools/compare-groups/compare-groups-read.js` | Reads one group into a snapshot |
