@@ -5,7 +5,7 @@ import { SfApi, findSession } from "../../shared/sfconn.js";
 import { readOrg } from "../../shared/sfread.js";
 import { listPsgs, takeSnapshot, validateSnapshot } from "./compare-groups-read.js";
 import { toCsv } from "../../shared/csv.js";
-import { compareSnapshots, toRows, filterRows, cardLines, tabDiffCount, sortRows, sortGrouped, statusText, groupStatus, tabDiffText, changeClearsResults, sameGroupOnBothSides, SAME_GROUP_NOTE, connectFailureText, SECTION_TITLES, SECTION_HELP, FLAG_LABELS, PART_SETS, PART_SETS_HELP, PART_MUTED } from "./compare-groups-logic.js";
+import { compareSnapshots, toRows, filterRows, cardLines, tabDiffCount, sortRows, sortGrouped, statusText, summaryLabel, groupStatus, tabDiffText, changeClearsResults, sameGroupOnBothSides, SAME_GROUP_NOTE, connectFailureText, SECTION_TITLES, SECTION_HELP, FLAG_LABELS, PART_SETS, PART_SETS_HELP, PART_MUTED } from "./compare-groups-logic.js";
 import { matchPsgs } from "../../shared/pick.js";
 import { startLiveReload } from "../../shared/livereload.js";
 import { issueUrl, FEEDBACK_TOOLS, versionText } from "../../shared/feedback.js";
@@ -524,6 +524,14 @@ function itemCell(r) {
     state.showApi && r.key ? el("div", { class: "api", text: r.key }) : null);
 }
 
+/** Summary tab first cell: the row name, and for a row that differs a "Different" chip (real text, set apart by a space) that lines up at the right and wraps under the name when narrow. */
+function summaryItemCell(r) {
+  const label = summaryLabel(r);
+  if (!label) return el("td", { class: "item", text: r.label });
+  return el("td", { class: "item" },
+    el("div", { class: "sumitem" }, el("span", { text: r.label }), " ", el("span", { class: "chip d", text: label })));
+}
+
 /** One value cell. `sub` is secondary text such as "needs Salesforce license". `none` is the text for "not in this group": "—" for yes/no columns, "No access" where rights or settings are shown. */
 function access(v, sub = "", none = NO) {
   const extra = sub ? el("span", { class: "sub", text: ` · ${sub}` }) : null;
@@ -559,7 +567,7 @@ function columns(part) {
   const legacy = state.result.mutedLegacy;
   switch (state.tab) {
     case "overview":
-      return { head: [h(null, ""), h(null, dotA()), h(null, dotB())], row: (r) => [el("td", { class: "item", text: r.label }), el("td", { text: blank(r.a) }), el("td", { text: blank(r.b) })] };
+      return { head: [h(null, ""), h(null, dotA()), h(null, dotB())], row: (r) => [summaryItemCell(r), el("td", { text: blank(r.a) }), el("td", { text: blank(r.b) })] };
     case "objectPermissions":
       return { head: [h("item", "Object"), headA, headB, diff], row: (r) => [itemCell(r), access(r.a, "", NONE), access(r.b, "", NONE), diffCell(r)] };
     case "fieldPermissions": // grouped under object headers, so no Object column

@@ -10,7 +10,7 @@ import path from "node:path";
 import { findSession, isSalesforceHost, SfApi, chunk, soqlString, API_VERSION, useNewestVersion } from "../shared/sfconn.js";
 import { takeSnapshot, listPsgs, validateSnapshot, SNAPSHOT_SCHEMA } from "../tools/compare-groups/compare-groups-read.js";
 import { toCsv } from "../shared/csv.js";
-import { SECTION_TITLES, SECTION_HELP, versionNumber, compareSnapshots, toRows, humanize, filterRows, givesCounts, cardCounts, cardLines, tabDiffCount, groupStatus, tabDiffText, sortRows, sortGrouped, sortSection, changeClearsResults, sameGroupOnBothSides, SAME_GROUP_NOTE, connectFailureText } from "../tools/compare-groups/compare-groups-logic.js";
+import { SECTION_TITLES, SECTION_HELP, versionNumber, compareSnapshots, toRows, humanize, filterRows, givesCounts, cardCounts, cardLines, tabDiffCount, groupStatus, summaryLabel, tabDiffText, sortRows, sortGrouped, sortSection, changeClearsResults, sameGroupOnBothSides, SAME_GROUP_NOTE, connectFailureText } from "../tools/compare-groups/compare-groups-logic.js";
 import { matchPsgs, searchWords } from "../shared/pick.js";
 
 const STORE_FILE = "shared/menu-settings.js"; // the only file allowed to use chrome.storage
@@ -514,6 +514,20 @@ await test("version note: a result with no differences still carries the note, a
 // ---------- compare ----------
 
 console.log("compare");
+
+await test("Summary tab: a differing row is labelled Different, a same row has no label, and the page wires it", () => {
+  const rs = compareSnapshots(sample("sample_a.json"), sample("sample_b.json")).sections.overview;
+  const differ = rs.filter((r) => r.status === "differ");
+  const same = rs.filter((r) => r.status === "same");
+  assert.ok(differ.length > 0 && same.length > 0, "fixture needs both kinds of row");
+  for (const r of differ) assert.equal(summaryLabel(r), "Different", r.label);
+  for (const r of same) assert.equal(summaryLabel(r), "", r.label);
+  const page = readFileSync(path.join(here, "../tools/compare-groups/compare-groups.js"), "utf-8");
+  assert.ok(/case "overview":\s*return \{[^\n]*row: \(r\) => \[summaryItemCell\(r\)/.test(page), "the overview row uses summaryItemCell");
+  const fn = page.slice(page.indexOf("function summaryItemCell"), page.indexOf("/** One value cell"));
+  assert.ok(/summaryLabel\(r\)/.test(fn) && /if \(!label\) return el\("td", \{ class: "item", text: r\.label \}\)/.test(fn), "same rows get the plain cell");
+  assert.ok(/class: "chip d", text: label/.test(fn) && /" "/.test(fn), "the chip is real text set apart by a space");
+});
 
 const A = sample("sample_a.json"); // Sales Rep
 const B = sample("sample_b.json"); // Sales Manager

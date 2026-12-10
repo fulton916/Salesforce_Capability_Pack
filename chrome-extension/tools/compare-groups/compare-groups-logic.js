@@ -756,6 +756,11 @@ export function statusText(status, nameA = "A", nameB = "B") {
   return { same: "Same", onlyA: `Only ${nameA}`, onlyB: `Only ${nameB}`, differ: "Different" }[status];
 }
 
+/** Summary tab: the label shown next to a row's name. "Different" for a row that differs, "" for one that is the same (no label at all). */
+export function summaryLabel(row) {
+  return row && row.status === "differ" ? statusText("differ") : "";
+}
+
 function cell(v) {
   if (v === null || v === undefined) return "";
   if (v === true) return "Yes";
