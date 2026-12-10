@@ -19,14 +19,12 @@ export async function run(test) {
     assert.match(readJson("package.json").version, SEMVER);
   });
 
-  // SKIPPED on purpose: today package.json says 0.1.0 and manifest.json says 0.16.0 (drift).
-  // Turn this on (change SKIP to false) once the two files are brought back in line.
-  const SKIP = true;
-  if (SKIP) {
-    console.log("  skip package.json version equals manifest.json version (drift: 0.1.0 vs 0.16.0)");
-  } else {
-    await test("package.json version equals manifest.json version", () => {
-      assert.equal(readJson("package.json").version, readJson("manifest.json").version);
-    });
-  }
+  // The release tag is cut from manifest.json, so package.json must never drift from it.
+  await test("package.json version equals manifest.json version", () => {
+    assert.equal(
+      readJson("package.json").version,
+      readJson("manifest.json").version,
+      "Bump version in both manifest.json and package.json (same number).",
+    );
+  });
 }
