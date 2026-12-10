@@ -130,6 +130,6 @@ export function createFakeOrg(opts = {}) {
     return json(200, results);
   }
 
-  const api = new SfApi({ apiHost: "fake.example", sessionId: "fake-session", fetchImpl: fetch, base: "https://fake.example" });
+  const api = new SfApi({ apiHost: "fake.my.salesforce.com", sessionId: "fake-session", fetchImpl: fetch, base: "https://fake.my.salesforce.com" });
   return { api, fetch, records, log, state, addRecord, describes, sends: () => log.filter((l) => l.method !== "GET") };
 }

@@ -252,7 +252,7 @@ export async function run(test) {
     assert.equal(plan.rows[0].name, "ZZ Write 1");
     assert.match(plan.rows[4].reason, /needs a number/);
     assert.deepEqual(plan.counts, { total: 5, toSave: 1, unchanged: 1, blocked: 3 });
-    assert.deepEqual(plan.confirm, { count: 1, needsOrgName: false, orgName: "Acme Test Org", orgNameKind: "name" });
+    assert.deepEqual(plan.confirm, { count: 1, needsOrgName: false, orgName: "Acme Test Org" });
     assert.ok(Object.isFrozen(plan) && Object.isFrozen(plan.rows[0].fields[0]));
     assert.equal(org.sends().length, 0, "a preview sends nothing");
     assert.ok(org.log.every((l) => l.method === "GET"));
@@ -294,11 +294,11 @@ export async function run(test) {
   });
 
   // ---------- the confirmation ----------
-  await test("confirm: exact number, org name needed unless a sandbox (trim, ignore case), unreadable org is production and asks for the address", async () => {
+  await test("confirm: exact number, org name needed unless a sandbox (trim, ignore case), an unreadable org is refused", async () => {
     withSwitch(true);
     const prod = createFakeOrg({ records: accounts(3), sandbox: false, orgName: "Acme Corp" });
     const plan = await planUpdate(prod.api, { object: "Account", changes: phones(idsOf(prod)) });
-    assert.deepEqual(plan.confirm, { count: 3, needsOrgName: true, orgName: "Acme Corp", orgNameKind: "name" });
+    assert.deepEqual(plan.confirm, { count: 3, needsOrgName: true, orgName: "Acme Corp" });
     const c = (count, orgName) => checkConfirmation(plan, { count, orgName }).ok;
     assert.equal(c("3", "acme corp"), true);
     assert.equal(c(" 3 ", "  ACME CORP  "), true);
@@ -312,11 +312,9 @@ export async function run(test) {
     assert.equal(checkConfirmation(sp, { count: "3" }).ok, true);
     assert.equal(checkConfirmation(sp, { count: "3x" }).ok, false);
     const unk = createFakeOrg({ records: accounts(3), sandbox: "unreadable" });
-    const up = await planUpdate(unk.api, { object: "Account", changes: phones(idsOf(unk)) });
-    assert.deepEqual([up.org.isSandbox, up.org.known, up.confirm.needsOrgName, up.confirm.orgName, up.confirm.orgNameKind], [false, false, true, "fake.example", "address"]);
-    assert.equal(checkConfirmation(up, { count: "3" }).ok, false, "the name is needed");
-    assert.equal(checkConfirmation(up, { count: "3", orgName: "Acme Test Org" }).ok, false, "a guessed name does not do");
-    assert.equal(checkConfirmation(up, { count: "3", orgName: "FAKE.example" }).ok, true);
+    assert.equal(await code(planUpdate(unk.api, { object: "Account", changes: phones(idsOf(unk)) })), "NO_IDENTITY", "an org that cannot be read is not treated as production");
+    assert.equal(await code(planCreate(unk.api, { object: "Account", records: [{ Name: "ZZ Write x" }] })), "NO_IDENTITY");
+    assert.match(await (async () => { try { await planUpdate(unk.api, { object: "Account", changes: phones(idsOf(unk)) }); } catch (e) { return e.plain; } })(), /could not tell which org this is/);
     assert.equal(checkConfirmation({}, { count: "3" }).ok, false);
   });
 
@@ -561,10 +559,11 @@ export async function run(test) {
     // the preview itself cannot read: it fails as a whole
     assert.ok(plan instanceof Error);
     const org2 = createFakeOrg({ records: accounts(5) });
-    const p2 = await planUpdate(org2.api, { object: "Account", changes: phones(idsOf(org2)) });
-    org2.state.sends = 0; // reads fail from now on
     const real = org2.api.fetch;
-    org2.api.fetch = (url, init) => (/FROM%20Account|FROM\+Account/.test(url) && init?.method === undefined ? Promise.resolve({ ok: false, status: 503, text: async () => "[]" }) : real(url, init));
+    let down = false;
+    org2.api.fetch = (url, init) => (down && /FROM%20Account|FROM\+Account/.test(url) && init?.method === undefined ? Promise.resolve({ ok: false, status: 503, text: async () => "[]" }) : real(url, init));
+    const p2 = await planUpdate(org2.api, { object: "Account", changes: phones(idsOf(org2)) });
+    down = true; // reads fail from now on
     const r = await savePlan(p2, { count: "5" });
     assert.equal(org2.sends().length, 0);
     assert.match(r.stopped, /could not be read again/);
@@ -748,15 +747,15 @@ export async function run(test) {
     assert.match(checkConfirmation(plan, { count: "1" }).problems[0], /^Type 1234 /);
   });
 
-  await test("preview: the org is labelled Sandbox, Developer Edition, Trial or Production, and everything but a sandbox still asks for the org's name", async () => {
+  await test("preview: the org is labelled Sandbox, Developer Edition, Trial or Production, and everything but a sandbox still asks for the org's name (an unreadable org is refused)", async () => {
     withSwitch(true);
     const labels = [];
-    for (const extra of [{ sandbox: true }, { sandbox: false, edition: "Developer Edition" }, { sandbox: false, trial: true }, { sandbox: false }, { sandbox: "unreadable" }]) {
+    for (const extra of [{ sandbox: true }, { sandbox: false, edition: "Developer Edition" }, { sandbox: false, trial: true }, { sandbox: false }]) {
       const org = createFakeOrg({ records: accounts(1), orgName: "Acme Corp", ...extra });
       const plan = await planUpdate(org.api, { object: "Account", changes: phones(idsOf(org)) });
       labels.push([plan.org.label, plan.confirm.needsOrgName, plan.org.isSandbox]);
     }
-    assert.deepEqual(labels, [["Sandbox", false, true], ["Developer Edition (not a sandbox)", true, false], ["Trial (not a sandbox)", true, false], ["Production", true, false], ["Production", true, false]]);
+    assert.deepEqual(labels, [["Sandbox", false, true], ["Developer Edition (not a sandbox)", true, false], ["Trial (not a sandbox)", true, false], ["Production", true, false]]);
     // a sandbox that is also flagged Developer Edition stays a sandbox
     const org = createFakeOrg({ records: accounts(1), sandbox: true, edition: "Developer Edition" });
     assert.equal((await planUpdate(org.api, { object: "Account", changes: phones(idsOf(org)) })).org.label, "Sandbox");
@@ -829,14 +828,15 @@ export async function run(test) {
     assert.equal((code.match(/\bmethod\s*:/g) || []).length, 2);
     assert.equal((code.match(/method: "PATCH"/g) || []).length, 1);
     assert.equal((code.match(/method: "POST"/g) || []).length, 1);
-    const send = code.slice(code.indexOf("async function sendBatch"), code.indexOf("const REFUSED_WHOLE"));
+    const send = code.slice(code.indexOf("async function sendBatch"), code.indexOf("export const CHANGED_TEXT"));
     assert.ok(send.includes('method: "PATCH"') && send.includes('method: "POST"'));
     assert.ok(send.includes("/composite/sobjects"));
     assert.equal((code.match(/composite\/sobjects/g) || []).length, 1, "one address");
     assert.equal((code.match(/Sforce-[A-Za-z-]+/g) || []).join(","), "Sforce-Auto-Assign");
     assert.ok(/"Sforce-Auto-Assign": "FALSE"/.test(code));
-    assert.equal((code.match(/api\.fetch\(/g) || []).length, 2, "only the two sends call fetch");
-    for (const re of [/DELETE/, /PUT/]) assert.ok(!re.test(code), String(re));
+    assert.equal((code.match(/\bsend\(/g) || []).length, 3, "the private read and the two sends are the only calls of the fetch function");
+    assert.equal((code.match(/\bsend\(url, \{ method/g) || []).length, 2);
+    for (const re of [/\bDELETE\b/, /\bPUT\b/]) assert.ok(!re.test(code), String(re));
     for (const bad of ["upsert", "Upsert", "/tooling", "Tooling", "executeAnonymous", "/deploy", "Duplicate-Rule", "Sforce-Disable", "AllowFieldTruncation", "Sforce-Call-Options", "XMLHttpRequest", "sendBeacon", "innerHTML", "chrome.storage", "localStorage", "eval(", "new Function"]) assert.ok(!code.includes(bad), `org-write.js contains ${bad}`);
     assert.ok(!/\bAuthorization\b[^\n]*\bparams\b/.test(code));
     // every parameter of savePlan/plan* is data: none is used as an address, method or header
@@ -857,7 +857,7 @@ export async function run(test) {
     }
     assert.deepEqual(bad, [], `another way to send:\n${bad.join("\n")}`);
     assert.deepEqual(hits.map((h) => h.replace(/:\d+:.*/, "")), ["shared/metadata-read.js", "shared/org-write.js", "shared/org-write.js"], hits.join(" | "));
-    assert.ok(/org-write\.js:\d+: \? await api\.fetch\(url, \{ method: "PATCH", headers, body, signal: ctl\.signal \}\)$/.test(hits[1]) && /org-write\.js:\d+: : await api\.fetch\(url, \{ method: "POST", headers, body, signal: ctl\.signal \}\);$/.test(hits[2]), hits.join(" | "));
+    assert.ok(/org-write\.js:\d+: \? await send\(url, \{ method: "PATCH", headers, body, signal: ctl\.signal \}\)$/.test(hits[1]) && /org-write\.js:\d+: : await send\(url, \{ method: "POST", headers, body, signal: ctl\.signal \}\);$/.test(hits[2]), hits.join(" | "));
     // any call of a fetch function: only the shared connection code, the two fenced senders, live reload and the demo/sample loads of the tools
     for (const f of sourceFiles()) {
       const rel = path.relative(ext(), f).replace(/\\/g, "/");

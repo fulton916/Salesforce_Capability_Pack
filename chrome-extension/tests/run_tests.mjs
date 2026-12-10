@@ -38,6 +38,7 @@ await (await import("./feedback_tests.mjs")).run(test);
 await (await import("./hierarchy_tests.mjs")).run(test);
 await (await import("./metadata_read_tests.mjs")).run(test);
 await (await import("./org_write_tests.mjs")).run(test);
+await (await import("./org_write_hardening_tests.mjs")).run(test);
 await (await import("./record_access_tests.mjs")).run(test);
 await (await import("./flow_usage_tests.mjs")).run(test);
 await (await import("./page_details_tests.mjs")).run(test);

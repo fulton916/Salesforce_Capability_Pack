@@ -7,9 +7,16 @@
 //   - update existing records: PATCH <org>/services/data/vNN.N/composite/sobjects
 //   - create records:          POST  to the same address
 //   both with allOrNone false, at most 200 records, and the header `Sforce-Auto-Assign: FALSE` (without it Salesforce runs
-//   assignment rules on leads, cases and accounts saved through the API and silently changes their owners). No duplicate-rule
+//   assignment rules on leads, cases and accounts saved through the API and silently changes their owners. Proven in a
+//   developer org: without the header an update of only a case's description moved the case to a queue). No duplicate-rule
 //   bypass and no truncation header is sent. There is no delete, upsert, deploy, Apex or Tooling call, and no way to pass in
 //   an address, method or header.
+// What the caller gives is read ONCE, as the first thing a preview does (before any wait): the object, the action and every
+//   record are copied into plain frozen data (strings, numbers, true/false, empty, a list of strings for a multi-select);
+//   anything else (an object, a function, a getter, a symbol) is refused. Everything after that uses the copy only. The
+//   connection (address, login, API version, fetch function) is read once too and kept privately; the address must be a
+//   Salesforce host over https (or the dev server's own address outside the extension). The describe is read through that
+//   private connection, never from the caller's cache.
 // Before anything is sent:
 //   - the switch "Allow changes to Salesforce" (Settings) is read again, right before EVERY request. Off or unreadable: nothing is sent.
 //   - the object must be on the allow list (a short frozen list of ordinary standard objects, or a plain `__c`; `blockedReason`,
@@ -18,6 +25,8 @@
 //     old and new value, at most 2,000 records) produce a plan, remembered here in a module-private WeakMap. `savePlan` accepts only
 //     such a plan, once, and only with the typed confirmation (the number of records; for an org that is not a sandbox, the org's
 //     name too). A copy, a hand-made object or a plan used before is refused. Only one run at a time.
+//   - right before each request it is built again from the plan's own rows and checked: same object, every Id one the preview
+//     showed, every field one that was checked, at most 200 records, at most 2,000 in the run. If not, nothing is sent.
 //   - per group of 200: the records are read again; any record whose value for a field being changed, or whose
 //     SystemModstamp/LastModifiedDate, differs from the preview is not sent. The signed-in user and org must be the preview's.
 // After a send nothing is ever retried. An answer that never arrives is reported as unknown (updates are read again to find out).
@@ -28,7 +37,7 @@
 
 import { readAllowChanges } from "./menu-settings.js";
 import { currentUserId } from "./current-user.js";
-import { chunk, soqlString } from "./sfconn.js";
+import { chunk, soqlString, isSalesforceHost, SalesforceError } from "./sfconn.js";
 
 export const MAX_PER_REQUEST = 200;
 export const MAX_PER_RUN = 2000;
@@ -128,16 +137,21 @@ const dayCount = (y, m) => (m === 2 ? (y % 4 === 0 && (y % 100 !== 0 || y % 400 
 const realDay = (y, m, d) => m >= 1 && m <= 12 && d >= 1 && d <= dayCount(y, m);
 const shortText = (v) => String(v).slice(0, 40);
 
+const MIN_DAY = "1700-01-01", MAX_DAY = "4000-12-31"; // what Salesforce stores
+const outOfRange = (f, v) => ({ ok: false, why: `${f.label} needs a date between ${MIN_DAY} and ${MAX_DAY}, not "${shortText(v)}"` });
 function prepareDate(f, v) {
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(v).trim());
-  return m && realDay(+m[1], +m[2], +m[3]) ? { ok: true, value: m[0] } : { ok: false, why: `${f.label} needs a real date written YYYY-MM-DD (for example 2026-09-12), not "${shortText(v)}"` };
+  if (!m || !realDay(+m[1], +m[2], +m[3])) return { ok: false, why: `${f.label} needs a real date written YYYY-MM-DD (for example 2026-09-12), not "${shortText(v)}"` };
+  return m[0] < MIN_DAY || m[0] > MAX_DAY ? outOfRange(f, v) : { ok: true, value: m[0] };
 }
 function prepareDateTime(f, v) {
   const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,3}))?)?(Z|[+-](\d{2}):?(\d{2}))$/i.exec(String(v).trim());
   const real = m && realDay(+m[1], +m[2], +m[3]) && +m[4] < 24 && +m[5] < 60 && +(m[6] || 0) < 60 && (m[8].toUpperCase() === "Z" || (+m[9] < 24 && +m[10] < 60));
   if (!real) return { ok: false, why: `${f.label} needs a real date and time with its time zone, written like 2026-09-12T14:30:00Z or 2026-09-12T14:30:00+02:00, not "${shortText(v)}"` };
   const ms = Date.parse(`${m[1]}-${m[2]}-${m[3]}T${m[4]}:${m[5]}:${m[6] || "00"}.${(m[7] || "").padEnd(3, "0")}${m[8].toUpperCase() === "Z" ? "Z" : `${m[8][0]}${m[9]}:${m[10]}`}`);
-  return Number.isNaN(ms) ? { ok: false, why: `${f.label} is not a real date and time` } : { ok: true, value: new Date(ms).toISOString() };
+  if (Number.isNaN(ms)) return { ok: false, why: `${f.label} is not a real date and time` };
+  const day = new Date(ms).toISOString();
+  return day.slice(0, 10) < MIN_DAY || day.slice(0, 10) > MAX_DAY ? outOfRange(f, v) : { ok: true, value: day };
 }
 function prepareTime(f, v) {
   const m = /^(\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,3}))?)?Z?$/i.exec(String(v).trim());
@@ -170,6 +184,7 @@ function prepare(f, v) {
   if (typeof v === "string" && TEXTY.test(f.type)) v = v.trim(); // Salesforce trims spaces at both ends when saving, so the plan says the trimmed value
   if (isEmpty(v)) return f.nillable === false && f.type !== "boolean" ? { ok: false, why: `${f.label} cannot be empty` } : { ok: true, value: null };
   const t = f.type;
+  if (Array.isArray(v) && t !== "multipicklist") return { ok: false, why: `${f.label} needs one value, not a list` };
   if (NUMERIC.has(t)) return prepareNumber(f, v);
   if (t === "boolean") { const b = toBool(v); return b === null ? { ok: false, why: `${f.label} needs true or false` } : { ok: true, value: b }; }
   if (t === "date") return prepareDate(f, v);
@@ -200,27 +215,101 @@ const WORDS = {
 };
 const wordsFor = (code) => WORDS[code] || "Salesforce refused this record.";
 
+// ---------- the caller's input: copied once, before anything else ----------
+const refuse = (what) => new WriteError("BAD_DATA", `${what} could not be read as plain data (text, numbers, true or false, or empty), so nothing was done.`);
+/** The own, enumerable data properties of a plain object as [key, value] pairs. Accessors, symbols and hidden properties are refused;
+ *  inherited properties are not looked at. Each property is read once. */
+function own(o, what) {
+  if (typeof o !== "object" || o === null || Array.isArray(o)) throw refuse(what);
+  const d = Object.getOwnPropertyDescriptors(o);
+  return Reflect.ownKeys(d).map((k) => { if (typeof k === "symbol" || !("value" in d[k]) || d[k].enumerable !== true) throw refuse(what); return [k, d[k].value]; });
+}
+/** One value: text, a number, true/false or empty (a list of texts for a multi-select). Nothing else. */
+function plain(v, what) {
+  if (v === undefined || v === null) return null;
+  if (typeof v === "string" || typeof v === "number" || typeof v === "boolean") return v;
+  if (!Array.isArray(v)) throw refuse(what);
+  const n = v.length, out = [];
+  if (!Number.isInteger(n) || n < 0 || n > 1000) throw refuse(what);
+  for (let i = 0; i < n; i++) { if (typeof v[i] !== "string") throw refuse(what); out.push(v[i]); }
+  return Object.freeze(out);
+}
+const plainRecord = (o, what) => Object.freeze(Object.fromEntries(own(o, what).map(([k, v]) => [k, plain(v, what)])));
+
+/** Copies the whole request once. `one` turns one list entry into plain data. Returns frozen { object, action, items }. */
+function takeInput(input, listName, nothing, one) {
+  try {
+    const { object, action, [listName]: list } = Object.fromEntries(own(input, "The request")); // own properties only, each read once
+    if (typeof object !== "string") throw refuse("The object name");
+    if (action !== undefined && action !== null && typeof action !== "string") throw refuse("The kind of change");
+    if (!Array.isArray(list)) throw new WriteError("NOTHING", nothing);
+    const n = list.length, items = [];
+    if (!Number.isInteger(n) || n < 1) throw new WriteError("NOTHING", nothing);
+    if (n > MAX_PER_RUN) throw new WriteError("TOO_MANY", `At most ${MAX_PER_RUN.toLocaleString("en-US")} records can be changed in one run, and this has ${n.toLocaleString("en-US")}. Split the list into parts of ${MAX_PER_RUN.toLocaleString("en-US")} or fewer and run them one after the other.`);
+    for (let i = 0; i < n; i++) items.push(one(list[i]));
+    return Object.freeze({ object, action: action ?? null, items: Object.freeze(items) });
+  } catch (e) { throw e instanceof WriteError ? e : refuse("The request"); }
+}
+
+// ---------- the connection: read once, kept privately ----------
+const inExtension = () => { try { return !!globalThis.chrome?.runtime?.id; } catch { return true; } };
+/** https to a Salesforce host and nothing more (no path, port or login in it); outside the extension also the dev server's own address. */
+function goodBase(base) {
+  try {
+    const u = new URL(base);
+    if (base === u.origin && u.protocol === "https:" && u.port === "" && isSalesforceHost(u.hostname)) return true;
+    return !inExtension() && typeof globalThis.location?.origin === "string" && base === `${globalThis.location.origin}/sf`;
+  } catch { return false; }
+}
+/** The plan's own way to read from and send to the org. Nothing here looks at the caller's api object again. */
+function connect(api) {
+  let base, sessionId, apiVersion, send;
+  try { ({ base, sessionId, apiVersion, fetch: send } = api); } catch { throw new WriteError("BAD_CONNECTION", "There is no connection to an org to save to."); }
+  if (!goodBase(base) || typeof sessionId !== "string" || !sessionId || typeof send !== "function") throw new WriteError("BAD_CONNECTION", "This tool saves only to a Salesforce address (https) that you are signed in to, and this connection is not one.");
+  if (typeof apiVersion !== "string" || !VERSION.test(apiVersion)) throw new WriteError("BAD_VERSION", "The API version is not one this tool can write with.");
+  const get = async (path) => {
+    const res = await send(base + path, { headers: { Authorization: `Bearer ${sessionId}`, Accept: "application/json" } });
+    const { ok, status } = res, text = await res.text();
+    let body = null;
+    try { body = text ? JSON.parse(text) : null; } catch { /* not JSON */ }
+    if (!ok) { const err = Array.isArray(body) ? body[0] : body; throw new SalesforceError(status === 401 ? "Your Salesforce session has expired. Reload the Salesforce tab, then try again." : err?.message || text || `HTTP ${status}`, { status, errorCode: err?.errorCode }); }
+    return body;
+  };
+  const query = async (soql) => {
+    let page = await get(`/services/data/v${apiVersion}/query/?q=${encodeURIComponent(soql)}`);
+    const records = [...(page?.records || [])];
+    while (page?.nextRecordsUrl && !page.done) {
+      if (typeof page.nextRecordsUrl !== "string" || !page.nextRecordsUrl.startsWith("/services/data/")) throw new Error("Unexpected next page address");
+      page = await get(page.nextRecordsUrl);
+      records.push(...(page?.records || []));
+    }
+    return { records };
+  };
+  return Object.freeze({ base, sessionId, apiVersion, send, get, query, describe: (object) => get(`/services/data/v${apiVersion}/sobjects/${object}/describe/`) });
+}
+
 // ---------- reading ----------
 const fieldMap = (desc) => new Map(desc.fields.map((f) => [f.name, f]));
 const key15 = (id) => String(id).slice(0, 15);
 const SOQL_FIELD = (n) => NAME.test(n);
 
-async function readRecords(api, object, ids, fields) {
+async function readRecords(conn, object, ids, fields) {
   const out = new Map();
   for (const part of chunk(ids, 100)) {
-    const { records } = await api.query(`SELECT ${fields.join(", ")} FROM ${object} WHERE Id IN (${part.map(soqlString).join(", ")})`);
+    const { records } = await conn.query(`SELECT ${fields.join(", ")} FROM ${object} WHERE Id IN (${part.map(soqlString).join(", ")})`);
     for (const r of records) out.set(key15(r.Id), r);
   }
   return out;
 }
 
-async function identityNow(api) {
-  const user = (await currentUserId(api)).id;
-  let org = null;
-  try { org = (await api.query("SELECT Id, Name, IsSandbox, OrganizationType, TrialExpirationDate FROM Organization")).records[0] || null; } catch { /* org stays unknown */ }
-  const edition = org ? (org.OrganizationType === "Developer Edition" ? "Developer Edition" : org.TrialExpirationDate ? "Trial" : null) : null;
-  return { userId: user, orgId: org?.Id ?? null, orgName: org?.Name ?? null, isSandbox: org ? org.IsSandbox === true : false, orgKnown: !!org, edition };
+/** Who is signed in and which org this is. Throws when either cannot be read (an org that cannot be read is never guessed at). */
+async function identityNow(conn) {
+  const userId = (await currentUserId(conn)).id;
+  const org = (await conn.query("SELECT Id, Name, IsSandbox, OrganizationType, TrialExpirationDate FROM Organization")).records[0];
+  if (typeof userId !== "string" || !userId || typeof org?.Id !== "string" || !org.Id || typeof org.Name !== "string" || !org.Name.trim()) throw new Error("identity unreadable");
+  return { userId, orgId: org.Id, orgName: org.Name, isSandbox: org.IsSandbox === true, edition: org.OrganizationType === "Developer Edition" ? "Developer Edition" : org.TrialExpirationDate ? "Trial" : null };
 }
+const NO_IDENTITY = () => new WriteError("NO_IDENTITY", "We could not tell which org this is or who is signed in, so nothing can be saved. Reload the Salesforce tab and try again.");
 
 // ---------- plans ----------
 const PLANS = new WeakMap(); // public plan -> private state. A plan not in here was not made by a preview.
@@ -230,22 +319,16 @@ function deepFreeze(o) {
   if (o && typeof o === "object" && !Object.isFrozen(o)) { Object.freeze(o); for (const k of Object.keys(o)) deepFreeze(o[k]); }
   return o;
 }
-const hostOf = (api) => { try { return new URL(api.base).host; } catch { return String(api.base || "this org"); } };
 
-async function begin(api, kind, object, count, action) {
+async function begin(conn, kind, object, action) {
   if (!(await readAllowChanges())) throw new WriteError("SWITCH_OFF", "Changes to Salesforce are turned off. Turn them on in the extension's Settings first.");
-  if (action !== undefined && action !== null) {
-    if (!Object.prototype.hasOwnProperty.call(NAMED_ACTIONS, action)) throw new WriteError("UNKNOWN_ACTION", "That kind of change is not available.");
-  }
-  if (!VERSION.test(String(api.apiVersion))) throw new WriteError("BAD_VERSION", "The API version is not one this tool can write with.");
-  if (!Number.isInteger(count) || count < 1) throw new WriteError("NOTHING", "There is nothing to change.");
-  if (count > MAX_PER_RUN) throw new WriteError("TOO_MANY", `At most ${MAX_PER_RUN.toLocaleString("en-US")} records can be changed in one run, and this has ${count.toLocaleString("en-US")}. Split the list into parts of ${MAX_PER_RUN.toLocaleString("en-US")} or fewer and run them one after the other.`);
+  if (action !== null && !Object.prototype.hasOwnProperty.call(NAMED_ACTIONS, action)) throw new WriteError("UNKNOWN_ACTION", "That kind of change is not available.");
   const early = blockedByName(object);
-  if (early) throw new WriteError("BLOCKED_OBJECT", `Records of ${typeof object === "string" ? object.slice(0, 60) : "that object"} cannot be changed with this tool: ${early}.`);
+  if (early) throw new WriteError("BLOCKED_OBJECT", `Records of ${object.slice(0, 60)} cannot be changed with this tool: ${early}.`);
   let desc;
-  try { desc = await api.describe(object); } catch { desc = undefined; }
+  try { desc = await conn.describe(object); } catch { desc = undefined; }
   const why = blockedReason(object, desc);
-  if (why) throw new WriteError("BLOCKED_OBJECT", `Records of ${typeof object === "string" ? object : "that object"} cannot be changed with this tool: ${why}.`);
+  if (why) throw new WriteError("BLOCKED_OBJECT", `Records of ${object} cannot be changed with this tool: ${why}.`);
   if (kind === "update" ? desc.updateable !== true : desc.createable !== true) throw new WriteError("NOT_ALLOWED", `${desc.label || object} records cannot be ${kind === "update" ? "updated" : "created"} through the API.`);
   return desc;
 }
@@ -253,55 +336,60 @@ async function begin(api, kind, object, count, action) {
 function checkFields(desc, kind, names) {
   const fields = fieldMap(desc);
   for (const n of names) {
-    const f = typeof n === "string" && NAME.test(n) ? fields.get(n) : null;
-    if (!f) throw new WriteError("BAD_FIELD", `${String(n).slice(0, 60)} is not a field of ${desc.label || desc.name}.`);
+    const f = NAME.test(n) ? fields.get(n) : null;
+    if (!f) throw new WriteError("BAD_FIELD", `${n.slice(0, 60)} is not a field of ${desc.label || desc.name}.`);
     if (kind === "update" ? f.updateable !== true : f.createable !== true) throw new WriteError("BAD_FIELD", `${f.label} (${f.name}) cannot be ${kind === "update" ? "changed" : "set on a new record"}: Salesforce does not allow it.`);
     if (/^(base64|address|location|anyType|complexvalue)$/.test(f.type)) throw new WriteError("BAD_FIELD", `${f.label} is a kind of field this tool does not change.`);
   }
   return fields;
 }
 
-function finishPlan(api, kind, object, desc, ident, rows, snaps, fieldNames, accessChecked = null) {
+function finishPlan(conn, kind, object, desc, ident, rows, snaps, fieldNames, accessChecked = null) {
   const sendable = rows.filter((r) => r.status === "change").length;
-  const orgName = ident.orgKnown && ident.orgName ? ident.orgName : hostOf(api);
   const plan = deepFreeze({
-    kind, object, objectLabel: desc.label || object, apiVersion: api.apiVersion, accessChecked,
-    org: { id: ident.orgId, name: orgName, isSandbox: ident.isSandbox === true, known: ident.orgKnown, label: ident.isSandbox === true ? "Sandbox" : ident.edition ? `${ident.edition} (not a sandbox)` : "Production" },
+    kind, object, objectLabel: desc.label || object, apiVersion: conn.apiVersion, accessChecked,
+    org: { id: ident.orgId, name: ident.orgName, isSandbox: ident.isSandbox, label: ident.isSandbox ? "Sandbox" : ident.edition ? `${ident.edition} (not a sandbox)` : "Production" },
     user: { id: ident.userId },
     rows,
     counts: { total: rows.length, toSave: sendable, unchanged: rows.filter((r) => r.status === "unchanged").length, blocked: rows.filter((r) => r.status === "blocked").length },
-    confirm: { count: sendable, needsOrgName: ident.isSandbox !== true, orgName, orgNameKind: ident.orgKnown && ident.orgName ? "name" : "address" },
+    confirm: { count: sendable, needsOrgName: !ident.isSandbox, orgName: ident.orgName },
   });
-  PLANS.set(plan, { api, kind, object, desc, ident, rows, snaps, fieldNames, used: false });
+  const ids = new Set(rows.filter((r) => r.status === "change" && r.id).map((r) => r.id));
+  PLANS.set(plan, { conn, kind, object, desc, ident, rows, snaps, fieldNames, ids, fields: new Set(fieldNames), used: false });
   return plan;
 }
 
 /** PREVIEW of an update. `changes`: [{ id, values: { FieldApiName: newValue } }], one object per run.
- *  Returns a plan (frozen). Throws WriteError for the whole run (switch off, blocked object, bad field, too many records). */
-export async function planUpdate(api, { object, changes, action } = {}) {
-  if (!Array.isArray(changes)) throw new WriteError("NOTHING", "There is nothing to change.");
-  const desc = await begin(api, "update", object, changes.length, action);
-  const names = [...new Set(changes.flatMap((c) => Object.keys(c?.values || {})))];
+ *  Returns a plan (frozen). Throws WriteError for the whole run (switch off, blocked object, bad field, too many records).
+ *  The request is copied first, synchronously; nothing below looks at the caller's objects again. */
+export async function planUpdate(api, input) {
+  const { object, action, items: changes } = takeInput(input, "changes", "There is nothing to change.", (c) => {
+    const e = Object.fromEntries(own(c, "A change"));
+    return Object.freeze({ id: typeof e.id === "string" ? e.id : null, values: plainRecord(e.values, "The values of a change") });
+  });
+  const conn = connect(api);
+  const desc = await begin(conn, "update", object, action);
+  const names = [...new Set(changes.flatMap((c) => Object.keys(c.values)))];
   const fields = checkFields(desc, "update", names);
   if (!names.length) throw new WriteError("NOTHING", "There is nothing to change.");
   const seen = new Set();
   for (const c of changes) {
-    if (typeof c?.id !== "string" || !ID.test(c.id)) throw new WriteError("BAD_ID", `${String(c?.id).slice(0, 30)} is not a Salesforce record Id.`);
+    if (typeof c.id !== "string" || !ID.test(c.id)) throw new WriteError("BAD_ID", `${String(c.id).slice(0, 30)} is not a Salesforce record Id.`);
     const prefix = desc.keyPrefix;
     if (prefix && c.id.slice(0, 3) !== prefix) throw new WriteError("BAD_ID", `${c.id} is not the Id of a ${desc.label || object} record.`);
     if (seen.has(key15(c.id))) throw new WriteError("BAD_ID", `The record ${c.id} appears twice.`);
     seen.add(key15(c.id));
   }
-  const ident = await identityNow(api).catch(() => { throw new WriteError("NO_IDENTITY", "Could not tell who is signed in to which org, so nothing can be saved. Reload the Salesforce tab and try again."); });
+  const ident = await identityNow(conn).catch(() => { throw NO_IDENTITY(); });
   const nameField = desc.fields.find((f) => f.nameField === true && f.queryable !== false)?.name;
   const stamps = ["SystemModstamp", "LastModifiedDate"].filter((n) => fields.has(n));
   const readFields = [...new Set(["Id", nameField, ...stamps, ...names].filter(Boolean))];
   if (!readFields.every(SOQL_FIELD)) throw new WriteError("BAD_FIELD", "A field name is not a plain API name.");
-  const current = await readRecords(api, object, changes.map((c) => c.id), readFields);
+  const current = await readRecords(conn, object, changes.map((c) => c.id), readFields);
   let access = new Map(), accessChecked = true; // key15 -> HasEditAccess, only where it can be read
   try {
     for (const part of chunk(changes.map((c) => c.id), MAX_PER_REQUEST)) {
-      const { records } = await api.query(`SELECT RecordId, HasEditAccess FROM UserRecordAccess WHERE UserId = ${soqlString(ident.userId)} AND RecordId IN (${part.map(soqlString).join(", ")})`);
+      const { records } = await conn.query(`SELECT RecordId, HasEditAccess FROM UserRecordAccess WHERE UserId = ${soqlString(ident.userId)} AND RecordId IN (${part.map(soqlString).join(", ")})`);
       for (const r of records) access.set(key15(r.RecordId), r.HasEditAccess === true);
     }
   } catch { access = new Map(); accessChecked = false; }
@@ -314,7 +402,7 @@ export async function planUpdate(api, { object, changes, action } = {}) {
     else if (access.get(key15(c.id)) === false) { row.status = "blocked"; row.reason = "You do not have edit access to this record."; }
     else {
       snap = { values: {}, stamps: Object.fromEntries(stamps.map((s) => [s, rec[s]])) };
-      for (const n of Object.keys(c.values || {})) {
+      for (const n of Object.keys(c.values)) {
         const f = fields.get(n);
         const p = prepare(f, c.values[n]);
         if (!p.ok && sameValue(f.type, rec[n], c.values[n])) continue; // the value the record already has needs no new check (a stored value may have more decimals than the field now allows)
@@ -327,21 +415,23 @@ export async function planUpdate(api, { object, changes, action } = {}) {
     rows.push(row);
     snaps.push(snap);
   });
-  return finishPlan(api, "update", object, desc, ident, rows, snaps, names, accessChecked);
+  return finishPlan(conn, "update", object, desc, ident, rows, snaps, names, accessChecked);
 }
 
-/** PREVIEW of a create. `records`: [{ FieldApiName: value }]. Nothing is read from the org except who and where. */
-export async function planCreate(api, { object, records, action } = {}) {
-  if (!Array.isArray(records)) throw new WriteError("NOTHING", "There is nothing to create.");
-  const desc = await begin(api, "create", object, records.length, action);
-  const names = [...new Set(records.flatMap((r) => Object.keys(r || {})))];
+/** PREVIEW of a create. `records`: [{ FieldApiName: value }]. Nothing is read from the org except who and where. Copied first, like planUpdate. */
+export async function planCreate(api, input) {
+  const { object, action, items: records } = takeInput(input, "records", "There is nothing to create.", (r) => plainRecord(r, "A record"));
+  const conn = connect(api);
+  const desc = await begin(conn, "create", object, action);
+  const names = [...new Set(records.flatMap((r) => Object.keys(r)))];
   const fields = checkFields(desc, "create", names);
   if (!names.length) throw new WriteError("NOTHING", "There is nothing to create.");
-  const ident = await identityNow(api).catch(() => { throw new WriteError("NO_IDENTITY", "Could not tell who is signed in to which org, so nothing can be saved. Reload the Salesforce tab and try again."); });
+  const ident = await identityNow(conn).catch(() => { throw NO_IDENTITY(); });
   const required = desc.fields.filter((f) => f.createable === true && f.nillable === false && f.defaultedOnCreate !== true && f.type !== "boolean");
+  const nameKey = desc.fields.find((f) => f.nameField === true)?.name;
   const rows = records.map((r, index) => {
     const row = { index, id: null, name: `New ${desc.label || object} ${index + 1}`, status: "change", reason: "", fields: [] };
-    for (const n of Object.keys(r || {})) {
+    for (const n of Object.keys(r)) {
       const f = fields.get(n);
       const p = prepare(f, r[n]);
       if (!p.ok) { row.status = "blocked"; row.reason = p.why + "."; row.fields = []; return row; }
@@ -350,11 +440,11 @@ export async function planCreate(api, { object, records, action } = {}) {
     const missing = required.filter((f) => !row.fields.some((x) => x.field === f.name));
     if (missing.length) { row.status = "blocked"; row.reason = `Required: ${missing.map((f) => f.label).join(", ")}.`; row.fields = []; }
     else if (!row.fields.length) { row.status = "blocked"; row.reason = "No values to save."; }
-    const named = row.fields.find((x) => x.field === desc.fields.find((f) => f.nameField === true)?.name);
+    const named = row.fields.find((x) => x.field === nameKey);
     if (named) row.name = named.newText;
     return row;
   });
-  return finishPlan(api, "create", object, desc, ident, rows, rows.map(() => null), names);
+  return finishPlan(conn, "create", object, desc, ident, rows, rows.map(() => null), names);
 }
 
 // ---------- confirmation ----------
@@ -365,33 +455,61 @@ export function checkConfirmation(plan, typed) {
   const st = PLANS.get(plan);
   const problems = [];
   if (!st) return { ok: false, countOk: false, nameOk: false, problems: ["This is not a plan made by a preview."] };
-  const said = typeof typed?.count === "string" ? typed.count.trim().replace(/^(\d{1,3}(?:,\d{3})+)$/, (m) => m.replace(/,/g, "")) : null; // "1,234" counts as 1234
+  const t = typed && typeof typed === "object" ? typed : {}, count = t.count, orgName = t.orgName; // each read once
+  const said = typeof count === "string" ? count.trim().replace(/^(\d{1,3}(?:,\d{3})+)$/, (m) => m.replace(/,/g, "")) : null; // "1,234" counts as 1234
   const countOk = said !== null && said === String(plan.confirm.count);
   if (!countOk) problems.push(`Type ${plan.confirm.count} (the number of records) to confirm.`);
-  const nameOk = !plan.confirm.needsOrgName || (typeof typed?.orgName === "string" && typed.orgName.trim() !== "" && typed.orgName.trim().toLowerCase() === plan.confirm.orgName.trim().toLowerCase());
-  if (!nameOk) problems.push(`Type the org's ${plan.confirm.orgNameKind} (${plan.confirm.orgName}) to confirm.`);
+  const nameOk = !plan.confirm.needsOrgName || (typeof orgName === "string" && orgName.trim() !== "" && orgName.trim().toLowerCase() === plan.confirm.orgName.trim().toLowerCase());
+  if (!nameOk) problems.push(`Type the org's name (${plan.confirm.orgName}) to confirm.`);
   if (plan.confirm.count < 1) problems.push("There is nothing to save.");
   return { ok: countOk && nameOk && plan.confirm.count >= 1, countOk, nameOk, problems };
 }
 
 // ---------- the one place a change is sent ----------
-async function sendBatch(api, kind, records, timeoutMs) {
-  const url = `${api.base}/services/data/v${api.apiVersion}/composite/sobjects`;
-  const headers = { Authorization: `Bearer ${api.sessionId}`, "Content-Type": "application/json", Accept: "application/json", "Sforce-Auto-Assign": "FALSE" };
+/** The last check, on the request itself: why it must not be sent, or null. `plan`: { object, ids (the Ids the preview showed), fields (the checked fields) }. */
+export function verifyRequest(kind, object, records, plan, sentBefore) {
+  if (kind !== "update" && kind !== "create") return "unknown kind";
+  if (object !== plan.object) return "another object";
+  if (!Array.isArray(records) || !records.length || records.length > MAX_PER_REQUEST) return "wrong number of records";
+  if (!Number.isInteger(sentBefore) || sentBefore + records.length > MAX_PER_RUN) return "too many records in the run";
+  const seen = new Set();
+  for (const r of records) {
+    if (!r || typeof r !== "object" || Object.keys(r.attributes || {}).join() !== "type" || r.attributes.type !== object) return "another object";
+    if (kind === "update" && (!plan.ids.has(r.id) || seen.has(r.id))) return "a record the preview did not show";
+    seen.add(r.id);
+    for (const [k, v] of Object.entries(r)) {
+      if (k === "attributes" || (kind === "update" && k === "id")) continue;
+      if (!plan.fields.has(k) || (v !== null && !["string", "number", "boolean"].includes(typeof v))) return "a field the preview did not check";
+    }
+  }
+  return null;
+}
+
+/** Builds the request from the plan's own rows, checks it, sends it. Resolves to { blocked: true } (nothing sent) or { status, text }. */
+async function sendBatch(st, idxs, sentBefore, timeoutMs) {
+  const { conn, kind, object } = st, { send } = conn;
+  const records = idxs.map((i) => {
+    const r = st.rows[i], rec = { attributes: { type: object } };
+    if (kind === "update") rec.id = r.id;
+    for (const f of r.fields) rec[f.field] = f.new;
+    return rec;
+  });
+  if (verifyRequest(kind, object, records, st, sentBefore)) return { blocked: true };
+  const url = `${conn.base}/services/data/v${conn.apiVersion}/composite/sobjects`;
+  const headers = { Authorization: `Bearer ${conn.sessionId}`, "Content-Type": "application/json", Accept: "application/json", "Sforce-Auto-Assign": "FALSE" };
   const body = JSON.stringify({ allOrNone: false, records });
   const ctl = new AbortController();
   const timer = setTimeout(() => ctl.abort(), timeoutMs);
-  api.calls = (api.calls || 0) + 1;
   try {
     const res = kind === "update"
-      ? await api.fetch(url, { method: "PATCH", headers, body, signal: ctl.signal })
-      : await api.fetch(url, { method: "POST", headers, body, signal: ctl.signal });
+      ? await send(url, { method: "PATCH", headers, body, signal: ctl.signal })
+      : await send(url, { method: "POST", headers, body, signal: ctl.signal });
     return { status: res.status, text: await res.text() };
   } finally { clearTimeout(timer); }
 }
 
 export const CHANGED_TEXT = "Changed since the preview (by someone else or by your org's automation), not saved.";
-const REFUSED_WHOLE =new Set([400, 403, 404, 405, 413, 415]);
+const REFUSED_WHOLE = new Set([400, 403, 404, 405, 413, 415]);
 /** What an answer means: results (one per record), refused (the whole request, nothing saved), expired (login), or unknown. */
 function classify(answer, n) {
   if (answer.status === 401) return { kind: "expired" };
@@ -420,7 +538,7 @@ const tally = (rows) => {
 /** SAVE a plan made by `planUpdate` / `planCreate`. `typed` is what the person typed ({count, orgName}).
  *  options: onProgress(info), shouldStop() (the Stop button), timeoutMs. Resolves to { rows, summary, stopped } and never retries a send.
  *  Throws WriteError before anything happens if the plan is not a preview's, was used, another run is going, or the confirmation is wrong. */
-export async function savePlan(plan, typed, { onProgress, shouldStop, timeoutMs = 120000 } = {}) {
+export async function savePlan(plan, typed, { onProgress, shouldStop, timeoutMs } = {}) {
   const st = PLANS.get(plan);
   if (!st) throw new WriteError("NOT_A_PLAN", "This change did not come from a preview, so it will not be saved.");
   if (st.used) throw new WriteError("PLAN_USED", "This preview was already used. Make a new preview to save again.");
@@ -429,14 +547,16 @@ export async function savePlan(plan, typed, { onProgress, shouldStop, timeoutMs 
   if (!c.ok) throw new WriteError("NOT_CONFIRMED", c.problems.join(" "));
   st.used = true; // from here to the first await nothing can interleave: a second call stops at the checks above
   activeRun = true;
-  try { return await run(st, plan, { onProgress, shouldStop, timeoutMs }); } finally { activeRun = false; }
+  const wait = Number.isFinite(timeoutMs) && timeoutMs > 0 ? Math.min(timeoutMs, 600000) : 120000;
+  try { return await run(st, { onProgress: typeof onProgress === "function" ? onProgress : null, shouldStop: typeof shouldStop === "function" ? shouldStop : null, timeoutMs: wait }); } finally { activeRun = false; }
 }
 
-async function run(st, plan, { onProgress, shouldStop, timeoutMs }) {
-  const { api, kind, object, desc } = st;
+async function run(st, { onProgress, shouldStop, timeoutMs }) {
+  const { conn, kind, object, desc } = st;
   const out = blank(st);
   const todo = chunk(st.rows.filter((r) => r.status === "change").map((r) => r.index), MAX_PER_REQUEST);
-  let stopped = null, badInARow = 0, settled = out.filter((r) => r.status === "skipped").length;
+  let stopped = null, badInARow = 0, sentTotal = 0, settled = out.filter((r) => r.status === "skipped").length;
+  const stopNow = () => { try { return shouldStop?.() === true; } catch { return true; } }; // a stop button that breaks counts as pressed
   const say = (extra = {}) => { try { onProgress?.({ done: settled, total: out.length, groups: todo.length, ...extra, summary: tally(out) }); } catch { /* a bad listener must not stop a save */ } };
   const setRows = (idxs, status, reason, extra = {}) => { for (const i of idxs) { Object.assign(out[i], { status, reason }, extra); } };
   const stamps = ["SystemModstamp", "LastModifiedDate"].filter((n) => desc.fields.some((f) => f.name === n));
@@ -445,17 +565,17 @@ async function run(st, plan, { onProgress, shouldStop, timeoutMs }) {
   say({ phase: "start" });
   for (let gi = 0; gi < todo.length; gi++) {
     const idxs = todo[gi];
-    if (shouldStop?.() === true) { stop("you pressed Stop", gi); break; }
+    if (stopNow()) { stop("you pressed Stop", gi); break; }
     if (!(await readAllowChanges())) { stop("changes to Salesforce were turned off in Settings", gi); break; }
     let ident = null;
-    try { ident = await identityNow(api); } catch { /* handled below */ }
-    if (!ident || ident.userId !== st.ident.userId || (st.ident.orgId !== null && ident.orgId !== st.ident.orgId)) {
+    try { ident = await identityNow(conn); } catch { /* handled below */ }
+    if (!ident || ident.userId !== st.ident.userId || ident.orgId !== st.ident.orgId) {
       stop(ident ? "the signed-in user or the org is not the one from the preview" : "could not tell who is signed in", gi); break;
     }
     let send = idxs;
     if (kind === "update") {
       let now;
-      try { now = await readRecords(api, object, idxs.map((i) => st.rows[i].id), ["Id", ...stamps, ...st.fieldNames]); } catch { stop("the records could not be read again before saving", gi); break; }
+      try { now = await readRecords(conn, object, idxs.map((i) => st.rows[i].id), ["Id", ...stamps, ...st.fieldNames]); } catch { stop("the records could not be read again before saving", gi); break; }
       send = [];
       for (const i of idxs) {
         const rec = now.get(key15(st.rows[i].id)), snap = st.snaps[i];
@@ -467,16 +587,13 @@ async function run(st, plan, { onProgress, shouldStop, timeoutMs }) {
     }
     let bad = idxs.some((i) => out[i].status === "changed" || out[i].status === "failed");
     if (send.length) {
-      const records = send.map((i) => {
-        const r = st.rows[i], rec = { attributes: { type: object } };
-        if (kind === "update") rec.id = r.id;
-        for (const f of r.fields) rec[f.field] = f.new;
-        return rec;
-      });
       if (!(await readAllowChanges())) { setRows(send, "notsent", "Not sent: changes to Salesforce were turned off in Settings."); stop("changes to Salesforce were turned off in Settings", gi + 1); settled += idxs.length; say(); break; }
       let answer = null;
-      try { answer = await sendBatch(api, kind, records, timeoutMs); } catch { /* the answer never came or could not be read */ }
-      const verdict = answer ? classify(answer, records.length) : { kind: "unknown" };
+      const before = sentTotal;
+      sentTotal += send.length;
+      try { answer = await sendBatch(st, send, before, timeoutMs); } catch { /* the answer never came or could not be read */ }
+      if (answer?.blocked) { setRows(send, "notsent", "Not sent: the request did not match the preview."); stop("the request did not match the preview, so nothing was sent", gi + 1); settled += idxs.length; say(); break; }
+      const verdict = answer ? classify(answer, send.length) : { kind: "unknown" };
       if (verdict.kind === "results") {
         send.forEach((i, k) => {
           const res = verdict.results[k];
@@ -491,7 +608,7 @@ async function run(st, plan, { onProgress, shouldStop, timeoutMs }) {
         setRows(send, "failed", "Your Salesforce login has expired, nothing in this group was saved. Reload the Salesforce tab and make a new preview.");
         stop("your Salesforce login expired", gi + 1); settled += idxs.length; say(); break;
       } else {
-        await settleUnknown(st, out, send, types, timeoutMs);
+        await settleUnknown(st, out, send, types);
         stop("the answer from Salesforce did not arrive or could not be read, so the rest was not sent", gi + 1); settled += idxs.length; say(); break;
       }
     }
@@ -508,10 +625,10 @@ const UNKNOWN_UPDATE = "We do not know whether this was saved: the answer from S
 const UNKNOWN_CREATE = "We do not know whether this was created: the answer from Salesforce did not arrive or could not be read. Nothing was sent again. Look in Salesforce for it before you try again, or it may be created twice.";
 
 /** After a send whose answer was lost: for updates read the records again and say what is there now; for creates just say it is unknown. */
-async function settleUnknown(st, out, idxs, types, timeoutMs) {
+async function settleUnknown(st, out, idxs, types) {
   if (st.kind !== "update") { for (const i of idxs) Object.assign(out[i], { status: "unknown", reason: UNKNOWN_CREATE }); return; }
   let now = null;
-  try { now = await readRecords(st.api, st.object, idxs.map((i) => st.rows[i].id), ["Id", ...st.fieldNames]); } catch { /* cannot find out */ }
+  try { now = await readRecords(st.conn, st.object, idxs.map((i) => st.rows[i].id), ["Id", ...st.fieldNames]); } catch { /* cannot find out */ }
   for (const i of idxs) {
     const rec = now?.get(key15(st.rows[i].id)), fs = st.rows[i].fields;
     if (rec && fs.every((f) => sameValue(types.get(f.field), rec[f.field], f.new))) Object.assign(out[i], { status: "saved", reason: "Saved (found by reading the record again, because Salesforce's answer did not arrive)." });

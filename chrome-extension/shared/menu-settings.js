@@ -171,6 +171,17 @@ export async function readAllowChanges(storage = devStorage || browserStorage())
   } catch { return false; }
 }
 
+// Tells an open page when the stored switch changes (the browser's storage change event, when it has one). The page must read the
+// switch again with `readAllowChanges` when told; the event's own value is never used. Returns a function that stops listening.
+export function watchAllowChanges(onChange) {
+  let events = null;
+  try { events = globalThis.chrome?.storage?.onChanged || null; } catch { /* no events here */ }
+  if (typeof events?.addListener !== "function") return () => {};
+  const listener = (changes, area) => { if (area === "local" && changes && ALLOW_KEY in changes) { try { onChange(); } catch { /* a page's own listener must not break the others */ } } };
+  events.addListener(listener);
+  return () => { try { events.removeListener(listener); } catch { /* already gone */ } };
+}
+
 // `storage` can be a fake for tests: { get(key | [keys]) -> {key: value}, set({key: value}) }, promise based.
 // Pass null for "no storage". Leave it out to use the browser's.
 export function createSettingsStore(tools, storage = browserStorage()) {

@@ -6,9 +6,10 @@
 // `savePlan` in shared/org-write.js, which accepts only a plan a preview made there.
 // Text from the org is only ever put on the page with textContent. Needs shared/change-panel.css (and pack.css).
 // With the switch "Allow changes to Salesforce" off, the panel draws one sentence and no button of any kind.
-// Tools hide their own change buttons with `hideUnlessAllowed`.
+// Tools hide their own change buttons with `hideUnlessAllowed`. The switch is read again on every click on Save, and a panel that is
+// open turns into that sentence when the switch is turned off (the browser's storage change event, through menu-settings.js).
 
-import { readAllowChanges } from "./menu-settings.js";
+import { readAllowChanges, watchAllowChanges } from "./menu-settings.js";
 import { savePlan, checkConfirmation, WriteError, CHANGED_TEXT } from "./org-write.js";
 import { toCsv } from "./csv.js";
 
@@ -90,16 +91,30 @@ function download(name, text) {
 let panelSeq = 0;
 const stampName = () => new Date().toISOString().replace(/[:T]/g, "-").slice(0, 16);
 
+/** For one second after a click on Save, the second click of a double click is dropped: a quick save has already put the result (and
+ *  scrolled the page) under the pointer, and that click must not move the focus away from the result or press a button there. */
+function dropSecondClick() {
+  const ctl = new AbortController(), until = performance.now() + 1000;
+  const drop = (e) => { if (e.detail > 1 && performance.now() < until) { e.preventDefault(); e.stopImmediatePropagation(); } };
+  for (const type of ["mousedown", "mouseup", "click", "dblclick"]) document.addEventListener(type, drop, { capture: true, signal: ctl.signal });
+  setTimeout(() => ctl.abort(), 1000);
+}
+
+/** The one sentence shown when changes are turned off (with a link to the Settings). */
+function offNote() {
+  const mark = "the extension's Settings", at = OFF_TEXT.indexOf(mark);
+  const link = el("a", { href: new URL("../settings.html", import.meta.url).href, target: "_blank", rel: "noopener", text: mark });
+  link.addEventListener("click", (e) => { try { if (globalThis.chrome?.runtime?.openOptionsPage) { e.preventDefault(); chrome.runtime.openOptionsPage(); } } catch { /* the plain link still works */ } });
+  return el("p", { class: "cp-off", role: "status", tabindex: "-1" }, OFF_TEXT.slice(0, at), link, OFF_TEXT.slice(at + mark.length));
+}
+
 /** Draws the panel for `plan` (from planUpdate / planCreate) inside `container`. Resolves to { destroy() } once drawn.
  *  options: onDone(result) after a save ends. */
 export async function mountChangePanel(container, plan, { onDone } = {}) {
   container.replaceChildren();
   container.classList.add("change-panel");
   if (!(await readAllowChanges())) {
-    const mark = "the extension's Settings", at = OFF_TEXT.indexOf(mark);
-    const link = el("a", { href: new URL("../settings.html", import.meta.url).href, target: "_blank", rel: "noopener", text: mark });
-    link.addEventListener("click", (e) => { try { if (globalThis.chrome?.runtime?.openOptionsPage) { e.preventDefault(); chrome.runtime.openOptionsPage(); } } catch { /* the plain link still works */ } });
-    container.append(el("p", { class: "cp-off" }, OFF_TEXT.slice(0, at), link, OFF_TEXT.slice(at + mark.length)));
+    container.append(offNote());
     return { destroy() { container.replaceChildren(); } };
   }
   const create = plan.kind === "create";
@@ -107,13 +122,14 @@ export async function mountChangePanel(container, plan, { onDone } = {}) {
   const changing = plan.rows.filter((r) => r.status === "change");
   const skipped = plan.rows.filter((r) => r.status === "blocked");
   const leave = (e) => { e.preventDefault(); e.returnValue = LEAVE_TEXT; return LEAVE_TEXT; };
-  let started = false, stopRequested = false;
+  let started = false, stopRequested = false, stopWatching = () => {}, focusTarget = null;
+  const showOff = () => { stopWatching(); window.removeEventListener("beforeunload", leave); container.replaceChildren(offNote()); container.firstChild.focus(); };
 
   const heading = el("h2", { tabindex: "-1", text: `Review: ${plural(plan.counts.toSave, "record", "records")} to be ${verb}` });
   const org = el("p", { class: "cp-org" },
     el("strong", { text: plan.org.name }), " ",
     el("span", { class: plan.org.isSandbox ? "badge sbx" : "badge prod", text: plan.org.label || (plan.org.isSandbox ? "Sandbox" : "Production") }),
-    plan.org.known ? "" : " (we could not read this org's details, so it is treated as production)");
+    "");
   const counts = el("p", { class: "cp-counts", text: [`${plural(plan.counts.toSave, "record", "records")} will be ${verb}`, plan.counts.unchanged ? `${plural(plan.counts.unchanged, "record", "records")} already have these values` : "", skipped.length ? `${plural(skipped.length, "record", "records")} cannot be ${verb}` : ""].filter(Boolean).join(". ") + "." });
 
   const shown = changing.slice(0, SHOWN_RECORDS);
@@ -146,25 +162,31 @@ export async function mountChangePanel(container, plan, { onDone } = {}) {
   const typed = () => ({ count: countBox.value, orgName: nameBox.value });
   const refresh = () => {
     const c = checkConfirmation(plan, typed());
-    saveBtn.disabled = started || !c.ok;
-    const todo = [!c.countOk && countBox.value !== "" ? `Type ${plan.confirm.count} (the number of records) to confirm.` : "", !c.nameOk && nameBox.value !== "" ? "The org name does not match yet." : ""].filter(Boolean);
+    if (!started) saveBtn.disabled = !c.ok;
+    // say what is still missing for a box that has something in it, and for a box that is empty while the other one is right
+    const todo = [!c.countOk && (countBox.value !== "" || (c.nameOk && nameBox.value !== "")) ? `Type ${plan.confirm.count} (the number of records) to confirm.` : "", !c.nameOk && (nameBox.value !== "" || c.countOk) ? `Type the org's name (${plan.confirm.orgName}) to confirm.` : ""].filter(Boolean);
     help.textContent = c.ok ? "Ready. This will save to " + plan.org.name + "." : todo.join(" ");
   };
   countBox.addEventListener("input", refresh);
   nameBox.addEventListener("input", refresh);
-  const onEnter = (e) => { if (e.key === "Enter") { e.preventDefault(); if (!saveBtn.disabled) start(); } };
+  const onEnter = (e) => { if (e.key === "Enter") { e.preventDefault(); if (!saveBtn.disabled && !started) start(); } };
   countBox.addEventListener("keydown", onEnter);
   nameBox.addEventListener("keydown", onEnter);
-  saveBtn.addEventListener("click", () => { if (!saveBtn.disabled) start(); });
+  // After the first click the button is only marked as disabled (aria-disabled), so a second click of a double click still lands on it
+  // and the focus is put back on the progress or the result instead of being lost to the page.
+  saveBtn.addEventListener("click", () => { if (started) focusTarget?.focus(); else if (!saveBtn.disabled) start(); });
   stopBtn.addEventListener("click", () => { stopRequested = true; stopBtn.disabled = true; progressText.textContent = "Stopping after this group…"; });
 
   async function start() {
     if (started) return; // a second click or Enter does nothing
     started = true;
-    saveBtn.disabled = true; countBox.disabled = true; nameBox.disabled = true;
+    dropSecondClick();
+    if (!(await readAllowChanges())) { showOff(); return; } // the switch is read again now, not remembered from the preview
+    saveBtn.disabled = false; saveBtn.setAttribute("aria-disabled", "true"); countBox.disabled = true; nameBox.disabled = true;
     error.hidden = true;
     progressBox.hidden = false; stopBtn.hidden = false;
     progressText.textContent = "Starting…";
+    focusTarget = progressText;
     progressText.focus();
     window.addEventListener("beforeunload", leave);
     let result = null;
@@ -181,7 +203,7 @@ export async function mountChangePanel(container, plan, { onDone } = {}) {
       progressBox.hidden = true;
       error.textContent = e instanceof WriteError ? e.plain : "The save could not be started.";
       error.hidden = false;
-      if (e instanceof WriteError && (e.code === "NOT_CONFIRMED" || e.code === "RUN_ACTIVE")) { started = false; countBox.disabled = false; nameBox.disabled = false; refresh(); countBox.focus(); }
+      if (e instanceof WriteError && (e.code === "NOT_CONFIRMED" || e.code === "RUN_ACTIVE")) { started = false; saveBtn.removeAttribute("aria-disabled"); countBox.disabled = false; nameBox.disabled = false; refresh(); countBox.focus(); }
       else saveBtn.hidden = true;
       return;
     }
@@ -205,6 +227,7 @@ export async function mountChangePanel(container, plan, { onDone } = {}) {
       bad.length > SHOWN_RECORDS ? el("p", { class: "hint", text: `Showing the first ${SHOWN_RECORDS} of ${bad.length.toLocaleString("en-US")} records with problems. The download has all of them.` }) : null,
       el("div", { class: "actions" }, dl, create ? null : el("span", { class: "hint", text: "The old-values file from before the save is still available above." })),
       create ? null : el("p", { class: "hint", text: RESTORE_TEXT })].filter(Boolean));
+    focusTarget = head;
     head.focus();
   }
 
@@ -217,10 +240,11 @@ export async function mountChangePanel(container, plan, { onDone } = {}) {
     changing.length ? el("fieldset", { class: "cp-confirm" },
       el("legend", { text: "Confirm" }),
       el("div", { class: "cp-field" }, el("label", { for: `${uid}-count`, text: `Type the number of records to ${create ? "create" : "change"} (${plan.confirm.count})` }), countBox),
-      plan.confirm.needsOrgName ? el("div", { class: "cp-field" }, el("label", { for: `${uid}-name`, text: `This org is not a sandbox. Type its ${plan.confirm.orgNameKind} (${plan.confirm.orgName})` }), nameBox) : null,
+      plan.confirm.needsOrgName ? el("div", { class: "cp-field" }, el("label", { for: `${uid}-name`, text: `This org is not a sandbox. Type its name (${plan.confirm.orgName})` }), nameBox) : null,
       help, el("div", { class: "actions" }, saveBtn)) : null,
     error, progressBox, results].filter(Boolean));
   refresh();
   if (changing.length) countBox.focus(); else heading.focus();
-  return { destroy() { window.removeEventListener("beforeunload", leave); container.replaceChildren(); } };
+  stopWatching = watchAllowChanges(async () => { if (!started && !(await readAllowChanges())) showOff(); }); // never from the event's own value
+  return { destroy() { stopWatching(); window.removeEventListener("beforeunload", leave); container.replaceChildren(); } };
 }

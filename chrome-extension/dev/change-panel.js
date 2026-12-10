@@ -17,7 +17,10 @@ const LIVE = params.has("live");
 const $ = (id) => document.getElementById(id);
 const store = { on: true, async get() { return { allowChanges: store.on }; }, async set() {} };
 useDevStorage(store);
-$("switch").addEventListener("change", () => { store.on = $("switch").checked; if (current) show(current); }); // a panel already drawn is drawn again with the new switch
+// The browser tells an open panel when the switch changes through its storage change event; this page has none, so it stands one in.
+const storageListeners = new Set();
+if (!globalThis.chrome) globalThis.chrome = { storage: { onChanged: { addListener: (f) => storageListeners.add(f), removeListener: (f) => storageListeners.delete(f) } } };
+$("switch").addEventListener("change", () => { store.on = $("switch").checked; for (const f of storageListeners) f({ allowChanges: { newValue: store.on } }, "local"); });
 $("m-demo").setAttribute("aria-current", LIVE ? "false" : "page");
 $("m-live").setAttribute("aria-current", LIVE ? "page" : "false");
 $("where").textContent = LIVE ? "Live: through this dev server" : "Demo: a fake org in memory";
