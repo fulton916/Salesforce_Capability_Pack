@@ -17,8 +17,12 @@ const SF_HOST = /(^|\.)(salesforce|force|salesforce-setup|cloudforce|visualforce
 // Cookie domains to search, in order, for the API-capable session of an org.
 const SESSION_DOMAINS = ["salesforce.com", "salesforce-setup.com", "cloudforce.com", "salesforce.mil", "cloudforce.mil", "sfcrmproducts.cn", "force.com"];
 
+// A plain host name: dot-separated labels of letters, digits and hyphens (no empty label, none starting or ending
+// with a hyphen, at most 63 characters each, 253 in all). Nothing else (no path, port, user@, %, space, trailing dot).
+const PLAIN_HOST = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$/i;
+
 export function isSalesforceHost(host) {
-  return typeof host === "string" && SF_HOST.test(host);
+  return typeof host === "string" && host.length <= 253 && PLAIN_HOST.test(host) && SF_HOST.test(host);
 }
 
 // Lightning, Visualforce and help-site sessions are not valid for the REST API.
