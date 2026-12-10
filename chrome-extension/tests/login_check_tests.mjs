@@ -1,0 +1,535 @@
+// Copyright (c) 2026 Sean R Fulton. All rights reserved. No permission is granted to use, copy, modify,
+// or distribute this software without written permission.
+
+// Offline tests for "Why can't this user log in?". Called from run_tests.mjs with its shared `test` function.
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import path from "node:path";
+
+import { TOOLS } from "../shared/tool-list.js";
+import { FEEDBACK_TOOLS } from "../shared/feedback.js";
+import {
+  statusInfo, howInfo, annotateLogins, hoursOf, dayWords, insideHours, ipInRanges, signInRule, analyze, copyText, copyWithFallback, demoModel,
+  setupUrl, whenStamp, clock, zoneParts, errorWords, PlainError, connectErrorWords, SessionLookupError, FACTS_SCHEMA,
+} from "../tools/login-check/login-check-logic.js";
+import { readLoginFacts, loginHistoryQuery, profileQuery, userLoginQuery, verificationQuery, assignmentQuery } from "../tools/login-check/login-check-read.js";
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const ext = (...p) => path.join(here, "..", ...p);
+const read = (f) => readFileSync(f, "utf-8");
+
+const NOW = new Date("2026-12-09T20:00:00Z"); // Wednesday 12:00 in Los Angeles
+const TZ = "UTC";
+const demo = demoModel(NOW);
+const byName = (n) => Object.values(demo.facts).find((f) => f.user.name.startsWith(n));
+const A = (n, now = NOW) => analyze(byName(n), { now, timeZone: TZ });
+const week = (s, e) => Object.fromEntries(["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"].flatMap((d) => [[`${d}Start`, s], [`${d}End`, e]]));
+
+// ---------- a fake org for the reader ----------
+
+const UID = "005000000000099AAA";
+function fakeApi(over = {}) {
+  const seen = [];
+  return {
+    apiVersion: "67.0",
+    seen,
+    async get() { return [{ version: "67.0" }]; },
+    async query(soql, opts = {}) {
+      seen.push({ soql, tooling: opts.tooling === true });
+      for (const [re, res] of Object.entries(over)) {
+        if (new RegExp(re).test(soql)) {
+          if (res instanceof Error) throw res;
+          return { records: res };
+        }
+      }
+      if (/FROM User WHERE/.test(soql)) return { records: [{ Id: UID, Name: "Test Person", Username: "test.person@example.com", IsActive: true, ProfileId: "00e000000000009AAA", Profile: { Name: "Standard User" }, LastLoginDate: null }] };
+      if (/FROM UserLogin/.test(soql)) return { records: [{ UserId: UID, IsFrozen: false, IsPasswordLocked: false }] };
+      if (/FROM LoginHistory/.test(soql)) return { records: [{ Id: "0Ya1", LoginTime: "2026-12-09T10:00:00.000+0000", LoginType: "Application", LoginSubType: "", SourceIp: "192.0.2.5", Status: "Success", Application: "Browser", Browser: "Chrome", Platform: "Mac", AuthMethodReference: null, CountryIso: "US" }] };
+      if (/FROM VerificationHistory/.test(soql)) return { records: [] };
+      if (/FROM Profile/.test(soql)) return { records: [{ Id: "00e000000000009AAA", Metadata: { loginHours: null, loginIpRanges: [] } }] };
+      if (/FROM Organization/.test(soql)) return { records: [{ TimeZoneSidKey: "America/Los_Angeles" }] };
+      if (/FROM PermissionSetAssignment/.test(soql)) return { records: [] };
+      throw new Error(`unexpected query: ${soql}`);
+    },
+  };
+}
+const PICK = { id: UID, name: "Test Person" };
+
+export async function run(test) {
+  // ===== plain words for statuses and sign-in types =====
+
+  await test("login: statuses seen in a real org map to plain kinds; Salesforce's own text is kept", () => {
+    assert.equal(statusInfo("Success").ok, true);
+    assert.equal(statusInfo("Invalid Password").kind, "wrongPassword");
+    assert.equal(statusInfo("Failed: Computer activation required").kind, "verification");
+    assert.equal(statusInfo("Password Lockout").kind, "locked");
+    assert.equal(statusInfo("Failed: Login Hours").kind, "hours");
+    assert.equal(statusInfo("Failed: Not located in a trusted IP range").kind, "ip");
+    assert.equal(statusInfo("Failed: SAML assertion invalid").kind, "sso");
+    assert.equal(statusInfo("Failed: Computer activation required").own, "Failed: Computer activation required");
+  });
+
+  await test("login: an unknown status is shown as it is, never as fine", () => {
+    const s = statusInfo("Failed: Something New 42");
+    assert.equal(s.kind, "other");
+    assert.equal(s.ok, false);
+    assert.ok(s.words.includes("Failed: Something New 42"));
+    assert.equal(statusInfo("").ok, false);
+  });
+
+  await test("login: integration and API sign-ins are told apart from a person's browser sign-in", () => {
+    assert.equal(howInfo({ type: "Application", subType: "" }).integration, false);
+    assert.equal(howInfo({ type: "Application", subType: "" }).how, "Browser sign-in");
+    assert.equal(howInfo({ type: "Other Apex API", subType: "SOAP API" }).integration, true);
+    assert.equal(howInfo({ type: "Remote Access 2.0", subType: "OAuth JWT Bearer" }).integration, true);
+    assert.equal(howInfo({ type: "Remote Access 2.0", subType: "OAuth Refresh Token" }).integration, true);
+    assert.equal(howInfo({ type: "Remote Access Client", subType: "OAuth Web Server" }).integration, false);
+    assert.equal(howInfo({ type: "SAML Idp Initiated SSO", subType: "" }).how, "Single sign-on");
+    assert.equal(howInfo({ type: "Something Else", subType: "" }).how, "Something Else");
+  });
+
+  await test("login: sign-ins are sorted newest first", () => {
+    const rows = annotateLogins([{ time: "2026-01-01T00:00:00Z", statusText: "Success" }, { time: "2026-03-01T00:00:00Z", statusText: "Invalid Password" }]);
+    assert.equal(rows[0].time, "2026-03-01T00:00:00Z");
+    assert.equal(rows[0].status.kind, "wrongPassword");
+  });
+
+  // ===== login hours and IP ranges =====
+
+  await test("hours: null or empty means none set; minutes after midnight (numbers or text) read as times", () => {
+    assert.equal(hoursOf(null), null);
+    assert.equal(hoursOf({}), null);
+    const d = hoursOf({ ...week("480", "1020") });
+    assert.equal(d[3].start, 480);
+    assert.equal(dayWords(d[3]).text, "8:00 AM to 5:00 PM");
+    assert.equal(clock(0), "12:00 AM");
+    assert.equal(clock(780), "1:00 PM");
+    assert.equal(dayWords({ start: 0, end: 1440 }).kind, "allDay");
+  });
+
+  await test("hours: inside and outside are told in the org's time zone, not UTC", () => {
+    const days = hoursOf(week(480, 1020)); // 8:00 to 17:00 in the org's zone
+    assert.equal(insideHours(days, new Date("2026-12-09T20:00:00Z"), "America/Los_Angeles").state, "inside"); // 12:00 there
+    assert.equal(insideHours(days, new Date("2026-12-10T03:00:00Z"), "America/Los_Angeles").state, "outside"); // 19:00 there
+    assert.equal(insideHours(days, new Date("2026-12-09T20:00:00Z"), "UTC").state, "outside", "20:00 UTC is outside 8 to 17");
+    assert.deepEqual(zoneParts(new Date("2026-12-09T20:00:00Z"), "America/Los_Angeles"), { day: 3, minutes: 720 });
+  });
+
+  await test("hours: a missing or equal start and end, or an unknown zone, is unsure, never guessed", () => {
+    const days = hoursOf({ ...week(480, 1020), saturdayStart: 0, saturdayEnd: 0, sundayStart: null, sundayEnd: null });
+    assert.equal(insideHours(days, new Date("2026-12-12T20:00:00Z"), "UTC").state, "unsure"); // a Saturday
+    assert.equal(insideHours(days, new Date("2026-12-13T20:00:00Z"), "UTC").state, "unsure"); // a Sunday
+    assert.equal(insideHours(days, NOW, "").state, "unsure");
+    assert.equal(insideHours(days, NOW, "Not/AZone").state, "unsure");
+    assert.equal(insideHours(null, NOW, "UTC").state, "unsure");
+  });
+
+  await test("hours: a window that passes midnight works", () => {
+    const days = hoursOf(week(1320, 360)); // 22:00 to 06:00
+    assert.equal(insideHours(days, new Date("2026-12-09T23:00:00Z"), "UTC").state, "inside");
+    assert.equal(insideHours(days, new Date("2026-12-09T05:00:00Z"), "UTC").state, "inside");
+    assert.equal(insideHours(days, new Date("2026-12-09T12:00:00Z"), "UTC").state, "outside");
+  });
+
+  await test("ip: an IPv4 address is checked against the ranges; anything else is null", () => {
+    const r = [{ start: "198.51.100.0", end: "198.51.100.255" }];
+    assert.equal(ipInRanges("198.51.100.7", r), true);
+    assert.equal(ipInRanges("203.0.113.9", r), false);
+    assert.equal(ipInRanges("2001:db8::1", r), null);
+    assert.equal(ipInRanges("203.0.113.9", []), null);
+    assert.equal(ipInRanges("300.1.1.1", r), null);
+    assert.equal(ipInRanges("203.0.113.9", [{ start: "x", end: "y" }]), null);
+  });
+
+  // ===== the headlines =====
+
+  await test("headline: inactive user", () => {
+    const r = A("Ines");
+    assert.equal(r.headline.key, "inactive");
+    assert.match(r.headline.text, /inactive/);
+    assert.equal(r.headline.tone, "bad");
+    assert.equal(r.link, "user");
+  });
+
+  await test("headline: frozen user, with Unfreeze as the next step", () => {
+    const r = A("Frank");
+    assert.equal(r.headline.key, "frozen");
+    assert.match(r.headline.text, /frozen/);
+    assert.ok(r.todo.join(" ").includes("Unfreeze"));
+  });
+
+  await test("headline: locked out by wrong passwords, ahead of the failed sign-ins", () => {
+    const r = A("Lena");
+    assert.equal(r.headline.key, "locked");
+    assert.match(r.headline.text, /locked out/);
+    assert.ok(r.alsoFound.some((t) => /locked/.test(t)), "the refused sign-in is listed as also found");
+  });
+
+  await test("headline: the last attempt had a wrong password", () => {
+    const r = A("Walt");
+    assert.equal(r.headline.key, "last-wrongPassword");
+    assert.match(r.headline.text, /wrong password/i);
+    assert.ok(r.todo.join(" ").includes("Reset Password"));
+  });
+
+  await test("headline: right now outside login hours (the profile's, in the org's time zone), with the hours listed", () => {
+    const r = A("Hana");
+    assert.equal(r.headline.key, "hoursNow");
+    assert.match(r.headline.text, /outside the login hours/);
+    assert.equal(r.link, "profile");
+    assert.equal(r.hours.state, "set");
+    assert.equal(r.hours.rows.length, 7);
+    assert.match(r.hours.text, /America\/Los_Angeles/);
+    assert.match(r.hours.text, /outside the login hours/);
+  });
+
+  await test("headline: a failed sign-in for login hours is named even when now is inside the hours", () => {
+    const f = structuredClone(byName("Hana"));
+    f.profile.loginHours = week(0, 1440);
+    const r = analyze(f, { now: NOW, timeZone: TZ });
+    assert.equal(r.headline.key, "last-hours");
+    assert.match(r.headline.text, /login hours/);
+  });
+
+  await test("headline: IP address not allowed, with the ranges and a comparison for the refused address", () => {
+    const r = A("Ivan");
+    assert.equal(r.headline.key, "last-ip");
+    assert.match(r.headline.text, /IP address is not allowed/);
+    assert.equal(r.ips.state, "set");
+    assert.match(r.ips.note, /outside these ranges/);
+    assert.ok(r.todo.join(" ").includes("trusted IP ranges"));
+  });
+
+  await test("headline: verification not finished, with the verification history line", () => {
+    const r = A("Vera");
+    assert.equal(r.headline.key, "last-verification");
+    assert.match(r.headline.text, /Verification not finished/i);
+    assert.match(r.verificationNote, /InProgress/);
+  });
+
+  await test("headline: single sign-on problem points at the identity provider", () => {
+    const r = A("Sam");
+    assert.equal(r.headline.key, "last-sso");
+    assert.ok(r.todo.join(" ").includes("identity provider"));
+  });
+
+  await test("headline: a success after the last failure changes the story, and says so", () => {
+    const r = A("Fiona");
+    assert.equal(r.headline.key, "recovered");
+    assert.equal(r.headline.tone, "ok");
+    assert.match(r.headline.text, /last sign-in worked/);
+    assert.match(r.headline.text, /after a failed attempt/);
+    assert.match(r.headline.text, /wrong password/i);
+  });
+
+  await test("headline: an old failure behind a success is not the story", () => {
+    const f = structuredClone(byName("Fiona"));
+    f.logins.rows = f.logins.rows.map((x, i) => (i === 0 ? x : { ...x, time: new Date(NOW.getTime() - (40 + i) * 86400000).toISOString() }));
+    assert.equal(analyze(f, { now: NOW, timeZone: TZ }).headline.key, "nothing");
+  });
+
+  await test("headline: nothing found says what was checked and what cannot be seen", () => {
+    const r = A("Nora");
+    assert.equal(r.headline.key, "nothing");
+    assert.match(r.headline.text, /found nothing/);
+    const checked = r.checked.join("\n");
+    assert.match(checked, /active/);
+    assert.match(checked, /not frozen/);
+    assert.match(checked, /not locked out/);
+    assert.match(checked, /Login History/);
+    const cannot = r.cannotSee.join("\n");
+    assert.match(cannot, /never reach Login History/);
+    assert.match(cannot, /"no failed sign-ins" is not proof/);
+    assert.match(cannot, /passkey/);
+    assert.ok(r.todo.length >= 1);
+  });
+
+  await test("headline: parts that could not be read are said, and nothing is shown as fine", () => {
+    const r = analyze(byName("Una"), { now: NOW, timeZone: TZ });
+    assert.equal(r.headline.key, "nothing");
+    const cannot = r.cannotSee.join("\n");
+    assert.match(cannot, /frozen or locked out \(that part could not be read\)/);
+    assert.match(cannot, /Login History \(it could not be read/);
+    assert.match(cannot, /Verification History \(it could not be read/);
+    assert.match(cannot, /login hours and IP ranges \(that part could not be read\)/);
+    assert.ok(!r.checked.join("\n").match(/not frozen|no login hours|no sign-ins/), "an unreadable part is never listed as checked");
+    assert.equal(r.hours.state, "unreadable");
+    assert.equal(r.ips.state, "unreadable");
+    assert.match(r.rule.headline, /could not read/);
+    assert.equal(r.rule.state, "unsure");
+  });
+
+  await test("headline: an integration's failures are also found, not the headline, and a person's browser sign-in decides", () => {
+    const f = structuredClone(byName("Nora"));
+    f.logins.rows = [
+      { id: "a", time: "2026-12-09T19:00:00Z", type: "Other Apex API", subType: "SOAP API", statusText: "Invalid Password", ip: "192.0.2.1", application: "N/A", browser: "CURL", platform: "Unknown", country: "US", authMethod: "" },
+      { id: "b", time: "2026-12-09T08:00:00Z", type: "Application", subType: "", statusText: "Success", ip: "192.0.2.2", application: "Browser", browser: "Chrome", platform: "Mac", country: "US", authMethod: "" },
+    ];
+    const r = analyze(f, { now: NOW, timeZone: TZ });
+    assert.equal(r.headline.key, "nothing");
+    assert.ok(r.alsoFound.some((t) => /integration or API failed/.test(t)));
+  });
+
+  await test("headline: several reasons keep the most decisive first and list the rest", () => {
+    const f = structuredClone(byName("Frank"));
+    f.user.isActive = false;
+    const r = analyze(f, { now: NOW, timeZone: TZ });
+    assert.equal(r.headline.key, "inactive");
+    assert.ok(r.alsoFound.some((t) => /frozen/.test(t)));
+  });
+
+  // ===== the sign-in rule (passkey) =====
+
+  await test("rule: a privileged user is named with where the permission comes from, and no dates", () => {
+    const rule = signInRule(byName("Paul"));
+    assert.equal(rule.state, "yes");
+    const text = rule.lines.join("\n");
+    assert.match(text, /System Administrator/);
+    assert.match(text, /Modify All Data from the permission set group "Platform Admin Group"/);
+    assert.match(text, /no other choice/);
+    assert.match(text, /extension from Salesforce/);
+    assert.match(text, /cannot see whether your org has one/);
+    assert.match(text, /identity provider must send/);
+    assert.match(text, /005388907/);
+    assert.ok(!/\b(20\d\d|January|February|March|April|May|June|July|August|September|October|November|December)\b/.test(rule.headline + text), "no enforcement dates");
+  });
+
+  await test("rule: a clone of System Administrator is recognised by its permissions only, and says so", () => {
+    const f = structuredClone(byName("Nora"));
+    f.grants = { state: "read", sysAdminProfile: false, items: [{ perm: "Author Apex", label: "Author Apex", via: { kind: "profile", label: "Admin Clone" } }] };
+    const rule = signInRule(f);
+    assert.equal(rule.state, "yes");
+    assert.match(rule.lines.join("\n"), /cloned from System Administrator cannot be recognised/);
+    assert.match(rule.lines.join("\n"), /Author Apex from the profile "Admin Clone"/);
+  });
+
+  await test("rule: a user without those permissions is not privileged, and the page does not claim more", () => {
+    const rule = signInRule(byName("Nora"));
+    assert.equal(rule.state, "no");
+    assert.match(rule.headline, /does not look privileged/);
+    assert.match(rule.lines.join("\n"), /other sign-in rules .* are not read here/);
+  });
+
+  // ===== the copy for a ticket =====
+
+  const copy = (n) => { const f = byName(n); return copyText(f, analyze(f, { now: NOW, timeZone: TZ }), { orgName: "Demo org", now: NOW, timeZone: TZ }); };
+
+  await test("copy: plain text with the user, the reason, what to do and what cannot be seen", () => {
+    const t = copy("Walt");
+    assert.match(t, /^Why can't this user log in\?/);
+    assert.match(t, /User: Walt Wrong \(walt\.wrong@example\.com\), profile Standard User/);
+    assert.match(t, /Reason: The last sign-in attempt failed/);
+    assert.match(t, /What to do:\n- /);
+    assert.match(t, /Salesforce's status text: Invalid Password/);
+    assert.match(t, /Cannot be seen:/);
+    assert.match(t, /Checked: Dec 9, 2026, 8:00 PM UTC/);
+  });
+
+  await test("copy: no IP address unless the reason is the IP address", () => {
+    for (const n of ["Ines", "Frank", "Lena", "Walt", "Hana", "Vera", "Sam", "Fiona", "Nora", "Paul", "Una"]) {
+      assert.ok(!/\b\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}\b/.test(copy(n)), `${n}: no IP address in the copied text`);
+    }
+    assert.match(copy("Ivan"), /Address that was refused: 203\.0\.113\.9/);
+  });
+
+  await test("copy: the hours are copied only when they are the reason; a read that failed is said", () => {
+    assert.match(copy("Hana"), /Monday: /);
+    assert.ok(!/Monday: /.test(copy("Nora")));
+    assert.match(copy("Una"), /could not be read/);
+  });
+
+  await test("copy: copyWithFallback answers plainly when the clipboard fails", async () => {
+    assert.deepEqual(await copyWithFallback("x", { writeText: async () => {} }), { copied: true });
+    assert.deepEqual(await copyWithFallback("x", { writeText: async () => { throw new Error("no"); } }), { copied: false });
+    assert.deepEqual(await copyWithFallback("x", null), { copied: false });
+  });
+
+  // ===== the reader =====
+
+  await test("reader: every query is a SELECT, the profile read is one row through Tooling, and the user comes first", async () => {
+    const api = fakeApi();
+    const facts = await readLoginFacts(api, PICK, { now: NOW });
+    assert.equal(facts.schema, FACTS_SCHEMA);
+    assert.ok(api.seen.every((q) => /^SELECT /.test(q.soql)), "SELECT only");
+    assert.match(api.seen[0].soql, /FROM User WHERE Id = '005000000000099AAA'/);
+    const prof = api.seen.filter((q) => /FROM Profile/.test(q.soql));
+    assert.equal(prof.length, 1);
+    assert.equal(prof[0].tooling, true);
+    assert.equal(prof[0].soql, "SELECT Id, Metadata FROM Profile WHERE Id = '00e000000000009AAA'");
+    assert.equal(api.seen.filter((q) => q.tooling).length, 1);
+    assert.equal(facts.orgTimeZone, "America/Los_Angeles");
+    assert.equal(facts.user.profile, "Standard User");
+    assert.equal(facts.logins.rows[0].statusText, "Success");
+    assert.equal(facts.profile.state, "read");
+    assert.equal(facts.profile.loginHours, null);
+    assert.deepEqual(facts.problems, []);
+  });
+
+  await test("reader: the query texts name the fields from the issue", () => {
+    const q = loginHistoryQuery(UID);
+    for (const f of ["UserId = '005000000000099AAA'", "LoginTime", "LoginType", "LoginSubType", "SourceIp", "Status", "Application", "Browser", "Platform", "AuthMethodReference", "CountryIso", "ORDER BY LoginTime DESC LIMIT 50"]) assert.ok(q.includes(f), f);
+    assert.equal(userLoginQuery(UID), "SELECT UserId, IsFrozen, IsPasswordLocked FROM UserLogin WHERE UserId = '005000000000099AAA'");
+    const v = verificationQuery(UID);
+    for (const f of ["VerificationTime", "VerificationMethod", "Activity", "Status", "Policy", "LoginHistoryId", "Remarks", "LIMIT 20"]) assert.ok(v.includes(f), f);
+    assert.match(assignmentQuery(UID), /PermissionSet\.PermissionsModifyAllData.*PermissionSet\.PermissionsAuthorApex/);
+    assert.ok(!/ExpirationDate/.test(assignmentQuery(UID, false)));
+    assert.equal(profileQuery("00eX"), "SELECT Id, Metadata FROM Profile WHERE Id = '00eX'");
+  });
+
+  await test("reader: lock state, hours, IP ranges and sign-ins are read into facts", async () => {
+    const api = fakeApi({
+      "FROM UserLogin": [{ UserId: UID, IsFrozen: true, IsPasswordLocked: true }],
+      "FROM Profile": [{ Id: "x", Metadata: { loginHours: { mondayStart: 480, mondayEnd: 1020 }, loginIpRanges: [{ startAddress: "10.0.0.0", endAddress: "10.0.0.255", description: "Office" }] } }],
+    });
+    const f = await readLoginFacts(api, PICK, { now: NOW });
+    assert.deepEqual(f.userLogin, { state: "read", isFrozen: true, isPasswordLocked: true });
+    assert.equal(f.profile.loginHours.mondayStart, 480);
+    assert.deepEqual(f.profile.ipRanges, [{ start: "10.0.0.0", end: "10.0.0.255", description: "Office" }]);
+    assert.equal(analyze(f, { now: NOW, timeZone: TZ }).headline.key, "frozen");
+  });
+
+  await test("reader: where the privileged permission comes from (profile, set, group), expired and revoked ones left out", async () => {
+    const perm = (o) => ({ Label: "x", Type: "Regular", IsOwnedByProfile: false, Profile: null, PermissionsModifyAllData: false, PermissionsViewAllData: false, PermissionsCustomizeApplication: false, PermissionsAuthorApex: false, ...o });
+    const api = fakeApi({
+      "FROM PermissionSetAssignment": [
+        { PermissionSetId: "0PS1", PermissionSetGroupId: null, IsActive: true, IsRevoked: false, ExpirationDate: null, PermissionSet: perm({ Label: "X", IsOwnedByProfile: true, Profile: { Name: "System Administrator" }, PermissionsModifyAllData: true }) },
+        { PermissionSetId: "0PS2", PermissionSetGroupId: "0PG2", IsActive: true, IsRevoked: false, ExpirationDate: null, PermissionSet: perm({ Label: "Dev Group", Type: "Group", PermissionsAuthorApex: true }) },
+        { PermissionSetId: "0PS3", PermissionSetGroupId: null, IsActive: true, IsRevoked: false, ExpirationDate: "2020-01-01T00:00:00Z", PermissionSet: perm({ Label: "Old Set", PermissionsViewAllData: true }) },
+        { PermissionSetId: "0PS4", PermissionSetGroupId: null, IsActive: false, IsRevoked: true, ExpirationDate: null, PermissionSet: perm({ Label: "Revoked Set", PermissionsCustomizeApplication: true }) },
+        { PermissionSetId: "0PS5", PermissionSetGroupId: null, IsActive: true, IsRevoked: false, ExpirationDate: null, PermissionSet: perm({ Label: "Session Set", Type: "Session", PermissionsViewAllData: true }) },
+        { PermissionSetId: "0PS6", PermissionSetGroupId: null, IsActive: true, IsRevoked: false, ExpirationDate: null, PermissionSet: perm({ Label: "Plain Set", PermissionsCustomizeApplication: true }) },
+      ],
+    });
+    const g = (await readLoginFacts(api, PICK, { now: NOW })).grants;
+    assert.equal(g.sysAdminProfile, true);
+    assert.deepEqual(g.items.map((i) => `${i.perm}|${i.via.kind}|${i.via.label}`), [
+      "Modify All Data|profile|System Administrator", "Author Apex|group|Dev Group", "Customize Application|set|Plain Set",
+    ]);
+    assert.ok(g.notes.some((n) => /Session Set/.test(n)));
+  });
+
+  await test("reader: assignment dates the org refuses are left off and the read tried again", async () => {
+    let n = 0;
+    const api = fakeApi();
+    const base = api.query.bind(api);
+    api.query = async (soql, o) => {
+      if (/FROM PermissionSetAssignment/.test(soql) && /IsRevoked/.test(soql)) { n++; throw Object.assign(new Error("No such column 'IsRevoked'"), { errorCode: "INVALID_FIELD" }); }
+      return base(soql, o);
+    };
+    const f = await readLoginFacts(api, PICK, { now: NOW });
+    assert.equal(n, 1);
+    assert.equal(f.grants.state, "read");
+  });
+
+  await test("reader: each part that cannot be read becomes unreadable with its raw text; the page never shows it as fine", async () => {
+    const refuse = (m) => Object.assign(new Error(m), { errorCode: "INSUFFICIENT_ACCESS" });
+    const api = fakeApi({
+      "FROM UserLogin": refuse("no UserLogin"), "FROM LoginHistory": refuse("no LoginHistory"), "FROM VerificationHistory": new Error("sObject type 'VerificationHistory' is not supported"),
+      "FROM Profile": refuse("no Profile"), "FROM Organization": refuse("no org"), "FROM PermissionSetAssignment": refuse("no assignments"),
+    });
+    const f = await readLoginFacts(api, PICK, { now: NOW });
+    for (const k of ["userLogin", "logins", "verifications", "profile", "grants"]) assert.equal(f[k].state, "unreadable", k);
+    assert.equal(f.orgTimeZone, "");
+    assert.equal(f.problems.length, 6);
+    assert.ok(f.problems.every((p) => p.raw));
+    const r = analyze(f, { now: NOW, timeZone: TZ });
+    assert.equal(r.headline.key, "nothing");
+    assert.ok(r.cannotSee.length >= 5);
+    assert.ok(!r.checked.some((c) => /not frozen|no login hours/.test(c)));
+  });
+
+  await test("reader: an empty Login History is said, and an unreadable org time zone makes login hours unsure", async () => {
+    const api = fakeApi({
+      "FROM LoginHistory": [], "FROM Organization": new Error("no org"),
+      "FROM Profile": [{ Id: "x", Metadata: { loginHours: { mondayStart: 480, mondayEnd: 1020, wednesdayStart: 480, wednesdayEnd: 1020 }, loginIpRanges: [] } }],
+    });
+    const f = await readLoginFacts(api, PICK, { now: NOW });
+    const r = analyze(f, { now: NOW, timeZone: TZ });
+    assert.ok(r.checked.some((c) => /no sign-ins of this user were found/.test(c)));
+    assert.equal(r.hours.nowState, "unsure");
+    assert.equal(r.headline.key, "nothing", "unsure hours are not a reason");
+    assert.match(r.hours.text, /cannot tell whether right now is inside/);
+  });
+
+  await test("reader: a user who is not found and a bad Id are plain errors; a 401 is passed on", async () => {
+    await assert.rejects(readLoginFacts(fakeApi({ "FROM User WHERE": [] }), PICK), (e) => e instanceof PlainError && /could not be found/.test(e.message));
+    await assert.rejects(readLoginFacts(fakeApi(), { id: "bad id" }), (e) => e instanceof PlainError);
+    const e401 = Object.assign(new Error("Your Salesforce session has expired."), { status: 401 });
+    await assert.rejects(readLoginFacts(fakeApi({ "FROM LoginHistory": e401 }), PICK), (e) => e.status === 401);
+    assert.equal(errorWords(e401, "x").message, "Your Salesforce session has expired.");
+    assert.deepEqual(errorWords(new TypeError("boom"), "Could not read."), { message: "Could not read.", raw: "boom" });
+    assert.match(connectErrorWords(new SessionLookupError(""), "x.my.salesforce.com").message, /No Salesforce session found for x\.my\.salesforce\.com/);
+  });
+
+  // ===== links and times =====
+
+  await test("links: Setup addresses only for a Salesforce host and matching Id prefixes", () => {
+    assert.equal(setupUrl("acme.my.salesforce.com", "user", "005000000000099AAA"), "https://acme.my.salesforce.com/lightning/setup/ManageUsers/page?address=%2F005000000000099AAA%3Fnoredirect%3D1%26isUserEntityOverride%3D1");
+    assert.equal(setupUrl("acme.my.salesforce.com", "profile", "00e000000000009AAA"), "https://acme.my.salesforce.com/lightning/setup/EnhancedProfiles/page?address=%2F00e000000000009AAA");
+    assert.equal(setupUrl("evil.example.com", "user", "005000000000099AAA"), null);
+    assert.equal(setupUrl("acme.my.salesforce.com/x", "user", "005000000000099AAA"), null);
+    assert.equal(setupUrl("acme.my.salesforce.com", "user", "00e000000000009AAA"), null);
+    assert.equal(setupUrl("acme.my.salesforce.com", "profile", "005000000000099AAA"), null);
+    assert.equal(setupUrl("acme.my.salesforce.com", "user", "x"), null);
+  });
+
+  await test("times: a time always carries its time zone", () => {
+    assert.equal(whenStamp(NOW, "UTC"), "Dec 9, 2026, 8:00 PM UTC");
+    assert.match(whenStamp(NOW, "America/Los_Angeles"), /12:00 PM PST/);
+  });
+
+  // ===== demo =====
+
+  await test("demo: covers every case in the brief, and every user answers", () => {
+    const names = Object.values(demo.facts).map((f) => f.user.name);
+    for (const n of ["Ines", "Frank", "Lena", "Walt", "Hana", "Ivan", "Vera", "Sam", "Fiona", "Nora", "Paul", "Una"]) assert.ok(names.some((x) => x.startsWith(n)), n);
+    assert.equal(demo.users.length, 12);
+    assert.equal(demo.users.filter((u) => !u.isActive).length, 1);
+    const keys = Object.values(demo.facts).map((f) => analyze(f, { now: NOW, timeZone: TZ }).headline.key);
+    for (const k of ["inactive", "frozen", "locked", "last-wrongPassword", "hoursNow", "last-ip", "last-verification", "last-sso", "recovered", "nothing"]) assert.ok(keys.includes(k), k);
+    assert.equal(demo.hints.length, 12);
+  });
+
+  await test("demo: the hours case is outside the hours at any time of day", () => {
+    for (const iso of ["2026-12-09T00:30:00Z", "2026-12-09T07:10:00Z", "2026-12-09T20:00:00Z", "2026-12-09T23:45:00Z", "2026-12-09T06:59:00Z"]) {
+      const now = new Date(iso);
+      const hana = Object.values(demoModel(now).facts).find((x) => x.user.name.startsWith("Hana"));
+      assert.equal(analyze(hana, { now, timeZone: TZ }).headline.key, "hoursNow", iso);
+    }
+  });
+
+  // ===== registration, files and the read-only guards =====
+
+  await test("login-check: registered after 'Where does a user get this permission?' with the exact feedback label", () => {
+    const i = TOOLS.findIndex((t) => t.id === "login-check");
+    assert.ok(i > 0);
+    assert.equal(TOOLS[i - 1].id, "who-grants");
+    assert.equal(TOOLS[i].page, "tools/login-check/login-check.html");
+    assert.equal(TOOLS[i].title, "Why can't this user log in?");
+    assert.ok(!TOOLS[i].group, "a normal tool, not a developer tool");
+    assert.equal(FEEDBACK_TOOLS.login, "Why can't this user log in? (extension)");
+    for (const f of ["bug.yml", "enhancement.yml"]) assert.ok(read(path.join(here, "../..", ".github/ISSUE_TEMPLATE", f)).replace(/\r\n/g, "\n").includes("- Why can't this user log in? (extension)\n"), f);
+    assert.ok(read(ext("tools/login-check/login-check.js")).includes("FEEDBACK_TOOLS.login"));
+  });
+
+  await test("login-check: the page, its files and the guards (no innerHTML, no storage, SELECT only, no import from another tool)", () => {
+    const html = read(ext("tools/login-check/login-check.html"));
+    assert.ok(html.includes("<title>Why can't this user log in?</title>"));
+    assert.ok(html.includes('id="feedback"') && html.includes("../../shared/pack.css") && html.includes("../../shared/user-picker.css"));
+    for (const id of ["failedOnly", "copy", "headline", "loginTable", "ruleHeadline"]) assert.ok(html.includes(`id="${id}"`), id);
+    for (const f of ["login-check.js", "login-check-read.js", "login-check-logic.js"]) {
+      const s = read(ext("tools/login-check", f));
+      for (const bad of ["innerHTML", "insertAdjacentHTML", "outerHTML", "eval(", "new Function", "localStorage", "chrome.storage", "sessionStorage"]) assert.ok(!s.includes(bad), `${f} uses ${bad}`);
+      assert.ok(s.startsWith("// Copyright (c) 2026 Sean R Fulton"), f);
+      assert.ok(!/from\s+["']\.\.\/(?!\.\.\/shared\/)[a-z-]+\//.test(s), `${f} imports from another tool`);
+    }
+    const rd = read(ext("tools/login-check/login-check-read.js")).replace(/\/\/.*$/gm, "");
+    assert.ok(!/method:\s*["'](POST|PUT|PATCH|DELETE)/i.test(rd) && !/["'`]\s*(INSERT|UPDATE|DELETE|UPSERT)\b/.test(rd));
+  });
+
+  await test("login-check: the visible text is plain words (no PSG, no snapshot)", () => {
+    const visible = [read(ext("tools/login-check/login-check.html")), read(ext("tools/login-check/login-check.js")), JSON.stringify(demo.hints)].join("\n");
+    assert.ok(!/\bPSGs?\b/.test(visible) && !/snapshot/i.test(visible));
+  });
+}

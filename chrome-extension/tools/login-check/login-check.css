@@ -1,0 +1,33 @@
+/* Copyright (c) 2026 Sean R Fulton. All rights reserved. No permission is granted to use, copy, modify,
+   or distribute this software without written permission. */
+/* Additions for the "Why can't this user log in?" page. pack.css and user-picker.css (shared) come first. */
+.field { margin: 12px 0; max-width: 560px; }
+.field .combo input { width: 100%; }
+.psg-list li.none { color: var(--muted); cursor: default; }
+.demo-hints { margin: 0; padding-left: 20px; font-size: 14px; }
+.demo-hints li { margin: 4px 0; }
+
+.hero { text-align: left; }
+.headline { font-size: 20px; font-weight: 600; margin: 0; overflow-wrap: anywhere; text-align: left; }
+.headline.bad { color: var(--risk); }
+.headline.warn { color: var(--warn); }
+.headline.ok { color: var(--good); }
+.headline.unsure { color: var(--text); padding-left: 12px; border-left: 3px dashed var(--muted); }
+#todo ul { margin: 8px 0 0; padding-left: 20px; max-width: 760px; }
+#todo .lead { margin: 12px 0 0; font-weight: 600; }
+.also { background: var(--panel); border: 1px solid var(--line); border-left: 3px solid var(--warn); border-radius: var(--radius); padding: 8px 12px; margin: 12px 0 0; max-width: 760px; }
+.resultactions { display: flex; gap: 12px; align-items: center; justify-content: flex-start; flex-wrap: wrap; margin-top: 12px; }
+#copied { color: var(--good); font-size: 14px; }
+#copyFallback { margin-top: 12px; text-align: left; }
+#copyFallback textarea { width: 100%; font: 13px var(--mono); }
+.setup-link { font-size: 14px; }
+.panel h2 { margin-bottom: 4px; }
+.plainlist { list-style: none; padding-left: 12px; margin: 4px 0 12px; font-size: 14px; }
+.filter { display: inline-flex; gap: 6px; align-items: center; margin: 4px 0 8px; }
+.tablewrap { overflow-x: auto; }
+#loginTable { border-collapse: collapse; width: 100%; font-size: 14px; }
+#loginTable th, #loginTable td { text-align: left; padding: 4px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+#loginTable tr.failed td:nth-child(2) { color: var(--risk); font-weight: 600; }
+#loginTable .own { display: block; font: 12px var(--mono); color: var(--muted); overflow-wrap: anywhere; font-weight: 400; }
+#loginTable .tag { display: inline-block; font-size: 12px; border: 1px solid var(--line); border-radius: 8px; padding: 0 6px; margin-left: 6px; color: var(--muted); }
+#notesPanel #tech { font: 12px var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; margin-top: 4px; }

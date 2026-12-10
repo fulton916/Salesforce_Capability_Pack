@@ -4,7 +4,7 @@
 
 A Chrome extension with read-only tools: **Compare permission set groups**, **User access summary and
 comparison**, **Einstein Activity Capture (email and calendar)**, **Territory & role hierarchy**, **Why can a user see this record?**, **Where is it used?**,
-**Page details for a ticket**, **Error Tracer: read a debug log**, **Where does a user get this permission?** and
+**Page details for a ticket**, **Error Tracer: read a debug log**, **Where does a user get this permission?**, **Why can't this user log in?** and
 **Search the Setup Audit Trail** and **Why does this case have this owner?**.
 
 It works in any org you can log in to. It uses the Salesforce login you already have in the
@@ -49,6 +49,9 @@ Error Tracer: read a debug log:
 Where does a user get this permission?:
 - Does this user get Delete on Account (or View Setup, or Edit on a field), and from which profile, permission set or group?
 - Which permission set inside a group gives it, and did a muting permission set take it away?
+
+Why can't this user log in?:
+- A user says "I can't log in": is the user inactive, frozen or locked out, was the last attempt refused for login hours, IP address, a wrong password, an unfinished verification or single sign-on, and what should I do?
 
 Search the Setup Audit Trail:
 - Who changed this permission set, field or user in Setup, and when, over the last few days or weeks, without downloading the Setup Audit Trail file?
@@ -335,6 +338,30 @@ Not checked in this version: permission set licenses, sharing, and access to Ape
 Try it: `python dev/dev_server.py --no-org`, then open
 <http://127.0.0.1:8765/tools/who-grants/who-grants.html?demo=1>. The demo has a made-up org with three users (one inactive) and a list of things to try at the top of the page. Checked read-only in a developer org through the dev server: the lists (system permissions, objects, fields), a profile, a directly assigned set, a group with a muting permission set, a session-based set, an expiry date and access from View All Fields. Checked again after a fix for asking about Modify All Data, View All Data or View All Fields (Global), for a test user and an administrator in a developer org: system permissions, object levels and fields all matched a separate query. Not checked in a real org: a group that is not Updated, an expired or revoked assignment, an inactive user, and View All Data or Modify All Data covering an object. Checked by a tester on 2026-11-24 in real Chromium 141 with a made-up org: the real toolbar popup (opened with `chrome.action.openPopup`, not a physical click), the cookie session lookup, all 8 menu entries, the answer pages, the real Windows clipboard, the Setup link opening, Settings on and off, that nothing is stored, and the 401 and no-cookie messages. Still not checked: the toolbar path against a real org's session, and in the user's own Chrome. If the page cannot connect (no session cookie, expired session, org not reachable), it hides the two steps and shows only what to do (log in to the org in this browser, then reload this page); a raw error text is only ever shown under the folded Technical details.
 
+## Why can't this user log in?
+
+Use it when a user says "I can't log in". It reads the user's record, lock state, Login History, Verification History and
+profile, and gives one headline with the reason in plain words, most decisive first: the user is inactive; frozen; locked
+out by wrong passwords; right now is outside the profile's login hours; or the last failed sign-in and why (outside login
+hours, IP address not allowed, wrong password, verification not finished, single sign-on problem, or Salesforce's own
+text when we do not know it). Then what to do, with a link to the user's (or profile's) Setup page. Read-only (`SELECT`
+and GET only); nothing is saved.
+
+1. Open **Why can't this user log in?** and pick the user (type part of a name or username; inactive users are tagged and found too), then press **Find out why**.
+2. Read the headline and "What to do". "Also found" lists any other reason (for example an integration whose wrong passwords may lock the user).
+3. **A successful sign-in after the last failure changes the story**, and the page says so. When nothing explains it, the page says what it checked and what it cannot see: some failed single sign-on attempts never reach Login History, so "no failed sign-ins" is never proof.
+4. **Recent sign-ins** (newest first, up to 50): the time with its time zone, the result in plain words with Salesforce's own text under it, how they signed in (integration and API logins are tagged), where from, and the app or browser. Tick "Show failed sign-ins only" to filter.
+5. **What this user must do at sign-in**: a user counts as privileged with the System Administrator profile, or the permission Modify All Data, View All Data, Customize Application or Author Apex, and the page names which profile, permission set or group gives it. Privileged users who sign in directly are asked to create a passkey and get no other choice, unless the org has an extension from Salesforce (we cannot see whether it does). With single sign-on, the identity provider must send an accepted signal, otherwise they are asked too (Salesforce help article 005388907). A profile cloned from System Administrator cannot be recognised by name, only by its permissions. No dates are stated.
+6. **Login hours and IP ranges** come from the profile and are shown only when set. Login hours are minutes after midnight in the org's time zone; a day whose start and end are equal, or missing, is reported as unclear, never guessed.
+7. **Copy for a ticket** copies plain text: the user's name and username and the reason. No IP address is copied unless the reason is the IP address.
+
+What it reads (`SELECT` and GET only): `User`, `UserLogin`, `LoginHistory` (newest 50), `VerificationHistory` (newest 20), `PermissionSetAssignment` with the four permissions of each set, `Organization` (time zone) and, through the Tooling API, one `Profile` row at a time for `Metadata` (login hours and IP ranges). Each part is read on its own: one that cannot be read (no permission, object missing) is said on the page.
+
+Not read: the org's own trusted IP ranges and lockout settings, whether the user has a passkey or other verification method (`TwoFactorInfo` is not available), and failed single sign-on attempts that never reach Login History. Not verified in a real org: the "Open in Setup" links, and a profile that has login hours set (none was available).
+
+Try it: `python dev/dev_server.py --no-org`, then open
+<http://127.0.0.1:8765/tools/login-check/login-check.html?demo=1>. The demo has twelve made-up users (inactive, frozen, locked, wrong password, outside login hours, IP not allowed, verification not finished, single sign-on, fixed since a failure, nothing found, privileged, unreadable) and a list of things to try.
+
 ## Search the Setup Audit Trail
 
 Use it when you need to know **who changed what in Setup**. Setup's "View Setup Audit Trail" page shows only the latest
@@ -447,6 +474,7 @@ push it by policy.
 - For User access summary and comparison, also access to see users.
 - For Error Tracer, permission to see debug logs (seeing other people's logs may need more; ask your administrator).
 - For Where does a user get this permission?, access to see users, permission sets, groups and their object and field permissions (View Setup and Configuration is normal).
+- For Why can't this user log in?, access to see users, Login History, Verification History and profiles (View Setup and Configuration, plus Manage Users for Login History, is normal). A part you cannot read is named on the page, never shown as fine.
 - For Search the Setup Audit Trail, View Setup and Configuration (the same permission Setup's audit trail page needs).
 - To name Apex classes and pages: read access to them is normal with View Setup. Items it cannot
   name are kept by Id with a note at the top.
@@ -464,7 +492,7 @@ push it by policy.
    **Page details for a ticket** ("Copy who you are, which org and which page, to paste into a
    ticket"), **Error Tracer: read a debug log** ("See what failed, where and for which user, from a
    debug log") and **Where does a user get this permission?** ("Find every profile, permission set and group that
-   gives a user one permission") and **Search the Setup Audit Trail** ("Find who changed what in Setup, without
+   gives a user one permission") and **Why can't this user log in?** ("Find out why a user cannot sign in (inactive, frozen, locked, login hours, IP address, verification) and what to do") and **Search the Setup Audit Trail** ("Find who changed what in Setup, without
    downloading a file") and **Why does this case have this owner?** ("Find out why a case went to its owner or queue: owner history, assignment rule, flows and Omni-Channel"). On any other tab the buttons are greyed out; go to a Salesforce tab and click the icon again.
    The record button reads the record Id from the address of the tab. On a Salesforce tab with no
    record open it stays enabled, says "Open a record first", and the page opens with an empty record
@@ -869,7 +897,7 @@ one again, or press **Show all tools**, to bring it back. Each change saves at o
 **Change the order.** The menu lists the tools in the order Settings shows them. Moves stay inside a group: a developer tool moves only among developer tools, and the first and last tool of each group have that arrow switched off. Press the up or down arrow beside a tool to move it
 one place (the arrow stays under your keyboard focus, so you can press it again), or drag a row to a new place. The default order is:
 Compare permission set groups, User access summary and comparison, Territory & role hierarchy, Why can a user see this record?,
-Where is it used?, Where does a user get this permission?, Search the Setup Audit Trail, Why does this case have this owner?,
+Where is it used?, Where does a user get this permission?, Why can't this user log in?, Search the Setup Audit Trail, Why does this case have this owner?,
 Einstein Activity Capture (email and calendar), Page details for a ticket, Error Tracer: read a debug log. **Put tools back in the default order** returns both groups to it and does not change which tools are on
 or off. Tools you have turned off still show in Settings, so you can move them and turn them back on.
 
@@ -985,6 +1013,9 @@ Each tool has its own folder under `tools/`: `<tool>.html/.js/.css` is the page,
 | `tools/error-tracer/error-tracer-read.js` | Reads the log list (one `SELECT` on `ApexLog`) and one log's body (`GET`). GET only; never touches a trace flag or debug level |
 | `tools/who-grants/who-grants.*` | The "Where does a user get this permission?" page (html, js, extra css on top of `shared/pack.css` and `shared/user-picker.css`) |
 | `tools/who-grants/who-grants-logic.js` | Turns what was read into the answer: places, muting, implied access, session and expired assignments, the copy text, the pick lists. Pure, no browser APIs |
+| `tools/login-check/login-check.*` | The "Why can't this user log in?" page (html, js, extra css on top of `shared/pack.css` and `shared/user-picker.css`) |
+| `tools/login-check/login-check-logic.js` | Plain words for sign-in statuses, the headline order, login hours and IP ranges, the passkey rule, the copy text and the demo's made-up org. Pure, no browser APIs |
+| `tools/login-check/login-check-read.js` | The queries (`SELECT` only) for the user, lock state, Login History, Verification History, assignments, the org time zone and one profile's Tooling `Metadata`; each part fails on its own |
 | `tools/who-grants/who-grants-read.js` | Reads the user's assignments, groups, parts, muting sets and the object or field permissions for one permission (GET and `SELECT` only; the newest API version for this page only) |
 | `tools/audit-trail/audit-trail.*` | The "Search the Setup Audit Trail" page (html, js, extra css on top of `shared/pack.css` and `shared/user-picker.css`) |
 | `tools/audit-trail/audit-trail-logic.js` | Period bounds, entries, the search words, the three pick lists and their counts, sorting, the "only part was read" wording, the copy text, the CSV rows and the demo's fake org. Pure, no browser APIs |

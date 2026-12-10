@@ -524,6 +524,31 @@ profile, permission set and group that gives it, including what muting removes, 
 - Errors: `errorWords(e, fallback)` -> `{message, raw}` (logic). Only a 401 and a `PlainError` (the reader's deliberate messages, and `findSession`'s, wrapped in `connect`) keep their own words; any other error (a TypeError included) shows the fallback and its text goes only under the folded Technical details. A failed `connect()` sets `state.api = null`, hides every `.org-only` part (boxes, kinds, hint, the Find row), keeps `#error` (its own panel part, not org-only) visible with "Log in to the org in this browser, then reload this page.", and focuses nothing. Sentences that join names use the right singular or plural (`pick`, `notPassedText`).
 - Rules that matter: GET only; org text only through `textContent` / `el()`; matching by API name (the answer is for one org); nothing stored; the session id is never touched. The tests include a recording fetch that fails on any method but GET and a static scan for write words.
 
+## Why can't this user log in? (issue 123)
+
+A read-only page, `tools/login-check/login-check.html`, for one user: one headline with the reason in plain words, what to
+do, the recent sign-ins, the passkey rule and the profile's login hours and IP ranges, and a copy for a ticket. Links
+`shared/pack.css` and `shared/user-picker.css` and adds `login-check.css`. The bar it was built against: Setup > the user's
+record with its Login History list.
+
+- `login-check-read.js` -- `readLoginFacts(api, user)` returns facts (`schema: "sf-login-check/1"`). Only the `User` row is fatal;
+  `userLogin`, `logins`, `verifications`, `profile`, `grants` and the org time zone are each `part()`s that become
+  `{state: "unreadable", raw}` when they fail, so the answer says so and never shows them as fine. Queries (SELECT only):
+  `UserLogin` (`IsFrozen`, `IsPasswordLocked`), `LoginHistory` (newest 50), `VerificationHistory` (newest 20),
+  `PermissionSetAssignment` with `PermissionSet.Permissions{ModifyAllData,ViewAllData,CustomizeApplication,AuthorApex}` (a group's
+  assignment carries its combined permission set, so one query covers profile, sets and groups; the date columns fall back off if
+  the org refuses them), `Organization.TimeZoneSidKey`, and Tooling `SELECT Id, Metadata FROM Profile WHERE Id = ...` (one row at a time;
+  `Metadata.loginHours` is null when not set, `loginIpRanges` a list). Does not use the who-grants reader: that one answers one
+  permission with every muting detail; this page needs only four permissions, in one query.
+- `login-check-logic.js` -- pure. `statusInfo` (Salesforce status text to a kind and plain words; an unknown text is shown as it is),
+  `howInfo` (how they signed in; integration and API logins are told apart), `analyze` (headline order: inactive, frozen, locked,
+  now outside login hours, the newest person's failed attempt by kind, a success after a failure within 7 days, nothing found; an
+  integration's failures are "also found"), `signInRule` (passkey rule, help article 005388907, no dates), login hours (minutes
+  after midnight in the org's time zone; a missing or equal start and end is "unclear", never guessed), `copyText` (no IP address
+  unless the reason is the IP address), and `demoModel` (twelve made-up users, dated from now).
+- Not verified in a real org: the Setup links, and the shape of a profile that has login hours set (none was available). The
+  Salesforce status texts other than "Success", "Invalid Password" and "Failed: Computer activation required" are matched loosely.
+
 ## Search the Setup Audit Trail (ninth tool)
 
 A read-only page, `tools/audit-trail/audit-trail.html` (GitHub issue 60), so an admin can find who changed what in Setup

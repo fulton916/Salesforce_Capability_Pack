@@ -50,6 +50,12 @@ export const TOOLS = [
     description: "Find every profile, permission set and group that gives a user one permission",
   },
   {
+    id: "login-check",
+    page: "tools/login-check/login-check.html",
+    title: "Why can't this user log in?",
+    description: "Find out why a user cannot sign in (inactive, frozen, locked, login hours, IP address, verification) and what to do",
+  },
+  {
     id: "audit-trail",
     page: "tools/audit-trail/audit-trail.html",
     title: "Search the Setup Audit Trail",
