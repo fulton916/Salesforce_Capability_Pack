@@ -62,6 +62,14 @@ export function pageView(facts, { allowed, access, outOfDate = false }) {
   return { ...fixView(facts, { allowed, access, outOfDate }), stale: outOfDate ? STALE_LINE : "" };
 }
 
+/** The switch "Allow changes to Salesforce" was turned off or on. Does the focus have to be put on what replaces the preview that is dropped now?
+ *  `midPreview`: a preview is being made, or a panel not yet used was drawn. `lost`: the focus is on nothing (the page body, or something gone or hidden).
+ *  `holders`: where the focus is now, { host, rows, quiet, status } (true for the part that holds it). All of these places are taken away by the redraw,
+ *  and the line "Preparing the preview…" (`status`) is where the focus was put when the button was pressed. A person who moved the focus elsewhere keeps it. */
+export function refocusAfterSwitch({ midPreview, lost = false, holders = {} }) {
+  return !!midPreview && (!!lost || !!(holders.host || holders.rows || holders.quiet || holders.status));
+}
+
 /** The sentence when the preview finds nothing to change because the user is already in the new state. */
 export const alreadyWords = (fix, name) => `${name} ${fix.already}. This page did not change anything. ${READ_AGAIN_HINT}`;
 

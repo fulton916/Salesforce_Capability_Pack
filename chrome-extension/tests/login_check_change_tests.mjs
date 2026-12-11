@@ -12,7 +12,7 @@ import path from "node:path";
 import { ALLOW_KEY, useDevStorage } from "../shared/menu-settings.js";
 import { planUpdate, planCreate, savePlan, checkConfirmation, canChangeObject, canUseAction, actionSpec, verifyRequest, NAMED_ACTIONS, CHANGED_TEXT } from "../shared/org-write.js";
 import { createFakeOrg, fakeDescribe, fakeId } from "../dev/fake-org.js";
-import { FIXES, statesToFix, fixView, pageView, isOutOfDate, alreadyWords, STALE_LINE, READ_AGAIN_HINT, afterWords, frozenNote, lastChangedLine, FROZEN_ON_PURPOSE, sameUser, SETTINGS_LINE, FOOTER_READ_ONLY, FOOTER_CHANGES } from "../tools/login-check/login-check-change-logic.js";
+import { FIXES, statesToFix, fixView, pageView, isOutOfDate, alreadyWords, STALE_LINE, READ_AGAIN_HINT, afterWords, frozenNote, lastChangedLine, FROZEN_ON_PURPOSE, sameUser, refocusAfterSwitch, SETTINGS_LINE, FOOTER_READ_ONLY, FOOTER_CHANGES } from "../tools/login-check/login-check-change-logic.js";
 import { demoModel } from "../tools/login-check/login-check-logic.js";
 import { createDemoOrg, demoDescribe } from "../tools/login-check/login-check-demo-org.js";
 
@@ -604,6 +604,27 @@ export async function run(test) {
     assert.match(fin, /outOfDate = isOutOfDate\(after\)/);
     assert.match(page, /const view = pageView\(facts, \{ allowed, access, outOfDate \}\)/, "every drawing of the buttons goes through the out-of-date state");
     assert.ok(!/b\.hidden = true/.test(page), "the buttons are not just hidden");
+  });
+
+  await test("page: the switch turned off or on during a preview puts the focus on what replaces it (also from the line 'Preparing the preview')", () => {
+    const none = { host: false, rows: false, quiet: false, status: false };
+    // the focus is on the line "Preparing the preview" (the case that left the page body with the focus)
+    assert.equal(refocusAfterSwitch({ midPreview: true, lost: false, holders: { ...none, status: true } }), true);
+    for (const where of ["host", "rows", "quiet", "status"]) assert.equal(refocusAfterSwitch({ midPreview: true, lost: false, holders: { ...none, [where]: true } }), true, where);
+    assert.equal(refocusAfterSwitch({ midPreview: true, lost: true, holders: none }), true, "the focus is on nothing: it goes to the replacement");
+    // the person put the focus elsewhere (the search box, another control): it stays there
+    assert.equal(refocusAfterSwitch({ midPreview: true, lost: false, holders: none }), false);
+    // no preview is being made: the redraw looks after the focus by itself
+    assert.equal(refocusAfterSwitch({ midPreview: false, lost: true, holders: { ...none, status: true } }), false);
+    assert.equal(refocusAfterSwitch({}), false);
+    const page = read("tools", "login-check", "login-check-change.js");
+    const watch = page.slice(page.indexOf("watcher = watchAllowChanges"), page.indexOf("return watcher;"));
+    assert.match(watch, /refocusAfterSwitch\(\{ midPreview, lost: lost\(\), holders: \{[^}]*status: status\.contains\(a\)/, "the watcher asks the rule, with the status line among the places");
+    assert.ok(watch.indexOf("const was = allowed") > watch.indexOf("await readAllowChanges()"), "the old value is taken after the read, so two quick events do not both act");
+    // a preview that ends late clears the line only when it is the newest one
+    assert.match(page, /if \(mineNo === previewNo && statusText === PREVIEW_TEXT\) say\(""\)/);
+    // the line that says why there is no button is a place the focus can go to
+    assert.match(page, /el\("p", \{ class: "hint fixwhy", tabindex: "-1", text: r\.why \}\)/);
   });
 
   await test("page: the sentence over the Unfreeze button, with or without when the login record was last changed", () => {

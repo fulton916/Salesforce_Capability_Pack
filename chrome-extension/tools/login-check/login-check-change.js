@@ -9,14 +9,14 @@
 import { readAllowChanges, watchAllowChanges } from "../../shared/menu-settings.js";
 import { planUpdate, canUseAction, WriteError } from "../../shared/org-write.js";
 import { mountChangePanel } from "../../shared/change-panel.js";
-import { FIXES, SETTINGS_LINE, statesToFix, pageView, stateLine, sameUser, afterWords, alreadyWords, isOutOfDate, frozenNote, FOOTER_CHANGES, PREVIEW_TEXT, READING_AGAIN_TEXT } from "./login-check-change-logic.js";
+import { FIXES, SETTINGS_LINE, statesToFix, pageView, stateLine, sameUser, refocusAfterSwitch, afterWords, alreadyWords, isOutOfDate, frozenNote, FOOTER_CHANGES, PREVIEW_TEXT, READING_AGAIN_TEXT } from "./login-check-change-logic.js";
 
 const SETTINGS_MARK = "the extension's Settings";
 
 /** `deps`: { el, $, getState() -> {api, facts, user}, describeUserLogin() -> promise, readAgain(user) -> promise of facts, show(facts) (draws them; calls update()),
  *            busy(on) (locks the user search while a save runs), later(text) (a sentence for a result that arrives after the person left) }. */
 export function createFixer({ el, $, getState, describeUserLogin, readAgain, show, busy, later }) {
-  let allowed = false, epoch = 0, panel = null, saving = false, watcher = null, keep = false, noteLines = [], statusText = "", outOfDate = false, spoken = 0;
+  let allowed = false, epoch = 0, previewNo = 0, panel = null, saving = false, watcher = null, keep = false, noteLines = [], statusText = "", outOfDate = false, spoken = 0;
   // `outOfDate`: the page's facts are known to be old (a change was tried and the user could not be read again). Every drawing respects it, until
   // the user is really read again (Find out why, or another user): no button, no "You can unfreeze them here", and a line next to the answer.
   const rows = $("#fixRows"), quiet = $("#fixQuiet"), status = $("#fixStatus"), host = $("#fixPanel"), done = $("#fixDone"), box = $("#fixBox"), footer = $("#footer");
@@ -82,12 +82,12 @@ export function createFixer({ el, $, getState, describeUserLogin, readAgain, sho
         r.state === "button" ? el("p", { class: "fixline", text: stateLine(r.key, facts.user.name) }) : null,
         r.state === "button" && r.key === "frozen" ? el("p", { class: "hint fixwhy", "data-note": "frozen", text: frozenNote(info, facts.orgTimeZone || undefined) }) : null,
         r.state === "button" ? el("button", { type: "button", class: "primary fixbtn", text: r.button, "data-action": r.action, onclick: () => preview(r.key, facts) }) : null,
-        r.state !== "button" ? el("p", { class: "hint fixwhy", text: r.why }) : null,
+        r.state !== "button" ? el("p", { class: "hint fixwhy", tabindex: "-1", text: r.why }) : null,
         r.state === "button" ? el("p", { class: "hint", text: "You see a preview first and confirm before anything is changed." }) : null)));
       quiet.hidden = !view.quiet;
       quiet.replaceChildren(...(view.quiet ? settingsNote() : []));
       box.hidden = !(view.rows.length || view.quiet || noteLines.length || panel || statusText);
-      if (hadFocus && lost()) { if (!focusIf(rows.querySelector("button")) && !focusIf(status) && !focusIf(quiet)) focusIf(done); }
+      if (hadFocus && lost()) { if (!focusIf(rows.querySelector("button")) && !focusIf(quiet) && !focusIf(status) && !focusIf(rows.querySelector(".fixwhy"))) focusIf(done); }
     };
     if (!fixes.length || !allowed) { draw(null); return; }
     draw({ state: "checking" });
@@ -116,7 +116,7 @@ export function createFixer({ el, $, getState, describeUserLogin, readAgain, sho
   }
 
   async function preview(key, facts) {
-    const fix = FIXES.find((f) => f.key === key), start = epoch;
+    const fix = FIXES.find((f) => f.key === key), start = epoch, mineNo = ++previewNo;
     const { api, user } = getState();
     if (!fix || saving || getState().facts !== facts) return;
     const late = () => start !== epoch || getState().facts !== facts;
@@ -132,7 +132,7 @@ export function createFixer({ el, $, getState, describeUserLogin, readAgain, sho
     try {
       plan = await planUpdate(api, { object: "UserLogin", action: fix.action, changes: [{ id: facts.userLogin.id, values: { [fix.field]: false } }] });
     } catch (e) { problem = e instanceof WriteError ? e.plain : "The preview could not be made. If you have been away a while, reload the Salesforce tab and try again."; }
-    if (late()) { if (statusText === PREVIEW_TEXT) say(""); return; } // dropped: another user, a new look-up or the switch changed meanwhile
+    if (late()) { if (mineNo === previewNo && statusText === PREVIEW_TEXT) say(""); return; } // dropped: another user, a new look-up or the switch changed meanwhile (whatever dropped it has cleared the line already; a newer preview's line is never cleared here)
     for (const b of rows.querySelectorAll("button")) b.disabled = false;
     const row = plan?.rows?.[0];
     if (!problem && plan && (plan.action !== fix.action || !sameUser(plan.target, facts.user.id))) problem = row?.status === "blocked" ? row.reason : "The preview is not about the user on this page, so nothing was changed.";
@@ -181,9 +181,9 @@ export function createFixer({ el, $, getState, describeUserLogin, readAgain, sho
     allowed = await readAllowChanges().catch(() => false) === true;
     watcher = watchAllowChanges(async () => {
       const { facts } = getState();
-      const was = allowed;
       let on = false;
       try { on = (await readAllowChanges()) === true; } catch { /* off */ }
+      const was = allowed; // after the read: two quick events (off, off) would both see the old value before the read and both act
       if (on === was) return;
       allowed = on;
       // A preview that is being made or an unused panel is dropped now (it was made under the other setting) and the focus goes to what replaces it.
@@ -191,7 +191,8 @@ export function createFixer({ el, $, getState, describeUserLogin, readAgain, sho
       epoch++; // an answer still on its way (a preview, the describe) is dropped
       // The shared panel answers the same switch by itself; a panel that was taken away (destroy) does nothing any more, so this can drop it at once.
       const a = document.activeElement;
-      const refocus = midPreview && (lost() || host.contains(a) || rows.contains(a) || quiet.contains(a));
+      // status: the line "Preparing the preview…" is where the focus was put when the button was pressed; the redraw takes it away like the others
+      const refocus = refocusAfterSwitch({ midPreview, lost: lost(), holders: { host: host.contains(a), rows: rows.contains(a), quiet: quiet.contains(a), status: status.contains(a) } });
       if (midPreview) { destroyPanel(); say(""); }
       footer.textContent = on ? FOOTER_CHANGES : footerRead;
       if (facts) { keep = true; update({ refocus }); } // buttons appear or go; a panel with a save under way stays (the panel itself says so), an unused one says "turned off"
