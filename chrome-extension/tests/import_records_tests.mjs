@@ -17,7 +17,7 @@ import {
   MAX_ROWS, decodeBytes, detectDelimiter, parseDelimited, readTable, tableFromRows, listFields, whyNotChangeable, matchColumns, mappingProblems, idProblem, id18,
   convertDate, convertTime, convertDateTime, convertNumber, convertCell, resolvePicklistValue, questionsFor, needsZone, checkRows, summarizeCheck, checkSentence,
   rowsToSend, mayPreview, rowOutcomes, outcomeCounts, resultsCsv, notSavedCsv, problemsCsv, tableFromNotSaved, resolveObject, looksLikeLooseNumber, looksLikeLooseDate,
-  checkFixed, tableToText, idOnlyMapping, sentLongText,
+  checkFixed, tableToText, idOnlyMapping, sentLongText, showInZone, ownCells, shortRowsText,
 } from "../tools/import-records/import-records-logic.js";
 import { readExisting, readObjectList } from "../tools/import-records/import-records-read.js";
 import { demoApi, sampleText, DEMO_HINTS, demoId, SPECIAL } from "../tools/import-records/import-records-demo.js";
@@ -787,5 +787,52 @@ export async function run(test) {
     const demo = read("tools/import-records/import-records-demo.js"), html = read("tools/import-records/import-records.html"), page = read("tools/import-records/import-records.js");
     assert.ok(/slowsave > 0\) await new Promise\(\(r\) => setTimeout\(r, slowsave\)\)/.test(demo) && /slow=1500/.test(demo) && /slowsave=2500/.test(demo));
     assert.ok(/slow=1500/.test(html) && /slowsave=2500/.test(html) && /params\.get\("slow"\)/.test(page) && /params\.get\("slowsave"\)/.test(page));
+  });
+
+  // ---------- short rows, time zone in the preview, preview while checking ----------
+  await test("import: a row with fewer cells than the header keeps which cells are missing; a missing cell never changes its field", () => {
+    const text = ["Id\tName\tPhone", `${A(1)}\tX`, `${A(2)}\tY\t`, `${A(3)}`, ""].join("\n");
+    const r = readTable(text);
+    assert.ok(r.ok);
+    assert.deepEqual(r.table.shortRows, [2, 4], "the row with an empty cell that is there is not short");
+    assert.equal(r.table.rows[0].short, 2);
+    assert.equal(r.table.rows[1].short, undefined);
+    assert.ok(/^2 rows end before the last column \(rows 2, 4\)/.test(shortRowsText(r.table)) && /may be normal/.test(shortRowsText(r.table)) && !/error|wrong/i.test(shortRowsText(r.table)));
+    const t = r.table, mk = (blanks) => { const { ctx } = ctxFor(t, t.header, { choices: { blanks } }); return checkRows(t, ctx); };
+    const keep = mk("leave");
+    assert.equal(keep[0].status, "ready");
+    assert.ok(keep[0].notes.some((n) => /ends after "Name", so there is no cell for "Phone"/.test(n)) && !("Phone" in keep[0].values));
+    assert.ok(!("Phone" in keep[1].values), "a cell that is there and blank also leaves the field alone");
+    const wipe = mk("empty");
+    assert.equal(wipe[0].status, "problem");
+    assert.ok(/The row ends after "Name", so there is no cell for "Phone"; add the empty cells or leave the row out/.test(wipe[0].problems.join(" ")));
+    assert.equal(wipe[1].values.Phone, null, "a blank cell that is there empties the field");
+    const two = readTable(["Id\tName\tPhone\tPartner", `${A(5)}\tX`].join("\n")).table, many = checkRows(two, ctxFor(two, two.header, { choices: { blanks: "empty" } }).ctx)[0];
+    assert.equal(many.problems.length, 1, "said once for the row");
+    assert.ok(/no cell for "Phone" and "Partner"; add the empty cells or leave the row out\./.test(many.problems[0]));
+    const noId = readTable(["Name\tId", "X"].join("\n")).table;
+    assert.ok(checkRows(noId, ctxFor(noId, noId.header).ctx)[0].problems.includes("The record Id is empty."));
+  });
+  await test("import: short rows stay short in the box after a take-back and in the downloads", () => {
+    const t = readTable(["Id\tName\tPhone", `${A(1)}\tX`, `${A(2)}\tY\t1`].join("\n")).table;
+    const outcomes = [{ no: 2, status: "refused" }, { no: 3, status: "refused" }];
+    assert.equal(notSavedCsv(t, outcomes).split(/\r?\n/)[1], `${A(1)},X`, "no padding comma");
+    assert.ok(resultsCsv(t, [{ no: 2, status: "saved", reason: "", says: "" }, { no: 3, status: "saved", reason: "", says: "" }]).split(/\r?\n/)[1].endsWith(`${A(1)},X`));
+    const back = tableFromNotSaved(t, outcomes);
+    assert.deepEqual(back.shortRows, [2]);
+    const box = tableToText(back.header, back.rows.map((r) => ownCells(r, back.header.length)));
+    assert.equal(box.split(/\r?\n/)[1], `${A(1)}\tX`);
+    assert.deepEqual(readTable(box).table.shortRows, [2], "reading the box again gives the same short row");
+    assert.equal(problemsCsv(t, [{ no: 2, status: "problem", problems: ["p"] }]).split(/\r?\n/)[1], `2,p.,${A(1)},X`);
+  });
+  await test("import: a stored date and time is shown in the chosen time zone with the zone's short name; the old value form with +0000 too", () => {
+    assert.equal(showInZone("2026-12-09T23:00:00.000Z", "UTC"), "2026-12-09 23:00:00 UTC");
+    assert.match(showInZone("2026-07-09T23:00:00.000+0000", "Europe/Berlin"), /^2026-07-10 01:00:00 (GMT\+2|CEST)$/);
+    assert.match(showInZone("2026-12-09T23:00:00Z", "America/New_York"), /^2026-12-09 18:00:00 EST$/);
+    assert.equal(showInZone("not a date", "UTC"), "");
+    const page = read("tools/import-records/import-records.js");
+    assert.ok(/f\.type === "datetime"\) return showInZone\(raw, S\.choices\.zone\)/.test(page), "describeValue uses the chosen zone");
+    assert.ok(/const canPreview = !saving && !S\.checking/.test(page), "Preview stays disabled while the rows are checked again");
+    assert.ok(/renderResults\(\); settle\(\["#resultsShowMore"/.test(page) && /renderCheck\(\); settle\(\["#problemsShowMore"/.test(page), "the focus is kept when 'Show more' shows the last rows and its button goes away");
   });
 }

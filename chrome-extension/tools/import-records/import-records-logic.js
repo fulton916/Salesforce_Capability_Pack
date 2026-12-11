@@ -95,13 +95,25 @@ export function readTable(text, delimiter = detectDelimiter(text)) {
   const rows = all.slice(1).map((cells, i) => {
     const stripped = new Set();
     cells = cells.map((c, col) => { if (GUARDED.test(c)) { stripped.add(col); apostrophes++; return c.slice(1); } return c; });
-    return { no: i + 2, cells, empty: cells.every((c) => c.trim() === ""), ...(stripped.size ? { stripped } : {}) };
+    const empty = cells.every((c) => c.trim() === "");
+    return { no: i + 2, cells, empty, ...(stripped.size ? { stripped } : {}), ...(!empty && cells.length < header.length ? { short: cells.length } : {}) }; // `short`: how many cells the row really has
   });
-  for (const r of rows) while (r.cells.length < header.length) r.cells.push("");
+  for (const r of rows) while (r.cells.length < header.length) r.cells.push(""); // padded for showing only: `short` keeps which cells are not there
+  const shortRows = rows.filter((r) => r.short !== undefined).map((r) => r.no);
   const data = rows.filter((r) => !r.empty).length;
   if (data > MAX_ROWS) return { ok: false, error: `The data has ${nf(data)} rows. At most ${nf(MAX_ROWS)} rows can be changed in one go. Split it into parts of ${nf(MAX_ROWS)} rows or fewer (each with the same first row of column names) and do them one after the other.` };
   if (!data) return { ok: false, error: "There are column names but no rows below them." };
-  return { ok: true, table: { header, rows, delimiter, dataRows: data, emptyRows: rows.length - data, apostrophes } };
+  return { ok: true, table: { header, rows, delimiter, dataRows: data, emptyRows: rows.length - data, apostrophes, shortRows } };
+}
+
+/** The cells a row really has (a short row is not padded with blanks): for downloads and for the box. */
+export const ownCells = (r, width = r.cells.length) => r.cells.slice(0, r.short !== undefined ? Math.min(r.short, width) : width);
+/** The sentence about short rows (for the page), or "". */
+export function shortRowsText(table) {
+  const n = table?.shortRows?.length || 0;
+  if (!n) return "";
+  const nums = table.shortRows.slice(0, 5).join(", ");
+  return `${n === 1 ? "1 row ends" : `${nf(n)} rows end`} before the last column (row${n === 1 ? "" : "s"} ${nums}${n > 5 ? ", ..." : ""}). Excel can leave out empty cells at the end of a row when it saves a CSV, so this may be normal. A cell that is not there never changes its field.`;
 }
 
 // ---------------------------------------------------------------- fields
@@ -258,6 +270,19 @@ export function zoneLabel(ms, timeZone) {
   const short = new Intl.DateTimeFormat("en-US", { timeZone, timeZoneName: "short" }).formatToParts(ms).find((p) => p.type === "timeZoneName")?.value || "";
   const off = offsetAt(ms, timeZone) / 60000, a = Math.abs(off);
   return [timeZone, short, `UTC${off < 0 ? "-" : "+"}${pad(Math.floor(a / 60))}:${pad(a % 60)}`].filter(Boolean).join(", ");
+}
+
+/** A stored date and time (2026-09-12T14:30:00.000Z or ...+0000) as the wall clock of `timeZone` with the zone's short name ("2026-09-12 16:30:00 GMT+2"), or "" when it cannot be read. */
+export function showInZone(raw, timeZone) {
+  const s = String(raw ?? "").trim().replace(/([+-]\d{2})(\d{2})$/, "$1:$2");
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(s)) return "";
+  const ms = Date.parse(/(Z|[+-]\d{2}:\d{2})$/i.test(s) ? s : s + "Z");
+  if (Number.isNaN(ms)) return "";
+  try {
+    const o = wallParts(ms, timeZone);
+    const short = new Intl.DateTimeFormat("en-US", { timeZone, timeZoneName: "short" }).formatToParts(ms).find((p) => p.type === "timeZoneName")?.value || timeZone;
+    return `${o.year}-${o.month}-${o.day} ${pad(+o.hour % 24)}:${o.minute}:${o.second} ${short}`;
+  } catch { return ""; }
 }
 
 // ---------------------------------------------------------------- dates, times, numbers
@@ -561,6 +586,8 @@ export function checkRows(table, ctx) {
   const out = table.rows.map((r) => {
     if (r.empty) return { no: r.no, empty: true, id: "", status: "empty", values: {}, problems: [], notes: [] };
     const row = { no: r.no, empty: false, id: String(r.cells[mapping.idCol] ?? "").trim(), status: "ready", values: {}, problems: [], notes: [] };
+    const missing = (c) => r.short !== undefined && c >= r.short;
+    const endsAfter = () => { const h = table.header[r.short - 1]; return h ? `"${h}"` : `column ${r.short}`; };
     const idWhy = idProblem(row.id, ctx.keyPrefix, ctx.objectLabel);
     if (idWhy) row.problems.push(idWhy);
     else {
@@ -572,6 +599,14 @@ export function checkRows(table, ctx) {
     used.forEach((f, col) => {
       if (!f) return;
       const raw = String(r.cells[col] ?? "");
+      if (missing(col)) { // said once for the row, at the first missing column
+        const gone = used.map((g, c) => (g && missing(c) ? { g, name: table.header[c] || `column ${c + 1}` } : null)).filter(Boolean);
+        if (gone[0].g !== f) return;
+        const names = gone.map((x) => `"${x.name}"`).join(" and ");
+        if (choices.blanks === "empty") row.problems.push(`The row ends after ${endsAfter()}, so there is no cell for ${names}; add the empty cells or leave the row out.`);
+        else row.notes.push(`${gone.map((x) => x.g.label).join(" and ")}: the row ends after ${endsAfter()}, so there is no cell for ${names} and the field${gone.length > 1 ? "s are" : " is"} left as ${gone.length > 1 ? "they are" : "it is"}.`);
+        return;
+      }
       if (r.stripped?.has(col)) row.notes.push(`${f.label}: '${raw} -> ${raw}`);
       if (raw.trim() === "") {
         if (choices.blanks !== "empty") return; // a blank cell leaves the field alone
@@ -671,7 +706,7 @@ export function outcomeCounts(outcomes) {
 export const NOT_SAVED = new Set(["refused", "salesforce", "changed", "unknown", "notsent", "leftout", "problem"]);
 
 const plainBreaks = (c) => String(c ?? "").replace(/\r\n?/g, "\n");
-const original = (table, no) => table.rows.find((r) => r.no === no)?.cells || [];
+const original = (table, no) => { const r = table.rows.find((x) => x.no === no); return r ? ownCells(r) : []; };
 
 /** All rows with their result, as CSV text: Row, Result, Reason, Salesforce says, then the columns as they came, then one column for each value set for every row
  *  (`fixedLines` from checkFixed; the value as it was sent). */
@@ -690,8 +725,8 @@ export function problemsCsv(table, checked) {
 /** The not-saved rows as a table of their own (for step 3 again): rows keep their number in the first file, so a person can find them. */
 export function tableFromNotSaved(table, outcomes) {
   const keep = new Set(outcomes.filter((o) => NOT_SAVED.has(o.status)).map((o) => o.no));
-  const rows = table.rows.filter((r) => keep.has(r.no)).map((r, i) => ({ no: i + 2, cells: r.cells.slice(0, table.header.length).map(plainBreaks), empty: false, was: r.was || r.no })); // `was`: the number in the first file, kept when taken back twice
-  return { ...table, rows, dataRows: rows.length, emptyRows: 0, apostrophes: 0 };
+  const rows = table.rows.filter((r) => keep.has(r.no)).map((r, i) => ({ no: i + 2, cells: r.cells.slice(0, table.header.length).map(plainBreaks), empty: false, ...(r.short !== undefined ? { short: r.short } : {}), was: r.was || r.no })); // `was`: the number in the first file, kept when taken back twice
+  return { ...table, rows, dataRows: rows.length, emptyRows: 0, apostrophes: 0, shortRows: rows.filter((r) => r.short !== undefined).map((r) => r.no) };
 }
 
 // ---------------------------------------------------------------- the object

@@ -16,7 +16,7 @@ import { issueUrl, FEEDBACK_TOOLS, versionText } from "../../shared/feedback.js"
 import {
   MAX_BYTES, DELIMITER_NAMES, decodeBytes, readTable, tableFromRows, listFields, idLabel, matchColumns, mappingProblems, questionsFor, needsZone, browserZone, zoneList, zoneLabel,
   checkRows, summarizeCheck, checkSentence, rowsToSend, mayPreview, rowOutcomes, outcomeCounts, OUTCOME_WORDS, NOT_SAVED, resultsCsv, notSavedCsv, problemsCsv,
-  tableFromNotSaved, resolveObject, previewRows, problemText, checkFixed, tableToText, idOnlyMapping, RICH_NOTE,
+  tableFromNotSaved, showInZone, ownCells, shortRowsText, resolveObject, previewRows, problemText, checkFixed, tableToText, idOnlyMapping, RICH_NOTE,
 } from "./import-records-logic.js";
 import { readObjectList, readDescribe, readExisting } from "./import-records-read.js";
 import { demoApi, DEMO_ORG, DEMO_HINTS, sampleText } from "./import-records-demo.js";
@@ -152,7 +152,7 @@ function loadTable(table, source, { keep = false, box = "box", idOnly = false } 
     if (idOnly) { const r = idOnlyMapping(mapping); mapping = r.mapping; S.held = r.held; } else S.held = null;
   }
   if (!sameHeader) S.choices = { ...S.choices, dates: {}, numbers: {} };
-  if (box === "rows") $("#paste").value = tableToText(table.header, table.rows.map((r) => r.cells.slice(0, table.header.length)));
+  if (box === "rows") $("#paste").value = tableToText(table.header, table.rows.map((r) => ownCells(r, table.header.length)));
   else if (box === "file") $("#paste").value = "";
   S.boxText = box === "file" ? null : $("#paste").value; S.boxFromRows = box === "rows";
   S.table = table; S.source = source; S.mapping = mapping; S.outcomes = null; S.phase = "setup";
@@ -175,6 +175,7 @@ function renderRows() {
   const t = S.table;
   const bits = [`${plural(t.dataRows, "row", "rows")} and ${plural(t.header.length, "column", "columns")} read`, S.source];
   if (t.emptyRows) bits.push(`${plural(t.emptyRows, "empty row", "empty rows")} will be ignored`);
+  if (shortRowsText(t)) bits.push(shortRowsText(t));
   if (t.apostrophes) bits.push(`${plural(t.apostrophes, "cell", "cells")} started with ' before a sign; that is how downloaded files protect a spreadsheet, so it was taken away`);
   { const t = bits.filter(Boolean).join(". "); $("#readNote").textContent = /[.!?]$/.test(t) ? t : t + "."; }
   const head = el("tr", {}, el("th", { class: "num", scope: "col", text: "Row" }), t.header.map((h, i) => el("th", { scope: "col", title: h, text: h || `(column ${i + 1}, no name)` })));
@@ -183,6 +184,7 @@ function renderRows() {
   $("#firstRowsBox").hidden = false;
 }
 
+const readFailed = (text) => showError($("#readError"), S.table ? `${text} The rows read before are still the ones in use below.` : text);
 function readPasted() {
   const my = ++readSeq;
   showError($("#readError"), "");
@@ -190,7 +192,7 @@ function readPasted() {
   if (!text.trim()) { showError($("#readError"), "There is nothing in the box. Paste the rows you copied in Excel (with their first row of column names)."); return; }
   const r = readTable(text);
   if (my !== readSeq) return;
-  if (!r.ok) { showError($("#readError"), r.error); return; }
+  if (!r.ok) { readFailed(r.error); return; }
   loadTable(r.table, `Read from the pasted text (${DELIMITER_NAMES[r.table.delimiter] || "comma"} separated)`, { idOnly: S.held !== null });
 }
 
@@ -204,7 +206,7 @@ async function readFile(file) {
   if (my !== readSeq) return; // a newer choice was made while this file was read
   const d = decodeBytes(bytes);
   const r = readTable(d.text);
-  if (!r.ok) { showError($("#readError"), r.error); return; }
+  if (!r.ok) { readFailed(r.error); return; }
   loadTable(r.table, `Read from ${file.name} (${DELIMITER_NAMES[r.table.delimiter] || "comma"} separated, ${d.encoding})${d.note ? ". " + d.note : ""}`, { box: "file" });
 }
 
@@ -343,7 +345,7 @@ function gates() {
   $("#checkWhy").textContent = why.length ? "Not yet: finish step 3 first." : "";
   const may = S.summary ? mayPreview(S.summary, S.leftOut) : { ok: false, why: "Check the rows first (step 4)." };
   const boxDiff = boxDiffers();
-  const canPreview = !saving && may.ok && !S.previewing && !!S.checked && S.allowed && !boxDiff;
+  const canPreview = !saving && !S.checking && may.ok && !S.previewing && !!S.checked && S.allowed && !boxDiff;
   $("#preview").disabled = !canPreview;
   $("#previewWhy").textContent = saving || S.previewing ? "" : !S.allowed ? "Changes are turned off in Settings (see the note at the top of the page)." : boxDiff ? "The text in the box in step 2 is not the rows used here. Press \"Read the pasted rows\" first." : may.ok ? "" : may.why;
 }
@@ -411,7 +413,7 @@ function renderCheck() {
   $("#fixedLine").textContent = fl.length ? `Set for every row: ${fl.map((l) => `${l.label} = ${clip(l.shown, 60)}`).join("; ")}.` : "";
   const notes = S.checked.flatMap((r) => r.notes.map((n) => `Row ${rowName(r.no)}, ${n}`));
   $("#converted").hidden = !notes.length;
-  $("#convertedSummary").textContent = `${plural(notes.length, "value was", "values were")} written differently in your file and changed to what Salesforce stores`;
+  $("#convertedSummary").textContent = `${plural(notes.length, "note", "notes")} about how cells were read (values changed to what Salesforce stores, or cells that are not in the row)`;
   $("#convertedList").replaceChildren(...notes.slice(0, 20).map((n) => el("li", { text: n })), ...(notes.length > 20 ? [el("li", { text: `...and ${nf(notes.length - 20)} more.` })] : []));
   const bad = S.checked.filter((r) => r.status === "problem");
   $("#problemsBox").hidden = !bad.length;
@@ -431,6 +433,7 @@ const labelOf = (field, text) => { const f = S.fieldsByName.get(field); return f
 function describeValue(f, side) {
   const raw = side === "old" ? f.oldText : f.newText;
   if (!raw) return undefined;
+  if (f.type === "datetime") return showInZone(raw, S.choices.zone) || undefined; // the stored value stays behind it (the panel adds it)
   if (f.type === "picklist") return labelOf(f.field, raw);
   if (f.type === "multipicklist") return raw.split(";").map((p) => labelOf(f.field, p.trim()) || p.trim()).join("; ");
   return undefined;
@@ -616,12 +619,12 @@ $("#useAllMatched").addEventListener("click", useAllMatched);
 $("#fixedAdd").addEventListener("click", addFixed);
 $("#fixedEmpty").addEventListener("change", () => { $("#fixedText").disabled = $("#fixedEmpty").checked; });
 $("#check").addEventListener("click", runCheck);
-$("#problemsShowMore").addEventListener("click", () => { S.problemsShown += PROBLEMS_PAGE; renderCheck(); });
+$("#problemsShowMore").addEventListener("click", () => { S.problemsShown += PROBLEMS_PAGE; renderCheck(); settle(["#problemsShowMore", "#problemsDownload"]); });
 $("#problemsDownload").addEventListener("click", () => { if (S.checked) download(`rows-with-problems-${S.object}-${stamp()}.csv`, problemsCsv(S.table, S.checked)); });
 $("#leaveOut").addEventListener("change", () => { S.leftOut = $("#leaveOut").checked; closePreview("You changed what is left out after the preview, so the preview was closed. Nothing was saved. Preview again."); gates(); });
 $("#preview").addEventListener("click", runPreview);
 $("#resultFilter").addEventListener("change", () => { S.resultFilter = $("#resultFilter").value; S.resultsShown = RESULTS_PAGE; renderResults(); });
-$("#resultsShowMore").addEventListener("click", () => { S.resultsShown += RESULTS_PAGE; renderResults(); });
+$("#resultsShowMore").addEventListener("click", () => { S.resultsShown += RESULTS_PAGE; renderResults(); settle(["#resultsShowMore", "#resultFilter"]); });
 $("#resultsDownload").addEventListener("click", () => { if (S.outcomes) download(`import-results-${S.object}-${stamp()}.csv`, resultsCsv(S.table, S.outcomes, S.fixedDone?.lines || [])); S.leftBehind = false; });
 $("#notSavedDownload").addEventListener("click", () => { if (S.outcomes) download(`not-saved-${S.object}-${stamp()}.csv`, notSavedCsv(S.table, S.outcomes)); S.leftBehind = false; });
 $("#takeBack").addEventListener("click", takeBack);
