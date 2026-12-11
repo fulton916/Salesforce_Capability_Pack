@@ -18,7 +18,7 @@ import {
   MAX_BYTES, DELIMITER_NAMES, decodeBytes, readTable, tableFromRows, listFields, idLabel, matchColumns, mappingProblems, questionsFor, needsZone, browserZone, zoneList, zoneLabel,
   checkRows, summarizeCheck, checkSentence, rowsToSend, mayPreview, rowOutcomes, outcomeCounts, OUTCOME_WORDS, NOT_SAVED, resultsCsv, notSavedCsv, problemsCsv,
   tableFromNotSaved, showInZone, ownCells, shortRowsText, resolveObject, previewRows, problemText, checkFixed, tableToText, idOnlyMapping, RICH_NOTE, createListGate,
-  createNotices, existingNoticeText, repeatNoticeText, referencedIds, takeBackSet, inheritWas, unknownCreateText, ID_COLUMN_CREATE_NOTE, key15,
+  createNotices, existingNoticeText, repeatNoticeText, referencedIds, takeBackSet, inheritWas, unknownCreateText, endSentence, unusedColumnsLine, UNKNOWN_ROW_SHORT, ID_COLUMN_CREATE_NOTE, key15,
   resultsFileInfo, markResultsColumns, resultsFileText, uncheckedLookups, uncheckedLookupsText,
 } from "./import-records-logic.js";
 import { readObjectList, readDescribe, readExisting, readReferenced } from "./import-records-read.js";
@@ -542,7 +542,7 @@ async function runCheck() {
   } catch (e) {
     if (stale()) return;
     S.checking = false; $("#checkProgress").textContent = "";
-    showError($("#checkError"), `The records could not be looked up, so nothing was checked: ${e?.message || e}${e?.status === 401 ? "" : " If you have been away a while, reload the Salesforce tab and try again."}`);
+    showError($("#checkError"), `The records could not be looked up, so nothing was checked: ${endSentence(e?.message || e)}${e?.status === 401 ? "" : " If you have been away a while, reload the Salesforce tab and try again."}`);
     gates(); settle(["#check", "#paste"]); return;
   }
   if (stale()) { return; } // a newer check, or a change, came first: that one decides
@@ -563,7 +563,7 @@ function renderCheck() {
   const box = $("#checkResult");
   box.hidden = !S.checked;
   if (!S.checked) return;
-  $("#checkSummary").textContent = checkSentence(S.summary);
+  { const unused = unusedColumnsLine(S.table?.header, S.mapping); $("#checkSummary").textContent = checkSentence(S.summary) + (unused ? " " + unused : ""); }
   const fl = S.fixedDone?.lines || [];
   $("#fixedLine").hidden = !fl.length;
   $("#fixedLine").textContent = fl.length ? `Set for every row: ${fl.map((l) => `${l.label} = ${clip(l.shown, 60)}`).join("; ")}.` : "";
@@ -619,7 +619,7 @@ async function runPreview() {
   catch (e) {
     if (my !== prevSeq || rev !== S.rev) { if (my === prevSeq) dropped(); return; }
     S.previewing = false;
-    $("#previewStatus").textContent = e instanceof WriteError ? e.plain : `The preview could not be made: ${e?.message || e}. If you have been away a while, reload the Salesforce tab and try again.`;
+    $("#previewStatus").textContent = e instanceof WriteError ? e.plain : `The preview could not be made: ${endSentence(e?.message || e)} If you have been away a while, reload the Salesforce tab and try again.`;
     gates(); settle(["#preview", "#check", "#paste"]); return;
   }
   if (my !== prevSeq) return; // a newer preview, or a change, took over
@@ -684,7 +684,7 @@ function renderResults() {
   const shown = list.slice(0, S.resultsShown);
   $("#resultsTable").replaceChildren(
     el("thead", {}, el("tr", {}, ["Row", creating() ? "New record" : "Record Id", "Result", "Why", "Salesforce says"].map((h, i) => el("th", { scope: "col", class: i === 0 ? "num" : "", text: h })))),
-    el("tbody", {}, shown.map((o) => el("tr", {}, el("td", { class: "num", "data-label": "Row", text: rowName(o.no) }), creating() ? newIdCell(o) : el("td", { title: o.id, "data-label": "Record Id", text: o.id }), el("td", { class: toneOf(o.status), "data-label": "Result", text: OUTCOME_WORDS[o.status] }), el("td", { class: "wrap", "data-label": "Why", text: o.reason }), el("td", { class: "wrap", "data-label": "Salesforce says", text: o.says })))));
+    el("tbody", {}, shown.map((o) => el("tr", {}, el("td", { class: "num", "data-label": "Row", text: rowName(o.no) }), creating() ? newIdCell(o) : el("td", { title: o.id, "data-label": "Record Id", text: o.id }), el("td", { class: toneOf(o.status), "data-label": "Result", text: OUTCOME_WORDS[o.status] }), el("td", { class: "wrap", "data-label": "Why", text: creating() && o.status === "unknown" ? UNKNOWN_ROW_SHORT : o.reason }), el("td", { class: "wrap", "data-label": "Salesforce says", text: o.says })))));
   $("#resultsMore").hidden = list.length <= shown.length;
   $("#resultsShowMore").textContent = `Show ${Math.min(RESULTS_PAGE, list.length - shown.length)} more (${nf(list.length - shown.length)} not shown)`;
   $("#notSavedDownload").disabled = !notSaved;
@@ -692,10 +692,10 @@ function renderResults() {
   $("#unknownHelp").hidden = !unknown;
   $("#takeUnknownLabel").hidden = !unknown;
   if (unknown) {
-    $("#unknownHelp").textContent = `${plural(unknown, "row has", "rows have")} the result "Unknown": the answer from Salesforce did not arrive, so ${unknown === 1 ? "that record" : "those records"} may or may not have been created. Nothing was sent again. ${unknownCreateText(S.object, nameFieldOf())}`;
+    $("#unknownHelp").textContent = `${plural(unknown, "row has", "rows have")} the result "Unknown": the answer from Salesforce did not arrive, so ${unknown === 1 ? "that record" : "those records"} may or may not have been created. ${unknownCreateText(S.object, nameFieldOf())}`;
     $("#takeUnknownText").textContent = `Also take back the ${plural(unknown, "row", "rows")} with the result "Unknown". Careful: ${unknown === 1 ? "it may" : "they may"} exist already, and creating ${unknown === 1 ? "it" : "them"} again may create ${unknown === 1 ? "it" : "them"} twice. Without this, they are not in the download and not taken back.`;
   }
-  $("#resultsNote").textContent = `The first download holds every row with its result${creating() ? ", the new Id of every record that was created (so a mistake can be undone by hand)," : ""} then your columns as they came. The second holds only the rows that were not ${creating() ? "created" : "saved"}, with your columns exactly as they came, ready to correct${creating() ? " and read again here in \"Create new records\" (rows with the result Unknown are only in it if you tick the box above)" : ""}. Rows that already had the right values are not in it. A cell that starts with = + - or @ gets a ' in front in both files, so a spreadsheet does not run it as a formula. When you load the file again, this page takes that ' away by itself and says how many it took away. Downloading first matters: "Correct the rows" below replaces this list${creating() ? ", and starting over, leaving this page, or changing the way of working or the kind of record loses the new Ids of the records created (this page warns you first). While you correct the rows the page keeps those Ids, and the next results file holds them too" : ""}.`;
+  $("#resultsNote").textContent = `The first download holds every row with its result${creating() ? ", the new Id of every record that was created (so a mistake can be undone by hand)," : ""} then your columns. The second holds only the rows that were not ${creating() ? "created" : "saved"}, with your columns exactly as they came, ready to correct${creating() ? " and read again here in \"Create new records\" (rows with the result Unknown are only in it if you tick the box above)" : ""}. Rows that already had the right values are not in it. A cell that starts with = + - or @ gets a ' in front in both files, so a spreadsheet does not run it as a formula; when you load the file again, this page takes that ' away by itself and says how many it took away.${creating() && (counts.created || 0) ? " Do not create from this results file again, also not from a copy with its first columns or the Ids taken out, because the page could then not know that the records exist already; the file for another try is the second download." : ""} Downloading first matters: "Correct the rows" below replaces this list${creating() ? ", and starting over, leaving this page, or changing the way of working or the kind of record loses the new Ids of the records created (this page warns you first). While you correct the rows the page keeps those Ids, and the next results file holds them too" : ""}.`;
   box.hidden = false;
 }
 

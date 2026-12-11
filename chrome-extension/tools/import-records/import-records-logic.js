@@ -233,6 +233,18 @@ export function unusedColumns(header, mapping, kinds) {
   return header.map((h, i) => ({ index: i, name: h, kind: kinds[i] })).filter((c) => c.index !== mapping.idCol && !mapping.fieldOf[c.index]);
 }
 
+/** A text as a sentence that can have another one after it: one full stop at the end, not two. */
+export const endSentence = (t) => { const x = String(t ?? "").trim(); return !x || /[.!?]$/.test(x) ? x : x + "."; };
+
+/** For the check's summary: the columns that are not used, names (at most five), then "and n more". "" when every column is used. */
+export function unusedColumnsLine(header, mapping) {
+  const names = (header || []).map((h, i) => ({ i, name: String(h ?? "").trim() || `(column ${i + 1})` })).filter((c) => c.i !== mapping?.idCol && !mapping?.fieldOf?.[c.i]).map((c) => (c.name.length > 40 ? c.name.slice(0, 39) + "…" : c.name));
+  if (!names.length) return "";
+  const shown = names.slice(0, 5), more = names.length - shown.length;
+  const list = more ? `${shown.join(", ")} and ${nf(more)} more` : shown.length > 1 ? `${shown.slice(0, -1).join(", ")} and ${shown[shown.length - 1]}` : shown[0];
+  return `${names.length === 1 ? "Column" : "Columns"} not used: ${list}.`;
+}
+
 // ---------------------------------------------------------------- Ids
 
 const B32 = "ABCDEFGHIJKLMNOPQRSTUVWXYZ012345";
@@ -829,6 +841,9 @@ export function mayPreview(summary, leftOut, notices = null, acks = {}) {
 export const OUTCOME_WORDS = { created: "Created", saved: "Saved", unchanged: "Unchanged", refused: "Refused", salesforce: "Refused by Salesforce", changed: "Changed since the preview, not saved", unknown: "Unknown, check in Salesforce", notsent: "Not sent", leftout: "Left out", empty: "Empty row, ignored", problem: "Not sent (problem)" };
 
 const salesforceSays = (r) => (r.errors?.length ? r.errors.map((e) => [e.message, e.fields?.length ? `(field: ${e.fields.join(", ")})` : ""].filter(Boolean).join(" ")).filter(Boolean).join(" | ") : r.message || "");
+
+/** What the row in the table on the page says for "Unknown" while creating (the long text is in the box above the table; the results file keeps the long text). */
+export const UNKNOWN_ROW_SHORT = "It is not known whether this record was created. See the box above the table.";
 
 /** What a row says when the answer for it never arrived while creating: the record may or may not exist, and how to look. */
 export function unknownCreateText(object, nameField) {

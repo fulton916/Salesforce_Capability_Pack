@@ -14,7 +14,7 @@ import { planCreate, savePlan, WriteError } from "../shared/org-write.js";
 import { createFakeOrg, fakeDescribe, fakeId } from "../dev/fake-org.js";
 import {
   readTable, listFields, matchColumns, mappingProblems, checkRows, checkFixed, convertNumber, rowsToSend, mayPreview, rowOutcomes, outcomeCounts, resultsCsv, notSavedCsv, tableFromNotSaved,
-  takeBackSet, createNotices, findRepeats, existingNoticeText, repeatNoticeText, referencedIds, inheritWas, tableToText, ownCells, shortRowsText, NOT_SAVED, summarizeCheck,
+  takeBackSet, createNotices, findRepeats, existingNoticeText, repeatNoticeText, referencedIds, inheritWas, tableToText, ownCells, shortRowsText, NOT_SAVED, summarizeCheck, endSentence, unusedColumnsLine, UNKNOWN_ROW_SHORT,
 } from "../tools/import-records/import-records-logic.js";
 import { readReferenced } from "../tools/import-records/import-records-read.js";
 import { demoApi, sampleText, DEMO_HINTS, demoMode, demoObject, demoId, SPECIAL } from "../tools/import-records/import-records-demo.js";
@@ -329,5 +329,32 @@ export async function run(test) {
     const text = ["README.md", "CLAUDE.md"].map(read).join("\n");
     assert.ok(!/creating records comes later|never creates records yet|cannot create records yet|updates only/i.test(text + read("tools/import-records/import-records.html") + read("shared/tool-list.js")));
     assert.match(read("README.md"), /Create new records/); assert.match(read("CLAUDE.md"), /Create mode/);
+  });
+  await test("create: sentences run together get one full stop at the cause, never two", () => {
+    assert.equal(endSentence("Failed to fetch"), "Failed to fetch.");
+    assert.equal(endSentence("Session expired."), "Session expired.");
+    assert.equal(endSentence("Really?"), "Really?");
+    assert.equal(endSentence(undefined), "");
+    const page = read("tools/import-records/import-records.js");
+    assert.ok(/nothing was checked: \$\{endSentence\(e\?\.message \|\| e\)\}/.test(page) && /could not be made: \$\{endSentence\(e\?\.message \|\| e\)\} If you/.test(page));
+    assert.ok(!/\$\{e\?\.message \|\| e\}\. /.test(page) && !/\$\{e\?\.message \|\| e\}\$\{/.test(page), "no error text is joined to another sentence without endSentence");
+  });
+
+  await test("create: the note after a run says not to create from the results file again; the Unknown help is whole once; unused columns are named in the check", () => {
+    const page = read("tools/import-records/import-records.js");
+    assert.match(page, /Do not create from this results file again, also not from a copy with its first columns or the Ids taken out, because the page could then not know that the records exist already; the file for another try is the second download\./);
+    assert.ok(/creating\(\) && \(counts\.created \|\| 0\) \? " Do not create/.test(page), "only after a run that created records");
+    assert.ok(/creating\(\) && o\.status === "unknown" \? UNKNOWN_ROW_SHORT : o\.reason/.test(page), "the row in the table is short, the box above holds the long text");
+    assert.match(UNKNOWN_ROW_SHORT, /not known whether this record was created[\s\S]*box above the table/); assert.ok(UNKNOWN_ROW_SHORT.length < 100);
+    const t = tableOf([["Account Name", "x"], ["a", "1"]]);
+    const csv = resultsCsv(t, [{ no: 2, id: "", status: "unknown", reason: "We do not know whether this record was created: the answer did not arrive. SELECT Id FROM Account", says: "", newId: "" }], [], { mode: "create" });
+    assert.match(csv, /SELECT Id FROM Account/, "the results file keeps the long text");
+    const header = ["A", "B", "C", "D", "E", "F", "G", "Id"];
+    assert.equal(unusedColumnsLine(header, { idCol: 7, fieldOf: { 0: "x" } }), "Columns not used: B, C, D, E, F and 1 more.");
+    assert.equal(unusedColumnsLine(["A", "B", "C"], { idCol: -1, fieldOf: { 0: "x", 1: "y", 2: "z" } }), "");
+    assert.equal(unusedColumnsLine(["A", "B"], { idCol: -1, fieldOf: { 0: "x" } }), "Column not used: B.");
+    assert.equal(unusedColumnsLine(["A", "B", "C"], { idCol: -1, fieldOf: {} }), "Columns not used: A, B and C.");
+    assert.equal(unusedColumnsLine(["A", "B", "C", "D", "E", "F", "G", "H"], { idCol: -1, fieldOf: {} }), "Columns not used: A, B, C, D, E and 3 more.");
+    assert.ok(/unusedColumnsLine\(S\.table\?\.header, S\.mapping\)/.test(page), "the same line in both ways of working");
   });
 }
