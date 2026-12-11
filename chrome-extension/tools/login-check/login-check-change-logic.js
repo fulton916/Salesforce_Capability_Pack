@@ -8,8 +8,8 @@
 import { whenStamp } from "./login-check-logic.js";
 
 export const FIXES = Object.freeze([
-  Object.freeze({ key: "frozen", action: "unfreezeUser", field: "IsFrozen", verb: "unfreeze", button: "Unfreeze this user", done: "is no longer frozen", still: "is still frozen" }),
-  Object.freeze({ key: "locked", action: "unlockUser", field: "IsPasswordLocked", verb: "unlock", button: "Unlock this user", done: "is no longer locked out", still: "is still locked out" }),
+  Object.freeze({ key: "frozen", action: "unfreezeUser", field: "IsFrozen", verb: "unfreeze", button: "Unfreeze this user", done: "is no longer frozen", still: "is still frozen", already: "is already unfrozen" }),
+  Object.freeze({ key: "locked", action: "unlockUser", field: "IsPasswordLocked", verb: "unlock", button: "Unlock this user", done: "is no longer locked out", still: "is still locked out", already: "is already unlocked" }),
 ]);
 
 const LOGIN_ID = /^0Yw[A-Za-z0-9]{12}(?:[A-Za-z0-9]{3})?$/;
@@ -19,6 +19,9 @@ export const FOOTER_CHANGES = "This page reads from your org. Because \"Allow ch
 export const CHECKING_TEXT = "Checking whether you may do this…";
 export const PREVIEW_TEXT = "Preparing the preview…";
 export const READING_AGAIN_TEXT = "Reading the user again…";
+export const READ_AGAIN_HINT = "Press \"Find out why\" to read it again.";
+/** The line over the answer (headline and advice) while its facts are out of date: the user could not be read again after a change was tried. */
+export const STALE_LINE = `Out of date: this answer was read before a change was tried on this user, and the user could not be read again, so it may no longer be true. ${READ_AGAIN_HINT}`;
 export const SETUP_HINT = "You can still do it in Setup (Users, then the user), or ask an admin who may.";
 
 /** Which of the two states were really read as true. Anything else (not read, unreadable, a system user) offers nothing. */
@@ -31,7 +34,8 @@ export function statesToFix(facts) {
 /** What the page draws for the buttons.
  *  `allowed`: the switch (true only when exactly true). `access`: null while not asked, otherwise { state: "checking" | "read" | "unreadable", byAction: { unfreezeUser: {ok, why}, ... } }.
  *  Returns { quiet, rows: [{ key, action, field, button, state: "button" | "checking" | "cannot", why }] }. */
-export function fixView(facts, { allowed, access }) {
+export function fixView(facts, { allowed, access, outOfDate = false }) {
+  if (outOfDate) return { quiet: "", rows: [] }; // facts that are known to be old offer nothing: no button, no "You can unfreeze them here"
   const fixes = statesToFix(facts);
   if (!fixes.length) return { quiet: "", rows: [] };
   if (allowed !== true) return { quiet: SETTINGS_LINE, rows: [] };
@@ -49,6 +53,18 @@ export function fixView(facts, { allowed, access }) {
   };
 }
 
+/** After a change was tried and the user was read again (`after`): the page's facts are out of date when that read failed (whatever the result of the save was:
+ *  saved, unknown, changed or failed may all have changed the state). They stay out of date until the user is really read again (Find out why, or another user). */
+export const isOutOfDate = (after) => !after;
+
+/** Everything the page draws about the buttons and the answer's age, from the facts, the switch, the access answer and "out of date". */
+export function pageView(facts, { allowed, access, outOfDate = false }) {
+  return { ...fixView(facts, { allowed, access, outOfDate }), stale: outOfDate ? STALE_LINE : "" };
+}
+
+/** The sentence when the preview finds nothing to change because the user is already in the new state. */
+export const alreadyWords = (fix, name) => `${name} ${fix.already}. This page did not change anything. ${READ_AGAIN_HINT}`;
+
 /** The sentence over the buttons for one state that is true. */
 export const stateLine = (key, name) => (key === "frozen" ? `${name} is frozen. You can unfreeze them here.` : `${name} is locked out. You can unlock them here.`);
 
@@ -63,22 +79,23 @@ export function afterWords({ fix, status, reason = "", message = "", stopped = n
   const out = [];
   const read = after?.userLogin?.state === "read";
   const stillSet = read ? (fix.key === "frozen" ? after.userLogin.isFrozen === true : after.userLogin.isPasswordLocked === true) : null;
-  const why = [reason, message && !String(reason).includes(message) ? `Salesforce says: ${message}` : ""].filter(Boolean).join(" ");
+  const end = (t) => (/[.!?…]["')]*$/.test(t) ? t : `${t}.`);
+  const why = [reason, message && !String(reason).includes(message) ? `Salesforce says: ${message}` : ""].filter(Boolean).map((t) => end(String(t).trim())).join(" ");
   const notSaved = (extra = "") => `${status === "changed" ? "Not saved: the state changed since the preview." : "Not saved."}${why && status !== "changed" ? " " + why : ""}${stopped ? ` The save stopped because ${stopped}.` : ""}${extra}`;
   if (status === "saved") {
     if (stillSet === false) out.push(`Saved. ${name} ${fix.done}.`);
     else if (stillSet === true) out.push(`Salesforce said this was saved, but when ${name} was read again they still show as ${fix.key === "frozen" ? "frozen" : "locked out"}. Check in Setup.`);
-    else out.push(`The change was saved, but ${name} could not be read again, so the answer above is out of date. Press "Find out why" to read it again.`);
+    else out.push(`The change was saved, but ${name} could not be read again, so the answer above is out of date. ${READ_AGAIN_HINT}`);
   } else if (status === "unknown") {
     // The answer was lost: this page cannot say whether it made the change, so it never says it did or did not.
     const was = fix.key === "frozen" ? "frozen" : "locked out";
     if (stillSet === false) out.push(`${name} ${fix.done}. The answer from Salesforce did not arrive, so this page cannot say whether it made the change. Nothing was sent again.`);
     else if (stillSet === true) out.push(`We do not know whether this was saved: the answer from Salesforce did not arrive. Read again, ${name} still shows as ${was}, so it may not have been saved, or the save may still be arriving. Nothing was sent again.`);
-    else out.push("We do not know whether this was saved: the answer from Salesforce did not arrive. The user could not be read again either, so check in Setup. Nothing was sent again.");
+    else out.push(`We do not know whether this was saved: the answer from Salesforce did not arrive. The user could not be read again either, so the answer above is out of date. Check in Setup, or ${READ_AGAIN_HINT.replace(/^Press/, "press")} Nothing was sent again.`);
   } else if (stillSet === false) {
     out.push(`${name} ${fix.done}, but this page did not make the change. ${why || (status === "changed" ? "It had already changed since the preview." : "")}`.trim());
   } else {
-    out.push(notSaved(read ? "" : " The user could not be read again, so the answer above may be out of date."));
+    out.push(notSaved(read ? "" : ` The user could not be read again, so the answer above may be out of date. ${READ_AGAIN_HINT}`));
   }
   if (read) out.push(`The answer above was read again just now${stillSet === false ? " and shows the new state" : ""}.`);
   if (status === "saved" || stillSet === false) {

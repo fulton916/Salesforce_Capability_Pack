@@ -9,21 +9,28 @@
 import { readAllowChanges, watchAllowChanges } from "../../shared/menu-settings.js";
 import { planUpdate, canUseAction, WriteError } from "../../shared/org-write.js";
 import { mountChangePanel } from "../../shared/change-panel.js";
-import { FIXES, statesToFix, fixView, stateLine, sameUser, afterWords, frozenNote, FOOTER_CHANGES, PREVIEW_TEXT, READING_AGAIN_TEXT } from "./login-check-change-logic.js";
+import { FIXES, SETTINGS_LINE, statesToFix, pageView, stateLine, sameUser, afterWords, alreadyWords, isOutOfDate, frozenNote, FOOTER_CHANGES, PREVIEW_TEXT, READING_AGAIN_TEXT } from "./login-check-change-logic.js";
 
 const SETTINGS_MARK = "the extension's Settings";
 
 /** `deps`: { el, $, getState() -> {api, facts, user}, describeUserLogin() -> promise, readAgain(user) -> promise of facts, show(facts) (draws them; calls update()),
  *            busy(on) (locks the user search while a save runs), later(text) (a sentence for a result that arrives after the person left) }. */
 export function createFixer({ el, $, getState, describeUserLogin, readAgain, show, busy, later }) {
-  let allowed = false, epoch = 0, panel = null, saving = false, watcher = null, keep = false, noteLines = [], statusText = "";
+  let allowed = false, epoch = 0, panel = null, saving = false, watcher = null, keep = false, noteLines = [], statusText = "", outOfDate = false, spoken = 0;
+  // `outOfDate`: the page's facts are known to be old (a change was tried and the user could not be read again). Every drawing respects it, until
+  // the user is really read again (Find out why, or another user): no button, no "You can unfreeze them here", and a line next to the answer.
   const rows = $("#fixRows"), quiet = $("#fixQuiet"), status = $("#fixStatus"), host = $("#fixPanel"), done = $("#fixDone"), box = $("#fixBox"), footer = $("#footer");
+  const staleEl = $("#staleNote"), speaker = $("#announceFix");
   const footerRead = footer.textContent;
 
   const usable = (n) => !!n && n.isConnected && !n.disabled && !n.hidden && !n.closest("[hidden]") && !n.inert && n.checkVisibility?.() !== false;
   const lost = () => { const a = document.activeElement; return !a || a === document.body || !usable(a); };
   const focusIf = (n) => { if (!usable(n)) return false; n.focus(); return document.activeElement === n; };
-  const say = (t) => { statusText = t; status.textContent = t; status.hidden = !t; };
+  // The one live region of these messages is #announceFix (always on the page, so a screen reader hears a change in it). The visible lines are not live
+  // themselves: the same text would be said twice. The text is put in a moment after the region was emptied, so the same sentence can be said again.
+  const speak = (t) => { const mine = ++spoken; speaker.textContent = ""; if (t) setTimeout(() => { if (mine === spoken) speaker.textContent = t; }, 60); };
+  const say = (t) => { statusText = t; status.textContent = t; status.hidden = !t; speak(t); };
+  const drawStale = (t) => { staleEl.textContent = t; staleEl.hidden = !t; };
 
   function settingsNote() {
     const at = SETTINGS_LINE_TEXT().indexOf(SETTINGS_MARK);
@@ -31,7 +38,7 @@ export function createFixer({ el, $, getState, describeUserLogin, readAgain, sho
     link.addEventListener("click", (e) => { try { if (globalThis.chrome?.runtime?.openOptionsPage) { e.preventDefault(); chrome.runtime.openOptionsPage(); } } catch { /* the plain link still works */ } });
     return [SETTINGS_LINE_TEXT().slice(0, at), link, SETTINGS_LINE_TEXT().slice(at + SETTINGS_MARK.length)];
   }
-  const SETTINGS_LINE_TEXT = () => fixView({ userLogin: { state: "read", isFrozen: true } }, { allowed: false, access: null }).quiet;
+  const SETTINGS_LINE_TEXT = () => SETTINGS_LINE;
 
   function drawNote() {
     done.replaceChildren(...noteLines.map((t, i) => el("p", { class: i === 0 ? "fixnote-first" : "", text: t })));
@@ -50,25 +57,27 @@ export function createFixer({ el, $, getState, describeUserLogin, readAgain, sho
     epoch++;
     if (saving) return;
     destroyPanel();
-    noteLines = []; drawNote(); say("");
+    noteLines = []; drawNote(); say(""); outOfDate = false; drawStale("");
     rows.replaceChildren(); quiet.hidden = true; box.hidden = true;
   }
 
-  async function update() {
+  /** Draws the buttons again from the facts on the page. `refocus`: the person's focus was on something that this redraw takes away (the caller knows). */
+  async function update({ refocus = false } = {}) {
     const mine = ++epoch;
     const { facts } = getState();
     const kept = keep; keep = false;
-    if (!kept && !saving) { destroyPanel(); noteLines = []; drawNote(); say(""); }
-    if (!facts) { rows.replaceChildren(); quiet.hidden = true; box.hidden = !(saving || panel); return; }
-    const hadFocus = rows.contains(document.activeElement);
-    const fixes = statesToFix(facts);
+    if (!kept && !saving) { destroyPanel(); noteLines = []; drawNote(); say(""); outOfDate = false; } // a real read of the user ends "out of date"
+    if (!facts) { rows.replaceChildren(); quiet.hidden = true; drawStale(""); box.hidden = !(saving || panel); return; }
+    const hadFocus = refocus || rows.contains(document.activeElement) || quiet.contains(document.activeElement);
+    const fixes = outOfDate ? [] : statesToFix(facts);
     let value;
     try { value = await readAllowChanges(); } catch { value = false; }
     if (mine !== epoch) return;
     allowed = value === true;
     footer.textContent = allowed ? FOOTER_CHANGES : footerRead;
     const draw = (access, info = null) => {
-      const view = fixView(facts, { allowed, access });
+      const view = pageView(facts, { allowed, access, outOfDate });
+      drawStale(view.stale);
       rows.replaceChildren(...view.rows.map((r) => el("div", { class: `fixrow ${r.state}` },
         r.state === "button" ? el("p", { class: "fixline", text: stateLine(r.key, facts.user.name) }) : null,
         r.state === "button" && r.key === "frozen" ? el("p", { class: "hint fixwhy", "data-note": "frozen", text: frozenNote(info, facts.orgTimeZone || undefined) }) : null,
@@ -110,23 +119,24 @@ export function createFixer({ el, $, getState, describeUserLogin, readAgain, sho
     const fix = FIXES.find((f) => f.key === key), start = epoch;
     const { api, user } = getState();
     if (!fix || saving || getState().facts !== facts) return;
-    const stale = () => start !== epoch || getState().facts !== facts;
+    const late = () => start !== epoch || getState().facts !== facts;
     let on = false;
     try { on = await readAllowChanges(); } catch { /* off */ }
-    if (stale()) return;
+    if (late()) return;
     if (!on) { update(); return; }
     destroyPanel(); noteLines = []; drawNote();
     say(PREVIEW_TEXT); box.hidden = false;
     for (const b of rows.querySelectorAll("button")) b.disabled = true;
+    if (lost()) focusIf(status); // the button that was pressed is disabled now: the focus stays on the line that says what is going on
     let plan = null, problem = "";
     try {
       plan = await planUpdate(api, { object: "UserLogin", action: fix.action, changes: [{ id: facts.userLogin.id, values: { [fix.field]: false } }] });
     } catch (e) { problem = e instanceof WriteError ? e.plain : "The preview could not be made. If you have been away a while, reload the Salesforce tab and try again."; }
-    if (stale()) { if (statusText === PREVIEW_TEXT) say(""); return; } // dropped: another user, a new look-up or the switch changed meanwhile
+    if (late()) { if (statusText === PREVIEW_TEXT) say(""); return; } // dropped: another user, a new look-up or the switch changed meanwhile
     for (const b of rows.querySelectorAll("button")) b.disabled = false;
     const row = plan?.rows?.[0];
     if (!problem && plan && (plan.action !== fix.action || !sameUser(plan.target, facts.user.id))) problem = row?.status === "blocked" ? row.reason : "The preview is not about the user on this page, so nothing was changed.";
-    if (!problem && plan && plan.counts.toSave !== 1) problem = row?.status === "unchanged" ? `${facts.user.name} ${fix.done} already. Press "Find out why" to read it again.` : row?.reason || "There is nothing to save.";
+    if (!problem && plan && plan.counts.toSave !== 1) problem = row?.status === "unchanged" ? alreadyWords(fix, facts.user.name) : row?.reason || "There is nothing to save.";
     if (problem || !plan) { say(problem); focusIf(status); return; }
     say("");
     host.classList.add("change-panel");
@@ -134,7 +144,7 @@ export function createFixer({ el, $, getState, describeUserLogin, readAgain, sho
     panel = mineP;
     watchSaving(mineP);
     const handle = await mountChangePanel(host, plan, { onDone: (result) => finished(mineP, fix, facts, user, result) });
-    if (panel !== mineP || stale()) { handle.destroy(); if (panel === mineP) destroyPanel(); return; } // the person moved on while the panel was being drawn
+    if (panel !== mineP || late()) { handle.destroy(); if (panel === mineP) destroyPanel(); else if (!panel) { host.replaceChildren(); host.classList.remove("change-panel"); } return; } // the person moved on while the panel was being drawn
     mineP.handle = handle;
   }
 
@@ -149,19 +159,26 @@ export function createFixer({ el, $, getState, describeUserLogin, readAgain, sho
   async function finished(p, fix, facts, user, result) {
     lockPicker(false);
     const row = result?.rows?.[0] || {};
-    say(READING_AGAIN_TEXT); box.hidden = false;
+    say(READING_AGAIN_TEXT); box.hidden = false; // the panel with the result stays until the user was read again (or that failed)
     let after = null;
     try { after = await readAgain(user); } catch { after = null; }
     const same = getState().user === user;
     say("");
     const lines = afterWords({ fix, status: row.status || "unknown", reason: row.reason || "", message: row.message || "", stopped: result?.stopped || null, after, name: user.name });
     if (!same) { later(`${user.name}: ${lines[0]}`); return; }
+    const a = document.activeElement;
+    const refocus = lost() || host.contains(a) || rows.contains(a); // the person's focus is on something this takes away (or nowhere): the note gets it
+    // Facts the person read again meanwhile (Find out why) are newer than this change: they are not out of date.
+    outOfDate = isOutOfDate(after) && getState().facts === facts;
     noteLines = lines;
-    if (after) { keep = true; show(after); } // the page draws the new answer; update() keeps the panel and this text
-    else for (const b of rows.querySelectorAll("button")) b.hidden = true; // the old answer is not offered as a base for another change
+    if (after) { keep = true; show(after); } // the page draws the new answer; update() keeps this text
+    else { keep = true; update({ refocus }); } // the old answer is not offered as a base for another change
+    destroyPanel(); // for one user the note says everything; the panel (count and name boxes, Confirm) has done its work
     box.hidden = false;
     drawNote();
-    if (lost()) focusIf(done) || focusIf(status);
+    drawStale(outOfDate ? pageView(getState().facts, { allowed, access: null, outOfDate }).stale : "");
+    if (refocus) focusIf(done) || focusIf(status);
+    else speak(lines[0]); // focus stayed where the person put it: the note is said instead
   }
 
   async function init() {
@@ -173,12 +190,20 @@ export function createFixer({ el, $, getState, describeUserLogin, readAgain, sho
       try { on = (await readAllowChanges()) === true; } catch { /* off */ }
       if (on === was) return;
       allowed = on;
+      // A preview that is being made or an unused panel is dropped now (it was made under the other setting) and the focus goes to what replaces it.
+      const midPreview = !saving && (statusText === PREVIEW_TEXT || (!!panel && !panel.started));
       epoch++; // an answer still on its way (a preview, the describe) is dropped
+      // The shared panel answers the same switch by itself (it puts its own "turned off" sentence in and focuses it, a moment later): wait for that, then take it away.
+      if (midPreview) await new Promise((r) => setTimeout(r, 0));
+      if (allowed !== on) return; // the switch moved again meanwhile: that change draws everything
+      const a = document.activeElement;
+      const refocus = midPreview && (lost() || host.contains(a) || rows.contains(a) || quiet.contains(a));
+      if (midPreview) { destroyPanel(); say(""); }
       footer.textContent = on ? FOOTER_CHANGES : footerRead;
-      if (facts) { keep = true; update(); } // buttons appear or go; a panel with a save under way stays (the panel itself says so), an unused one says "turned off"
+      if (facts) { keep = true; update({ refocus }); } // buttons appear or go; a panel with a save under way stays (the panel itself says so), an unused one says "turned off"
     });
     return watcher;
   }
 
-  return { update, reset, init, isSaving: () => saving };
+  return { update, reset, init, isSaving: () => saving, isOutOfDate: () => outOfDate };
 }

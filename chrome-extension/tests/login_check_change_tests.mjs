@@ -12,7 +12,7 @@ import path from "node:path";
 import { ALLOW_KEY, useDevStorage } from "../shared/menu-settings.js";
 import { planUpdate, planCreate, savePlan, checkConfirmation, canChangeObject, canUseAction, actionSpec, verifyRequest, NAMED_ACTIONS, CHANGED_TEXT } from "../shared/org-write.js";
 import { createFakeOrg, fakeDescribe, fakeId } from "../dev/fake-org.js";
-import { FIXES, statesToFix, fixView, afterWords, frozenNote, lastChangedLine, FROZEN_ON_PURPOSE, sameUser, SETTINGS_LINE, FOOTER_READ_ONLY, FOOTER_CHANGES } from "../tools/login-check/login-check-change-logic.js";
+import { FIXES, statesToFix, fixView, pageView, isOutOfDate, alreadyWords, STALE_LINE, READ_AGAIN_HINT, afterWords, frozenNote, lastChangedLine, FROZEN_ON_PURPOSE, sameUser, SETTINGS_LINE, FOOTER_READ_ONLY, FOOTER_CHANGES } from "../tools/login-check/login-check-change-logic.js";
 import { demoModel } from "../tools/login-check/login-check-logic.js";
 import { createDemoOrg, demoDescribe } from "../tools/login-check/login-check-demo-org.js";
 
@@ -542,6 +542,68 @@ export async function run(test) {
     }
     const notSet = { user: { isActive: true }, userLogin: { state: "read", isFrozen: false, isPasswordLocked: false } };
     assert.match(afterWords({ fix: FIXES[0], status: "unknown", after: notSet, name: "Ada" })[0], /^Ada is no longer frozen\. The answer from Salesforce did not arrive, so this page cannot say whether it made the change\./);
+  });
+
+  await test("page: facts that are out of date offer nothing, in every combination of facts, switch and access, and say so next to the answer", () => {
+    const m = demoModel(new Date("2026-12-09T20:00:00Z"));
+    const accesses = [null, { state: "checking" }, { state: "unreadable" }, { state: "read", byAction: { unfreezeUser: { ok: true }, unlockUser: { ok: true } } }, { state: "read", byAction: { unfreezeUser: { ok: false, why: "x" }, unlockUser: { ok: false, why: "x" } } }];
+    let n = 0;
+    for (const f of Object.values(m.facts)) for (const allowed of [true, false, undefined, "true"]) for (const access of accesses) {
+      const old = pageView(f, { allowed, access, outOfDate: true }), fresh = pageView(f, { allowed, access, outOfDate: false });
+      assert.deepEqual(old, { quiet: "", rows: [], stale: STALE_LINE }, `${f.user.name} ${allowed} ${access?.state}`);
+      assert.equal(fresh.stale, "");
+      assert.deepEqual({ quiet: fresh.quiet, rows: fresh.rows }, fixView(f, { allowed, access }), "not out of date: exactly the view of before");
+      assert.deepEqual(fixView(f, { allowed, access, outOfDate: true }), { quiet: "", rows: [] });
+      n++;
+    }
+    assert.ok(n > 100);
+    // the sentence says what is known and how to read it again, and claims nothing as current
+    assert.match(STALE_LINE, /^Out of date: .*may no longer be true\. Press "Find out why" to read it again\.$/);
+    assert.ok(!/is (still )?(frozen|locked)/.test(STALE_LINE) && !STALE_LINE.includes("You can"));
+    assert.equal(isOutOfDate(null), true);
+    assert.equal(isOutOfDate(undefined), true);
+    assert.equal(isOutOfDate({ user: {}, userLogin: { state: "read" } }), false);
+    assert.equal(isOutOfDate({ user: {}, userLogin: { state: "unreadable" } }), false, "read again, only the login record is unreadable: the facts are new");
+  });
+
+  await test("page: whatever the save said, a failed read afterwards ends in 'out of date' and how to read again; no sentence then says the user is frozen or locked", () => {
+    for (const fix of FIXES) for (const status of ["saved", "failed", "changed", "unknown", "notsent", "skipped"]) {
+      const lines = afterWords({ fix, status, reason: "Refused.", message: "no", after: null, name: "Ada" });
+      const text = lines[0]; // the later lines of a saved change only say what unfreezing or unlocking does not do
+      assert.match(lines[0], /out of date/, `${fix.key} ${status}`);
+      assert.ok(lines[0].includes(READ_AGAIN_HINT) || /press "Find out why" to read it again/.test(lines[0]), `${fix.key} ${status}: ${lines[0]}`);
+      assert.ok(!/\b(is|are) (still )?(frozen|locked out)\b|still show/.test(text), `${fix.key} ${status}: ${text}`);
+    }
+  });
+
+  await test("page: Salesforce's own message ends with a full stop before the next sentence", () => {
+    const w = afterWords({ fix: FIXES[0], status: "failed", reason: "You do not have permission to change this record.", message: "insufficient access rights on object id", after: null, name: "Rex" })[0];
+    assert.match(w, /Salesforce says: insufficient access rights on object id\. The user could not be read again/);
+  });
+
+  await test("page: no sentence says 'no longer ... already'; the preview that finds nothing to do says the user is already in the new state", () => {
+    assert.equal(alreadyWords(FIXES[0], "Frank Frozen"), `Frank Frozen is already unfrozen. This page did not change anything. ${READ_AGAIN_HINT}`);
+    assert.equal(alreadyWords(FIXES[1], "Lena Locked"), `Lena Locked is already unlocked. This page did not change anything. ${READ_AGAIN_HINT}`);
+    const src = read("tools", "login-check", "login-check-change.js") + read("tools", "login-check", "login-check-change-logic.js");
+    assert.ok(!/\$\{fix\.done\} already|done\} already/.test(src));
+    for (const fix of FIXES) for (const status of ["saved", "failed", "changed", "unknown", "notsent"]) for (const after of [{ user: { isActive: true }, userLogin: { state: "read", isFrozen: false, isPasswordLocked: false } }, null])
+      assert.ok(!/no longer [a-z ]+ already|already\./.test(afterWords({ fix, status, after, name: "Ada" }).join(" ").replace(/is already unfrozen|is already unlocked/g, "")), `${fix.key} ${status}`);
+  });
+
+  await test("scan: one live region per message (the results are not live as a whole, the notes are not live themselves), and a finished save takes the panel away", () => {
+    const html = read("tools", "login-check", "login-check.html");
+    assert.ok(!/id="results"[^>]*aria-live/.test(html), "#results is not live");
+    for (const id of ["fixStatus", "fixDone", "fixQuiet", "staleNote"]) assert.ok(!new RegExp(`id="${id}"[^>]*(role="status"|aria-live)`).test(html), id);
+    for (const id of ["announceAnswer", "announceFix"]) assert.match(html, new RegExp(`<p id="${id}" class="sr-only" role="status"></p>`), id);
+    assert.ok(!/id="announce\w+"[^>]*hidden/.test(html), "a live region is never hidden");
+    const resultsAt = html.indexOf('id="results"');
+    assert.ok(html.indexOf("announceAnswer") < resultsAt && html.indexOf("announceFix") < resultsAt, "the live regions are outside the results");
+    const page = read("tools", "login-check", "login-check-change.js");
+    const fin = page.slice(page.indexOf("async function finished"), page.indexOf("async function init"));
+    assert.match(fin, /destroyPanel\(\)/);
+    assert.match(fin, /outOfDate = isOutOfDate\(after\)/);
+    assert.match(page, /const view = pageView\(facts, \{ allowed, access, outOfDate \}\)/, "every drawing of the buttons goes through the out-of-date state");
+    assert.ok(!/b\.hidden = true/.test(page), "the buttons are not just hidden");
   });
 
   await test("page: the sentence over the Unfreeze button, with or without when the login record was last changed", () => {

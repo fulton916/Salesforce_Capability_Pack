@@ -15,6 +15,8 @@
 .headline.unsure { color: var(--text); padding-left: 12px; border-left: 3px dashed var(--muted); }
 #todo ul { margin: 8px 0 0; padding-left: 20px; max-width: 760px; }
 #todo .lead { margin: 12px 0 0; font-weight: 600; }
+.stale { margin: 8px 0 0; padding: 8px 12px; max-width: 760px; border: 1px solid var(--line); border-left: 3px dashed var(--warn); border-radius: var(--radius); font-weight: 600; overflow-wrap: anywhere; }
+.sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
 .also { background: var(--panel); border: 1px solid var(--line); border-left: 3px solid var(--warn); border-radius: var(--radius); padding: 8px 12px; margin: 12px 0 0; max-width: 760px; }
 .resultactions { display: flex; gap: 12px; align-items: center; justify-content: flex-start; flex-wrap: wrap; margin-top: 12px; }
 #copied { color: var(--good); font-size: 14px; }

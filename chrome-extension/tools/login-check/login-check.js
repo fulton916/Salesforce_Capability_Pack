@@ -8,6 +8,7 @@ import { matchUsers } from "../../shared/users-logic.js";
 import { analyze, copyText, copyWithFallback, demoModel, errorWords, connectErrorWords, SessionLookupError, setupUrl, whenStamp } from "./login-check-logic.js";
 import { readLoginFacts } from "./login-check-read.js";
 import { createFixer } from "./login-check-change.js";
+import { STALE_LINE } from "./login-check-change-logic.js";
 import { createDemoOrg } from "./login-check-demo-org.js";
 import { startLiveReload } from "../../shared/livereload.js";
 import { issueUrl, FEEDBACK_TOOLS, versionText } from "../../shared/feedback.js";
@@ -199,6 +200,15 @@ const hrefFor = (kind) => {
   return setupUrl(LINK_HOST, kind, kind === "user" ? state.facts.user.id : state.facts.user.profileId);
 };
 
+// The first answer is said through its own live region (#results is not live: it holds other live parts). Emptied first, so the same words are said again.
+let answerTimer = null;
+function announceAnswer(text) {
+  const n = $("#announceAnswer");
+  n.textContent = "";
+  clearTimeout(answerTimer);
+  answerTimer = setTimeout(() => { n.textContent = text; }, 60);
+}
+
 function render() {
   const now = new Date();
   const r = analyze(state.facts, { now, timeZone: BROWSER_TZ });
@@ -207,6 +217,7 @@ function render() {
   const h = $("#headline");
   h.textContent = r.headline.text;
   h.className = `headline ${r.headline.tone}`;
+  announceAnswer([r.headline.text, ...(r.todo.length ? ["What to do:", ...r.todo] : [])].join(" "));
   $("#todo").replaceChildren(...(r.todo.length ? [el("p", { class: "lead", text: "What to do" }), el("ul", {}, r.todo.map((t) => el("li", { text: t })))] : []));
   const also = $("#also");
   also.hidden = !r.alsoFound.length;
@@ -261,7 +272,10 @@ $("#failedOnly").addEventListener("change", () => { if (state.result) renderLogi
 
 $("#copy").addEventListener("click", async () => {
   if (!state.facts || !state.result || isDirty()) return;
-  const text = copyText(state.facts, state.result, { orgName: state.orgName, now: new Date(), timeZone: BROWSER_TZ });
+  const plain = copyText(state.facts, state.result, { orgName: state.orgName, now: new Date(), timeZone: BROWSER_TZ });
+  const text = fixer.isOutOfDate() ? `${STALE_LINE}
+
+${plain}` : plain; // an answer known to be old says so in the ticket too
   const { copied } = await copyWithFallback(text, navigator.clipboard);
   $("#copied").textContent = copied ? "Copied. Paste it into your ticket." : "";
   $("#copyFallback").hidden = copied;
