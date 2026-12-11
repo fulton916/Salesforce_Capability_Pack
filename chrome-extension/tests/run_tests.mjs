@@ -11,7 +11,7 @@ import { findSession, isSalesforceHost, SfApi, chunk, soqlString, API_VERSION, u
 import { takeSnapshot, listPsgs, validateSnapshot, SNAPSHOT_SCHEMA } from "../tools/compare-groups/compare-groups-read.js";
 import { toCsv } from "../shared/csv.js";
 import { TOOLS } from "../shared/tool-list.js";
-import { SECTION_TITLES, SECTION_HELP, versionNumber, compareSnapshots, toRows, humanize, filterRows, givesCounts, cardCounts, cardLines, tabDiffCount, groupStatus, summaryLabel, tabDiffText, sortRows, sortGrouped, sortSection, changeClearsResults, sameGroupOnBothSides, SAME_GROUP_NOTE, connectFailureText } from "../tools/compare-groups/compare-groups-logic.js";
+import { SECTION_TITLES, SECTION_HELP, versionNumber, compareSnapshots, toRows, humanize, filterRows, givesCounts, groupStatus, tabDiffText, sortRows, sortGrouped, sortSection, changeClearsResults, sameGroupOnBothSides, SAME_GROUP_NOTE, connectFailureText } from "../tools/compare-groups/compare-groups-logic.js";
 import { matchPsgs, searchWords } from "../shared/pick.js";
 
 const STORE_FILE = "shared/menu-settings.js"; // the only file allowed to use chrome.storage
@@ -32,6 +32,7 @@ async function test(name, fn) {
 }
 
 await (await import("./user_access_tests.mjs")).run(test);
+await (await import("./compare_groups_tests.mjs")).run(test);
 await (await import("./eac_tests.mjs")).run(test);
 await (await import("./user_access_cross_org_tests.mjs")).run(test);
 await (await import("./feedback_tests.mjs")).run(test);
@@ -48,6 +49,7 @@ await (await import("./who_grants_tests.mjs")).run(test);
 await (await import("./login_check_tests.mjs")).run(test);
 await (await import("./record_fields_tests.mjs")).run(test);
 await (await import("./record_fields_edit_tests.mjs")).run(test);
+await (await import("./record_fields_longtext_tests.mjs")).run(test);
 await (await import("./who_has_tests.mjs")).run(test);
 await (await import("./audit_trail_tests.mjs")).run(test);
 await (await import("./what_broke_tests.mjs")).run(test);
@@ -542,20 +544,6 @@ await test("version note: a result with no differences still carries the note, a
 
 console.log("compare");
 
-await test("Summary tab: a differing row is labelled Different, a same row has no label, and the page wires it", () => {
-  const rs = compareSnapshots(sample("sample_a.json"), sample("sample_b.json")).sections.overview;
-  const differ = rs.filter((r) => r.status === "differ");
-  const same = rs.filter((r) => r.status === "same");
-  assert.ok(differ.length > 0 && same.length > 0, "fixture needs both kinds of row");
-  for (const r of differ) assert.equal(summaryLabel(r), "Different", r.label);
-  for (const r of same) assert.equal(summaryLabel(r), "", r.label);
-  const page = readFileSync(path.join(here, "../tools/compare-groups/compare-groups.js"), "utf-8");
-  assert.ok(/case "overview":\s*return \{[^\n]*row: \(r\) => \[summaryItemCell\(r\)/.test(page), "the overview row uses summaryItemCell");
-  const fn = page.slice(page.indexOf("function summaryItemCell"), page.indexOf("/** One value cell"));
-  assert.ok(/summaryLabel\(r\)/.test(fn) && /if \(!label\) return el\("td", \{ class: "item", text: r\.label \}\)/.test(fn), "same rows get the plain cell");
-  assert.ok(/class: "chip d", text: label/.test(fn) && /" "/.test(fn), "the chip is real text set apart by a space");
-});
-
 const A = sample("sample_a.json"); // Sales Rep
 const B = sample("sample_b.json"); // Sales Manager
 const R = compareSnapshots(A, B);
@@ -721,7 +709,7 @@ await test("verdict counts what each group gives that the other does not", () =>
     "Big Group has 19 things Small Group doesn't. Small Group has 2 things Big Group doesn't.");
   // the second, muted line says what is counted
   assert.ok(r.highlights.find((x) => x.kind === "verdict").detail ===
-    "Counts system permissions, objects, fields, apps and other access, and tabs (not permission sets). If both groups have an item but one has more, such as Edit instead of Read, it counts for that group.");
+    "Counts system permissions, objects, fields, apps and other access, and tabs (not permission sets). If both groups have an item but one has more, such as Edit instead of Read, it counts for that group. A tab shown differently counts for the group that shows it more.");
   assert.deepEqual(givesCounts(compareSnapshots(A, structuredClone(A)).sections), { a: 0, b: 0 });
   assert.ok(compareSnapshots(A, structuredClone(A)).highlights[0].text.startsWith("Both groups"));
 });
@@ -1054,92 +1042,11 @@ await test("search puts names that start with the text first, and caps the list"
 
 // ---------- summary cards and sorting ----------
 
-const fake = (sections) => ({ sections: { components: [], userPermissions: [], objectPermissions: [], fieldPermissions: [], setupAccess: [], tabs: [], ...sections } });
-const text = (res, k) => cardLines(res, k).lines.map((l) => `${l.n.toLocaleString("en-US")} ${l.before}${l.side ? ` <${l.side}>` : ""}${l.after ? ` ${l.after}` : ""}`);
-const totals = (res, k) => { const t = cardLines(res, k).totals; return `${t.a}/${t.b} ${t.noun}`; };
-
-await test("cards: system permissions, apps and objects count what each side has", () => {
-  const res = fake({
-    userPermissions: [
-      { status: "same", a: true, b: true }, { status: "onlyA", a: true, b: false }, { status: "onlyA", a: true, b: false }, { status: "onlyB", a: false, b: true },
-    ],
-    objectPermissions: [
-      { status: "same", a: ["Read"], b: ["Read"] }, { status: "onlyB", a: [], b: ["Read", "Edit"] }, { status: "differ", a: ["Read"], b: ["Read", "Edit"] },
-    ],
-    setupAccess: [{ status: "onlyA", a: true, b: false }],
-  });
-  assert.deepEqual(text(res, "userPermissions"), ["3 system permissions only one group has"]);
-  assert.equal(totals(res, "userPermissions"), "3/2 system permissions");
-  assert.deepEqual(text(res, "objectPermissions"), ["1 object only one group can access", "1 object with different rights"]);
-  assert.equal(totals(res, "objectPermissions"), "2/3 objects");
-  assert.deepEqual(text(res, "setupAccess"), ["1 item only one group can use"]);
-  assert.equal(totals(res, "setupAccess"), "1/0 items");
-});
-
-await test("cards: fields count Read or Edit; tabs ignore Hidden; zero lines stay", () => {
-  const res = fake({
-    fieldPermissions: [
-      { status: "differ", a: "Edit", b: "Read" }, { status: "same", a: "Read", b: "Read" }, { status: "onlyA", a: "Read", b: "No access" },
-    ],
-    tabs: [
-      { status: "same", a: "Shown", b: "Shown" },
-      { status: "differ", a: "Shown", b: "Hidden" },
-      { status: "onlyB", a: null, b: "Available (hidden by default)" },
-      { status: "onlyA", a: "Hidden", b: null },
-    ],
-  });
-  assert.deepEqual(text(res, "fieldPermissions"), ["1 field only one group can see", "1 field where one group can edit and the other can only read"]);
-  assert.equal(totals(res, "fieldPermissions"), "3/2 fields");
-  assert.deepEqual(text(res, "tabs"), ["2 tabs only one group can see", "0 tabs set up differently (shown or hidden by default)"]);
-  assert.equal(totals(res, "tabs"), "2/2 tabs");
-  assert.deepEqual(cardCounts(fake({})).tabs, { a: 0, b: 0, only: 0, differ: 0 });
-});
-
-await test("cards: tab counts follow who can see the tab (Hidden cannot be seen)", () => {
-  const tabs = (...rows) => cardCounts(fake({ tabs: rows.map(([status, a, b]) => ({ status, a, b })) })).tabs;
-  // Hidden in one group, absent in the other: nobody can see it, not counted
-  assert.deepEqual(tabs(["onlyA", "Hidden", null]), { a: 0, b: 0, only: 0, differ: 0 });
-  assert.deepEqual(tabs(["onlyB", null, "Hidden"]), { a: 0, b: 0, only: 0, differ: 0 });
-  // Hidden in both, or Hidden vs Hidden: not counted
-  assert.deepEqual(tabs(["same", "Hidden", "Hidden"]), { a: 0, b: 0, only: 0, differ: 0 });
-  // Shown in one, Hidden in the other: only one group can see it
-  assert.deepEqual(tabs(["differ", "Shown", "Hidden"]), { a: 1, b: 0, only: 1, differ: 0 });
-  assert.deepEqual(tabs(["differ", "Hidden", "Available (hidden by default)"]), { a: 0, b: 1, only: 1, differ: 0 });
-  // Shown in one, absent in the other: only one group
-  assert.deepEqual(tabs(["onlyA", "Shown", null]), { a: 1, b: 0, only: 1, differ: 0 });
-  // Shown vs Available (DefaultOn vs DefaultOff): both can see, set differently
-  assert.deepEqual(tabs(["differ", "Shown", "Available (hidden by default)"]), { a: 1, b: 1, only: 0, differ: 1 });
-});
-
-await test("cards: What is inside leaves out the muting permission set; singular words", () => {
-  const set = (status, group = "Permission set") => ({ part: "sets", group, status });
-  const muted = (status) => ({ part: "muted", status });
-  const res = fake({
-    components: [set("same"), set("onlyA"), set("onlyB", "Muting permission set"), set("onlyB"), muted("onlyA"), muted("differ"), muted("same")],
-  });
-  assert.deepEqual(cardCounts(res).components, { a: 2, b: 2, only: 2, mutedOnly: 1, mutedDiffer: 1 });
-  assert.deepEqual(text(res, "components"), [
-    "2 permission sets in only one group",
-    "1 item removed by muting in only one group", "1 item removed by muting in both, but differently"]);
-  assert.equal(totals(res, "components"), "2/2 permission sets");
-  assert.equal(text(fake({ components: [set("onlyA")] }), "components")[0], "1 permission set in only one group");
-  // no card line says "things"
-  assert.ok(!["userPermissions", "objectPermissions", "fieldPermissions", "setupAccess", "tabs", "components"].some((k) => text(res, k).some((t) => /thing/.test(t))));
-});
-
-await test("cards: identical groups show the two totals and Same in both", () => {
-  const res = fake({ tabs: [{ status: "same", a: "Shown", b: "Shown" }], components: [{ part: "sets", group: "Permission set", status: "same" }] });
-  assert.equal(cardLines(res, "tabs").same, true);
-  assert.deepEqual(text(res, "tabs"), []);
-  assert.equal(totals(res, "tabs"), "1/1 tabs");
-  assert.equal(cardLines(res, "components").same, true);
-  assert.equal(cardLines(fake({ userPermissions: [{ status: "onlyA", a: true, b: false }] }), "userPermissions").same, false);
-});
-
 await test("group status wording: Updated is Up to date, anything else says what to do", () => {
   assert.equal(groupStatus("Updated"), "Up to date");
   assert.equal(groupStatus("Outdated"), "Not up to date (Outdated). In Setup, open this group and wait for its status to say Updated.");
   assert.ok(groupStatus(null).startsWith("Not up to date (unknown)"));
+  assert.equal(groupStatus(null, { saved: true }), "Not recorded in the saved file");
   assert.equal(R.sections.overview.find((r) => r.key === "Status").a, "Up to date");
 });
 
@@ -1157,14 +1064,6 @@ await test("visible wording: license (US), area names, no PSG or snapshot words"
   assert.ok(titles.includes("Apps and other access") && titles.includes("Tab settings"));
   assert.ok(!/PSG|snapshot|licence/i.test(titles + Object.values(SECTION_HELP).join("|")));
   assert.ok(R.sections.components.filter((r) => r.part === "muted").every((r) => !/\(tab\)/.test(r.label)));
-});
-
-await test("cards on the sample result agree with the list rows", () => {
-  const c = cardCounts(R);
-  const rows = R.sections.objectPermissions;
-  assert.equal(c.objectPermissions.only, rows.filter((r) => r.status === "onlyA" || r.status === "onlyB").length);
-  assert.equal(c.objectPermissions.a, rows.filter((r) => r.a.length).length);
-  assert.equal(c.userPermissions.a, R.sections.userPermissions.filter((r) => r.a).length);
 });
 
 await test("sort: A to Z, Z to A, natural numbers, no case, empty last", () => {
@@ -1262,30 +1161,6 @@ await test("sort: What is inside Removed values and other text columns keep text
   assert.deepEqual(sortRows(rows, "a").map((r) => r.label), ["F3", "F1", "F4", "F2"]);
   assert.deepEqual(sortRows(rows, "a", "desc").map((r) => r.label), ["F4", "F1", "F3", "F2"]);
   assert.deepEqual(sortRows(rows, "type").map((r) => r.label), ["F1", "F4", "F2", "F3"]);
-});
-
-await test("tab number equals the card's difference lines (muting set, Hidden tab)", () => {
-  const res = fake({
-    components: [
-      { part: "sets", group: "Permission set", status: "onlyA" },
-      { part: "sets", group: "Muting permission set", status: "onlyB" }, // left out of the card
-      { part: "muted", status: "onlyA" }, { part: "muted", status: "differ" }, { part: "muted", status: "same" },
-    ],
-    tabs: [
-      { status: "onlyA", a: "Hidden", b: null },      // nobody can see it: not a difference
-      { status: "differ", a: "Hidden", b: "Shown" },  // one side can see it
-      { status: "differ", a: "Shown", b: "Available (hidden by default)" },
-      { status: "same", a: "Shown", b: "Shown" },
-    ],
-    objectPermissions: [{ status: "onlyA", a: ["Read"], b: [] }, { status: "differ", a: ["Read"], b: ["Edit"] }, { status: "same", a: ["Read"], b: ["Read"] }],
-    userPermissions: [{ status: "onlyB", a: false, b: true }, { status: "same", a: true, b: true }],
-  });
-  assert.equal(tabDiffCount(res, "components"), 3); // 1 set + 1 muted only + 1 muted differ
-  assert.equal(tabDiffCount(res, "tabs"), 2);
-  assert.equal(tabDiffCount(res, "objectPermissions"), 2);
-  assert.equal(tabDiffCount(res, "userPermissions"), 1);
-  assert.equal(tabDiffCount(res, "setupAccess"), 0);
-  assert.equal(tabDiffCount(res, "overview"), 0);
 });
 
 await test("sort: 2,000 rows sort quickly", () => {

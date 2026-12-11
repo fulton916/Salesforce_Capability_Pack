@@ -35,6 +35,7 @@ export const SEARCH_HINT = 'Type words in any order. Use "quotes" for an exact p
 export const CHANGE_TYPES = [
   { id: "all", label: "All changes", patterns: [] },
   { id: "flows", label: "Flows", patterns: ["%flow%", "%interaction%"] },
+  { id: "flownames", label: "Flow name changes", patterns: ["%interactiondef%"] },
   { id: "permissions", label: "Permission sets and profiles", patterns: ["%permset%", "%permissionset%", "%profile%", "%setupentityaccess%", "%permissionselfhealing%"] },
   { id: "fields", label: "Fields and picklists", patterns: ["%CF%", "%picklist%", "%customfield%", "%unipick%"] },
   { id: "layouts", label: "Page layouts and Lightning pages", patterns: ["%layout%", "%flexipage%"] },
@@ -42,8 +43,10 @@ export const CHANGE_TYPES = [
   { id: "loginas", label: "Logging in as another user", patterns: ["suOrgAdmin%", "suLog%"] },
 ];
 export const DEFAULT_TYPE = "all";
+/** The type that compares the names a flow had: it always reads everything Salesforce keeps and finds the changes in memory (audit-trail-flownames.js). */
+export const FLOW_NAMES_TYPE = "flownames";
 export const typeOf = (id) => CHANGE_TYPES.find((t) => t.id === id) || null;
-export const FLOWS_TIP = "Looking for a name change? Type renamed. Salesforce does not write a \"Renamed\" line for every name change: each version of a flow keeps its own name. If you find nothing, search for the flow's API name and compare the names its versions had.";
+export const FLOWS_TIP = "Looking for a name change? Choose Flow name changes in Type of change. It also finds names that changed without a \"Renamed\" line.";
 
 const pad = (n, w = 2) => String(n).padStart(w, "0");
 const nf = (n) => Number(n).toLocaleString("en-US");
@@ -493,8 +496,9 @@ export function coverageFits(cover, who) {
   return who.choice === "by" && id15(who.person.id) === cover.id15 && String(who.person.username || "").toLowerCase() === cover.username;
 }
 
-/** What a read for `who` must ask Salesforce: only "made by" can be narrowed there. */
-export function readFor(who) {
+/** What a read for `who` must ask Salesforce: only "made by" can be narrowed there (never for flow name changes, which need every flow change). */
+export function readFor(who, type = "") {
+  if (type === FLOW_NAMES_TYPE) return { userId: "", delegateUser: "", cover: { kind: "all" } }; // the names are compared over everything; the person is picked in memory
   if (who && who.choice === "by") return { userId: who.person.id, delegateUser: who.person.username || "", cover: { kind: "by", id15: id15(who.person.id), username: String(who.person.username || "").toLowerCase() } };
   return { userId: "", delegateUser: "", cover: { kind: "all" } };
 }
@@ -632,7 +636,7 @@ export function personView(entries, who) {
 
 // ---------- sorting ----------
 
-export const SORT_COLUMNS = ["when", "who", "section", "what", "kind"];
+export const SORT_COLUMNS = ["when", "who", "section", "what", "kind", "how"];
 
 const sortKey = {
   when: (e) => e.ms ?? 0,
@@ -640,6 +644,7 @@ const sortKey = {
   section: (e) => e.meta.sectionKey,
   what: (e) => e.dl,
   kind: (e) => e.meta.kindKey,
+  how: (e) => e.howKey || "", // flow name changes only
 };
 
 /** Compare two changes for a column and direction. Nothing recorded sorts last, whichever way the column goes; ties keep Salesforce's own order (`seq`). */

@@ -1,0 +1,91 @@
+/* Copyright (c) 2026 Sean R Fulton. All rights reserved. No permission is granted to use, copy, modify,
+   or distribute this software without written permission. */
+/* Compare permission set groups: the panels and filters that only this page has. Loaded after shared/pack.css. */
+
+/* ---- What each group has extra ---- */
+.extra-table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+.extra-table th, .extra-table td { vertical-align: top; padding: 12px; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+.extra-table thead th { position: static; white-space: normal; font-weight: 600; border-bottom: 1px solid var(--text); }
+.extra-table thead th.who-a { color: var(--a); }
+.extra-table thead th.who-b { color: var(--b); }
+.extra-table th.area { font-weight: 500; width: 24%; }
+.extra-table .area-name { font-weight: 600; }
+.extra-table .same { color: var(--good); font-size: 14px; }
+.extra-table .neither { display: block; margin-top: 4px; font-size: 14px; text-align: left; }
+.extra-table tr.inside.first th, .extra-table tr.inside.first td { border-top: 2px solid var(--text); }
+.extra-table td.extra { padding: 0; }
+.extra-table td.extra.a { background: var(--a-bg); }
+.extra-table td.extra.b { background: var(--b-bg); }
+.extra-table td.extra.none { padding: 12px; color: var(--muted); background: none; }
+.extra-table td.extra.lost { background: none; } /* removed by muting: those people have less, so no group colour */
+.extra-btn {
+  display: block; width: 100%; height: 100%; text-align: left; border: 0; border-radius: 0; background: none; padding: 12px;
+  font-size: 14px; line-height: 1.5; cursor: pointer;
+}
+.extra-btn:hover { background: rgba(127, 127, 127, .12); }
+.extra-n { display: block; font: 600 20px var(--mono); }
+.extra-table td.a .extra-n, .extra-table td.a .extra-who { color: var(--a); }
+.extra-table td.b .extra-n, .extra-table td.b .extra-who { color: var(--b); }
+.extra-list { display: block; margin-top: 4px; }
+.extra-item { display: block; }
+.extra-item.power { font-weight: 600; }
+.extra-more { display: block; margin-top: 4px; color: var(--muted); }
+.extra-who { display: none; font-weight: 600; margin-bottom: 4px; }
+.extra-table td.none .extra-who { margin-bottom: 4px; }
+
+/* narrow screens: each area is a block, the two groups one under the other, each with its name */
+@media (max-width: 640px) {
+  .extra-table, .extra-table tbody, .extra-table tr, .extra-table th, .extra-table td { display: block; width: 100%; }
+  .extra-table thead { display: none; }
+  .extra-table tr { margin-bottom: 12px; border: 1px solid var(--line); border-radius: var(--radius); }
+  .extra-table th.area { width: 100%; background: var(--raised); }
+  .extra-table td.extra.none { display: block; }
+  .extra-who { display: block; }
+  .extra-table td.extra + td.extra { border-top: 1px solid var(--line); }
+}
+
+/* ---- Powerful access ---- */
+.risks li { overflow-wrap: anywhere; }
+.risks li b { display: block; }
+.quiet-line { color: var(--muted); font-size: 14px; margin: 8px 0 0; }
+.risk-group + .quiet-line { margin-top: 12px; }
+
+/* ---- filters above the list ---- */
+.toolbar .field { display: inline-flex; align-items: center; gap: 8px; font-size: 14px; color: var(--muted); max-width: 100%; }
+.toolbar .field select { color: var(--text); max-width: 260px; }
+.filterline { margin: 0 0 8px; font-size: 14px; color: var(--muted); }
+.filterline button { margin-left: 8px; }
+
+/* ---- rows: the group that has extra is tinted, its extra rights are bold ---- */
+td.x-a { background: var(--a-bg); }
+td.x-b { background: var(--b-bg); }
+.xr { font-weight: 600; }
+.xr-a { color: var(--a); }
+.xr-b { color: var(--b); }
+td .does { margin-top: 2px; font-size: 12px; font-weight: 400; color: var(--muted); }
+tr.same td.x-a, tr.same td.x-b { background: none; }
+
+@media (max-width: 640px) {
+  .toolbar { gap: 8px; }
+  .toolbar .field, .toolbar .field select { width: 100%; max-width: none; }
+}
+
+/* ---- removed by muting rows in the list: no side marker ---- */
+tr.muted td:first-child { box-shadow: none; }
+
+/* ---- Export report menu in the top panel ---- */
+.hero-actions { margin-top: 16px; display: flex; justify-content: center; }
+.report-menu .menu-items { left: 50%; right: auto; transform: translateX(-50%); min-width: min(320px, 86vw); text-align: left; }
+.report-menu .menu-items button { white-space: normal; }
+.menu-note { margin: 4px 8px 6px; padding-top: 6px; border-top: 1px solid var(--line); font-size: 13px; color: var(--muted); }
+
+/* ---- the report: built into this box only while printing ---- */
+#reportHost { display: none; }
+@media print {
+  body.print-report { background: #fff !important; color: #1a1a1a !important; }
+  body.print-report > :not(#reportHost) { display: none !important; }
+  body.print-report #reportHost { display: block; }
+}
+summary.button.primary { background: var(--accent); color: var(--accent-text); border-color: var(--accent); font-weight: 600; padding: 10px 20px; }
+summary.button.primary:hover { background: var(--muted); border-color: var(--muted); color: var(--panel); }
+summary.button:focus-visible { outline: 2px solid var(--link); outline-offset: 2px; }
