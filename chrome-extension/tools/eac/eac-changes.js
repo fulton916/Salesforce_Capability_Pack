@@ -3,8 +3,9 @@
 
 // Build Einstein Activity Capture changes as text (issue #42). Pure: no browser or network APIs, and nothing here writes to the org.
 //
-// The extension only READS. It prepares rows for the admin to load themselves: pasted into Salesforce Inspector's Data Import,
-// or downloaded as a CSV for Data Loader.
+// This file only prepares text. It prepares rows for the admin to load themselves: pasted into Salesforce Inspector's Data Import,
+// or downloaded as a CSV for Data Loader. Only Add can also be done from the page (eac-add.js, with "Allow changes to Salesforce" on, after a
+// preview and a typed confirmation); Move and Remove need deletes, which this extension never does.
 //   Add     insert  UserEmailCalendarSync    AssignedId, ConfigurationId
 //   Remove  delete  PermissionSetAssignment  Id   (the user's own assignments that grant Einstein Activity Capture)
 //   Move    Remove, then give the permission back (insert PermissionSetAssignment), then Add to the target
@@ -48,12 +49,13 @@ export const LOADS = {
 
 export const CONFIG_ID_HELP = "To use a configuration that has no users yet, copy its Id from Setup > Einstein Activity Capture > Configurations. It starts with 063 and is 15 or 18 characters long.";
 export const CONFIG_ID_BAD = "That does not look like a configuration Id. It starts with 063 and has 15 or 18 letters and digits in all.";
+export const CONFIG_ID_SUFFIX = "The last three characters of that Id do not fit the first fifteen, so it was probably mistyped (or a spreadsheet changed its upper and lower case letters). Copy it again from Setup.";
 export const CHANGE_WARNING = "This changes who captures email and calendar activity. Check the preview first.";
 export const NOT_VERIFIED_NOTE = "We have not verified this load in a real org. Try it on one user first.";
 export const NO_UNDO_ADD = "To undo an add, read again and use Remove.";
 export const AFTER_STEP = "Then click Pull data again here to check the result.";
 export const INSPECTOR_UNVERIFIED = "The menu words are how Salesforce Inspector names them, as far as we know. We have not checked them in your version.";
-export const READ_ONLY_NOTE = "This page does not change anything in your org. You load the text yourself, in the step below.";
+export const READ_ONLY_NOTE = "This page does not change anything in your org by itself. You load the text yourself, in the step below. Only an Add can also be done from here, and only when \"Allow changes to Salesforce\" is on in Settings: after a preview and your confirmation. Move and Remove are never done from here.";
 export const HOW_REMOVE_WORKS = "A user in a configuration of more than 500 users leaves it when their Einstein Activity Capture permission is removed. So Remove deletes the permission assignments that give them that permission. Data Loader cannot remove the configuration row itself.";
 export const GIVE_BACK_NOTE = "Giving the permission back does not put them back in the configuration by itself. Add them to the configuration as well.";
 export const MOVE_ORDER_NOTE = "Load each step only after the one before has finished. After step 1, click Pull data again to check that they have left the old configuration.";
@@ -106,6 +108,25 @@ export const permissionWarning = (kind) =>
 export function validConfigId(text) {
   const t = String(text ?? "").trim();
   return CONFIG_ID.test(t) ? t : null;
+}
+
+const B32 = "ABCDEFGHIJKLMNOPQRSTUVWXYZ012345";
+/** The 18 character form of a 15 character Id (the same rule as in the import tool; written again here because tools never import each other). */
+export function id18(id) {
+  const s = String(id).slice(0, 15);
+  let suffix = "";
+  for (let b = 0; b < 3; b++) {
+    let n = 0;
+    for (let i = 0; i < 5; i++) { const c = s[b * 5 + i]; if (c >= "A" && c <= "Z") n |= 1 << i; }
+    suffix += B32[n];
+  }
+  return s + suffix;
+}
+/** What is wrong with a TYPED configuration Id: "" when nothing is, else the sentence. An 18 character Id must end in the three characters its first fifteen give. */
+export function configIdFault(text) {
+  const t = validConfigId(text);
+  if (!t) return CONFIG_ID_BAD;
+  return t.length === 18 && id18(t) !== t ? CONFIG_ID_SUFFIX : "";
 }
 
 /** The on-page steps for loading one table. `load` is a load (op, object), or "add" / "remove" / "move" for the first table of that change. */
@@ -242,6 +263,7 @@ const SKIP_TITLES = {
   severalRows: "Skipped: more than one assignment of their own",
   noPermission: "Skipped: no Einstein Activity Capture permission found",
   profilePermission: "Skipped: their profile gives them Einstein Activity Capture",
+  noAccess: "Left out: no Einstein Activity Capture access",
 };
 export const skipTitle = (code) => SKIP_TITLES[code] || "Skipped";
 
@@ -258,24 +280,28 @@ const names = (list) => [...new Set(list)].join(", ");
  * An item of Move or Remove is one user: `removals` lists the assignments to delete (`kind` "set" or "group"), `configs` the
  * configurations they are in directly (for the Add-back text).
  */
-export function planChange({ action, targetId = "", entries = [], rows = [], notFound = [], configs = null, permissions = null } = {}) {
+export function planChange({ action, targetId = "", typedTarget = false, entries = [], rows = [], notFound = [], configs = null, permissions = null } = {}) {
   const unread = !!permissions?.flagsUnread && action !== "add";
   const a = ACTIONS[action];
-  const plan = { action, targetId: null, targetName: "", items: [], skipped: [], notFound: [...notFound], duplicates: 0, error: "", previewed: false, flagsUnread: unread, flagsRaw: unread ? String(permissions.flagsRaw || "") : "" };
+  const plan = { action, targetId: null, targetName: "", typedTarget: typedTarget === true, targetKnown: false, targetUsers: 0, items: [], skipped: [], notFound: [...notFound], duplicates: 0, error: "", previewed: false, flagsUnread: unread, flagsRaw: unread ? String(permissions.flagsRaw || "") : "" };
   if (!a) { plan.error = "Pick what to do: Add, Move or Remove."; return plan; }
   const known = configs || knownConfigs(rows);
   const nameOfConfig = (id) => known.find((c) => id15(c.id) === id15(id))?.name || (id ? unnamedConfig(id) : UNNAMED_CONFIG);
   if (a.needsTarget) {
     const tid = validConfigId(targetId);
     if (!tid) { plan.error = String(targetId ?? "").trim() ? CONFIG_ID_BAD : "Pick the configuration, or type its Id."; return plan; }
+    if (typedTarget === true) { const fault = configIdFault(tid); if (fault) { plan.error = fault; return plan; } }
     plan.targetId = tid;
     plan.targetName = nameOfConfig(tid);
+    const entryOf = known.find((c) => id15(c.id) === id15(tid));
+    plan.targetKnown = !!entryOf; // someone is in a configuration with this Id on this page's data
+    plan.targetUsers = entryOf ? Number(entryOf.count) || 0 : 0;
   }
   if (a.needsPermissions && !Array.isArray(permissions)) { plan.error = "The permission assignments were not read, so nothing can be prepared."; return plan; }
   const t15 = id15(plan.targetId);
 
   const assignedRows = (userId) => rows.filter((r) => id15(r.userId) === id15(userId) && r.assigned);
-  const skip = (e, code, detail = "") => plan.skipped.push({ name: e.name, code, detail });
+  const skip = (e, code, detail = "", extra = {}) => plan.skipped.push({ name: e.name, userId: typeof e.userId === "string" ? e.userId : "", code, detail, ...extra }); // the Id goes with the name: the results file needs it
   const goodUser = (e) => typeof e.userId === "string" && SAFE_ID.test(e.userId) && e.userId.startsWith("005");
 
   const done = new Set();
@@ -291,7 +317,7 @@ export function planChange({ action, targetId = "", entries = [], rows = [], not
     const inTarget = t15 && all.some((r) => id15(r.configId) === t15);
 
     if (action === "add") {
-      if (inTarget) { skip(e, "alreadyThere"); continue; }
+      if (inTarget) { skip(e, "alreadyThere", "", { viaProfile: !all.some((r) => id15(r.configId) === t15 && r.direct) }); continue; }
       if (!e.isActive) { skip(e, "inactive"); continue; }
       const direct = all.filter((r) => r.direct);
       if (direct.length) { skip(e, "useMove", names(direct.map((r) => r.configuration))); continue; }
@@ -386,6 +412,7 @@ export function skipHelp(action, code) {
     noPermission: "No Einstein Activity Capture permission was found for them. It may already be removed; click Pull data again to see the current list.",
     profilePermission: "Their profile gives them Einstein Activity Capture. Deleting assignments would not remove it: change it on the profile, or the user's profile, in Setup.",
     badId: "The Id is missing or does not look right.",
+    noAccess: "No Einstein Activity Capture access: give them the permission first, then add them. Below you can bring them in anyway.",
   };
   return t[code] || "";
 }
