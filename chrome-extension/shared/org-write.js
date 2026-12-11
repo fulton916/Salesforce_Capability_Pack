@@ -236,7 +236,7 @@ function plain(v, what) {
   if (!Array.isArray(v)) throw refuse(what);
   const n = v.length, out = [];
   if (!Number.isInteger(n) || n < 0 || n > 1000) throw refuse(what);
-  for (let i = 0; i < n; i++) { if (typeof v[i] !== "string") throw refuse(what); out.push(v[i]); }
+  for (let i = 0; i < n; i++) { const x = v[i]; if (typeof x !== "string") throw refuse(what); out.push(x); } // each element is read once
   return Object.freeze(out);
 }
 const plainRecord = (o, what) => Object.freeze(Object.fromEntries(own(o, what).map(([k, v]) => [k, plain(v, what)])));
@@ -626,7 +626,9 @@ async function run(st, { onProgress, shouldStop, timeoutMs }) {
         stop("your Salesforce login expired", gi + 1); settled += idxs.length; say(); break;
       } else {
         await settleUnknown(st, out, send, types);
-        stop("the answer from Salesforce did not arrive or could not be read, so the rest was not sent", gi + 1); settled += idxs.length; say(); break;
+        const more = todo.length > gi + 1; // "the rest was not sent" is said only when there was a rest
+        if (more || !send.every((i) => out[i].status === "saved")) stop(`the answer from Salesforce did not arrive or could not be read${more ? ", so the rest was not sent" : ""}`, gi + 1);
+        settled += idxs.length; say(); break;
       }
     }
     settled += idxs.length;

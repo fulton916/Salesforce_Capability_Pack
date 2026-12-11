@@ -42,6 +42,12 @@ Host checks as for GET, and record types that are custom objects (ending in __c)
 refused at start unless the org's OrganizationType, read from the org, is "Developer Edition" (so never production or a
 sandbox), and it cannot be combined with --no-org. /__changes tells a page whether the flag is on.
 
+For trying a tool that changes data (the first is "All fields of this record"): a page of a tool has no browser storage here to hold the
+"Allow changes to Salesforce" switch, so this server adds the development script /dev/dev-changes.js to the tool pages it serves, which
+stands in for that switch and turns it on. It does so only (a) with --allow-changes, or (b) with --no-org and `changes=1` on the page's
+address (the made-up demo, for example tools/record-fields/record-fields.html?demo=1&changes=1). Never otherwise, and the script is not part of
+the released extension (dev/ is left out of the zip).
+
 Requests to /sf/, /sf2/, /sfmeta/read and /sf2meta/read are refused with 403 when they come from another site: a
 Sec-Fetch-Site header that is not same-origin, or an Origin header that is not this server's own address. (Requests
 with neither header still work.) Tooling API paths that run code (executeAnonymous, runTests...) are refused too.
@@ -127,10 +133,20 @@ def standard_objects() -> frozenset:
 WRITE_STANDARD = standard_objects()
 
 
+def _no_repeated_names(pairs):
+    """json.loads hook: an object that names the same key twice is refused (the last one would silently win)."""
+    names = [k for k, _ in pairs]
+    if len(set(names)) != len(names):
+        raise KeyError("a name is repeated")
+    return dict(pairs)
+
+
 def write_body_ok(method: str, raw: bytes):
     """True when `raw` is a body the dev server may forward for this method; otherwise a short reason. Fail-closed."""
     try:
-        body = json.loads(raw.decode("utf-8"))
+        body = json.loads(raw.decode("utf-8"), object_pairs_hook=_no_repeated_names)
+    except KeyError:
+        return "the body repeats a name"
     except (UnicodeDecodeError, json.JSONDecodeError):
         return "the body is not JSON"
     if not isinstance(body, dict) or set(body) != {"allOrNone", "records"}:
@@ -275,6 +291,22 @@ def cross_site(headers, port: int) -> bool:
     return any(v.strip() not in own for v in headers.get_all("Origin") or [])
 
 
+DEV_CHANGES_TAG = b'<script type="module" src="/dev/dev-changes.js"></script>\n'
+
+
+def wants_dev_changes(rel: str, query: str, allow_changes: bool, no_org: bool) -> bool:
+    """True when a tool page gets the development script that stands in for the changes switch (see the module doc). Fail-closed."""
+    if not (rel.startswith("tools/") and rel.endswith(".html")):
+        return False
+    return allow_changes or (no_org and parse_qs(query).get("changes") == ["1"])
+
+
+def with_dev_changes(html: bytes) -> bytes:
+    """The page with the development script added just before </head> (so it runs before the page's own scripts)."""
+    i = html.find(b"</head>")
+    return html if i < 0 else html[:i] + DEV_CHANGES_TAG + html[i:]
+
+
 def make_handler(login: OrgLogin | None, port: int, login2: OrgLogin | None = None, allow_changes: bool = False):
     allowed_hosts = {f"127.0.0.1:{port}", f"localhost:{port}"}
 
@@ -319,7 +351,7 @@ def make_handler(login: OrgLogin | None, port: int, login2: OrgLogin | None = No
                 return self.proxy(self.path[3:], login, "Dev server started with --no-org")
             if path.startswith("/sf2/"):
                 return self.proxy(self.path[4:], login2, "Dev server started without --second-org")
-            return self.static(path)
+            return self.static(path, urlsplit(self.path).query)
 
         def refuse_write(self):
             self.refuse(405, "Read-only dev server: only GET is forwarded")
@@ -376,7 +408,7 @@ def make_handler(login: OrgLogin | None, port: int, login2: OrgLogin | None = No
             except urllib.error.URLError as e:
                 return self.refuse(502, f"Could not reach the org: {e.reason}")
 
-        def static(self, path: str):
+        def static(self, path: str, query: str = ""):
             rel = path.lstrip("/") or "tools/compare-groups/compare-groups.html"
             target = (EXT / rel).resolve()
             if EXT not in target.parents and target != EXT or not target.is_file():
@@ -384,7 +416,10 @@ def make_handler(login: OrgLogin | None, port: int, login2: OrgLogin | None = No
             ctype = mimetypes.guess_type(target.name)[0] or "application/octet-stream"
             if target.suffix == ".js":
                 ctype = "text/javascript"
-            self.send(200, target.read_bytes(), ctype)
+            body = target.read_bytes()
+            if wants_dev_changes(target.relative_to(EXT).as_posix(), query, allow_changes, login is None):
+                body = with_dev_changes(body)
+            self.send(200, body, ctype)
 
         def meta(self, query: str, login, missing: str):
             args = meta_args(query)

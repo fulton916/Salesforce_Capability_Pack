@@ -98,7 +98,7 @@ export async function run(test) {
 
   await test("panel: a save that could not start at all also leaves no Save button", () => {
     const src = read("shared", "change-panel.js");
-    assert.match(src, /else saveBtn\.hidden = true;/);
+    assert.match(src, /else \{ saveBtn\.hidden = true; confirmBox\?\.remove\(\); \}/);
     assert.match(src, /saveBtn\.hidden = true; help\.textContent = ""/);
   });
 

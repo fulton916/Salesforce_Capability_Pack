@@ -615,7 +615,7 @@ export async function run(test) {
     assert.ok(html.includes("<title>All fields of this record</title>") && html.includes('id="feedback"') && html.includes("../../shared/pack.css"));
     for (const id of ["recordInput", "show", "search", "hideEmpty", "count", "copyAll", "csv", "rows", "refresh", "error", "facts"]) assert.ok(html.includes(`id="${id}"`), id);
     assert.ok(html.includes("Hide empty fields") && html.includes("Download for Excel"));
-    for (const f of ["record-fields.js", "record-fields-read.js", "record-fields-logic.js", "record-fields-demo.js"]) {
+    for (const f of ["record-fields.js", "record-fields-read.js", "record-fields-logic.js", "record-fields-demo.js", "record-fields-edit.js", "record-fields-edit-read.js", "record-fields-edit-logic.js"]) {
       const s = read(ext("tools/record-fields", f));
       for (const bad of ["innerHTML", "insertAdjacentHTML", "outerHTML", "eval(", "new Function", "localStorage", "chrome.storage", "sessionStorage", "document.write"]) assert.ok(!s.includes(bad), `${f} uses ${bad}`);
       assert.ok(s.startsWith("// Copyright (c) 2026 Sean R Fulton"), f);
@@ -635,6 +635,6 @@ export async function run(test) {
     assert.equal(page.split("HIDDEN_NOTE").length - 1, 2, "imported once, used once");
     const visible = [read(ext("tools/record-fields/record-fields.html")), page].join("\n");
     assert.ok(!/\bPSGs?\b/.test(visible) && !/snapshot/i.test(visible));
-    assert.ok(!/edit/i.test(read(ext("tools/record-fields/record-fields.html"))), "no editing is shown or mentioned");
+    assert.ok(!/>Change<|Make empty/.test(read(ext("tools/record-fields/record-fields.html"))), "the page itself holds no change button: record-fields-edit.js draws them, only when the switch is on");
   });
 }
