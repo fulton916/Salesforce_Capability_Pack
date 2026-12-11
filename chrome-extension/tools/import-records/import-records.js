@@ -16,7 +16,7 @@ import { issueUrl, FEEDBACK_TOOLS, versionText } from "../../shared/feedback.js"
 import {
   MAX_BYTES, DELIMITER_NAMES, decodeBytes, readTable, tableFromRows, listFields, idLabel, matchColumns, mappingProblems, questionsFor, needsZone, browserZone, zoneList, zoneLabel,
   checkRows, summarizeCheck, checkSentence, rowsToSend, mayPreview, rowOutcomes, outcomeCounts, OUTCOME_WORDS, NOT_SAVED, resultsCsv, notSavedCsv, problemsCsv,
-  tableFromNotSaved, showInZone, ownCells, shortRowsText, resolveObject, previewRows, problemText, checkFixed, tableToText, idOnlyMapping, RICH_NOTE,
+  tableFromNotSaved, showInZone, ownCells, shortRowsText, resolveObject, previewRows, problemText, checkFixed, tableToText, idOnlyMapping, RICH_NOTE, createListGate,
 } from "./import-records-logic.js";
 import { readObjectList, readDescribe, readExisting } from "./import-records-read.js";
 import { demoApi, DEMO_ORG, DEMO_HINTS, sampleText } from "./import-records-demo.js";
@@ -53,6 +53,7 @@ const S = {
   preview: null, previewing: false, phase: "setup", outcomes: null, resultFilter: "all", resultsShown: RESULTS_PAGE,
   leftBehind: false, // rows were not saved and neither download was used, and they were not taken back: leaving or starting over warns
 };
+const listGate = createListGate();
 let objSeq = 0, readSeq = 0, checkSeq = 0, prevSeq = 0, switchSeq = 0;
 
 // ---------- small helpers ----------
@@ -121,6 +122,14 @@ function clearRows() {
 /** Chooses the kind of record from what was typed. Returns true when records of it can be changed. */
 async function useObject(text) {
   const my = ++objSeq;
+  if (listGate.state !== "ready") {
+    // The list of kinds of record is still being read, or could not be read: wait for it (a try again after a failure), never say "there is no such kind of record" from an empty list.
+    if (listGate.state === "failed") readObjects();
+    objNote("Reading the kinds of record in your org...");
+    const ok = await listGate.wait();
+    if (my !== objSeq) return false; // a later choice wins
+    if (!ok) { objNote(`The kinds of record in your org could not be read: ${listGate.error}. Press Go to try again.`, "bad"); return false; }
+  }
   const r = resolveObject(text, S.objects);
   if (r.error) { objNote(r.error, "bad"); return false; }
   if (r.object === S.object && S.describe) { objNote(`Records of ${S.describe.label} can be changed here.`, "good"); return true; }
@@ -548,6 +557,14 @@ function showOrg(name, sandbox, demo, edition = "") {
     sandbox === null ? el("span", { class: "badge prod", text: "Sandbox or production: not known" }) : el("span", { class: `badge ${sandbox ? "sbx" : "prod"}`, text: sandbox ? "Sandbox" : edition === "Developer Edition" ? "Developer Edition (not a sandbox)" : "Production" }));
 }
 
+function readObjects() {
+  return listGate.load(async () => {
+    S.objects = await readObjectList(S.api);
+    S.prefixes = new Map(S.objects.map((o) => [o.name, o.keyPrefix]));
+    $("#objectList").replaceChildren(...S.objects.filter((o) => o.updateable && o.queryable && !blockedByName(o.name)).sort((a, b) => a.label.localeCompare(b.label)).map((o) => el("option", { value: o.name, label: o.label })));
+  });
+}
+
 async function start() {
   const hash = new URLSearchParams(location.hash.slice(1)), key = hash.get("handover");
   if (location.hash) history.replaceState(null, "", location.pathname + location.search); // the key is read once and not kept in the address
@@ -575,11 +592,7 @@ async function start() {
     S.orgName = org.name || host; S.isSandbox = org.isSandbox === true;
     showOrg(S.orgName, S.isSandbox, DEMO, org.edition);
   } catch { S.isSandbox = null; showOrg(DEV ? "Local dev server" : host, null, DEMO); }
-  try {
-    S.objects = await readObjectList(S.api);
-    S.prefixes = new Map(S.objects.map((o) => [o.name, o.keyPrefix]));
-    $("#objectList").replaceChildren(...S.objects.filter((o) => o.updateable && o.queryable && !blockedByName(o.name)).sort((a, b) => a.label.localeCompare(b.label)).map((o) => el("option", { value: o.name, label: o.label })));
-  } catch (e) { objNote(`The list of kinds of record could not be read: ${e?.message || e}`, "bad"); }
+  if (!(await readObjects())) objNote(`The list of kinds of record could not be read: ${listGate.error}. Press Go to try again.`, "bad");
   if (isKey(key)) {
     objNote("Waiting for the rows from the query page...");
     const r = await receiveHandover({ key, opener: window.opener, listen: (fn) => { addEventListener("message", fn); return () => removeEventListener("message", fn); }, origin: location.origin });

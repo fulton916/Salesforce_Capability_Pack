@@ -17,7 +17,7 @@ import {
   MAX_ROWS, decodeBytes, detectDelimiter, parseDelimited, readTable, tableFromRows, listFields, whyNotChangeable, matchColumns, mappingProblems, idProblem, id18,
   convertDate, convertTime, convertDateTime, convertNumber, convertCell, resolvePicklistValue, questionsFor, needsZone, checkRows, summarizeCheck, checkSentence,
   rowsToSend, mayPreview, rowOutcomes, outcomeCounts, resultsCsv, notSavedCsv, problemsCsv, tableFromNotSaved, resolveObject, looksLikeLooseNumber, looksLikeLooseDate,
-  checkFixed, tableToText, idOnlyMapping, sentLongText, showInZone, ownCells, shortRowsText,
+  checkFixed, tableToText, idOnlyMapping, createListGate, sentLongText, showInZone, ownCells, shortRowsText,
 } from "../tools/import-records/import-records-logic.js";
 import { readExisting, readObjectList } from "../tools/import-records/import-records-read.js";
 import { demoApi, sampleText, DEMO_HINTS, demoId, SPECIAL } from "../tools/import-records/import-records-demo.js";
@@ -834,5 +834,25 @@ export async function run(test) {
     assert.ok(/f\.type === "datetime"\) return showInZone\(raw, S\.choices\.zone\)/.test(page), "describeValue uses the chosen zone");
     assert.ok(/const canPreview = !saving && !S\.checking/.test(page), "Preview stays disabled while the rows are checked again");
     assert.ok(/renderResults\(\); settle\(\["#resultsShowMore"/.test(page) && /renderCheck\(\); settle\(\["#problemsShowMore"/.test(page), "the focus is kept when 'Show more' shows the last rows and its button goes away");
+  });
+  await test("import: a choice made before the list of kinds of record has arrived waits for it; a list that failed says so and can be read again", async () => {
+    const g = createListGate();
+    assert.equal(g.state, "loading");
+    let release;
+    const first = g.load(() => new Promise((_, rej) => { release = rej; }));
+    assert.equal(g.load(() => assert.fail("never read twice at once")), first);
+    const waiting = g.wait();
+    await Promise.resolve();
+    release(new Error("no connection"));
+    assert.equal(await waiting, false);
+    assert.equal(g.state, "failed");
+    assert.equal(g.error, "no connection");
+    const again = g.load(async () => {});
+    assert.equal(g.state, "loading", "a new try is under way at once");
+    assert.equal(await again, true);
+    assert.equal(g.state, "ready");
+    assert.equal(await g.wait(), true);
+    const page = read("tools/import-records/import-records.js");
+    assert.ok(/listGate\.state !== "ready"[\s\S]*Reading the kinds of record in your org\.\.\.[\s\S]*await listGate\.wait\(\)[\s\S]*my !== objSeq[\s\S]*Press Go to try again[\s\S]*resolveObject\(text/.test(page), "useObject waits for the list before it looks for the name");
   });
 }

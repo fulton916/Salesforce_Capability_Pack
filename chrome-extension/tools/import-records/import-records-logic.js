@@ -731,6 +731,29 @@ export function tableFromNotSaved(table, outcomes) {
 
 // ---------------------------------------------------------------- the object
 
+/** Keeps track of the one read of the list of kinds of record. `state`: "loading" (the first read has not ended), "ready" or "failed". `wait()` gives a promise that ends with true when the list
+ *  is there and false when it could not be read; `load(read)` runs a read (again after a failure; never twice at once) and `error` holds what went wrong. Used so that a choice made
+ *  before the list has arrived waits for it, and a list that could not be read is never taken for "there is no such kind of record". */
+export function createListGate() {
+  let resolve, promise = new Promise((r) => { resolve = r; });
+  const gate = {
+    state: "loading", error: "",
+    wait: () => promise,
+    load(read) {
+      if (gate.state === "ready") return promise;
+      if (gate.state === "failed") promise = new Promise((r) => { resolve = r; });
+      else if (gate.running) return promise;
+      gate.state = "loading"; gate.running = true; gate.error = "";
+      const mine = resolve;
+      Promise.resolve().then(read).then(() => { gate.state = "ready"; }, (e) => { gate.state = "failed"; gate.error = String(e?.message || e); })
+        .then(() => { gate.running = false; mine(gate.state === "ready"); });
+      return promise;
+    },
+    running: false,
+  };
+  return gate;
+}
+
 /** The object a person typed or picked, from the org's object list: by API name, else by label when exactly one has it. { object } | { error }. */
 export function resolveObject(text, list) {
   const t = String(text).trim();
