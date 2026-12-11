@@ -710,7 +710,7 @@ export async function run(test) {
     assert.equal(readInput(f, "one\ntwo\nfour", { current: lf }).value, "one\ntwo\nfour", "stored with only \\n: sent with \\n");
     assert.equal(readInput(f, "a\nb", { current: "plain" }).value, "a\r\nb", "no line breaks stored: \\r\\n");
     assert.equal(readInput(f, "a\nb", { current: null }).value, "a\r\nb", "empty: \\r\\n");
-    assert.equal(readInput(f, "one\ntwo\nfour", { current: "x\r\ny\nz" }).value, "one\r\ntwo\r\nfour", "any \\r\\n: \\r\\n");
+    assert.equal(readInput(f, "one\ntwo\nfour", { current: "x\r\ny\nz" }).value, "one\r\ntwo\nfour", "mixed: each line takes the break stored at its place (more in record_fields_longtext_tests)");
     // the only change is one word: every other byte is as stored
     const old = "alpha\r\nbeta\r\n\r\ngamma delta", res = readInput(F("textarea", { length: 100 }), initialInput(F("textarea"), old).replace("delta", "omega"), { current: old });
     assert.equal(res.value, old.replace("delta", "omega"));

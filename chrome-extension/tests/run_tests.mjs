@@ -49,6 +49,7 @@ await (await import("./who_grants_tests.mjs")).run(test);
 await (await import("./login_check_tests.mjs")).run(test);
 await (await import("./record_fields_tests.mjs")).run(test);
 await (await import("./record_fields_edit_tests.mjs")).run(test);
+await (await import("./record_fields_longtext_tests.mjs")).run(test);
 await (await import("./who_has_tests.mjs")).run(test);
 await (await import("./audit_trail_tests.mjs")).run(test);
 await (await import("./what_broke_tests.mjs")).run(test);

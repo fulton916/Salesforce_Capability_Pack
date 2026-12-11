@@ -59,17 +59,107 @@ export function whyNotEditable(f, { isParent = false, returned = true } = {}) {
   return null;
 }
 
-/** The line break a long text is stored with: \r\n when the stored value has any (Salesforce's own pages write it), \n when it has only \n, \r\n when it has none or is empty. */
-export const lineBreakOf = (current) => { const t = String(current ?? ""); return /\r\n/.test(t) || !/\n/.test(t) ? "\r\n" : "\n"; };
-/** The long text as it is sent: the box's text without spaces and line breaks at the ends, its line breaks as the stored value has them. */
-export const sentLongText = (raw, current) => String(raw ?? "").replace(/\r\n?/g, "\n").trim().replace(/\n/g, lineBreakOf(current));
+// ---------- long text: what is sent ----------
+// A browser's box gives every line break back as \n, but a stored text can have \r\n, \n and a lone \r side by side (the API and imports allow it).
+// What the person did not touch is sent back byte for byte: the typed lines are matched with the stored lines, and every kept line keeps the break
+// it was stored with. Spaces and line breaks at the two ends are removed with .trim(): Salesforce does that itself (seen in a developer org on
+// 2026-12-10: a long text area and a text field, created and updated through the REST API, kept no leading or trailing spaces, tabs or line
+// breaks), so nothing is lost that Salesforce would keep.
+export const BREAKS_NOTE = "Some line breaks in this text could not be kept as they were stored (they are too different to match line by line, or a lone carriage return cannot stay next to an empty line), so they were set to the kind before them. The text itself is as typed. Check it after saving.";
+const LONG_DIFF_STEPS = 1500; // the line difference gives up after this many edits; the page then says so when it matters
+const splitStored = (s) => {
+  const lines = [], breaks = [], re = /\r\n|\n|\r/g;
+  let from = 0, m;
+  while ((m = re.exec(s))) { lines.push(s.slice(from, m.index)); breaks.push(m[0]); from = m.index + m[0].length; }
+  lines.push(s.slice(from));
+  return { lines, breaks };
+};
+/** The pairs [i, j] of equal items of two lists of whole numbers that make the longest common run set (Myers' difference), or null when more than `maxD` edits are needed. */
+function matchLists(a, b, maxD = LONG_DIFF_STEPS) {
+  const n = a.length, m = b.length;
+  if (!n || !m) return [];
+  const max = Math.min(n + m, maxD), off = max + 1, v = new Int32Array(2 * max + 3), rounds = [];
+  let found = -1;
+  for (let d = 0; d <= max && found < 0; d++) {
+    for (let k = -d; k <= d; k += 2) {
+      let x = k === -d || (k !== d && v[off + k - 1] < v[off + k + 1]) ? v[off + k + 1] : v[off + k - 1] + 1, y = x - k;
+      while (x < n && y < m && a[x] === b[y]) { x++; y++; }
+      v[off + k] = x;
+      if (x >= n && y >= m) found = d;
+    }
+    rounds.push(v.slice(off - d, off + d + 1));
+  }
+  if (found < 0) return null;
+  const out = [];
+  let x = n, y = m;
+  for (let d = found; d > 0; d--) {
+    const prev = rounds[d - 1], k = x - y, pk = k === -d || (k !== d && prev[k - 1 + d - 1] < prev[k + 1 + d - 1]) ? k + 1 : k - 1, px = prev[pk + d - 1], py = px - pk;
+    const sx = pk === k + 1 ? px : px + 1, sy = pk === k + 1 ? py + 1 : py;
+    while (x > sx && y > sy) { x--; y--; out.push([x, y]); }
+    x = px; y = py;
+  }
+  while (x > 0 && y > 0) { x--; y--; out.push([x, y]); }
+  return out.reverse();
+}
+/** The long text as it is sent, with what the page must tell: {text, uncertain}.
+ *  `raw`: the box's text (any line breaks); `current`: the stored value. Ends are trimmed. Each typed line is matched with a stored line (the common
+ *  beginning, the common end, and in between the lines both have, in the same order); a line that is kept keeps the break stored after it.
+ *  Decisions: where lines were changed, added, removed or moved (a block of A stored and B typed lines with nothing in common), the typed lines
+ *  take the breaks of the stored lines of the block one by one from its start (a changed word keeps its line's break); a line without a stored break
+ *  (new, or the stored last line) takes the kind of the break before it, else the first kind after it, else \r\n. Equal lines in a row (many empty
+ *  lines) are matched from the start and the end first, so only the lines in the middle of a change can be taken for one another.
+ *  `uncertain`: the text is too different to match line by line AND has lines in common AND the stored breaks there are of more than one kind. */
+export function sentLongTextPlan(raw, current) {
+  const typed = String(raw ?? "").replace(/\r\n?/g, "\n").trim(), stored = current === null || current === undefined ? "" : String(current);
+  if (typed === stored.replace(/\r\n?/g, "\n")) return { text: stored, uncertain: false }; // typed back to what it was
+  const t = typed.split("\n"), { lines: s, breaks } = splitStored(stored), n = s.length, m = t.length;
+  let p = 0;
+  while (p < n && p < m && s[p] === t[p]) p++;
+  let q = 0;
+  while (q < n - p && q < m - p && s[n - 1 - q] === t[m - 1 - q]) q++;
+  const from = new Int32Array(m).fill(-1); // for each typed line, the stored line it stands for
+  const eq = new Uint8Array(m); // 1: the line is equal to its stored line (not only taking its place)
+  for (let i = 0; i < p; i++) { from[i] = i; eq[i] = 1; }
+  for (let i = 0; i < q; i++) { from[m - q + i] = n - q + i; eq[m - q + i] = 1; }
+  const a0 = p, a1 = n - q, b0 = p, b1 = m - q; // the middle: stored lines [a0, a1), typed lines [b0, b1)
+  let uncertain = false;
+  if (a1 > a0 && b1 > b0) {
+    const ids = new Map(), id = (x) => { let i = ids.get(x); if (i === undefined) ids.set(x, i = ids.size); return i; };
+    const sa = Int32Array.from({ length: a1 - a0 }, (_, i) => id(s[a0 + i])), tb = Int32Array.from({ length: b1 - b0 }, (_, i) => id(t[b0 + i]));
+    const pairs = matchLists(sa, tb);
+    const gap = (i0, j0, i1, j1) => { for (let k = 0; k < Math.min(i1 - i0, j1 - j0); k++) from[b0 + j0 + k] = a0 + i0 + k; }; // positional, from the start of the block
+    if (pairs) {
+      let i = 0, j = 0;
+      for (const [x, y] of pairs) { gap(i, j, x, y); from[b0 + y] = a0 + x; eq[b0 + y] = 1; i = x + 1; j = y + 1; }
+      gap(i, j, a1 - a0, b1 - b0);
+    } else {
+      gap(0, 0, a1 - a0, b1 - b0);
+      const mine = new Set(sa), shared = tb.some((x) => mine.has(x)), kinds = new Set(breaks.slice(a0, a1));
+      uncertain = shared && kinds.size > 1;
+    }
+  }
+  const kinds = [];
+  for (let i = 0; i < m - 1; i++) kinds.push(from[i] >= 0 && from[i] < n - 1 ? breaks[from[i]] : null);
+  const firstKnown = kinds.find((k) => k !== null) || "\r\n";
+  let last = firstKnown;
+  for (let i = 0; i < m - 1; i++) { if (kinds[i] === null) kinds[i] = last; else last = kinds[i]; }
+  // A lone \r followed by an empty line and a \n would be read as ONE \r\n (one line less than typed): the break of the empty line becomes \r (the beginning is never touched; when that line was kept as stored, the page says so).
+  for (let i = 0; i + 1 < m - 1; i++) {
+    if (kinds[i] === "\r" && t[i + 1] === "" && kinds[i + 1] === "\n") { kinds[i + 1] = "\r"; if (eq[i + 1]) uncertain = true; }
+  }
+  let text = "";
+  for (let i = 0; i < m; i++) text += t[i] + (i < m - 1 ? kinds[i] : "");
+  return { text, uncertain };
+}
+/** The long text as it is sent (see sentLongTextPlan). */
+export const sentLongText = (raw, current) => sentLongTextPlan(raw, current).text;
 /** Under the box of a long text: how many characters are sent (a \r\n counts as two), and the hint about line breaks when near or over the limit. */
 export function longTextCount(f, raw, current) {
-  const sent = sentLongText(raw, current), n = sent.length, two = sent.includes("\r\n"), near = f.length > 0 && n >= f.length * 0.9;
+  const { text: sent, uncertain } = sentLongTextPlan(raw, current), n = sent.length, two = sent.includes("\r\n"), near = f.length > 0 && n >= f.length * 0.9;
   const typed = String(raw ?? "").replace(/\r\n?/g, "\n");
   return {
-    n, over: f.length > 0 && n > f.length,
-    text: [f.length > 0 ? `${n.toLocaleString("en-US")} of ${f.length.toLocaleString("en-US")} characters.` : "", two && near ? "Each line break counts as two characters." : "", typed !== typed.trim() ? "Spaces or line breaks at the start or end will be removed, as Salesforce does." : ""].filter(Boolean).join(" "),
+    n, over: f.length > 0 && n > f.length, uncertain,
+    text: [f.length > 0 ? `${n.toLocaleString("en-US")} of ${f.length.toLocaleString("en-US")} characters.` : "", two && near ? "Each line break counts as two characters." : "", typed !== typed.trim() ? "Spaces or line breaks at the start or end will be removed, as Salesforce does." : "", uncertain ? BREAKS_NOTE : ""].filter(Boolean).join(" "),
   };
 }
 
@@ -242,12 +332,13 @@ export function readInput(f, raw, ctx = {}) {
     return good(iso, formatDateTime(iso, ctx.locale, zone), iso, w.twice ? "This time happens twice that day (the clocks go back). The first one is used." : "");
   }
   const long = kind === "longtext" && typeof raw === "string";
-  const s = long ? sentLongText(raw, ctx.current) : typeof raw === "string" ? raw.trim() : "";
-  const shown = long ? s.replace(/\r\n/g, "\n") : s; // what a person reads: the line breaks as the box has them
+  const plan = long ? sentLongTextPlan(raw, ctx.current) : null, s = long ? plan.text : typeof raw === "string" ? raw.trim() : "";
+  const shown = long ? s.replace(/\r\n?/g, "\n") : s; // what a person reads: the line breaks as the box has them
   if (f.length > 0 && s.length > f.length) return bad(`${f.label} allows ${f.length.toLocaleString("en-US")} characters, and this has ${s.length.toLocaleString("en-US")}. This page never shortens text.`);
   if (kind === "email" && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(s)) return bad(`${f.label} needs an email address such as name@example.com.`);
   if (kind === "url" && /\s/.test(s)) return bad(`${f.label} needs an address without spaces.`);
-  return good(s, shown, "", typeof raw === "string" && (long ? raw.replace(/\r\n?/g, "\n") !== shown : raw !== s) ? TRIM_NOTE : "");
+  const trimmed = typeof raw === "string" && (long ? raw.replace(/\r\n?/g, "\n") !== shown : raw !== s);
+  return good(s, shown, "", [trimmed ? TRIM_NOTE : "", plan?.uncertain ? BREAKS_NOTE : ""].filter(Boolean).join(" "));
 }
 
 /** What the input starts with, from the stored value. */
