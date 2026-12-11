@@ -185,6 +185,8 @@ bad_cases = [
     ("external object", "POST", GOOD, {"allOrNone": False, "records": [{"attributes": {"type": "Thing__x"}, "Name": "a"}]}, {}),
     ("not json", "PATCH", GOOD, b"not json", {}),
     ("json list", "PATCH", GOOD, b"[]", {}),
+    ("repeated name in the body", "PATCH", GOOD, b'{"allOrNone": false, "allOrNone": false, "records": [{"attributes": {"type": "Account"}, "id": "001000000000001AAA", "Phone": "1"}]}', {}),
+    ("repeated field in a record", "PATCH", GOOD, b'{"allOrNone": false, "records": [{"attributes": {"type": "Account"}, "id": "001000000000001AAA", "Phone": "1", "Phone": "2"}]}', {}),
     ("wrong content type", "PATCH", GOOD, upd, {"Content-Type": "text/plain"}),
     ("no auto-assign header", "PATCH", GOOD, upd, {"Sforce-Auto-Assign": None}),
     ("auto-assign TRUE", "PATCH", GOOD, upd, {"Sforce-Auto-Assign": "TRUE"}),
@@ -206,6 +208,39 @@ check(st == 403, "flag: a Host that is not this server refused")
 st, _ = call(port, "PATCH", GOOD, upd, raw_headers=[("Transfer-Encoding", "chunked")])
 check(st in (411, 400, 403), "flag: chunked refused")
 check(len(seen) == 0, "flag: none of the refused requests reached the org")
+
+# the one named exception: a UserLogin may be unfrozen or unlocked (one record, one of two fields, only false) and nothing else
+UL = "0Ywaj00000KBvVhCAL"
+def ul(**kw):
+    return {"allOrNone": False, "records": [{"attributes": {"type": "UserLogin"}, "id": UL, **kw}]}
+seen.clear()
+for good in ({"IsFrozen": False}, {"IsPasswordLocked": False}):
+    seen.clear()
+    st, _ = call(port, "PATCH", GOOD, ul(**good))
+    check(st == 200 and len(seen) == 1, f"flag: UserLogin {good} is forwarded")
+seen.clear()
+ul_bad = [
+    ("UserLogin freeze (true)", "PATCH", ul(IsFrozen=True)),
+    ("UserLogin lock (true)", "PATCH", ul(IsPasswordLocked=True)),
+    ("UserLogin text false", "PATCH", ul(IsFrozen="false")),
+    ("UserLogin number zero", "PATCH", ul(IsFrozen=0)),
+    ("UserLogin null", "PATCH", ul(IsFrozen=None)),
+    ("UserLogin both fields", "PATCH", ul(IsFrozen=False, IsPasswordLocked=False)),
+    ("UserLogin other field", "PATCH", ul(UserId="005aj00000iJAITAA4")),
+    ("UserLogin no field", "PATCH", ul()),
+    ("UserLogin create", "POST", {"allOrNone": False, "records": [{"attributes": {"type": "UserLogin"}, "IsFrozen": False}]}),
+    ("UserLogin create with id", "POST", ul(IsFrozen=False)),
+    ("UserLogin two records", "PATCH", {"allOrNone": False, "records": ul(IsFrozen=False)["records"] * 2}),
+    ("UserLogin and an account", "PATCH", {"allOrNone": False, "records": ul(IsFrozen=False)["records"] + upd["records"]}),
+    ("UserLogin other id prefix", "PATCH", {"allOrNone": False, "records": [{"attributes": {"type": "UserLogin"}, "id": "001000000000001AAA", "IsFrozen": False}]}),
+    ("UserLogin id with a long tail", "PATCH", {"allOrNone": False, "records": [{"attributes": {"type": "UserLogin"}, "id": UL + "AAA", "IsFrozen": False}]}),
+    ("a user", "PATCH", {"allOrNone": False, "records": [{"attributes": {"type": "User"}, "id": "005aj00000iJAITAA4", "IsActive": False}]}),
+    ("UserLogin lower case type", "PATCH", {"allOrNone": False, "records": [{"attributes": {"type": "userlogin"}, "id": UL, "IsFrozen": False}]}),
+]
+for name, m, b in ul_bad:
+    st, _ = call(port, m, GOOD, b)
+    check(st in (403, 405, 413) and st != 200, f"flag: refused: {name} ({st})")
+check(len(seen) == 0, "flag: none of the refused UserLogin requests reached the org")
 srv.shutdown()
 
 # 3. with the flag but no org: nothing is forwarded
@@ -230,6 +265,20 @@ check(exits(lambda: ds.require_developer_org(FakeLogin(instance, RuntimeError("n
 sys.argv = ["dev_server.py", "--allow-changes", "--no-org"]
 out = exits(ds.main)
 check(out is not None and "needs an org" in out, "--allow-changes with --no-org refused")
+
+# 5. the development script that stands in for the changes switch is added only where it is meant to be
+page = "tools/record-fields/record-fields.html"
+check(ds.wants_dev_changes(page, "demo=1&changes=1", False, True), "dev script: --no-org with changes=1 gets it")
+check(not ds.wants_dev_changes(page, "demo=1", False, True), "dev script: --no-org without changes=1 does not")
+check(not ds.wants_dev_changes(page, "demo=1&changes=0", False, True) and not ds.wants_dev_changes(page, "changes=1&changes=2", False, True) and not ds.wants_dev_changes(page, "changes=11", False, True), "dev script: only changes=1 exactly")
+check(ds.wants_dev_changes(page, "dev=1", True, False), "dev script: --allow-changes gets it")
+check(not ds.wants_dev_changes(page, "dev=1&changes=1", False, False), "dev script: a read-only dev server with an org never gets it, whatever the address says")
+check(not ds.wants_dev_changes("settings.html", "changes=1", True, True) and not ds.wants_dev_changes("menu.html", "changes=1", True, True), "dev script: only tool pages")
+check(not ds.wants_dev_changes("tools/record-fields/record-fields.js", "changes=1", True, True) and not ds.wants_dev_changes("shared/pack.css", "changes=1", True, True), "dev script: only html")
+doc = b"<html><head><title>x</title></head><body><script src=a.js></script></body></html>"
+out = ds.with_dev_changes(doc)
+check(out.index(b"dev-changes.js") < out.index(b"</head>") and out.count(b"dev-changes.js") == 1 and out.replace(ds.DEV_CHANGES_TAG, b"") == doc, "dev script: put just before </head>, once, nothing else changed")
+check(ds.with_dev_changes(b"<p>no head</p>") == b"<p>no head</p>", "dev script: a page with no head is left alone")
 
 org.shutdown()
 print("DONE" if not failures else f"{len(failures)} FAILED")

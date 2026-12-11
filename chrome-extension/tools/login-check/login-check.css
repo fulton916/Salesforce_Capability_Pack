@@ -32,6 +32,28 @@
 #loginTable .tag { display: inline-block; font-size: 12px; border: 1px solid var(--line); border-radius: 8px; padding: 0 6px; margin-left: 6px; color: var(--muted); }
 #notesPanel #tech { font: 12px var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; margin-top: 4px; }
 
+/* Unfreeze / Unlock (only while "Allow changes to Salesforce" is on) */
+.fixbox { margin-top: 16px; text-align: left; max-width: 760px; }
+.fixrow { border: 1px solid var(--line); border-left: 3px solid var(--warn); border-radius: var(--radius); padding: 8px 12px; margin: 8px 0; }
+.fixrow .fixline { margin: 0 0 8px; font-weight: 600; overflow-wrap: anywhere; }
+.fixrow .hint { margin: 6px 0 0; }
+.fixrow.cannot, .fixrow.checking { border-left-color: var(--muted); }
+.fixrow.cannot .fixwhy, .fixrow.checking .fixwhy { margin: 0; }
+.fixdone { background: var(--panel); border: 1px solid var(--line); border-left: 3px solid var(--good); border-radius: var(--radius); padding: 8px 12px; margin: 12px 0 0; overflow-wrap: anywhere; }
+.fixdone p { margin: 4px 0; }
+.fixdone .fixnote-first { font-weight: 600; }
+#fixStatus:focus, #fixQuiet:focus, #fixDone:focus, #fixLate:focus { outline: 2px solid var(--link); outline-offset: 2px; }
+@media (max-width: 480px) {
+  .fixbtn { width: 100%; }
+  /* the preview table (one row) is stacked so the old and the new value are not hidden to the right */
+  #fixPanel .cp-wrap { overflow-x: visible; border: 0; }
+  #fixPanel .cp-wrap table, #fixPanel .cp-wrap tbody, #fixPanel .cp-wrap tr, #fixPanel .cp-wrap td { display: block; width: auto; max-width: none; }
+  #fixPanel .cp-wrap thead { position: absolute; left: -9999px; }
+  #fixPanel > div > .cp-wrap td:nth-child(2)::before { content: "Field: "; }
+  #fixPanel > div > .cp-wrap td:nth-child(3)::before { content: "Old value: "; }
+  #fixPanel > div > .cp-wrap td:nth-child(4)::before { content: "New value: "; }
+}
+
 /* Narrow screens: each sign-in is a small block with its labels, instead of a cramped scrolling table. */
 @media (max-width: 640px) {
   #loginTable thead { display: none; }

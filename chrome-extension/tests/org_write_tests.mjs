@@ -204,7 +204,7 @@ export async function run(test) {
     assert.match(blockedReason("Account", { ...fakeDescribe("Account"), custom: true }), /unusual kind/);
     assert.match(blockedReason("Account", { ...fakeDescribe("Account"), queryable: false }), /cannot be read/);
     assert.match(blockedReason("Gadget", fakeDescribe("Gadget")), /only changes ordinary business records/, "an unknown standard object is refused even with a perfect describe");
-    assert.deepEqual(Object.keys(NAMED_ACTIONS), [], "no named exceptions yet");
+    assert.deepEqual(Object.keys(NAMED_ACTIONS), ["unfreezeUser", "unlockUser"], "only the two named actions exist");
   });
 
   await test("a blocked or unreadable object stops the preview before any record is read, whatever the caller asks", async () => {
@@ -869,7 +869,7 @@ export async function run(test) {
   });
 
   await test("scan: no file in tools/ uses org-write, change-panel or the switch yet (the list below is extended by the piece that adds the first one)", () => {
-    const TOOLS_USING_CHANGES = []; // later pieces: add the tool folder names that may import shared/org-write.js and shared/change-panel.js
+    const TOOLS_USING_CHANGES = ["login-check"]; // later pieces: add the tool folder names that may import shared/org-write.js and shared/change-panel.js
     const used = [];
     for (const f of sourceFiles()) {
       const rel = path.relative(ext(), f).replace(/\\/g, "/");

@@ -650,7 +650,7 @@ export async function run(test) {
   await test("reader: the query texts name the fields from the issue", () => {
     const q = loginHistoryQuery(UID);
     for (const f of ["UserId = '005000000000099AAA'", "LoginTime", "LoginType", "LoginSubType", "SourceIp", "Status", "Application", "Browser", "Platform", "AuthMethodReference", "CountryIso", "ORDER BY LoginTime DESC LIMIT 50"]) assert.ok(q.includes(f), f);
-    assert.equal(userLoginQuery(UID), "SELECT UserId, IsFrozen, IsPasswordLocked FROM UserLogin WHERE UserId = '005000000000099AAA'");
+    assert.equal(userLoginQuery(UID), "SELECT Id, UserId, IsFrozen, IsPasswordLocked FROM UserLogin WHERE UserId = '005000000000099AAA'");
     const v = verificationQuery(UID);
     for (const f of ["VerificationTime", "VerificationMethod", "Activity", "Status", "Policy", "LoginHistoryId", "Remarks", "LIMIT 20"]) assert.ok(v.includes(f), f);
     assert.match(assignmentQuery(UID), /PermissionSet\.PermissionsModifyAllData.*PermissionSet\.PermissionsAuthorApex/);
@@ -765,11 +765,11 @@ export async function run(test) {
   await test("demo: covers every case in the brief, and every user answers", () => {
     const names = Object.values(demo.facts).map((f) => f.user.name);
     for (const n of ["Ines", "Frank", "Lena", "Walt", "Hana", "Ivan", "Vera", "Sam", "Fiona", "Nora", "Paul", "Una", "Automated", "Pete", "Olga", "Pam", "Bram"]) assert.ok(names.some((x) => x.startsWith(n)), n);
-    assert.equal(demo.users.length, 17);
-    assert.equal(demo.users.filter((u) => !u.isActive).length, 1);
+    assert.equal(demo.users.length, 22);
+    assert.equal(demo.users.filter((u) => !u.isActive).length, 2);
     const keys = Object.values(demo.facts).map((f) => analyze(f, { now: NOW, timeZone: TZ }).headline.key);
     for (const k of ["inactive", "frozen", "locked", "last-wrongPassword", "hoursNow", "last-ip", "last-verification", "last-sso", "recovered", "nothing", "system"]) assert.ok(keys.includes(k), k);
-    assert.equal(demo.hints.length, 17);
+    assert.equal(demo.hints.length, 18);
     const seen = new Set(Object.values(demo.facts).flatMap((f) => f.logins.rows.map((x) => x.statusText)));
     for (const t of ["Success", "Invalid Password", "Restricted Time", "Restricted IP", "Failed: Computer activation required", "Failed: API security token required", "Failed: SOAP Login Disabled"]) assert.ok(seen.has(t), `demo uses the real text ${t}`);
   });

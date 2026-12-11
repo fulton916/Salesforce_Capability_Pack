@@ -55,6 +55,7 @@ await (await import("./what_broke_sections_tests.mjs")).run(test);
 await (await import("./what_broke_final_tests.mjs")).run(test);
 await (await import("./case_routing_tests.mjs")).run(test);
 await (await import("./query_tests.mjs")).run(test);
+await (await import("./login_check_change_tests.mjs")).run(test);
 await (await import("./settings_tests.mjs")).run(test);
 await (await import("./dev_server_tests.mjs")).run(test);
 await (await import("./release_tests.mjs")).run(test);

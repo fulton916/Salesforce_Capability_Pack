@@ -7,6 +7,8 @@ import { searchUsers } from "../../shared/users-read.js";
 import { matchUsers } from "../../shared/users-logic.js";
 import { analyze, copyText, copyWithFallback, demoModel, errorWords, connectErrorWords, SessionLookupError, setupUrl, whenStamp } from "./login-check-logic.js";
 import { readLoginFacts } from "./login-check-read.js";
+import { createFixer } from "./login-check-change.js";
+import { createDemoOrg } from "./login-check-demo-org.js";
 import { startLiveReload } from "../../shared/livereload.js";
 import { issueUrl, FEEDBACK_TOOLS, versionText } from "../../shared/feedback.js";
 
@@ -39,7 +41,7 @@ let manifestVersion = "";
 try { manifestVersion = chrome.runtime.getManifest().version; } catch { /* dev server */ }
 
 // Kept in memory for this page only.
-const state = { api: null, demo: null, orgName: "", user: null, facts: null, result: null, busy: false, run: 0 };
+const state = { api: null, demo: null, demoOrg: null, saving: false, orgName: "", user: null, facts: null, result: null, busy: false, run: 0 };
 
 function showError(msg, raw) {
   const box = $("#error");
@@ -118,6 +120,7 @@ function choose(u) {
   input.value = u.name;
   closeList();
   state.user = u;
+  state.demoOrg?.viewing(u.id);
   clearResult();
   showError("");
   updateFind();
@@ -141,7 +144,7 @@ input.addEventListener("keydown", (e) => {
   else if (e.key === "Escape") closeList();
 });
 
-function updateFind() { $("#find").disabled = !state.user || state.busy || isDirty(); }
+function updateFind() { $("#find").disabled = !state.user || state.busy || state.saving || isDirty(); }
 function syncView() { $("#results").hidden = !state.facts || isDirty(); updateFind(); }
 
 // ---------- the answer ----------
@@ -153,15 +156,17 @@ function clearResult() {
   state.result = null;
   setProgress("");
   $("#results").hidden = true;
+  fixer.reset(); // a preview of a change, or a note about one, belongs to the user before (a save under way is left to finish)
 }
 
 async function run() {
-  if ($("#find").disabled) return;
+  if ($("#find").disabled || state.saving) return;
   const user = state.user;
   const token = ++state.run;
   state.busy = true;
   updateFind();
   showError("");
+  $("#fixLate").hidden = true;
   $("#results").hidden = true;
   try {
     setProgress("Reading…");
@@ -178,6 +183,16 @@ async function run() {
     if (token === state.run) { state.busy = false; setProgress(""); updateFind(); }
   }
 }
+
+const fixer = createFixer({
+  el, $,
+  getState: () => ({ api: state.api, facts: state.facts, user: state.user }),
+  describeUserLogin: () => (DEMO ? state.api.get(`/services/data/v${state.api.apiVersion}/sobjects/UserLogin/describe/`) : state.api.describe("UserLogin")),
+  readAgain: (user) => (DEMO ? Promise.resolve(state.demoOrg.reread(user.id)) : readLoginFacts(state.api, user, {})),
+  show: (facts) => { state.run++; state.facts = facts; render(); },
+  busy: (on) => { state.saving = on; input.disabled = on; updateFind(); },
+  later: (text) => { const n = $("#fixLate"); n.textContent = text; n.hidden = false; },
+});
 
 const hrefFor = (kind) => {
   if (!LINK_HOST || !state.facts) return null;
@@ -217,6 +232,7 @@ function render() {
   $("#ipRows").replaceChildren(...(r.ips.ranges || []).map((x) => el("li", { text: `${x.start} to ${x.end}${x.description ? ` (${x.description})` : ""}` })));
 
   const raws = (state.facts.problems || []).filter((p) => p.raw).map((p) => `${p.what}: ${p.raw}`);
+  fixer.update(); // the buttons for a frozen or locked-out user (only while changes are allowed in Settings)
   $("#notesPanel").hidden = !raws.length;
   $("#tech").textContent = raws.join("\n");
 }
@@ -287,6 +303,8 @@ async function connect() {
     $("#org").replaceChildren(el("span", { class: "badge demo", text: "DEMO" }), " Made-up org and users, no org connected");
     $("#demoHints").hidden = false;
     $("#demoHintList").replaceChildren(...state.demo.hints.map((h) => el("li", { text: h })));
+    state.demoOrg = createDemoOrg(state.demo.facts); // a made-up org in memory: the buttons run the real change code on it
+    state.api = state.demoOrg.api;
     return true;
   }
   try {
@@ -318,7 +336,7 @@ async function connect() {
   }
 }
 
-connect().then((ok) => { if (ok) input.focus(); }).catch((e) => showError("Something went wrong while starting.", e?.message || String(e)));
+connect().then((ok) => { if (ok) { fixer.init(); input.focus(); } }).catch((e) => showError("Something went wrong while starting.", e?.message || String(e)));
 startLiveReload();
 
 // Header links to GitHub's new-issue form. Only tool, extension version and browser go in the link.

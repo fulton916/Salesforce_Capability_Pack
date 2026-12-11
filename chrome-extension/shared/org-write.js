@@ -33,8 +33,15 @@
 // After a send nothing is ever retried. An answer that never arrives is reported as unknown (updates are read again to find out).
 // Stops: three groups in a row with problems, an expired login, a lost connection, the switch turned off, the Stop button.
 //
-// Named exceptions: later pieces add fixed named actions (unfreeze a user, add to Einstein Activity Capture) in NAMED_ACTIONS.
-// None exist today, so `action` is always refused.
+// Named actions (NAMED_ACTIONS, plain frozen data): the only way to change an object that is not on the allow list. Two exist, both on
+//   UserLogin (key prefix 0Yw), the record that holds a user's frozen and locked-out state:
+//     "unfreezeUser"  sets IsFrozen from true to false, "unlockUser" sets IsPasswordLocked from true to false.
+//   Only that direction, only that one field, exactly one record in a run, only an update, only when the caller names the action
+//   (without it UserLogin is refused like any object off the list, by `planUpdate`, `planCreate` and `canChangeObject`). The preview
+//   reads who the record belongs to (name, username, active or not) from the record's own UserId, here, and shows it as the row's name
+//   and in `plan.target`; the caller cannot supply it. `verifyRequest` knows the action and refuses any other request. Freezing,
+//   locking, passwords, activating and every other field stay impossible.
+// Any other action name is refused.
 
 import { readAllowChanges } from "./menu-settings.js";
 import { currentUserId } from "./current-user.js";
@@ -43,7 +50,16 @@ import { chunk, soqlString, isSalesforceHost, SalesforceError } from "./sfconn.j
 export const MAX_PER_REQUEST = 200;
 export const MAX_PER_RUN = 2000;
 export const STOP_AFTER_BAD_GROUPS = 3;
-export const NAMED_ACTIONS = Object.freeze({}); // name -> { object, kind, fields }; empty on purpose
+export const NAMED_ACTIONS = Object.freeze({ // name -> the one thing it may do. Read with `actionSpec` (own names only, so "__proto__" is nothing).
+  unfreezeUser: Object.freeze({ object: "UserLogin", kind: "update", prefix: "0Yw", field: "IsFrozen", from: true, to: false }),
+  unlockUser: Object.freeze({ object: "UserLogin", kind: "update", prefix: "0Yw", field: "IsPasswordLocked", from: true, to: false }),
+});
+/** The named action's fixed data, or null for anything that is not exactly the name of one (other types, inherited names, "__proto__"). */
+export function actionSpec(action) {
+  return typeof action === "string" && Object.prototype.hasOwnProperty.call(NAMED_ACTIONS, action) ? NAMED_ACTIONS[action] : null;
+}
+const ACTION_OBJECTS = new Set(Object.values(NAMED_ACTIONS).map((a) => a.object)); // objects only a named action may change
+const USER_ID = /^005[a-zA-Z0-9]{12}(?:[a-zA-Z0-9]{3})?$/;
 
 export class WriteError extends Error {
   constructor(code, plain) { super(plain); this.code = code; this.plain = plain; }
@@ -328,7 +344,8 @@ function deepFreeze(o) {
 
 async function begin(conn, kind, object, action) {
   if (!(await readAllowChanges())) throw new WriteError("SWITCH_OFF", "Changes to Salesforce are turned off. Turn them on in the extension's Settings first.");
-  if (action !== null && !Object.prototype.hasOwnProperty.call(NAMED_ACTIONS, action)) throw new WriteError("UNKNOWN_ACTION", "That kind of change is not available.");
+  if (action !== null && !actionSpec(action)) throw new WriteError("UNKNOWN_ACTION", "That kind of change is not available.");
+  if (action !== null) return beginAction(conn, kind, object, actionSpec(action), action);
   const early = blockedByName(object);
   if (early) throw new WriteError("BLOCKED_OBJECT", `Records of ${object.slice(0, 60)} cannot be changed with this tool: ${early}.`);
   let desc;
@@ -338,6 +355,41 @@ async function begin(conn, kind, object, action) {
   if (kind === "update" ? desc.updateable !== true : desc.createable !== true) throw new WriteError("NOT_ALLOWED", `${desc.label || object} records cannot be ${kind === "update" ? "updated" : "created"} through the API.`);
   return desc;
 }
+
+/** For a tool's page: may the signed-in person do this named action, judging by the object's describe? Never throws. { ok, why } (why is plain words). */
+export function canUseAction(action, describe) {
+  const unreadable = "The settings of these records could not be read, so it cannot be judged whether you may do this.";
+  try {
+    const spec = actionSpec(action);
+    if (!spec) return { ok: false, why: "That kind of change is not available." };
+    const f = Array.isArray(describe?.fields) ? describe.fields.find((x) => x && x.name === spec.field) : null;
+    if (!describe || typeof describe !== "object" || describe.name !== spec.object || describe.queryable !== true || describe.keyPrefix !== spec.prefix || !f || f.type !== "boolean") return { ok: false, why: unreadable };
+    if (describe.updateable !== true || f.updateable !== true) return { ok: false, why: "Your Salesforce permissions do not allow you to do this." };
+    return { ok: true, why: null };
+  } catch { return { ok: false, why: unreadable }; }
+}
+
+/** Like `begin`, for a named action: the object and kind must be exactly the action's, and the describe must agree (fails closed). */
+async function beginAction(conn, kind, object, spec, action) {
+  if (kind !== spec.kind || object !== spec.object) throw new WriteError("UNKNOWN_ACTION", "That kind of change is not available.");
+  let desc;
+  try { desc = await conn.describe(object); } catch { desc = undefined; }
+  const can = canUseAction(action, desc);
+  if (!can.ok) throw new WriteError("BLOCKED_OBJECT", `${can.why} Nothing was done.`);
+  return desc;
+}
+
+/** Who a UserLogin belongs to, read from the record's own UserId: { userId, name, username, isActive } or null (not found, not exactly one). */
+async function readWho(conn, userId) {
+  if (typeof userId !== "string" || !USER_ID.test(userId)) return null;
+  try {
+    const { records } = await conn.query(`SELECT Id, Name, Username, IsActive FROM User WHERE Id = ${soqlString(userId)}`);
+    const u = records.length === 1 ? records[0] : null;
+    if (!u || typeof u.Id !== "string" || key15(u.Id) !== key15(userId) || typeof u.Name !== "string" || typeof u.Username !== "string" || typeof u.IsActive !== "boolean") return null;
+    return { userId: u.Id, name: u.Name, username: u.Username, isActive: u.IsActive };
+  } catch { return null; }
+}
+const whoText = (w) => `${w.name} (${w.username}), ${w.isActive ? "active user" : "inactive user"}`;
 
 function checkFields(desc, kind, names) {
   const fields = fieldMap(desc);
@@ -350,10 +402,10 @@ function checkFields(desc, kind, names) {
   return fields;
 }
 
-function finishPlan(conn, kind, object, desc, ident, rows, snaps, fieldNames, accessChecked = null) {
+function finishPlan(conn, kind, object, desc, ident, rows, snaps, fieldNames, accessChecked = null, action = null, target = null) {
   const sendable = rows.filter((r) => r.status === "change").length;
   const plan = deepFreeze({
-    kind, object, objectLabel: desc.label || object, apiVersion: conn.apiVersion, accessChecked,
+    kind, object, objectLabel: desc.label || object, apiVersion: conn.apiVersion, accessChecked, action, target,
     org: { id: ident.orgId, name: ident.orgName, isSandbox: ident.isSandbox, label: ident.isSandbox ? "Sandbox" : ident.edition ? `${ident.edition} (not a sandbox)` : "Production" },
     user: { id: ident.userId },
     rows,
@@ -361,7 +413,7 @@ function finishPlan(conn, kind, object, desc, ident, rows, snaps, fieldNames, ac
     confirm: { count: sendable, needsOrgName: !ident.isSandbox, orgName: ident.orgName },
   });
   const ids = new Set(rows.filter((r) => r.status === "change" && r.id).map((r) => r.id));
-  PLANS.set(plan, { conn, kind, object, desc, ident, rows, snaps, fieldNames, ids, fields: new Set(fieldNames), used: false });
+  PLANS.set(plan, { conn, kind, object, desc, ident, rows, snaps, fieldNames, ids, fields: new Set(fieldNames), used: false, action, target });
   return plan;
 }
 
@@ -373,6 +425,12 @@ export async function planUpdate(api, input) {
     const e = Object.fromEntries(own(c, "A change"));
     return Object.freeze({ id: typeof e.id === "string" ? e.id : null, values: plainRecord(e.values, "The values of a change") });
   });
+  const spec = actionSpec(action);
+  if (spec) { // a named action does exactly one thing: one record, its one field, the one new value (a boolean, nothing like "false" or 0)
+    if (changes.length !== 1) throw new WriteError("BAD_ACTION", "This kind of change is done for one record at a time.");
+    const keys = Object.keys(changes[0].values);
+    if (keys.length !== 1 || keys[0] !== spec.field || changes[0].values[spec.field] !== spec.to) throw new WriteError("BAD_ACTION", "This kind of change can only set one fixed value of one field.");
+  }
   const conn = connect(api);
   const desc = await begin(conn, "update", object, action);
   const names = [...new Set(changes.flatMap((c) => Object.keys(c.values)))];
@@ -381,7 +439,7 @@ export async function planUpdate(api, input) {
   const seen = new Set();
   for (const c of changes) {
     if (typeof c.id !== "string" || !ID.test(c.id)) throw new WriteError("BAD_ID", `${String(c.id).slice(0, 30)} is not a Salesforce record Id.`);
-    const prefix = desc.keyPrefix;
+    const prefix = spec ? spec.prefix : desc.keyPrefix;
     if (prefix && c.id.slice(0, 3) !== prefix) throw new WriteError("BAD_ID", `${c.id} is not the Id of a ${desc.label || object} record.`);
     if (seen.has(key15(c.id))) throw new WriteError("BAD_ID", `The record ${c.id} appears twice.`);
     seen.add(key15(c.id));
@@ -389,7 +447,7 @@ export async function planUpdate(api, input) {
   const ident = await identityNow(conn).catch(() => { throw NO_IDENTITY(); });
   const nameField = desc.fields.find((f) => f.nameField === true && f.queryable !== false)?.name;
   const stamps = ["SystemModstamp", "LastModifiedDate"].filter((n) => fields.has(n));
-  const readFields = [...new Set(["Id", nameField, ...stamps, ...names].filter(Boolean))];
+  const readFields = [...new Set(["Id", nameField, spec && "UserId", ...stamps, ...names].filter(Boolean))];
   if (!readFields.every(SOQL_FIELD)) throw new WriteError("BAD_FIELD", "A field name is not a plain API name.");
   const current = await readRecords(conn, object, changes.map((c) => c.id), readFields);
   let access = new Map(), accessChecked = true; // key15 -> HasEditAccess, only where it can be read
@@ -399,6 +457,7 @@ export async function planUpdate(api, input) {
       for (const r of records) access.set(key15(r.RecordId), r.HasEditAccess === true);
     }
   } catch { access = new Map(); accessChecked = false; }
+  const who = spec ? await readWho(conn, current.get(key15(changes[0].id))?.UserId) : null; // never from the caller
   const rows = [], snaps = [];
   changes.forEach((c, index) => {
     const rec = current.get(key15(c.id));
@@ -417,16 +476,20 @@ export async function planUpdate(api, input) {
         if (!sameValue(f.type, rec[n], p.value)) row.fields.push({ field: n, label: f.label, type: f.type, old: rec[n] ?? null, new: p.value, oldText: showValue(rec[n]), newText: showValue(p.value) });
       }
       if (row.status === "change" && !row.fields.length) { row.status = "unchanged"; row.reason = "Already has these values."; }
+      if (spec && row.status === "change" && rec[spec.field] !== spec.from) { row.status = "unchanged"; row.reason = "Already has these values."; row.fields = []; } // only from the one old value
+      if (spec && row.status === "change" && !who) { row.status = "blocked"; row.reason = "We could not read which user this belongs to, so it is not shown for confirmation and not saved."; row.fields = []; }
     }
+    if (spec && who) row.name = whoText(who);
     rows.push(row);
     snaps.push(snap);
   });
-  return finishPlan(conn, "update", object, desc, ident, rows, snaps, names, accessChecked);
+  return finishPlan(conn, "update", object, desc, ident, rows, snaps, names, accessChecked, spec ? action : null, spec && who ? Object.freeze({ ...who }) : null);
 }
 
 /** PREVIEW of a create. `records`: [{ FieldApiName: value }]. Nothing is read from the org except who and where. Copied first, like planUpdate. */
 export async function planCreate(api, input) {
   const { object, action, items: records } = takeInput(input, "records", "There is nothing to create.", (r) => plainRecord(r, "A record"));
+  if (action !== null) throw new WriteError("UNKNOWN_ACTION", "That kind of change is not available."); // every named action is an update
   const conn = connect(api);
   const desc = await begin(conn, "create", object, action);
   const names = [...new Set(records.flatMap((r) => Object.keys(r)))];
@@ -476,6 +539,17 @@ export function checkConfirmation(plan, typed) {
 export function verifyRequest(kind, object, records, plan, sentBefore) {
   if (kind !== "update" && kind !== "create") return "unknown kind";
   if (object !== plan.object) return "another object";
+  const named = plan.action !== null && plan.action !== undefined;
+  const spec = named ? actionSpec(plan.action) : null;
+  if (named && !spec) return "an action that does not exist";
+  if (!spec && typeof object === "string" && ACTION_OBJECTS.has(object)) return "an object only a named action may change";
+  if (spec) {
+    if (kind !== spec.kind || object !== spec.object) return "not what the action does";
+    if (!Array.isArray(records) || records.length !== 1 || sentBefore !== 0) return "the action changes exactly one record";
+    if (!(plan.fields instanceof Set) || plan.fields.size !== 1 || !plan.fields.has(spec.field)) return "not the action's field";
+    const r0 = records[0];
+    if (!r0 || typeof r0 !== "object" || Object.keys(r0).sort().join() !== ["attributes", "id", spec.field].sort().join() || r0[spec.field] !== spec.to || typeof r0.id !== "string" || !r0.id.startsWith(spec.prefix)) return "not the action's one change";
+  }
   if (!Array.isArray(records) || !records.length || records.length > MAX_PER_REQUEST) return "wrong number of records";
   if (!Number.isInteger(sentBefore) || sentBefore + records.length > MAX_PER_RUN) return "too many records in the run";
   const seen = new Set();
@@ -591,12 +665,13 @@ async function run(st, { onProgress, shouldStop, timeoutMs }) {
     let send = idxs;
     if (kind === "update") {
       let now;
-      try { now = await readRecords(conn, object, idxs.map((i) => st.rows[i].id), ["Id", ...stamps, ...st.fieldNames]); } catch { stop("the records could not be read again before saving", gi); break; }
+      try { now = await readRecords(conn, object, idxs.map((i) => st.rows[i].id), ["Id", st.action && "UserId", ...stamps, ...st.fieldNames].filter(Boolean)); } catch { stop("the records could not be read again before saving", gi); break; }
       send = [];
       for (const i of idxs) {
         const rec = now.get(key15(st.rows[i].id)), snap = st.snaps[i];
         let reason = null;
         if (!rec) reason = "The record can no longer be found.";
+        else if (st.action && (typeof rec.UserId !== "string" || key15(rec.UserId) !== key15(st.target?.userId ?? ""))) reason = CHANGED_TEXT; // not the user the preview showed
         else if (st.rows[i].fields.some((f) => !sameValue(types.get(f.field), rec[f.field], snap.values[f.field])) || stamps.some((s) => !sameValue("datetime", rec[s], snap.stamps[s]))) reason = CHANGED_TEXT; // by someone else, or by automation set off by an earlier group of this save
         if (reason) setRows([i], reason.startsWith("Changed") ? "changed" : "failed", reason); else send.push(i);
       }

@@ -20,7 +20,7 @@ To update: download the zip again, unzip it over the same folder, then click the
 
 ### The tools
 
-They use the Salesforce login you already have. They are read-only unless you turn on "Allow changes to Salesforce" in Settings (off by default). No tool in the menu can change data yet.
+They use the Salesforce login you already have. They are read-only unless you turn on "Allow changes to Salesforce" in Settings (off by default). Only "Why can't this user log in?" can change anything today: it can unfreeze or unlock the user you looked up (one user at a time, after a preview and your confirmation).
 
 - **Compare permission set groups**: find out how two groups differ.
 - **User access summary and comparison**: see what a user can access, compare two users (or the same person in two orgs).
@@ -33,7 +33,7 @@ They use the Salesforce login you already have. They are read-only unless you tu
 - **Page details for a ticket**: copy who you are, which org and which page, to paste into a ticket.
 - **Error Tracer: read a debug log**: see what failed, where and for which user.
 - **Where does a user get this permission?**: find every profile, permission set and group that gives a user one permission.
-- **Why can't this user log in?**: find out why a user cannot sign in (inactive, frozen, locked, login hours, IP address, verification) and what to do.
+- **Why can't this user log in?**: find out why a user cannot sign in (inactive, frozen, locked, login hours, IP address, verification) and what to do. With "Allow changes to Salesforce" on, it can also unfreeze or unlock that user.
 - **Who has this permission?**: list every active user who has one permission, and how each one gets it.
 - **Search the Setup Audit Trail**: find who changed what in Setup, without downloading a file.
 - **Run a query (SOQL)** (a developer tool, off until you turn on "Show developer tools in the menu"): write a query with suggestions, see the rows, and download them as CSV or copy them into Excel.
@@ -71,7 +71,7 @@ The extension has the same two links built in. Describe problems with made-up na
 
 ## Safety
 
-The Chrome extension is read-only unless you turn on "Allow changes to Salesforce" in its Settings (off by default; today no tool in the menu can change data yet). Command-line tools that can write (production metadata, user access, password resets) default to read-only or dry run, and their READMEs say which step writes. Rehearse in a sandbox first; check the "not tested" notes in each README.
+The Chrome extension is read-only unless you turn on "Allow changes to Salesforce" in its Settings (off by default; today only "Why can't this user log in?" can: it unfreezes or unlocks one user, after a preview and your confirmation). Command-line tools that can write (production metadata, user access, password resets) default to read-only or dry run, and their READMEs say which step writes. Rehearse in a sandbox first; check the "not tested" notes in each README.
 
 ## For contributors
 
