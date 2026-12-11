@@ -12,7 +12,7 @@ import { planCreate, canUseAction, WriteError } from "../../shared/org-write.js"
 import { mountChangePanel } from "../../shared/change-panel.js";
 import {
   ADD_ACTION, ADD_OBJECT, MAX_PART, BUTTON_TEXT, NOT_TRIED_TEXT, MEANING_TEXT, UNSEEN_TEXT, PREVIEW_TEXT, READING_AGAIN_TEXT, AFTER_ADD_DONE,
-  FOOTER_READ_ONLY, FOOTER_CHANGES, COMPARE_FIRST_TEXT, addView, partLine, addRecords, judgeAdd, summaryAdd, addResultsCsv, needsLook, targetNote, collectParts, groupedId, accessLine, shownConfigName,
+  FOOTER_READ_ONLY, FOOTER_CHANGES, COMPARE_FIRST_TEXT, addView, partLine, addRecords, noAccessCountLine, judgeAdd, summaryAdd, addResultsCsv, needsLook, targetNote, collectParts, groupedId, accessLine, shownConfigName,
 } from "./eac-add-logic.js";
 
 const SETTINGS_MARK = "the extension's Settings";
@@ -160,11 +160,14 @@ export function createAdder({ el, $, getApi, describeObject, refresh, lockPage, 
     say("");
     // the configuration, said again in the preview: who is in it now, or that nobody is and the Id was compared by the person
     c.targetHost.replaceChildren(...[note.text ? el("p", { class: "help eac-add-target", text: note.needsTick ? `Typed Id ${groupedId(c.plan.targetId)}: nobody is in a configuration with this Id now, and this page cannot check that it exists. You said you compared it with Setup.` : note.text } ) : null].filter(Boolean));
+    // the panel marks people without access row by row; this sentence says how many, right above it (the shared panel has no place for it)
+    const marked = new Set(items.filter((i) => i.noAccess).map((i) => id15(i.userId)));
+    const countLine = noAccessCountLine(plan.rows.filter((r) => r.status === "change" && marked.has(id15(r.userId))).length);
+    if (countLine) c.targetHost.append(el("p", { class: "eac-warn eac-add-noaccess-count", text: countLine }));
     c.panelHost.classList.add("change-panel");
     const mineP = { handle: null, started: false };
     panel = mineP;
     const noName = c.plan.typedTarget === true && c.plan.targetKnown !== true; // a typed Id nobody is in has no name: "Unnamed configuration" would look like a name
-    const marked = new Set(items.filter((i) => i.noAccess).map((i) => id15(i.userId)));
     const handle = await mountChangePanel(c.panelHost, plan, {
       onPress: () => { mineP.started = true; saving = true; lockPage(true); },
       onAbort: () => { mineP.started = false; saving = false; lockPage(false); },

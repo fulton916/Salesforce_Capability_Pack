@@ -20,7 +20,7 @@ To update: download the zip again, unzip it over the same folder, then click the
 
 ### The tools
 
-They use the Salesforce login you already have. They are read-only unless you turn on "Allow changes to Salesforce" in Settings (off by default). Four tools can use it, each after a preview and your confirmation: **All fields of this record** (change a value that is not on the page layout), **Import or update records** (a developer tool: correct many records, or create new ones, from a file) and **Why can't this user log in?** (unfreeze or unlock the user you looked up, one user at a time). A fourth, **Einstein Activity Capture (email and calendar)**, can add the people on its Add list to one configuration (up to 200 at a time; never a move or a remove). That add has not been tried in a real org yet.
+They use the Salesforce login you already have. They are read-only unless you turn on "Allow changes to Salesforce" in Settings (off by default). Four tools can use it, each after a preview and your confirmation: **All fields of this record** (change a value that is not on the page layout), **Import or update records** (a developer tool: correct many records, or create new ones, from a file), **Why can't this user log in?** (unfreeze or unlock the user you looked up, one user at a time) and **Einstein Activity Capture (email and calendar)**, which can add the people on its Add list to one configuration (up to 200 at a time; never a move or a remove). That add has not been tried in a real org yet.
 
 - **Compare permission set groups**: find out how two groups differ.
 - **User access summary and comparison**: see what a user can access, compare two users (or the same person in two orgs).

@@ -79,6 +79,8 @@ export const withNoAccessMark = (text) => `${String(text).replace(/[.\s]+$/, "")
 export const ACCESS_UNKNOWN_TEXT = "Whether these people have Einstein Activity Capture access could not be checked (the list of people with access could not be read, or not completely), so nobody was left out because of it. Check in Setup (Users, open the person, Permission Set Assignments) that they have access before you add them.";
 /** Added to a result line of someone brought in without access whose result is not "added". */
 const NO_ACCESS_AFTER = "This page did not find Einstein Activity Capture access for this person.";
+/** One sentence above the confirmation panel: how many of the people about to be added have no access found (the panel marks them row by row only). "" when none. */
+export const noAccessCountLine = (n) => (n > 0 ? `${num(n)} of them ${n === 1 ? "has" : "have"} no Einstein Activity Capture access as far as this page can tell.` : "");
 export const anywayLabel = (n) => `Add ${n === 1 ? "this person" : `these ${num(n)} people`} anyway`;
 /** One line for the Add part under the preview, or "". */
 export function accessLine(plan) {
@@ -128,7 +130,7 @@ export const addRecords = (items, configId) => items.map((i) => ({ AssignedId: i
 /** True when the user is directly in this configuration in these assignment rows. */
 export const inConfiguration = (assignments, userId, configId) => (assignments || []).some((a) => id15(a?.AssignedId) === id15(userId) && id15(a?.ConfigurationId) === id15(configId));
 
-export const RESULT_ORDER = ["added", "addedNoAccess", "acceptedNotShown", "acceptedUnchecked", "unknownIn", "unknownOut", "unknownUnchecked", "expired", "expiredIn", "refused", "refusedIn", "refusedUnchecked", "changed", "changedIn", "notSent", "notSentIn", "already", "otherConfig", "inactive", "noAccess"];
+export const RESULT_ORDER = ["added", "addedNoAccess", "acceptedNotShown", "acceptedUnchecked", "unknownIn", "unknownOut", "unknownUnchecked", "expired", "expiredIn", "refused", "refusedIn", "refusedUnchecked", "changed", "changedIn", "notSent", "notSentIn", "badId", "already", "alreadyProfile", "otherConfig", "profileOther", "inactive", "noAccess"];
 export const RESULT_WORDS = {
   added: ["Added", "Reading the configuration again shows this person in it."],
   acceptedNotShown: ["Accepted, but not in the configuration", "Salesforce accepted it, but the person does not show up in the configuration yet. Check in Setup, and read again in a minute."],
@@ -149,10 +151,14 @@ export const RESULT_WORDS = {
   addedNoAccess: ["Added, but no access found", "Reading the configuration again shows this person in it. This page did not find Einstein Activity Capture access for them, so capture may not start until they have it."],
   noAccess: ["Left out: no access", NO_ACCESS_REASON],
   already: ["Already in it", "Already in this configuration: nothing to do."],
+  // a person who is in a configuration only through a profile: the profile's assignment decides, and that is changed in Setup (the words agree with the preview's)
+  alreadyProfile: ["Already in it, through a profile", "Already in this configuration through a profile: nothing to do. To change that, change the profile's assignment in Setup > Einstein Activity Capture > Configurations."],
   otherConfig: ["In another configuration", "In another configuration, so not added here. Use Move to change that."],
+  profileOther: ["In another configuration, through a profile", "In another configuration only through a profile, so not added here: adding them would put them in two. Change the profile's assignment in Setup > Einstein Activity Capture > Configurations. Move cannot do that."],
+  badId: ["Not sent: the Id does not look right", "The Id is missing or does not look right, so this person was not sent."],
   inactive: ["Inactive", "Inactive user: not added."],
 };
-const SKIP_KIND = { alreadyThere: "already", useMove: "otherConfig", profileOnly: "otherConfig", inactive: "inactive", noAccess: "noAccess", badId: "notSent" };
+const SKIP_KIND = { alreadyThere: "already", useMove: "otherConfig", profileOnly: "profileOther", inactive: "inactive", noAccess: "noAccess", badId: "badId" };
 const ROW_KIND = { already: "already", otherConfig: "otherConfig", inactive: "inactive", unreadable: "notSent" };
 
 const refusal = (r) => (r.errors?.length ? r.errors.map((e) => e.message).filter(Boolean).join(" | ") : r.message || "");
@@ -190,7 +196,7 @@ export function judgeAdd({ result, configId, after, skipped = [], part = null, n
   });
   const seen = new Set(rows.map((r) => id15(r.userId)));
   for (const s of skipped) {
-    const kind = SKIP_KIND[s.code] || "notSent", [result_, words] = RESULT_WORDS[kind];
+    const kind = s.code === "alreadyThere" && s.viaProfile === true ? "alreadyProfile" : SKIP_KIND[s.code] || "notSent", [result_, words] = RESULT_WORDS[kind];
     if (s.userId && seen.has(id15(s.userId))) continue;
     rows.push({ name: s.name, userId: s.userId || "", kind, result: result_, words: s.detail ? `${words} (${s.detail})` : words, says: "", ...(part ? { part } : {}) });
   }
@@ -224,8 +230,11 @@ export function summaryAdd(rows, { stopped = null, configName = "" } = {}) {
   more("changedIn", "not sent because they changed since the preview, but in the configuration now");
   more("notSent", "not sent");
   more("notSentIn", "not sent, but in the configuration now");
+  more("badId", "not sent because the Id does not look right");
   more("already", "already in it");
+  more("alreadyProfile", "already in it through a profile");
   more("otherConfig", "in another configuration");
+  more("profileOther", "in another configuration only through a profile, so not added");
   more("inactive", "inactive");
   more("noAccess", "left out because they have no Einstein Activity Capture access");
   return `${parts.join(". ")}.${stopped ? ` The save stopped because ${stopped}.` : ""}`;
@@ -248,4 +257,4 @@ export function addResultsCsv(rows) {
 }
 
 /** Which people still need a look (anything but added and the three "nothing to do" kinds). */
-export const needsLook = (rows) => rows.filter((r) => !["added", "already", "otherConfig", "inactive"].includes(r.kind));
+export const needsLook = (rows) => rows.filter((r) => !["added", "already", "alreadyProfile", "otherConfig", "profileOther", "inactive"].includes(r.kind));

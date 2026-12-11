@@ -506,7 +506,7 @@ export async function run(test) {
     ] };
     const after = [{ AssignedId: U(1), ConfigurationId: CONF }];
     const rows = judgeAdd({ result, configId: CONF, after, skipped: [{ name: "Gus", code: "alreadyThere" }, { name: "Hal", code: "useMove", detail: "Sales" }, { name: "Ivy", code: "inactive" }, { name: "Jo", code: "badId" }] });
-    assert.deepEqual(rows.map((r) => r.kind), ["added", "acceptedNotShown", "refused", "unknownOut", "changed", "notSent", "already", "otherConfig", "inactive", "notSent"]);
+    assert.deepEqual(rows.map((r) => r.kind), ["added", "acceptedNotShown", "refused", "unknownOut", "changed", "notSent", "already", "otherConfig", "inactive", "badId"]);
     assert.equal(rows[2].says, "Nope, not you");
     assert.match(rows[4].words, /Already in another configuration/);
     assert.match(rows[7].words, /\(Sales\)$/);
@@ -514,7 +514,7 @@ export async function run(test) {
     assert.equal(t.added, 1);
     assert.match(summaryAdd(rows, { configName: "Sales Team" }), /^1 person added and confirmed in Sales Team\. 1 accepted by Salesforce but not in the configuration\. 1 with a lost answer, not in the configuration\. 1 refused by Salesforce\./);
     assert.match(summaryAdd(rows, { stopped: "you pressed Stop" }), /The save stopped because you pressed Stop\.$/);
-    assert.deepEqual(needsLook(rows).map((r) => r.kind), ["acceptedNotShown", "refused", "unknownOut", "changed", "notSent", "notSent"]);
+    assert.deepEqual(needsLook(rows).map((r) => r.kind), ["acceptedNotShown", "refused", "unknownOut", "changed", "notSent", "badId"]);
     const csv = addResultsCsv(rows);
     assert.match(csv, /Person,User Id,Result,What it means,Salesforce says/);
     assert.equal(csv.trim().split("\n").length, 11);

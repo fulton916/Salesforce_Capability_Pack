@@ -301,7 +301,7 @@ export function planChange({ action, targetId = "", typedTarget = false, entries
   const t15 = id15(plan.targetId);
 
   const assignedRows = (userId) => rows.filter((r) => id15(r.userId) === id15(userId) && r.assigned);
-  const skip = (e, code, detail = "") => plan.skipped.push({ name: e.name, code, detail });
+  const skip = (e, code, detail = "", extra = {}) => plan.skipped.push({ name: e.name, userId: typeof e.userId === "string" ? e.userId : "", code, detail, ...extra }); // the Id goes with the name: the results file needs it
   const goodUser = (e) => typeof e.userId === "string" && SAFE_ID.test(e.userId) && e.userId.startsWith("005");
 
   const done = new Set();
@@ -317,7 +317,7 @@ export function planChange({ action, targetId = "", typedTarget = false, entries
     const inTarget = t15 && all.some((r) => id15(r.configId) === t15);
 
     if (action === "add") {
-      if (inTarget) { skip(e, "alreadyThere"); continue; }
+      if (inTarget) { skip(e, "alreadyThere", "", { viaProfile: !all.some((r) => id15(r.configId) === t15 && r.direct) }); continue; }
       if (!e.isActive) { skip(e, "inactive"); continue; }
       const direct = all.filter((r) => r.direct);
       if (direct.length) { skip(e, "useMove", names(direct.map((r) => r.configuration))); continue; }

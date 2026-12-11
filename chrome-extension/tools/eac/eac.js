@@ -14,7 +14,7 @@ import {
 } from "./eac-changes.js";
 import {
   buildEacRows, eacCounts, filterEacRows, filterNoConfig, groupByConfig, eacCsvRows, noConfigCsvRows, eacSummaryLine, scopeCounts, showFileWord, profileNote,
-  assignedText, flagText, syncCell, NO_CONFIG_TITLE, INACTIVE_TEXT, EAC_OFF_TEXT, EMPTY_CONFIG_NOTE,
+  assignedText, flagText, syncCell, NO_CONFIG_TITLE, INACTIVE_TEXT, EAC_OFF_TEXT, EMPTY_CONFIG_NOTE, missingProfiles, missingSentence, holdNoConfig, downloadNote, groupGapNote, atLeast,
   ALL_CONFIGS, configChoices, keepConfig, showChoices, showFor, scopeLine, NO_CONFIG_NEEDS_ALL_TEXT, toCsv,
 } from "../../shared/eac-logic.js";
 import { startLiveReload } from "../../shared/livereload.js";
@@ -48,7 +48,7 @@ function el(tag, attrs = {}, ...children) {
 
 const state = {
   api: null, demoOrg: null,
-  eac: { rows: [], profileAssignments: [], profileRows: [], noConfig: null, sel: new Map(), plan: null, notFound: [], demoUsers: [], demoPermissions: [], accessNote: "", note: "", unread: false, config: ALL_CONFIGS, show: "all", search: "", showApi: false, loaded: false, limits: new Map(),
+  eac: { rows: [], profileAssignments: [], profileRows: [], noConfig: null, noConfigWhy: "", sel: new Map(), plan: null, notFound: [], demoUsers: [], demoPermissions: [], accessNote: "", note: "", unread: false, config: ALL_CONFIGS, show: "all", search: "", showApi: false, loaded: false, limits: new Map(),
     accessIds: null, statusesRead: true }, // accessIds: Set of 15 character Ids of people with Einstein Activity Capture access, null when that list could not be read; statusesRead: false when the connection statuses could not be read
 };
 
@@ -138,6 +138,8 @@ async function loadEacRaw() {
 }
 
 /** What the page keeps of who has access and whether the connection statuses were read (from one read of the org). */
+/** The "in no configuration" list is kept only when the users of every assigned profile were read (else people of such a profile would be listed in it by mistake). */
+const keptNoConfig = (built) => { const k = holdNoConfig(built); return { noConfig: k.noConfig, noConfigWhy: k.why }; };
 const accessFrom = (raw) => ({ accessIds: Array.isArray(raw.accessUserIds) ? new Set(raw.accessUserIds.map((i) => String(i).slice(0, 15))) : null, statusesRead: raw.statusesRead !== false });
 
 async function showEveryone() {
@@ -151,7 +153,7 @@ async function showEveryone() {
     const built = buildEacRows(raw);
     eac.config = keepConfig(built.rows, eac.config); // Pull data again keeps the chosen configuration if it is still there
     Object.assign(eac, {
-      rows: built.rows, profileAssignments: built.profileAssignments, profileRows: built.profileRows, noConfig: built.noConfig,
+      rows: built.rows, profileAssignments: built.profileAssignments, profileRows: built.profileRows, ...keptNoConfig(built),
       accessNote: raw.accessNote || "", loaded: true, note: raw.partial || "", unread: raw.unread === true, limits: new Map(), ...accessFrom(raw),
     });
     // A fresh read: the old picks may no longer be true, so start the change again.
@@ -183,32 +185,46 @@ const slug = (s) => safe(s).toLowerCase();
 const num = (n) => n.toLocaleString("en-US");
 
 function countList(title, items, text) {
-  return el("div", {}, el("h3", { text: title }), el("ul", {}, items.map((i) => el("li", {}, el("span", { class: "n", text: String(i.count) }), ` ${text(i)}`))));
+  return el("div", {}, el("h3", { text: title }), el("ul", {}, items.map((i) => el("li", {}, el("span", { class: "n", text: i.atLeast ? `at least ${i.count}` : String(i.count) }), ` ${text(i)}`))));
 }
+/** Profiles whose users could not be read, for the chosen configuration (all of them without one): every count that depends on them is a lower bound. */
+const gapNames = (config = eac.config) => missingProfiles(eac.profileAssignments, config);
 
 /** Everything that depends on the chosen configuration, except the change controls (a preview stays when the configuration changes). */
 function renderEacSummary() {
   $("#eacResult").hidden = false;
   drawConfigChoices();
   const c = eacCounts(eac.rows, { config: eac.config });
+  const missing = gapNames(), lower = missing.length > 0;
   $("#eacConfigNote").textContent = EMPTY_CONFIG_NOTE;
-  $("#eacSummary").textContent = eac.rows.length ? eacSummaryLine(c, { statusesRead: eac.statusesRead }) : "No one has an email and calendar connection or assignment.";
+  $("#eacSummary").textContent = eac.rows.length ? eacSummaryLine(c, { statusesRead: eac.statusesRead, missing })
+    : lower ? `No one could be listed. ${missingSentence(missing)}` : "No one has an email and calendar connection or assignment.";
   const extra = [
-    `${num(c.inactive)} inactive ${c.inactive === 1 ? "user" : "users"} still assigned`,
-    eac.statusesRead ? `${num(c.nothingSynced)} connected with nothing synced yet` : "",
-    eac.config ? "" : eac.noConfig ? `${num(eac.noConfig.length)} with access but in no configuration` : "",
-  ].filter(Boolean);
+    `${atLeast(c.inactive, lower)} inactive ${c.inactive === 1 ? "user" : "users"} still assigned`,
+    eac.statusesRead ? `${atLeast(c.nothingSynced, lower)} connected with nothing synced yet` : "",
+    eac.config ? "" : eac.noConfig ? `${num(eac.noConfig.length)} with access but in no configuration` : eac.noConfigWhy ? "People with access but in no configuration are not counted: the users of a profile could not be read" : "",
+  ].filter(Boolean).map((t) => t[0].toUpperCase() + t.slice(1)); // "at least 3 ..." starts a sentence
   $("#eacExtra").textContent = `${extra.join(". ")}.`;
   $("#eacCountsTitle").textContent = eac.config ? `Counts for \u201c${eac.config}\u201d by status` : "Counts by configuration and status";
   $("#eacCounts").replaceChildren(
-    eac.config ? null : countList("By configuration", c.byConfig, (i) => `${i.name}${i.notConnected && eac.statusesRead ? ` (${i.notConnected} not connected)` : ""}`),
-    eac.statusesRead ? countList("By status", c.byStatus, (i) => i.text) : null,
+    eac.config ? null : countList("By configuration", c.byConfig.map((i) => ({ ...i, atLeast: gapNames(i.name).length > 0 })), (i) => `${i.name}${i.notConnected && eac.statusesRead ? ` (${i.atLeast ? "at least " : ""}${i.notConnected} not connected)` : ""}`),
+    eac.statusesRead ? countList("By status", c.byStatus.map((i) => ({ ...i, atLeast: lower })), (i) => i.text) : null,
   );
   const note = [profileNote(eac.profileAssignments), eac.accessNote, eac.note].filter(Boolean).join(" ");
   $("#eacNote").hidden = !note;
   $("#eacNote").className = eac.unread ? "eac-warn" : "help"; // a part that could not be read is a warning, not a hint
   $("#eacNote").textContent = note;
   $("#eacCsvNoConfig").hidden = !eac.noConfig?.length; // always everyone with access in no configuration, whatever configuration is chosen
+}
+
+/** Beside the Download menu: files that miss people (or have nothing to give) do not pass for the whole list. The files' columns say nothing about it. */
+function drawDownloadNote() {
+  const unavailable = effShow() === "noConfig" && !eac.noConfig;
+  const text = downloadNote({ all: gapNames(""), shown: unavailable ? [] : gapNames(), shownUnavailable: unavailable });
+  const box = $("#eacDownloadNote");
+  box.hidden = !text;
+  box.textContent = text;
+  $("#eacCsvShown").disabled = unavailable;
 }
 
 function renderEac() {
@@ -257,12 +273,14 @@ function moreButton(key, total, limit) {
 function configSection(group, total) {
   const limit = eac.limits.get(group.name) || EAC_PAGE;
   const csvRows = eac.rows.filter((r) => r.configuration === group.name);
+  const missing = gapNames(group.name);
   return el("div", { class: "eac-group" },
     el("div", { class: "eac-group-head" },
       el("h3", { text: group.name, tabindex: "-1", "data-focus-key": `head:${group.name}` }),
-      el("span", { class: "count", text: `${num(total)} ${total === 1 ? "member" : "members"}${group.rows.length !== total ? `, ${num(group.rows.length)} shown` : ""}` }),
+      el("span", { class: "count", text: `${missing.length ? "at least " : ""}${num(total)} ${total === 1 ? "member" : "members"}${group.rows.length !== total ? `, ${num(group.rows.length)} shown` : ""}` }),
       el("button", { text: `Select all ${num(group.rows.length)} shown`, "data-focus-key": `select:${group.name}`, onclick: () => { for (const r of group.rows) addSel(entryFromRow(r)); renderEacGroups(); } }),
       el("button", { text: "This configuration (CSV for Excel)", onclick: () => download(`email_calendar_${slug(group.name)}_${stamp()}.csv`, toCsv(eacCsvRows(csvRows)), "text/csv") })),
+    missing.length ? el("p", { class: "help eac-warn-text eac-gap", text: groupGapNote(missing) }) : null,
     memberTable(group.rows, limit),
     moreButton(group.name, group.rows.length, limit));
 }
@@ -285,7 +303,7 @@ function noConfigSection(list) {
 /** Draw the Configuration and Show choices: the no-configuration list needs All configurations. */
 function drawConfigChoices() {
   const sel = $("#eacConfig");
-  sel.replaceChildren(...configChoices(eac.rows).map((c) => el("option", { value: c.value, text: c.label })));
+  sel.replaceChildren(...configChoices(eac.rows, new Set(eac.rows.map((r) => r.configuration).filter((n) => gapNames(n).length))).map((c) => el("option", { value: c.value, text: c.label })));
   sel.value = eac.config;
   drawShowChoices();
 }
@@ -299,7 +317,8 @@ function drawShowChoices() {
 /** What the list, the counts and the CSV "What is shown now" cover, in one plain line. */
 function drawScope() {
   const { shown, total } = scopeCounts(eac.rows, eac.noConfig, { config: eac.config, show: effShow(), search: eac.search });
-  $("#eacScope").textContent = scopeLine({ config: eac.config, show: effShow(), search: eac.search, shown, total });
+  drawDownloadNote(); // what is shown decides which files are complete
+  $("#eacScope").textContent = scopeLine({ config: eac.config, show: effShow(), search: eac.search, shown, total, missing: gapNames(), unavailable: !eac.noConfig });
 }
 
 function renderEacGroups() {
@@ -308,7 +327,7 @@ function renderEacGroups() {
   const parts = [];
   if (show === "noConfig") {
     const list = noConfigShown();
-    if (!eac.noConfig) parts.push(el("div", { class: "empty", text: eac.accessNote || "Who has Einstein Activity Capture access could not be read." }));
+    if (!eac.noConfig) parts.push(el("div", { class: "empty", text: eac.noConfigWhy || eac.accessNote || "Who has Einstein Activity Capture access could not be read." }));
     else if (!eac.noConfig.length) parts.push(el("div", { class: "empty", text: "Everyone with Einstein Activity Capture access is in a configuration." }));
     else if (!list.length) parts.push(el("div", { class: "empty", text: "Nothing matches your search." }));
     else parts.push(noConfigSection(list));
@@ -377,7 +396,7 @@ async function refreshAfterAdd() {
     const raw = await loadEacRaw();
     const built = buildEacRows(raw);
     eac.config = keepConfig(built.rows, eac.config);
-    Object.assign(eac, { rows: built.rows, profileAssignments: built.profileAssignments, profileRows: built.profileRows, noConfig: built.noConfig, accessNote: raw.accessNote || "", loaded: true, note: raw.partial || "", unread: raw.unread === true, limits: new Map(), ...accessFrom(raw) });
+    Object.assign(eac, { rows: built.rows, profileAssignments: built.profileAssignments, profileRows: built.profileRows, ...keptNoConfig(built), accessNote: raw.accessNote || "", loaded: true, note: raw.partial || "", unread: raw.unread === true, limits: new Map(), ...accessFrom(raw) });
     renderEacSummary();
     drawTargetChoices();
     renderEacGroups();

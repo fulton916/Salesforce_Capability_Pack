@@ -125,7 +125,7 @@ export function buildEacRows({ statuses = [], assignments = [], configs = {}, us
       } else if (memberMap.has(id15(who))) {
         for (const uid of memberMap.get(id15(who))) tasks.push({ uid, cfgId, kind: "profile", pname });
       } else {
-        profileAssignments.push({ id: a.Id || null, profileId: who, profileName: pname || "A profile", configuration: cfgMap.get(id15(cfgId)) || unnamedConfig(cfgId) });
+        profileAssignments.push({ id: a.Id || null, profileId: who, profileName: pname || "A profile", configId: cfgId, configuration: cfgMap.get(id15(cfgId)) || unnamedConfig(cfgId) });
       }
     }
   }
@@ -148,6 +148,8 @@ export function buildEacRows({ statuses = [], assignments = [], configs = {}, us
   }
   const inferred = new Map([...votes].map(([cid, v]) => [cid, [...v].sort((x, y) => y[1] - x[1] || x[0].localeCompare(y[0]))[0][0]]));
   const cfgName = (id) => (id ? cfgMap.get(id15(id)) || inferred.get(id15(id)) || null : null);
+  // the same name the rows of that configuration have (an inferred one too), so a gap can be matched to its configuration
+  for (const p of profileAssignments) p.configuration = cfgName(p.configId) || p.configuration;
 
   const perUser = new Map(); // id15 -> {userId, rows: []}
   const bucket = (uid) => {
@@ -386,12 +388,46 @@ export function noConfigCsvRows(list) {
   return out;
 }
 
-/** The sentence at the top of the everyone view. For one configuration (`c.scope`), it says which one. */
-export function eacSummaryLine(c, { statusesRead = true } = {}) {
+/** The profiles whose users could not be read (`profileAssignments` of buildEacRows), by name, once each; for one configuration (its shown name) or all of them. */
+export function missingProfiles(profileAssignments, config = ALL_CONFIGS) {
+  return [...new Set((profileAssignments || []).filter((p) => !config || p.configuration === config).map((p) => p.profileName))].sort((x, y) => x.localeCompare(y));
+}
+const profileWords = (names) => `the ${names.length === 1 ? "profile" : "profiles"} ${names.join(", ")}`;
+/** One sentence: people of these profiles are missing from the counts and lists. "" when none. */
+export const missingSentence = (names) => (names?.length ? `People of ${profileWords(names)} are missing: the users of ${names.length === 1 ? "this profile" : "these profiles"} could not be read.` : "");
+/**
+ * What the page keeps of the "in no configuration" list. When the users of an assigned profile could not be read, people who are in a configuration only
+ * through that profile would be listed there as if they were in none, so the list is not kept ({noConfig: null, why: the reason for the page}).
+ * buildEacRows itself is not changed by this: other callers keep its answer.
+ */
+export function holdNoConfig(built) {
+  const names = missingProfiles(built.profileAssignments);
+  if (!names.length || !Array.isArray(built.noConfig)) return { noConfig: built.noConfig ?? null, why: "" };
+  return { noConfig: null, why: `This list is not shown. ${missingSentence(names)} People who are in a configuration through ${names.length === 1 ? "this profile" : "these profiles"} would be listed here by mistake, as if they were in none.` };
+}
+/** Beside the Download menu: the files are not the whole list while people are missing. `all`: profiles missing from everyone; `shown`: from what is shown now. "" when nothing is missing. */
+export function downloadNote({ all = [], shown = [], shownUnavailable = false } = {}) {
+  const parts = [];
+  if (all.length) parts.push(`“Everyone in every configuration” is missing people of ${profileWords(all)}`);
+  if (shown.length) parts.push(`“What is shown now” is missing people of ${profileWords(shown)}`);
+  const names = [...new Set([...all, ...shown])];
+  const text = parts.length ? `Not the whole list: ${parts.join("; ")} (the users of ${names.length === 1 ? "this profile" : "these profiles"} could not be read).` : "";
+  return [text, shownUnavailable ? "“What is shown now” has nothing to download while this list is not shown." : ""].filter(Boolean).join(" ");
+}
+/** Beside one configuration's download and its member count. */
+export const groupGapNote = (names) => (names?.length ? `${missingSentence(names)} They are missing from the list and from this configuration's file.` : "");
+
+/** A count that is a lower bound: "at least 9". */
+export const atLeast = (n, missing) => (missing ? `at least ${fmtNum(n)}` : fmtNum(n));
+
+/** The sentence at the top of the everyone view. For one configuration (`c.scope`), it says which one. `missing`: names of profiles whose users could not be read: every count is then "at least". */
+export function eacSummaryLine(c, { statusesRead = true, missing = [] } = {}) {
+  const gap = missing.length > 0, who = (n) => `${gap ? "at least " : ""}${n}`;
   // when the connection statuses could not be read, everybody would look "not connected": no such count is given then
-  const line = statusesRead === false ? `${c.users} ${c.users === 1 ? "user" : "users"}. The connection statuses could not be read, so it is not said who is connected.`
-    : `${c.users} ${c.users === 1 ? "user" : "users"}: ${c.connectedUsers} connected, ${c.notConnectedUsers} not connected.`;
-  return c.scope ? `In the configuration “${c.scope}”: ${line}` : line;
+  let line = statusesRead === false ? `${gap ? "At least " : ""}${c.users} ${c.users === 1 ? "user" : "users"}. The connection statuses could not be read, so it is not said who is connected.`
+    : `${gap ? "At least " : ""}${c.users} ${c.users === 1 ? "user" : "users"}: ${who(c.connectedUsers)} connected, ${who(c.notConnectedUsers)} not connected.`;
+  if (gap) line += ` ${missingSentence(missing)}`;
+  return c.scope ? `In the configuration “${c.scope}”: ${line.replace(/^At least /, "at least ")}` : line;
 }
 
 const fmtNum = (n) => Number(n).toLocaleString("en-US");
@@ -400,10 +436,10 @@ const fmtNum = (n) => Number(n).toLocaleString("en-US");
  * The choices of the "Configuration" selector: "All configurations", then each configuration by its shown name with its member
  * count (one row per user and configuration), by name. A configuration with no rows cannot be listed (Salesforce does not let us read them).
  */
-export function configChoices(rows) {
+export function configChoices(rows, missingIn = new Set()) {
   return [
     { value: ALL_CONFIGS, label: ALL_CONFIGS_LABEL },
-    ...groupByConfig(rows).map((g) => ({ value: g.name, label: `${g.name} (${fmtNum(g.rows.length)})` })),
+    ...groupByConfig(rows).map((g) => ({ value: g.name, label: `${g.name} (${missingIn.has(g.name) ? "at least " : ""}${fmtNum(g.rows.length)})` })),
   ];
 }
 
@@ -425,13 +461,15 @@ export function showChoices(config = ALL_CONFIGS) {
 export const showFor = (show, config) => (config && show === "noConfig" ? "all" : show);
 
 /** One plain line that says what the list, the counts and the CSV "What is shown now" cover. */
-export function scopeLine({ config = ALL_CONFIGS, show = "all", search = "", shown = 0, total = 0 } = {}) {
+export function scopeLine({ config = ALL_CONFIGS, show = "all", search = "", shown = 0, total = 0, missing = [], unavailable = false } = {}) {
   const narrow = search.trim() ? `, matching “${search.trim()}”` : "";
-  const count = `${fmtNum(shown)} of ${fmtNum(total)}`;
+  const gap = missing.length > 0 && show !== "noConfig";
+  const count = gap ? `at least ${fmtNum(shown)} of at least ${fmtNum(total)}` : `${fmtNum(shown)} of ${fmtNum(total)}`;
+  if (show === "noConfig" && unavailable) return `Has access but is in no configuration${narrow}: the list is not shown (see below).`;
   if (show === "noConfig") return `Has access but is in no configuration${narrow}: ${count} ${total === 1 ? "user" : "users"}.`;
   const what = show === "all" ? "Everyone" : SHOW_CHOICES.find((c) => c.value === show)?.label || "Everyone";
   const where = config ? `in the configuration “${config}”` : "in all configurations";
-  return `${what} ${where}${narrow}: ${count} ${total === 1 ? "user" : "users"}.`;
+  return `${what} ${where}${narrow}: ${count} ${total === 1 ? "user" : "users"}${gap ? ` (people of ${profileWords(missing)} are missing)` : ""}.`;
 }
 
 /**
