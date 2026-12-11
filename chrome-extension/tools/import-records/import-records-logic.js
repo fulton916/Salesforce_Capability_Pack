@@ -3,14 +3,16 @@
 
 // Import or update records: the rules. Pure (no browser, no network): reading pasted text and files, matching columns to fields,
 // the questions about dates and numbers, turning every cell into a value, the check of every row, and what happened to each row
-// after a save. The page is import-records.js, the reads are in import-records-read.js. Only updating records exists today;
-// creating records is meant to come later, so a row here is "a record Id plus values" and nothing assumes the record exists.
+// after a save. The page is import-records.js, the reads are in import-records-read.js. Two ways of working: "update" (a row is a record Id plus
+// values, the record must exist) and "create" (a row is values only; a column of Ids is never used, and rows that look like records that
+// exist, or rows that are completely equal, need a yes from the person). Everything about values (dates, numbers, picklists, lengths) is the same code for both.
 import { toCsv } from "../../shared/csv.js";
 
 export const MAX_ROWS = 2000; // the most org-write.js lets one run change
 export const MAX_BYTES = 25 * 1024 * 1024;
 export const PREVIEW_ROWS = 8;
 const nf = (n) => Number(n).toLocaleString("en-US");
+const plural = (n, one, many) => `${nf(n)} ${n === 1 ? one : many}`;
 const OBJECT_NAME = /^[A-Za-z][A-Za-z0-9_]*$/;
 
 // ---------------------------------------------------------------- reading text
@@ -82,12 +84,12 @@ const GUARDED = /^'[=+\-@]/; // a ' directly before = + - or @: what toCsv puts 
 /** The pasted or loaded text as a table: `header` (trimmed), and `rows` ({no, cells, empty}) where `no` is the row number in the sheet
  *  (the header is row 1). Rows with no text at all are kept as `empty` (and given a result at the end). More than MAX_ROWS rows is
  *  refused with the count. { ok: true, table } or { ok: false, error }. */
-export function readTable(text, delimiter = detectDelimiter(text)) {
+export function readTable(text, delimiter = detectDelimiter(text), verb = "changed") {
   const parsed = parseDelimited(text, delimiter);
   if (parsed.error) return { ok: false, error: parsed.error };
   const all = parsed.rows;
   while (all.length > 1 && all[all.length - 1].every((c) => c.trim() === "")) all.pop(); // blank lines at the end are not rows
-  if (!all.length || all[0].every((c) => c.trim() === "")) return { ok: false, error: "There is nothing to read. The first row must hold the column names, and the rows to change come after it." };
+  if (!all.length || all[0].every((c) => c.trim() === "")) return { ok: false, error: `There is nothing to read. The first row must hold the column names, and the rows to ${verb === "created" ? "create" : "change"} come after it.` };
   let width = all[0].length;
   while (width > 1 && all[0][width - 1].trim() === "") width--; // an empty trailing header cell is a column without a name only if data lives there (below)
   const header = all[0].slice(0, Math.max(width, 1)).map((h) => h.trim());
@@ -101,7 +103,7 @@ export function readTable(text, delimiter = detectDelimiter(text)) {
   for (const r of rows) while (r.cells.length < header.length) r.cells.push(""); // padded for showing only: `short` keeps which cells are not there
   const shortRows = rows.filter((r) => r.short !== undefined).map((r) => r.no);
   const data = rows.filter((r) => !r.empty).length;
-  if (data > MAX_ROWS) return { ok: false, error: `The data has ${nf(data)} rows. At most ${nf(MAX_ROWS)} rows can be changed in one go. Split it into parts of ${nf(MAX_ROWS)} rows or fewer (each with the same first row of column names) and do them one after the other.` };
+  if (data > MAX_ROWS) return { ok: false, error: `The data has ${nf(data)} rows. At most ${nf(MAX_ROWS)} rows can be ${verb} in one go. Split it into parts of ${nf(MAX_ROWS)} rows or fewer (each with the same first row of column names) and do them one after the other.` };
   if (!data) return { ok: false, error: "There are column names but no rows below them." };
   return { ok: true, table: { header, rows, delimiter, dataRows: data, emptyRows: rows.length - data, apostrophes, shortRows } };
 }
@@ -133,14 +135,26 @@ export function whyNotChangeable(f) {
   return "";
 }
 
-/** The fields of a describe, for the pickers: [{ name, label, type, changeable, why, ... }] in label order, without the Id field. */
-export function listFields(describe) {
+/** Why a field cannot be given a value on a NEW record with this tool (plain words), or "" when it can: `createable` is what Salesforce says the signed-in person may set. */
+export function whyNotCreatable(f) {
+  if (!f || typeof f.name !== "string" || !OBJECT_NAME.test(f.name)) return "its name is not a plain API name";
+  if (f.calculated === true) return "it is a formula, Salesforce works it out";
+  if (f.autoNumber === true) return "Salesforce numbers it itself";
+  if (f.createable !== true) return "Salesforce does not let a new record have a value in this field (it is read only, or you may not set it)";
+  if (!SUPPORTED.has(f.type)) return `this tool does not fill fields that hold ${KIND_WORDS[f.type] || `this kind of value (${f.type})`}`;
+  return "";
+}
+
+/** The fields of a describe, for the pickers: [{ name, label, type, changeable, why, required, ... }] in label order, without the Id field. `mode` is "update" (changeable =
+ *  Salesforce lets the person change it) or "create" (changeable = Salesforce lets the person set it on a new record). `required`: a new record needs a value (createable, not
+ *  nillable, no default on create, not a checkbox: the same rule as planCreate in org-write.js). */
+export function listFields(describe, mode = "update") {
   const out = [];
   for (const f of Array.isArray(describe?.fields) ? describe.fields : []) {
     if (!f || typeof f.name !== "string" || f.name === "Id") continue;
-    const why = whyNotChangeable(f);
+    const why = mode === "create" ? whyNotCreatable(f) : whyNotChangeable(f);
     out.push({
-      name: f.name, label: f.label || f.name, type: f.type, changeable: !why, why, length: f.length || 0, precision: f.precision || 0, scale: f.scale || 0, digits: f.digits || 0,
+      name: f.name, label: f.label || f.name, type: f.type, changeable: !why, why, required: f.createable === true && f.nillable === false && f.defaultedOnCreate !== true && f.type !== "boolean", length: f.length || 0, precision: f.precision || 0, scale: f.scale || 0, digits: f.digits || 0,
       rich: f.type === "textarea" && (f.htmlFormatted === true || f.extraTypeInfo === "richtextarea"), nillable: f.nillable !== false, referenceTo: Array.isArray(f.referenceTo) ? f.referenceTo.filter((x) => typeof x === "string") : [],
       values: Array.isArray(f.picklistValues) ? f.picklistValues.filter((v) => v && typeof v.value === "string").map((v) => ({ value: v.value, label: typeof v.label === "string" && v.label ? v.label : v.value, active: v.active !== false })) : [],
     });
@@ -155,11 +169,13 @@ export const idLabel = (describe) => String(describe?.fields?.find((f) => f?.nam
 
 // ---------------------------------------------------------------- matching columns
 
+export const ID_COLUMN_CREATE_NOTE = "This column holds record Ids. It is not used when creating: a new record gets its own Id from Salesforce.";
 const DOTTED = /^[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)+$/;
 
 /** The first guess for every column: by API name or label (not case-sensitive); an ambiguous label is left for the person.
  *  `mapping`: { idCol (-1 when none), fieldOf: [api name or ""], notes: [text per column], kinds: [kind per column] }. */
-export function matchColumns(header, fields, idFieldLabel = "") {
+export function matchColumns(header, fields, idFieldLabel = "", mode = "update") {
+  const word = mode === "create" ? "set" : "changed";
   const byName = new Map(fields.map((f) => [f.name.toLowerCase(), f]));
   const byLabel = new Map();
   for (const f of fields) { const k = f.label.toLowerCase(); byLabel.set(k, [...(byLabel.get(k) || []), f]); }
@@ -170,21 +186,21 @@ export function matchColumns(header, fields, idFieldLabel = "") {
     if (!t) { kinds[i] = "unnamed"; notes[i] = "This column has no name in the first row, so it is not used."; return; }
     if (k === "attributes" || k.startsWith("attributes.")) { kinds[i] = "attributes"; notes[i] = "Left out: this is the query tool's \"attributes\" column, not a field."; return; }
     if (k === "id" || (idFieldLabel && k === idFieldLabel)) { idHits.push(i); return; }
-    if (DOTTED.test(t)) { kinds[i] = "dotted"; notes[i] = "Left out: a related record's field (such as Owner.Name) cannot be changed here. To change who owns a record, use a column named OwnerId with the Id."; return; }
+    if (DOTTED.test(t)) { kinds[i] = "dotted"; notes[i] = `Left out: a related record's field (such as Owner.Name) cannot be ${word} here. To ${mode === "create" ? "say who owns a new record" : "change who owns a record"}, use a column named OwnerId with the Id.`; return; }
     const direct = byName.get(k);
     if (direct) {
-      if (direct.changeable) { fieldOf[i] = direct.name; kinds[i] = "name"; } else { kinds[i] = "cannot"; notes[i] = `${direct.label} cannot be changed: ${direct.why}. This column is not used.`; }
+      if (direct.changeable) { fieldOf[i] = direct.name; kinds[i] = "name"; } else { kinds[i] = "cannot"; notes[i] = `${direct.label} cannot be ${word}: ${direct.why}. This column is not used.`; }
       return;
     }
     const hits = byLabel.get(k) || [];
     if (hits.length === 1) {
-      if (hits[0].changeable) { fieldOf[i] = hits[0].name; kinds[i] = "label"; notes[i] = `Matched by label to ${hits[0].name}.`; } else { kinds[i] = "cannot"; notes[i] = `${hits[0].label} cannot be changed: ${hits[0].why}. This column is not used.`; }
+      if (hits[0].changeable) { fieldOf[i] = hits[0].name; kinds[i] = "label"; notes[i] = `Matched by label to ${hits[0].name}.`; } else { kinds[i] = "cannot"; notes[i] = `${hits[0].label} cannot be ${word}: ${hits[0].why}. This column is not used.`; }
     } else if (hits.length > 1) { kinds[i] = "ambiguous"; notes[i] = `More than one field is called "${t}" (${hits.map((x) => x.name).join(", ")}). Choose the one you mean.`; }
     else { kinds[i] = "unknown"; notes[i] = "No field has this name or label. This column is not used unless you choose a field."; }
   });
   let idCol = -1;
-  if (idHits.length === 1) { idCol = idHits[0]; kinds[idCol] = "id"; notes[idCol] = "The record Id."; }
-  else if (idHits.length > 1) for (const i of idHits) { kinds[i] = "ambiguous"; notes[i] = "More than one column could hold the record Id. Choose the one you mean."; }
+  if (idHits.length === 1) { idCol = idHits[0]; kinds[idCol] = "id"; notes[idCol] = mode === "create" ? ID_COLUMN_CREATE_NOTE : "The record Id."; }
+  else if (idHits.length > 1) for (const i of idHits) { kinds[i] = "ambiguous"; notes[i] = mode === "create" ? "More than one column could hold record Ids. None of them is used for creating." : "More than one column could hold the record Id. Choose the one you mean."; }
   // two columns that both match one field: neither is chosen for the person
   const seen = new Map();
   fieldOf.forEach((n, i) => { if (n) seen.set(n, [...(seen.get(n) || []), i]); });
@@ -193,18 +209,22 @@ export function matchColumns(header, fields, idFieldLabel = "") {
 }
 
 /** What stops the check, as plain sentences ([] when the matching is fine). */
-export function mappingProblems(mapping, header, fieldsByName, fixed = []) {
+export function mappingProblems(mapping, header, fieldsByName, fixed = [], mode = "update") {
   const out = [];
-  if (!(mapping.idCol >= 0)) out.push("Choose the column that holds the record Id.");
+  if (mode !== "create" && !(mapping.idCol >= 0)) out.push("Choose the column that holds the record Id.");
   const used = new Map();
   mapping.fieldOf.forEach((n, i) => {
     if (!n || i === mapping.idCol) return;
-    if (!fieldsByName.get(n)?.changeable) { out.push(`The field ${n} cannot be changed.`); return; }
+    if (!fieldsByName.get(n)?.changeable) { out.push(`The field ${n} cannot be ${mode === "create" ? "set" : "changed"}.`); return; }
     used.set(n, [...(used.get(n) || []), i]);
   });
   for (const [n, cols] of used) if (cols.length > 1) out.push(`Two columns are set to the field ${fieldsByName.get(n).label}: ${cols.map((c) => `"${header[c] || `column ${c + 1}`}"`).join(" and ")}. Use only one of them.`);
   for (const x of fixed) if (used.has(x.field)) out.push(`${fieldsByName.get(x.field)?.label || x.field} is set to one value for every row and is also matched to the column "${header[used.get(x.field)[0]] || `column ${used.get(x.field)[0] + 1}`}". Remove one of the two.`);
-  if (!used.size && !fixed.length) out.push("Choose at least one column to change, besides the Id, or set one value for every row.");
+  if (!used.size && !fixed.length) out.push(mode === "create" ? "Choose at least one column to fill, or set one value for every row." : "Choose at least one column to change, besides the Id, or set one value for every row.");
+  if (mode === "create") for (const f of fieldsByName.values()) { // a required field with neither a column nor a fixed value: named now, before the check
+    if (!f.required || used.has(f.name) || fixed.some((x) => x.field === f.name)) continue;
+    out.push(f.changeable ? `${f.label} is required for a new record, and it has no column and no value set for every row. Match a column to it, or set one value for every row.` : `${f.label} is required for a new record, and this tool cannot fill it (${f.why}), so records of this kind cannot be created here.`);
+  }
   return out;
 }
 
@@ -376,6 +396,9 @@ export function convertDateTime(text, format, zone) {
 }
 
 const PLAIN_NUMBER = /^[+-]?\d+(?:\.\d+)?$/;
+const STRAY_SIGNS = /[%$€£¥]/g;
+/** A sentence naming a sign such as % or $ that sits in a number cell (a number cannot hold it), or "". */
+const signNote = (t) => { const found = [...new Set(String(t).match(STRAY_SIGNS) || [])]; return found.length ? ` It has the sign ${found.map((x) => `"${x}"`).join(" and ")} in it, which a number cannot hold: leave ${found.length > 1 ? "them" : "it"} out${found.includes("%") ? " (for a percent field write 5, not 5%)" : ""}.` : ""; };
 /** Whether this text is a number that needs the question: anything but plain digits with an optional dot decimal, and also "1.234" (one dot and
  *  exactly three digits after it can be a thousands group). */
 export const looksLikeLooseNumber = (t) => (!PLAIN_NUMBER.test(t) && /^[+-]?\d[\d.,'\u00a0\u202f ]*\d$/.test(t)) || /^[+-]?[1-9]\d{0,2}\.\d{3}$/.test(t);
@@ -383,10 +406,10 @@ export const looksLikeLooseNumber = (t) => (!PLAIN_NUMBER.test(t) && /^[+-]?\d[\
 /** A number cell to plain digits ("1234.5"). `format`: "dot" | "comma" | "" (no question was needed: only plain numbers with a dot are accepted). */
 export function convertNumber(text, format) {
   const t = String(text).trim(), bad = (why) => ({ ok: false, why });
-  if (!format) return PLAIN_NUMBER.test(t) ? { ok: true, value: t.replace(/^\+/, ""), converted: false } : bad(looksLikeLooseNumber(t) ? `"${t.slice(0, 40)}" is a number, but it is not said which sign is the decimal sign in this column` : `"${t.slice(0, 40)}" is not a plain number. Write only digits, with a dot for decimals (for example 1234.5), and no sign such as % or $`);
+  if (!format) return PLAIN_NUMBER.test(t) ? { ok: true, value: t.replace(/^\+/, ""), converted: false } : bad(looksLikeLooseNumber(t) ? `"${t.slice(0, 40)}" is a number, but it is not said which sign is the decimal sign in this column` : `"${t.slice(0, 40)}" is not a plain number.${signNote(t)} Write only digits, with a dot for decimals (for example 1234.5)${signNote(t) ? "" : ", and no sign such as % or $"}`);
   const comma = format === "comma", dec = comma ? "," : ".", shown = t.slice(0, 40);
   const groups = [comma ? "." : ",", "\u00a0", "\u202f", " ", "'"]; // the signs a thousands group may be written with (never the decimal sign)
-  const generic = `"${shown}" is not a number written ${comma ? "with a comma as the decimal sign (1.234,50)" : "with a dot as the decimal sign (1,234.50)"}`;
+  const generic = `"${shown}" is not a number written ${comma ? "with a comma as the decimal sign (1.234,50)" : "with a dot as the decimal sign (1,234.50)"}${signNote(t) ? "." + signNote(t) : ""}`;
   const sign = /^[+-]/.test(t) ? t[0] : "", body = sign ? t.slice(1) : t;
   const parts = body.split(dec);
   if (parts.length > 2 || (parts.length === 2 && !/^\d+$/.test(parts[1]))) return bad(generic);
@@ -453,7 +476,7 @@ const say = (f, what) => `${f.label}: ${what}`;
 /** What the questions of a column need: "date" | "datetime" | "number" | "" . */
 export const questionKind = (f) => (f?.type === "date" ? "date" : f?.type === "datetime" ? "datetime" : NUMERIC.has(f?.type) ? "number" : "");
 
-/** One non-blank cell for a field. `ctx`: { dateFormat, numberFormat, zone, refPrefixes (Map name -> key prefix) }.
+/** One non-blank cell for a field. `ctx`: { dateFormat, numberFormat, zone, refPrefixes (Map name -> key prefix), strictRefs (creating: the Id must be one of an object the field may point to, whose prefix is known) }.
  *  { ok: true, value, note } (`note`: a conversion worth telling about) or { ok: false, why }. */
 export function convertCell(f, raw, ctx = {}) {
   const t = String(raw).trim();
@@ -492,7 +515,7 @@ export function convertCell(f, raw, ctx = {}) {
     case f.type === "reference": {
       if (!ID_SHAPE.test(t)) return fail(`needs the Id of a record (15 or 18 letters and digits), not "${t.slice(0, 40)}"`);
       const prefixes = f.referenceTo.map((n) => ctx.refPrefixes?.get(n)).filter(Boolean);
-      if (prefixes.length && prefixes.length === f.referenceTo.length && !prefixes.includes(t.slice(0, 3))) return fail(`needs the Id of a ${f.referenceTo.join(" or ")} record, and ${t} is another kind`);
+      if ((ctx.strictRefs ? !prefixes.includes(t.slice(0, 3)) : prefixes.length && prefixes.length === f.referenceTo.length && !prefixes.includes(t.slice(0, 3)))) return fail(`needs the Id of a ${f.referenceTo.join(" or ")} record, and ${t} is ${ctx.strictRefs && !prefixes.length ? "not one this tool can check" : "another kind"}. Names of related records are not looked up: write the Id`);
       if (t.length === 18 && id18(t.slice(0, 15)) !== t) return fail(`${t} looks damaged: its last three characters do not fit the first fifteen`);
       return { ok: true, value: t };
     }
@@ -548,8 +571,18 @@ export const needsZone = (table, mapping, fieldsByName, fixed = []) => mapping.f
 
 // ---------------------------------------------------------------- one value for every row
 
+/** What is unclear about a loose value typed for "one value for every row" (there is no column to ask), and what to type instead. */
+function looseFixedWhy(f, t, kind) {
+  const shown = t.slice(0, 40);
+  if (kind === "number") {
+    if (/^[+-]?[1-9]\d{0,2}\.\d{3}$/.test(t)) { const [a, b] = t.replace(/^[+-]/, "").split("."); return `${f.label}: "${shown}" can be read two ways: as ${a}${b} (the dot separates thousands) or as ${a} and ${b} thousandths (the dot is the decimal sign), and there is no column here to say which. Type ${t[0] === "-" ? "-" : ""}${a}${b} for the first, or ${t}0 (one more digit after the dot) for the second.`; }
+    return `${f.label}: "${shown}" is not written as a plain number.${signNote(t)} Type only digits with a dot for decimals (for example 1234.5), and no sign for thousands.`;
+  }
+  return `${f.label}: "${shown}" can be read in more than one way (day first or month first), and there is no column here to say which. Type it as YYYY-MM-DD, for example 2026-09-12.`;
+}
+
 /** The "one value for every row" choices, each checked and converted like a cell (strictly: a date is YYYY-MM-DD, a number plain digits with a dot, since there is no column to
- *  ask about). `fixed`: [{ field, text, empty }]. { values: { name: value | null }, problems: [text], lines: [{ name, label, shown, value }] } */
+ *  ask about). `fixed`: [{ field, text, empty }]. { values: { name: value | null }, problems: [text], lines: [{ name, label, shown, value }] }. `ctx.mode` "create": no "Make empty" (a new record has nothing to empty). */
 export function checkFixed(fixed, fieldsByName, ctx = {}) {
   const out = { values: {}, problems: [], lines: [] };
   for (const x of fixed || []) {
@@ -558,7 +591,8 @@ export function checkFixed(fixed, fieldsByName, ctx = {}) {
     const t = String(x.text ?? "").trim();
     const bad = (why) => out.problems.push(why);
     if (x.empty) {
-      if (f.type === "boolean") bad(`${f.label}: a checkbox cannot be emptied. Set it to true or false.`);
+      if (ctx.mode === "create") bad(`${f.label}: a new record has nothing to empty. Leave this field out, or type the value.`);
+      else if (f.type === "boolean") bad(`${f.label}: a checkbox cannot be emptied. Set it to true or false.`);
       else if (!f.nillable) bad(`${f.label}: cannot be emptied, Salesforce needs a value there.`);
       else { out.values[f.name] = null; out.lines.push({ name: f.name, label: f.label, shown: "(emptied)", value: null }); }
       continue;
@@ -566,8 +600,8 @@ export function checkFixed(fixed, fieldsByName, ctx = {}) {
     if (!t) { bad(`${f.label}: type the value, or choose "Make empty".`); continue; }
     const kind = questionKind(f);
     const day = kind === "datetime" ? (DATETIME.exec(t)?.[1] ?? t) : t;
-    if ((kind === "number" && looksLikeLooseNumber(t)) || ((kind === "date" || kind === "datetime") && looksLikeLooseDate(day))) { bad(`${f.label}: "${t.slice(0, 40)}" must be written plainly here: dates as YYYY-MM-DD (2026-09-12), numbers as digits with a dot (1234.5).`); continue; }
-    const c = convertCell(f, t, { zone: ctx.zone, refPrefixes: ctx.refPrefixes });
+    if ((kind === "number" && looksLikeLooseNumber(t)) || ((kind === "date" || kind === "datetime") && looksLikeLooseDate(day))) { bad(looseFixedWhy(f, t, kind)); continue; }
+    const c = convertCell(f, t, { zone: ctx.zone, refPrefixes: ctx.refPrefixes, strictRefs: ctx.mode === "create" });
     if (!c.ok) { bad(c.why); continue; }
     out.values[f.name] = c.value;
     out.lines.push({ name: f.name, label: f.label, shown: Array.isArray(c.value) ? c.value.join(";") : String(c.value), value: c.value, note: c.note || "" });
@@ -577,23 +611,30 @@ export function checkFixed(fixed, fieldsByName, ctx = {}) {
 
 // ---------------------------------------------------------------- checking every row
 
-/** Every row to a verdict. `ctx`: { fieldsByName, mapping, choices ({blanks, dates, numbers, zone}), keyPrefix, objectLabel, existing (Set of 15 character Ids that exist, or null when not read), refPrefixes, fixed (checkFixed's answer) }.
- *  Result rows: { no, empty, id, status: "empty" | "ready" | "nothing" | "problem", values, problems: [text], notes: [text] }. */
+/** Every row to a verdict. `ctx`: { mode ("update" | "create"), fieldsByName, mapping, choices ({blanks, dates, numbers, zone}), keyPrefix, objectLabel, existing (update: Set of 15 character Ids that exist, or null when not read), refPrefixes, fixed (checkFixed's answer),
+ *  refFound (create: Set of the 15 character Ids of the records the rows point to that exist, or null when not read) }.
+ *  Result rows: { no, empty, id, status: "empty" | "ready" | "nothing" | "problem", values, problems: [text], notes: [text] }.
+ *  Creating: a column of Ids is never read into `values` (`id` only shows what the cell said, and `looksExisting` marks a cell that is the Id of a record of this kind); an empty cell is "not set"
+ *  (a problem when the field is required); a row without any value is a problem; a lookup must be the Id of an allowed kind of record and, when `refFound` is given, one that exists. */
 export function checkRows(table, ctx) {
   const { fieldsByName, mapping, choices } = ctx;
+  const create = ctx.mode === "create";
   const used = mapping.fieldOf.map((n, c) => (c === mapping.idCol || !n ? null : fieldsByName.get(n))).map((f) => f || null);
   const seen = new Map();
   const out = table.rows.map((r) => {
     if (r.empty) return { no: r.no, empty: true, id: "", status: "empty", values: {}, problems: [], notes: [] };
-    const row = { no: r.no, empty: false, id: String(r.cells[mapping.idCol] ?? "").trim(), status: "ready", values: {}, problems: [], notes: [] };
+    const row = { no: r.no, empty: false, id: mapping.idCol >= 0 ? String(r.cells[mapping.idCol] ?? "").trim() : "", status: "ready", values: {}, problems: [], notes: [] };
     const missing = (c) => r.short !== undefined && c >= r.short;
     const endsAfter = () => { const h = table.header[r.short - 1]; return h ? `"${h}"` : `column ${r.short}`; };
-    const idWhy = idProblem(row.id, ctx.keyPrefix, ctx.objectLabel);
-    if (idWhy) row.problems.push(idWhy);
+    if (create) { if (row.id && looksLikeRecordId(row.id, ctx.keyPrefix)) row.looksExisting = true; }
     else {
-      const k = key15(row.id);
-      seen.set(k, [...(seen.get(k) || []), row]);
-      if (ctx.existing && !ctx.existing.has(k)) row.problems.push("Not found: the record may have been deleted, or you cannot see it.");
+      const idWhy = idProblem(row.id, ctx.keyPrefix, ctx.objectLabel);
+      if (idWhy) row.problems.push(idWhy);
+      else {
+        const k = key15(row.id);
+        seen.set(k, [...(seen.get(k) || []), row]);
+        if (ctx.existing && !ctx.existing.has(k)) row.problems.push("Not found: the record may have been deleted, or you cannot see it.");
+      }
     }
     if (r.cells.slice(table.header.length).some((c) => c.trim() !== "")) row.problems.push(`The row has text after the last column named in the first row (${table.header.length} columns). A quote may be missing, or an extra tab or comma may have slipped in.`);
     used.forEach((f, col) => {
@@ -603,23 +644,33 @@ export function checkRows(table, ctx) {
         const gone = used.map((g, c) => (g && missing(c) ? { g, name: table.header[c] || `column ${c + 1}` } : null)).filter(Boolean);
         if (gone[0].g !== f) return;
         const names = gone.map((x) => `"${x.name}"`).join(" and ");
-        if (choices.blanks === "empty") row.problems.push(`The row ends after ${endsAfter()}, so there is no cell for ${names}; add the empty cells or leave the row out.`);
+        if (create) {
+          const need = gone.filter((x) => x.g.required), rest = gone.filter((x) => !x.g.required);
+          if (need.length) row.problems.push(`The row ends after ${endsAfter()}, so there is no cell for ${need.map((x) => `"${x.name}"`).join(" and ")}, and ${need.length > 1 ? "they are" : "it is"} required for a new record; add the empty cells or leave the row out.`);
+          if (rest.length) row.notes.push(`${rest.map((x) => x.g.label).join(" and ")}: the row ends after ${endsAfter()}, so there is no cell for ${rest.map((x) => `"${x.name}"`).join(" and ")} and the field${rest.length > 1 ? "s are" : " is"} not set.`);
+        } else if (choices.blanks === "empty") row.problems.push(`The row ends after ${endsAfter()}, so there is no cell for ${names}; add the empty cells or leave the row out.`);
         else row.notes.push(`${gone.map((x) => x.g.label).join(" and ")}: the row ends after ${endsAfter()}, so there is no cell for ${names} and the field${gone.length > 1 ? "s are" : " is"} left as ${gone.length > 1 ? "they are" : "it is"}.`);
         return;
       }
       if (r.stripped?.has(col)) row.notes.push(`${f.label}: '${raw} -> ${raw}`);
       if (raw.trim() === "") {
+        if (create) { if (f.required) row.problems.push(`${f.label}: is required for a new record, and the cell is empty.`); return; } // otherwise "not set": Salesforce's own default applies
         if (choices.blanks !== "empty") return; // a blank cell leaves the field alone
         if (f.type === "boolean") row.problems.push(`${f.label}: a checkbox cannot be emptied. Write false, no or 0.`);
         else if (!f.nillable) row.problems.push(`${f.label}: cannot be emptied, Salesforce needs a value there.`);
         else row.values[f.name] = null;
         return;
       }
-      const c = convertCell(f, raw, { dateFormat: choices.dates?.[col] || "", numberFormat: choices.numbers?.[col] || "", zone: choices.zone, refPrefixes: ctx.refPrefixes });
+      const c = convertCell(f, raw, { dateFormat: choices.dates?.[col] || "", numberFormat: choices.numbers?.[col] || "", zone: choices.zone, refPrefixes: ctx.refPrefixes, strictRefs: create });
       if (!c.ok) row.problems.push(c.why);
       else { row.values[f.name] = c.value; if (c.note) row.notes.push(`${f.label}: ${c.note}`); }
     });
     Object.assign(row.values, ctx.fixed?.values || {}); // one value for every row (already checked once, see checkFixed)
+    if (create && ctx.refFound) for (const [name, v] of Object.entries(row.values)) { // a lookup must point at a record that is there
+      const f = fieldsByName.get(name);
+      if (f?.type === "reference" && typeof v === "string" && !ctx.refFound.has(key15(v))) row.problems.push(`${f.label}: the record ${v} was not found in your org (it may not exist, or you may not see it), so the new record cannot point to it.`);
+    }
+    if (create && !row.problems.length && !Object.keys(row.values).length) row.problems.push("Nothing to create: every cell of this row is blank.");
     return row;
   });
   for (const rows of seen.values()) {
@@ -629,6 +680,49 @@ export function checkRows(table, ctx) {
   for (const row of out) {
     if (row.empty) continue;
     row.status = row.problems.length ? "problem" : Object.keys(row.values).length ? "ready" : "nothing";
+  }
+  return out;
+}
+
+/** Whether a cell is the Id of a record of this kind (right shape, right key prefix): what a column of Ids in a file to CREATE records from looks like. */
+export const looksLikeRecordId = (text, prefix) => { const t = String(text).trim(); return ID_SHAPE.test(t) && (!prefix || t.slice(0, 3) === prefix); };
+
+const rowKey = (values) => JSON.stringify(Object.keys(values).sort().map((k) => [k, values[k]]));
+/** Groups of rows that would create exactly the same record (the same value in every field): [{ nos: [row numbers] }] with two or more rows each, in file order. Only ready rows count. */
+export function findRepeats(rows) {
+  const groups = new Map();
+  for (const r of rows) { if (r.empty || r.status !== "ready") continue; const k = rowKey(r.values); groups.set(k, [...(groups.get(k) || []), r.no]); }
+  return [...groups.values()].filter((nos) => nos.length > 1).map((nos) => ({ nos }));
+}
+/** What a file to create records from needs a yes for: rows that hold the Id of a record of this kind (they look like records that exist), and rows that are completely equal. Ready rows only. */
+export function createNotices(checked) {
+  const ready = checked.filter((r) => r.status === "ready");
+  return { existing: ready.filter((r) => r.looksExisting).map((r) => ({ no: r.no, id: r.id })), repeats: findRepeats(ready) };
+}
+const rowList = (nos, name, max = 10) => nos.slice(0, max).map(name).join(", ") + (nos.length > max ? `, and ${nf(nos.length - max)} more` : "");
+/** The sentence about rows that hold the Id of a record of this kind. `found`: how many of those Ids exist in the org right now (null when not looked up). */
+export function existingNoticeText(notice, objectLabel, found, name = String) {
+  const n = notice.existing.length;
+  return `${n === 1 ? "1 row holds" : `${nf(n)} rows hold`} the Id of a record of this kind (${objectLabel}) (row${n === 1 ? "" : "s"} ${rowList(notice.existing.map((x) => x.no), name)}). These rows look like records that already exist, and creating them would make each of them a second time${found === null ? "" : found === 0 ? " (none of those Ids was found in your org right now, so they may come from another org)" : ` (${nf(found)} of those Ids ${found === 1 ? "is" : "are"} in your org right now)`}. The Id column is not used when creating. If you meant to change those records, go back and choose "Update records that exist".`;
+}
+/** The sentence about rows that are completely equal. */
+export function repeatNoticeText(notice, name = String) {
+  const g = notice.repeats, shown = g.slice(0, 5).map((x) => `rows ${x.nos.map(name).join(", ")}`).join("; ");
+  const extra = g.reduce((n, x) => n + x.nos.length - 1, 0);
+  return `${g.length === 1 ? "Some rows are" : `${nf(g.length)} sets of rows are`} completely equal: ${shown}${g.length > 5 ? `; and ${nf(g.length - 5)} more sets` : ""}. Creating them makes ${nf(extra)} more record${extra === 1 ? "" : "s"} with the same values. Nothing is ever sent twice by itself, so this is only done if you say yes.`;
+}
+
+/** The kinds of record the cells of a lookup point at, and the Ids to look for: Map(object name -> [Id]). Only values that are the Id of one of the kinds the field may point to. */
+export function referencedIds(checked, fieldsByName, prefixes) {
+  const out = new Map();
+  for (const row of checked) {
+    if (row.empty) continue;
+    for (const [name, v] of Object.entries(row.values)) {
+      const f = fieldsByName.get(name);
+      if (f?.type !== "reference" || typeof v !== "string") continue;
+      const obj = f.referenceTo.find((o) => prefixes.get(o) && prefixes.get(o) === v.slice(0, 3));
+      if (obj) out.set(obj, [...new Set([...(out.get(obj) || []), v])]);
+    }
   }
   return out;
 }
@@ -652,32 +746,41 @@ export function checkSentence(s) {
 }
 
 /** What is sent to the preview: the rows that are ready (rows with problems were left out by the person, or the preview does not start). [{ no, id, values }], in file order. */
-export function rowsToSend(checked) {
-  return checked.filter((r) => r.status === "ready").map((r) => ({ no: r.no, id: r.id, values: { ...r.values } }));
+export function rowsToSend(checked, mode = "update") {
+  return checked.filter((r) => r.status === "ready").map((r) => ({ no: r.no, id: mode === "create" ? null : r.id, values: { ...r.values } })); // a new record has no Id to send
 }
 
 /** Whether the preview may start: nothing is ready to send, or problems are left that the person did not leave out. { ok, why }. */
-export function mayPreview(summary, leftOut) {
+export function mayPreview(summary, leftOut, notices = null, acks = {}) {
   if (summary.problem && !leftOut) return { ok: false, why: `${nf(summary.problem)} ${summary.problem === 1 ? "row has a problem" : "rows have problems"}. Correct them and paste the rows again, or tick the box to leave them out.` };
-  if (!summary.ready) return { ok: false, why: "There is no row with something to change." };
+  if (!summary.ready) return { ok: false, why: notices ? "There is no row with something to create." : "There is no row with something to change." };
+  if (notices?.existing?.length && !acks.existing) return { ok: false, why: `${plural(notices.existing.length, "row looks", "rows look")} like ${notices.existing.length === 1 ? "a record that already exists" : "records that already exist"}. Say yes or no to the question in step 4 first.` };
+  if (notices?.repeats?.length && !acks.repeats) return { ok: false, why: "Some rows are completely equal. Say yes or no to the question in step 4 first." };
   return { ok: true, why: "" };
 }
 
 // ---------------------------------------------------------------- after the save
 
-export const OUTCOME_WORDS = { saved: "Saved", unchanged: "Unchanged", refused: "Refused", salesforce: "Refused by Salesforce", changed: "Changed since the preview, not saved", unknown: "Unknown, check in Salesforce", notsent: "Not sent", leftout: "Left out", empty: "Empty row, ignored", problem: "Not sent (problem)" };
+export const OUTCOME_WORDS = { created: "Created", saved: "Saved", unchanged: "Unchanged", refused: "Refused", salesforce: "Refused by Salesforce", changed: "Changed since the preview, not saved", unknown: "Unknown, check in Salesforce", notsent: "Not sent", leftout: "Left out", empty: "Empty row, ignored", problem: "Not sent (problem)" };
 
 const salesforceSays = (r) => (r.errors?.length ? r.errors.map((e) => [e.message, e.fields?.length ? `(field: ${e.fields.join(", ")})` : ""].filter(Boolean).join(" ")).filter(Boolean).join(" | ") : r.message || "");
 
+/** What a row says when the answer for it never arrived while creating: the record may or may not exist, and how to look. */
+export function unknownCreateText(object, nameField) {
+  const cols = ["Id", nameField && nameField !== "Id" ? nameField : "", "CreatedDate"].filter(Boolean).join(", ");
+  return `We do not know whether this record was created: the answer from Salesforce did not arrive (or could not be read), so the record may or may not exist now. Nothing was sent again. To look, run SELECT ${cols} FROM ${object} WHERE CreatedDate = TODAY ORDER BY CreatedDate DESC in "Run a query (SOQL)" (or sort the list of ${object} records by Created Date) and compare with the values of this row. Only if the record is not there, take this row back and create it again; otherwise it would exist twice.`;
+}
+
 /** A result for EVERY row of the file. `checked`: checkRows' rows; `sent`: [{no, id}] as sent to the preview; `plan` and `result` from org-write
- *  (`result` may be null when no save happened). Returns [{ no, status, reason, says, id }] in file order. */
-export function rowOutcomes(table, checked, sent, plan, result, leftOut) {
+ *  (`result` may be null when no save happened). `opts`: { mode: "update" | "create", object, nameField }. Returns [{ no, status, reason, says, id, newId }] in file order. */
+export function rowOutcomes(table, checked, sent, plan, result, leftOut, opts = {}) {
+  const create = opts.mode === "create";
   const sentAt = new Map(sent.map((s, i) => [s.no, i]));
   return checked.map((row) => {
-    const base = { no: row.no, id: row.id, says: "" };
+    const base = { no: row.no, id: row.id, says: "", newId: "" };
     if (row.empty) return { ...base, status: "empty", reason: "The row has no text." };
     if (row.status === "problem") return { ...base, status: leftOut ? "leftout" : "problem", reason: leftOut ? `Left out by you. ${problemText(row)}` : problemText(row) };
-    if (row.status === "nothing") return { ...base, status: "unchanged", reason: "Every cell to change was blank, so nothing was to be changed." };
+    if (row.status === "nothing") return { ...base, status: create ? "refused" : "unchanged", reason: create ? "Every cell of this row was blank, so nothing was to be created." : "Every cell to change was blank, so nothing was to be changed." };
     const i = sentAt.get(row.no);
     const p = i === undefined ? null : plan?.rows?.[i];
     if (!p) return { ...base, status: "notsent", reason: "This row was not part of the preview." };
@@ -686,10 +789,10 @@ export function rowOutcomes(table, checked, sent, plan, result, leftOut) {
     const r = result?.rows?.[i];
     if (!r || r.id !== sent[i].id) return { ...base, status: "unknown", reason: "No result came back for this row. Check it in Salesforce." };
     switch (r.status) {
-      case "saved": return { ...base, status: "saved", reason: r.reason };
+      case "saved": return create ? { ...base, status: "created", reason: r.reason, newId: r.newId || "" } : { ...base, status: "saved", reason: r.reason };
       case "failed": return { ...base, status: "salesforce", reason: r.reason, says: salesforceSays(r) };
       case "changed": return { ...base, status: "changed", reason: r.reason };
-      case "unknown": return { ...base, status: "unknown", reason: r.reason };
+      case "unknown": return { ...base, status: "unknown", reason: create ? unknownCreateText(opts.object || "this kind of record", opts.nameField) : r.reason };
       case "skipped": return { ...base, status: "refused", reason: r.reason };
       default: return { ...base, status: "notsent", reason: r.reason };
     }
@@ -705,27 +808,59 @@ export function outcomeCounts(outcomes) {
 /** The statuses whose rows are given back to be corrected: everything that was not saved, except rows that were already right (unchanged) and empty rows. */
 export const NOT_SAVED = new Set(["refused", "salesforce", "changed", "unknown", "notsent", "leftout", "problem"]);
 
+/** The results that are given back to be corrected. Creating: a row whose answer was lost ("unknown") is NOT among them unless the person says so (`withUnknown`), because the record may exist and would be created twice. */
+export const takeBackSet = (mode, withUnknown = false) => (mode === "create" && !withUnknown ? new Set([...NOT_SAVED].filter((x) => x !== "unknown")) : NOT_SAVED);
+
 const plainBreaks = (c) => String(c ?? "").replace(/\r\n?/g, "\n");
 const original = (table, no) => { const r = table.rows.find((x) => x.no === no); return r ? ownCells(r) : []; };
 
 /** All rows with their result, as CSV text: Row, Result, Reason, Salesforce says, then the columns as they came, then one column for each value set for every row
  *  (`fixedLines` from checkFixed; the value as it was sent). */
-export function resultsCsv(table, outcomes, fixedLines = []) {
+export function resultsCsv(table, outcomes, fixedLines = [], opts = {}) {
   const extra = (o) => fixedLines.map((l) => (o.status === "empty" ? "" : l.shown));
-  return toCsv([["Row", "Result", "Reason", "Salesforce says", ...table.header, ...fixedLines.map((l) => `Set for every row: ${l.label} (${l.name})`)], ...outcomes.map((o) => [o.no, OUTCOME_WORDS[o.status], o.reason, o.says, ...original(table, o.no), ...extra(o)])]);
+  const create = opts.mode === "create"; // creating: the new Id of every created record, so a mistake can be undone by hand
+  return toCsv([["Row", "Result", ...(create ? ["New record Id"] : []), "Reason", "Salesforce says", ...table.header, ...fixedLines.map((l) => `Set for every row: ${l.label} (${l.name})`)],
+    ...outcomes.map((o) => [o.no, OUTCOME_WORDS[o.status], ...(create ? [o.newId || ""] : []), o.reason, o.says, ...original(table, o.no), ...extra(o)])]);
 }
 /** Only the rows that were not saved, with the original columns as they came (ready to correct and use again). */
-export function notSavedCsv(table, outcomes) {
-  return toCsv([table.header, ...outcomes.filter((o) => NOT_SAVED.has(o.status)).map((o) => original(table, o.no))]);
+export function notSavedCsv(table, outcomes, set = NOT_SAVED) {
+  return toCsv([table.header, ...outcomes.filter((o) => set.has(o.status)).map((o) => original(table, o.no))]);
 }
 /** The rows with problems before anything is sent: Row, Problem, then the columns as they came. */
 export function problemsCsv(table, checked) {
   return toCsv([["Row", "Problem", ...table.header], ...checked.filter((r) => r.status === "problem").map((r) => [r.no, problemText(r), ...original(table, r.no)])]);
 }
+/** After the rows of a take-back were edited in the box and read again: every row keeps the number it had in the FIRST file (`was`). Rows are found again by their content; rows that were
+ *  edited are paired in order when the count of edited rows is the same and a cell still shows they are the same row; any other row gets `was: null` (no number is shown, never a wrong one).
+ *  Does nothing (the new table is a new file) when the old table was not a take-back or nothing of it is found again. Changes `fresh` and returns it. */
+export function inheritWas(old, fresh) {
+  if (!old?.rows?.some((r) => r.was !== undefined) || !fresh?.rows) return fresh;
+  const width = fresh.header.length, cellsOf = (r) => Array.from({ length: width }, (_, i) => plainBreaks(r.cells[i]));
+  if (old.header.length !== width || old.header.some((h, i) => h !== fresh.header[i])) return fresh;
+  const sig = (r) => JSON.stringify(cellsOf(r));
+  const pool = new Map();
+  for (const r of old.rows) pool.set(sig(r), [...(pool.get(sig(r)) || []), r]);
+  const unmatchedNew = [], taken = new Set();
+  for (const r of fresh.rows) {
+    const hit = r.empty ? null : pool.get(sig(r))?.shift();
+    if (hit) { r.was = hit.was; taken.add(hit); } else unmatchedNew.push(r);
+  }
+  const unmatchedOld = old.rows.filter((r) => !taken.has(r) && !r.empty);
+  const edited = unmatchedNew.filter((r) => !r.empty);
+  let found = taken.size;
+  if (edited.length === unmatchedOld.length) edited.forEach((r, i) => {
+    const a = cellsOf(r), b = cellsOf(unmatchedOld[i]);
+    if (a.some((c, k) => c.trim() !== "" && c === b[k])) { r.was = unmatchedOld[i].was; found++; }
+  });
+  if (!found) { for (const r of fresh.rows) delete r.was; return fresh; } // nothing in common: a new file
+  for (const r of fresh.rows) if (r.was === undefined) r.was = null;
+  return fresh;
+}
+
 /** The not-saved rows as a table of their own (for step 3 again): rows keep their number in the first file, so a person can find them. */
-export function tableFromNotSaved(table, outcomes) {
-  const keep = new Set(outcomes.filter((o) => NOT_SAVED.has(o.status)).map((o) => o.no));
-  const rows = table.rows.filter((r) => keep.has(r.no)).map((r, i) => ({ no: i + 2, cells: r.cells.slice(0, table.header.length).map(plainBreaks), empty: false, ...(r.short !== undefined ? { short: r.short } : {}), was: r.was || r.no })); // `was`: the number in the first file, kept when taken back twice
+export function tableFromNotSaved(table, outcomes, set = NOT_SAVED) {
+  const keep = new Set(outcomes.filter((o) => set.has(o.status)).map((o) => o.no));
+  const rows = table.rows.filter((r) => keep.has(r.no)).map((r, i) => ({ no: i + 2, cells: r.cells.slice(0, table.header.length).map(plainBreaks), empty: false, ...(r.short !== undefined ? { short: r.short } : {}), was: r.was === undefined ? r.no : r.was })); // `was`: the number in the first file, kept when taken back twice (null: not known, so no number is shown)
   return { ...table, rows, dataRows: rows.length, emptyRows: 0, apostrophes: 0, shortRows: rows.filter((r) => r.short !== undefined).map((r) => r.no) };
 }
 
@@ -768,10 +903,10 @@ export function resolveObject(text, list) {
 }
 
 /** A table from rows that are already cells (rows taken over from the query page): the same limits as readTable. `header` is the column names. */
-export function tableFromRows(header, cellRows) {
+export function tableFromRows(header, cellRows, verb = "changed") {
   const rows = cellRows.map((cells, i) => ({ no: i + 2, cells: header.map((_, c) => plainBreaks(cells[c])), empty: cells.every((c) => String(c ?? "").trim() === "") }));
   const data = rows.filter((r) => !r.empty).length;
-  if (data > MAX_ROWS) return { ok: false, error: `The query gave ${nf(data)} rows. At most ${nf(MAX_ROWS)} rows can be changed in one go. Narrow the query (for example with WHERE or LIMIT ${nf(MAX_ROWS)}) and take the rows over again, or work in parts.` };
+  if (data > MAX_ROWS) return { ok: false, error: `The query gave ${nf(data)} rows. At most ${nf(MAX_ROWS)} rows can be ${verb} in one go. Narrow the query (for example with WHERE or LIMIT ${nf(MAX_ROWS)}) and take the rows over again, or work in parts.` };
   if (!data) return { ok: false, error: "There are no rows to take over." };
   return { ok: true, table: { header: header.map((h) => String(h).trim()), rows, delimiter: "", dataRows: data, emptyRows: rows.length - data } };
 }

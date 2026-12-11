@@ -122,7 +122,7 @@ export const TOOLS = [
     id: "import-records",
     page: "tools/import-records/import-records.html",
     title: "Import or update records",
-    description: "Correct existing records from an Excel sheet or a CSV file: match columns to fields, check every row, preview, save, and see what happened to each row",
+    description: "Correct existing records or create new ones from an Excel sheet or a CSV file: match columns to fields, check every row, preview, save, and see what happened to each row",
     group: "developer",
   },
 ];

@@ -10,10 +10,10 @@ const NAME = /^[A-Za-z][A-Za-z0-9_]*$/;
 const ID = /^[A-Za-z0-9]{15}(?:[A-Za-z0-9]{3})?$/;
 export const IDS_PER_QUERY = 100;
 
-/** Every object of the org: [{ name, label, custom, updateable, keyPrefix }]. */
+/** Every object of the org: [{ name, label, custom, updateable, createable, keyPrefix }]. */
 export async function readObjectList(api) {
   const g = await api.describeGlobal();
-  return (g?.sobjects || []).filter((o) => o && typeof o.name === "string").map((o) => ({ name: o.name, label: o.label || o.name, custom: o.custom === true, updateable: o.updateable === true, queryable: o.queryable !== false, keyPrefix: o.keyPrefix || "" }));
+  return (g?.sobjects || []).filter((o) => o && typeof o.name === "string").map((o) => ({ name: o.name, label: o.label || o.name, custom: o.custom === true, updateable: o.updateable === true, createable: o.createable === true, queryable: o.queryable !== false, keyPrefix: o.keyPrefix || "" }));
 }
 
 /** The description of one object (the cached one of this page). */
@@ -36,6 +36,21 @@ export async function readExisting(api, object, ids, { progress, isStale } = {})
     for (const r of records) found.add(String(r.Id).slice(0, 15));
     done += part.length;
     progress?.(done, good.length);
+  }
+  return found;
+}
+
+/** For creating: which of the records the rows point to exist (and can be seen). `byObject`: Map(object name -> [Ids]) as `referencedIds` gives it. One read per 100 Ids and kind of
+ *  record, nothing but SELECT. A Set of the first 15 characters of the Ids found, or null when `isStale()` says another check has started. */
+export async function readReferenced(api, byObject, { progress, isStale } = {}) {
+  const found = new Set();
+  const total = [...byObject.values()].reduce((n, ids) => n + ids.length, 0);
+  let done = 0;
+  for (const [object, ids] of byObject) {
+    const part = await readExisting(api, object, ids, { isStale, progress: (d) => progress?.(done + d, total) });
+    if (part === null) return null;
+    for (const k of part) found.add(k);
+    done += ids.length;
   }
   return found;
 }
