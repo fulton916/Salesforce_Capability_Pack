@@ -6,6 +6,7 @@
  "hints": [
   "Press Search with the words box empty to read the last 30 days, then try Stop and Keep searching.",
   "Pick Flows and type renamed to find one flow name change, then try lead_routing to see a flow renamed without a Renamed line.",
+  "Pick Flow name changes to list every flow whose name changed, also those with no Renamed line, with the old and new name. Open a row to see the changes it is based on. Invoice_Review was saved again under a new name; Refund_Request was only saved over, so it is not a name change.",
   "Type My_Set and Region__c to see every change about one permission set and one field.",
   "Open \"Kind of change\" and press Hide on the busiest kind to cut the noise.",
   "Two people are called Sam Rivera, and the Person list tells them apart by username.",
@@ -4901,7 +4902,7 @@
   },
   {
    "id": "0Ym000000009101AAA",
-   "secondsAgo": 176400,
+   "secondsAgo": 176501,
    "action": "renamedinteractiondefinition",
    "section": "Flows",
    "display": "Renamed flow from \"Case Approval\" to \"Case Approval Flow\" for flow with Unique Name \"Case_Approval_Flow\"",
@@ -4966,6 +4967,316 @@
    "section": "Flows",
    "display": "Activated flow version #4 \"Lead Routing (new)\" for flow with Unique Name \"Lead_Routing\"",
    "userId": "005000000000005AAA",
+   "delegate": null,
+   "namespace": null
+  },
+  {
+   "id": "0Ym000000009110AAA",
+   "secondsAgo": 432000,
+   "action": "renamedinteractiondefinition",
+   "section": "Flows",
+   "display": "Renamed flow from \"Account Cleanup\" to \"Account Clean-up\" for flow with Unique Name \"Account_Cleanup\"",
+   "userId": "005000000000002AAA",
+   "delegate": null,
+   "namespace": null
+  },
+  {
+   "id": "0Ym000000009111AAA",
+   "secondsAgo": 432000,
+   "action": "renamedinteractiondefinition",
+   "section": "Flows",
+   "display": "Renamed flow from \"Account Cleanup\" to \"Account Clean-up\" for flow with Unique Name \"Account_Cleanup\"",
+   "userId": "005000000000002AAA",
+   "delegate": null,
+   "namespace": null
+  },
+  {
+   "id": "0Ym000000009112AAA",
+   "secondsAgo": 518400,
+   "action": "renamedinteractiondefinition",
+   "section": "Flows",
+   "display": "Renamed flow from \"Task Reminder\" to \"Task Reminder\" for flow with Unique Name \"Task_Reminder\"",
+   "userId": "005000000000002AAA",
+   "delegate": null,
+   "namespace": null
+  },
+  {
+   "id": "0Ym000000009113AAA",
+   "secondsAgo": 1209600,
+   "action": "renamedinteractiondefinition",
+   "section": "Flows",
+   "display": "Renamed flow from \"Opportunity Alert\" to \"Opportunity Alerts\" for flow with Unique Name \"Opportunity_Alert\"",
+   "userId": "005000000000001AAA",
+   "delegate": null,
+   "namespace": null
+  },
+  {
+   "id": "0Ym000000009114AAA",
+   "secondsAgo": 1728000,
+   "action": "createdinteractiondefversion",
+   "section": "Flows",
+   "display": "Created flow version #6 \"Order Intake\" for flow with Unique Name \"Order_Intake\"",
+   "userId": "005000000000005AAA",
+   "delegate": null,
+   "namespace": null
+  },
+  {
+   "id": "0Ym000000009115AAA",
+   "secondsAgo": 518400,
+   "action": "createdinteractiondefversion",
+   "section": "Flows",
+   "display": "Created flow version #9 \"Order Intake and Pricing\" for flow with Unique Name \"Order_Intake\"",
+   "userId": "005Dm000003Lm7cIAC",
+   "delegate": null,
+   "namespace": null
+  },
+  {
+   "id": "0Ym000000009116AAA",
+   "secondsAgo": 2160000,
+   "action": "createdinteractiondefversion",
+   "section": "Flows",
+   "display": "Created flow version #2 \"Quote Builder\" for flow with Unique Name \"Quote_Builder\"",
+   "userId": "005000000000005AAA",
+   "delegate": null,
+   "namespace": null
+  },
+  {
+   "id": "0Ym000000009117AAA",
+   "secondsAgo": 259200,
+   "action": "activatedinteractiondefversion",
+   "section": "Flows",
+   "display": "Activated flow version #2 \"Quote Builder (approved)\" for flow with Unique Name \"Quote_Builder\"",
+   "userId": "005Dm000003Lm2aIAC",
+   "delegate": null,
+   "namespace": null
+  },
+  {
+   "id": "0Ym000000009118AAA",
+   "secondsAgo": 5184000,
+   "action": "createdinteractiondefversion",
+   "section": "Flows",
+   "display": "Created flow version #3 \"Renewal Notice\" for flow with Unique Name \"Renewal_Notice\"",
+   "userId": "005000000000005AAA",
+   "delegate": null,
+   "namespace": null
+  },
+  {
+   "id": "0Ym000000009119AAA",
+   "secondsAgo": 4320000,
+   "action": "createdinteractiondefversion",
+   "section": "Flows",
+   "display": "Created flow version #4 \"Renewal Notice\" for flow with Unique Name \"Renewal_Notice\"",
+   "userId": "005000000000005AAA",
+   "delegate": null,
+   "namespace": null
+  },
+  {
+   "id": "0Ym000000009120AAA",
+   "secondsAgo": 3456000,
+   "action": "deletedinteractiondefversion",
+   "section": "Flows",
+   "display": "Deleted flow version #4 \"Renewal Notice\" for flow with Unique Name \"Renewal_Notice\"",
+   "userId": "005000000000005AAA",
+   "delegate": null,
+   "namespace": null
+  },
+  {
+   "id": "0Ym000000009121AAA",
+   "secondsAgo": 777600,
+   "action": "createdinteractiondefversion",
+   "section": "Flows",
+   "display": "Created flow version #4 \"Renewal Reminder\" for flow with Unique Name \"Renewal_Notice\"",
+   "userId": "005000000000005AAA",
+   "delegate": null,
+   "namespace": null
+  },
+  {
+   "id": "0Ym000000009122AAA",
+   "secondsAgo": 7776000,
+   "action": "deletedinteractiondefversion",
+   "section": "Flows",
+   "display": "Deleted flow version #5 \"Claims Triage\" for flow with Unique Name \"Claims_Triage\"",
+   "userId": "005Dm000003Kq1vIAC",
+   "delegate": null,
+   "namespace": null
+  },
+  {
+   "id": "0Ym000000009123AAA",
+   "secondsAgo": 1036800,
+   "action": "createdinteractiondefversion",
+   "section": "Flows",
+   "display": "Created flow version #6 \"Claims Triage Intake\" for flow with Unique Name \"Claims_Triage\"",
+   "userId": "005Dm000003Kq1vIAC",
+   "delegate": null,
+   "namespace": null
+  },
+  {
+   "id": "0Ym000000009124AAA",
+   "secondsAgo": 8640000,
+   "action": "createdinteractiondefversion",
+   "section": "Flows",
+   "display": "Created flow version #1 \"Closed Case Notice\" for flow with Unique Name \"Case_Closer\"",
+   "userId": "005Dm000003Kq9zIAC",
+   "delegate": null,
+   "namespace": null
+  },
+  {
+   "id": "0Ym000000009125AAA",
+   "secondsAgo": 691200,
+   "action": "createdinteractiondefversion",
+   "section": "Flows",
+   "display": "Created flow version #2 \"Case Closure Notice\" for flow with Unique Name \"Case_Closer\"",
+   "userId": "005000000000002AAA",
+   "delegate": null,
+   "namespace": null
+  },
+  {
+   "id": "0Ym000000009126AAA",
+   "secondsAgo": 3888000,
+   "action": "createdinteractiondefversion",
+   "section": "Flows",
+   "display": "Created flow version #1 \"Welcome \"New\" Customer [draft]\" for flow with Unique Name \"Welcome_Message\"",
+   "userId": "005000000000003AAA",
+   "delegate": null,
+   "namespace": null
+  },
+  {
+   "id": "0Ym000000009127AAA",
+   "secondsAgo": 345600,
+   "action": "createdinteractiondefversion",
+   "section": "Flows",
+   "display": "Created flow version #2 \"Welcome  \"New\"  Customer: final\" for flow with Unique Name \"Welcome_Message\"",
+   "userId": "005000000000003AAA",
+   "delegate": null,
+   "namespace": null
+  },
+  {
+   "id": "0Ym000000009128AAA",
+   "secondsAgo": 6048000,
+   "action": "createdinteractiondefversion",
+   "section": "Flows",
+   "display": "Created flow version #1 \"Old Survey\" for flow with Unique Name \"Old_Survey\"",
+   "userId": "005000000000002AAA",
+   "delegate": null,
+   "namespace": null
+  },
+  {
+   "id": "0Ym000000009129AAA",
+   "secondsAgo": 5184000,
+   "action": "deletedinteractiondefinition",
+   "section": "Flows",
+   "display": "Deleted flow with Name \"Old Survey\" and Unique Name \"Old_Survey\"",
+   "userId": "005000000000002AAA",
+   "delegate": null,
+   "namespace": null
+  },
+  {
+   "id": "0Ym000000009130AAA",
+   "secondsAgo": 1728000,
+   "action": "createdinteractiondefinition",
+   "section": "Flows",
+   "display": "Created flow with Name \"Survey Pulse\" and Unique Name \"Old_Survey\"",
+   "userId": "005000000000002AAA",
+   "delegate": null,
+   "namespace": null
+  },
+  {
+   "id": "0Ym000000009131AAA",
+   "secondsAgo": 1727900,
+   "action": "createdinteractiondefversion",
+   "section": "Flows",
+   "display": "Created flow version #1 \"Survey Pulse\" for flow with Unique Name \"Old_Survey\"",
+   "userId": "005000000000002AAA",
+   "delegate": null,
+   "namespace": null
+  },
+  {
+   "id": "0Ym000000009132AAA",
+   "secondsAgo": 700000,
+   "action": "activatedinteractiondefversionwithsystemmode",
+   "section": "Flows",
+   "display": "Activated \"System Mode without Sharing\" for version #4 of flow with Unique Name \"Lead_Routing\"",
+   "userId": "005000000000005AAA",
+   "delegate": null,
+   "namespace": null
+  },
+  {
+   "id": "0Ym000000009133AAA",
+   "secondsAgo": 2000000,
+   "action": "createdinteractiondefversion",
+   "section": "Flows",
+   "display": "Created flow version #2 \"Invoice Review\" for flow with Unique Name \"Invoice_Review\"",
+   "userId": "005000000000005AAA",
+   "delegate": null,
+   "namespace": null
+  },
+  {
+   "id": "0Ym000000009134AAA",
+   "secondsAgo": 1999990,
+   "action": "deletedinteractiondefversion",
+   "section": "Flows",
+   "display": "Deleted flow version #-2 \"Invoice Review\" for flow with Unique Name \"Invoice_Review\"",
+   "userId": "005000000000005AAA",
+   "delegate": null,
+   "namespace": null
+  },
+  {
+   "id": "0Ym000000009135AAA",
+   "secondsAgo": 200000,
+   "action": "createdinteractiondefversion",
+   "section": "Flows",
+   "display": "Created flow version #2 \"Invoice Review Final\" for flow with Unique Name \"Invoice_Review\"",
+   "userId": "005000000000003AAA",
+   "delegate": null,
+   "namespace": null
+  },
+  {
+   "id": "0Ym000000009136AAA",
+   "secondsAgo": 199990,
+   "action": "deletedinteractiondefversion",
+   "section": "Flows",
+   "display": "Deleted flow version #-2 \"Invoice Review\" for flow with Unique Name \"Invoice_Review\"",
+   "userId": "005000000000003AAA",
+   "delegate": null,
+   "namespace": null
+  },
+  {
+   "id": "0Ym000000009137AAA",
+   "secondsAgo": 3000000,
+   "action": "createdinteractiondefversion",
+   "section": "Flows",
+   "display": "Created flow version #1 \"Refund Request\" for flow with Unique Name \"Refund_Request\"",
+   "userId": "005000000000002AAA",
+   "delegate": null,
+   "namespace": null
+  },
+  {
+   "id": "0Ym000000009138AAA",
+   "secondsAgo": 2999990,
+   "action": "deletedinteractiondefversion",
+   "section": "Flows",
+   "display": "Deleted flow version #-1 \"Refund Request\" for flow with Unique Name \"Refund_Request\"",
+   "userId": "005000000000002AAA",
+   "delegate": null,
+   "namespace": null
+  },
+  {
+   "id": "0Ym000000009139AAA",
+   "secondsAgo": 2900000,
+   "action": "createdinteractiondefversion",
+   "section": "Flows",
+   "display": "Created flow version #1 \"Refund Request\" for flow with Unique Name \"Refund_Request\"",
+   "userId": "005000000000002AAA",
+   "delegate": null,
+   "namespace": null
+  },
+  {
+   "id": "0Ym000000009140AAA",
+   "secondsAgo": 2899990,
+   "action": "deletedinteractiondefversion",
+   "section": "Flows",
+   "display": "Deleted flow version #-1 \"Refund Request\" for flow with Unique Name \"Refund_Request\"",
+   "userId": "005000000000002AAA",
    "delegate": null,
    "namespace": null
   }

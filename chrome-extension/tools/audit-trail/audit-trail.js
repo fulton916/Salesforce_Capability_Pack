@@ -13,8 +13,12 @@ import {
   PERSON_FACET_HINT, SEARCH_LIMIT_NOTE, STALE_TEXT, ANOTHER_USER_TAG, MAX_HELD, STOPPING_TEXT, buildCoverage, coverageWords, continuationStart, widerSearches, choiceName, earlierChoiceText,
   coverageFits, readFor, personWords, whoLabel, id15, periodBounds, timeZoneName, formatLocal, formatUtc, highlightParts, emptyFilters, facetOptions, facetCountText,
   toggleChoice, hasFilters, filterChips, removeChip, clearFilters, sortEntries, topEntries, timeSpan, partialNote, statusLine, emptyText, progressText, personEmptied, focusAfterSearch,
-  BY_HINT, clearLabel, readLineText, ticketText, shownText, csvRows, matchCounts, readingStatusLine, matchBreakdown, chooseFocus, copyWithFallback, demoRecords, demoManyRecords, demoApi,
+  BY_HINT, KEEP_DAYS, clearLabel, readLineText, ticketText, shownText, csvRows, matchCounts, readingStatusLine, matchBreakdown, chooseFocus, copyWithFallback, demoRecords, demoManyRecords, demoApi,
 } from "./audit-trail-logic.js";
+import {
+  FLOW_NAMES_TYPE, NOT_RECORDED, FLOW_TIP, FLOW_COLUMNS, compareFlowNames, flowRows, flowRowsOutside, outsideCount, flowOutsideNote, emptyCarriesOutside, peopleNoteApplies, PEOPLE_NOTE, unrecordedCount, flowPersonNote, flowStatusLine, flowReadingLine, flowProgressText, flowPartialNote,
+  flowEmptyText, whenWords, whenUtcWords, isBetween, flowTicketText, flowShownText, flowCsvRows, flowWho, flowEvidenceLine, FLOW_PERSON_HINT,
+} from "./audit-trail-flownames.js";
 import { startLiveReload } from "../../shared/livereload.js";
 import { issueUrl, FEEDBACK_TOOLS, versionText } from "../../shared/feedback.js";
 
@@ -31,6 +35,9 @@ const FACET_ROWS = 100;
 // Demo only: ?demo=1&many=650000 makes that many made-up changes, so a very long list can be tried; ?demo=1&fail=1 loses the connection part way.
 const MANY = DEMO ? Math.min(Number.parseInt(params.get("many"), 10) || 0, 2000000) : 0;
 const COLUMNS = [["when", "When"], ["who", "Who"], ["section", "Area of Setup"], ["what", "What changed"], ["kind", "Kind of change"]];
+/** The page shows flow name changes (the search that is on screen was for that type), not the changes of the audit trail. */
+const flowView = () => state.asked?.type === FLOW_NAMES_TYPE;
+const columns = () => (flowView() ? FLOW_COLUMNS : COLUMNS);
 
 const $ = (sel, root = document) => root.querySelector(sel);
 
@@ -54,10 +61,12 @@ try { manifestVersion = chrome.runtime.getManifest().version; } catch { /* dev s
 // Kept in memory for this page only.
 const state = {
   api: null, demo: null, orgName: "",
+  keptChoice: null, // the "Which changes" choice made before Flow name changes was chosen (it is brought back with another type)
   choice: "by", // which changes to find for the picked person (the person itself is `filters.who.person`)
   entries: [], total: null, cov: null, ctx: null, cover: null, // what was found, and what it was asked for
   control: null, run: 0, reading: false, readQuery: null, readSig: "", was: "", asked: null, bounds: null, startedAt: 0, // readQuery, readSig, was: what the changes held were asked for
 
+  flow: { key: "", rows: [], outside: [] }, // flow name changes: the changes found inside the period, made again from the changes held when they change
   pipe: createPipeline(),
   filters: emptyFilters(), shown: [], base: [], rows: [], people: new Map(), counts: null, parsed: { include: [], exclude: [] },
   sort: { key: "when", dir: "desc" }, drawn: PAGE_ROWS, openSeq: null,
@@ -93,6 +102,28 @@ function keepFocus(container, rebuild, { prefer = null, fallback = null } = {}) 
   const target = (want !== null && nodes.find((n) => n.getAttribute("data-fk") === want)) || fallback;
   if (target && !target.hidden) target.focus({ preventScroll: true });
 }
+
+/** "Which changes" does not apply to flow name changes (only changes made by the person are listed), so its box is hidden for them. */
+const flowLocked = () => $("#type").value === FLOW_NAMES_TYPE; // the Person box follows the type chosen in the box now
+/** The progress line while it searches (flow name changes count name changes). */
+const progress = (o) => (flowView() ? flowProgressText(o) : progressText(o));
+/** True when the period chosen is wholly older than the 180 days Salesforce keeps. */
+const periodOldAll = () => { const to = state.bounds?.to; return !!to && to.getTime() <= state.startedAt - KEEP_DAYS * 86400000; };
+
+/** The list the filtering goes through: the changes held, or for flow name changes the name changes found in them (made again when the held changes or the search change). */
+function sourceList() {
+  if (!flowView()) return state.entries;
+  const complete = !state.reading && state.cov?.status === "complete";
+  const key = `${state.run}|${state.entries.length}|${complete}`;
+  if (state.flow.key !== key) {
+    const b = state.bounds;
+    const period = { fromMs: b?.from ? b.from.getTime() : null, toMs: b?.to ? b.to.getTime() : null, tz: TZ };
+    const changes = compareFlowNames(state.entries, { complete });
+    state.flow = { key, rows: flowRows(changes, period), outside: flowRowsOutside(changes, period) };
+  }
+  return state.flow.rows;
+}
+const feed = () => state.pipe.setSource(sourceList());
 
 const searchedInMemory = () => !!state.filters.who && state.filters.who.choice !== "by";
 /** What When and Type of change are set to now: a search is for exactly this. */
@@ -138,11 +169,18 @@ async function runSearch(keep) {
   } else {
     const bounds = periodNow();
     if (!bounds.ok) { showError(bounds.error); return; }
-    const asked = readFor(state.filters.who);
     const typeId = $("#type").value;
-    query = { from: bounds.from, to: bounds.to, type: typeId, userId: asked.userId, delegateUser: asked.delegateUser };
+    const flow = typeId === FLOW_NAMES_TYPE;
+    if (flow) forgetHiddenFilters(); // the lists and ticks are not shown for this type, so none left from an earlier search may hide a row
+    const asked = readFor(state.filters.who, typeId);
+    // Flow name changes need every flow change Salesforce keeps (earlier names), so the period is not in the query; the page lists only the changes inside it.
+    query = { from: flow ? null : bounds.from, to: flow ? null : bounds.to, type: typeId, userId: asked.userId, delegateUser: asked.delegateUser };
     state.bounds = bounds;
     state.asked = { period: $("#period").value, type: typeId };
+    state.flow = { key: "", rows: [], outside: [] };
+    if (!columns().some(([k]) => k === state.sort.key)) state.sort = { key: "when", dir: "desc" };
+    drawHead();
+    syncWho(false);
     state.readQuery = query;
     state.cover = asked.cover;
     state.readSig = choiceSig();
@@ -169,7 +207,7 @@ async function runSearch(keep) {
   setBusy(true);
   state.stopPressed = false;
   if (hadFocus) $("#stop").focus({ preventScroll: true }); // the button is hidden while it searches
-  $("#progress").textContent = progressText({ checked: state.entries.length, total: state.total, keep });
+  $("#progress").textContent = progress({ checked: state.entries.length, total: state.total, keep, ...(flowView() ? { found: 0 } : {}) });
   refilter();
   let result;
   try {
@@ -197,7 +235,7 @@ async function runSearch(keep) {
   const b = state.bounds;
   state.cov = buildCoverage({
     status: result.status, checked: state.entries.length, total: state.total, oldestMs: oldestHeld(),
-    fromMs: b?.from ? b.from.getTime() : null, toMs: b?.to ? b.to.getTime() : state.startedAt, toExclusive: !!b?.to, nowMs: state.startedAt,
+    fromMs: !flowView() && b?.from ? b.from.getTime() : null, toMs: !flowView() && b?.to ? b.to.getTime() : state.startedAt, toExclusive: !flowView() && !!b?.to, nowMs: state.startedAt,
   }, { maxHeld: MAX_HELD });
   if (result.problem) showError(result.problem.message, result.problem.raw);
   if (result.status === "failed" && state.entries.length === 0) { // nothing was found: only the error shows, and no older list stays on screen
@@ -229,6 +267,7 @@ function pump() {
   if (pumpTimer) return;
   pumpTimer = setTimeout(() => {
     pumpTimer = null;
+    feed();
     const idle = state.pipe.step(SLICE_MS);
     if (!idle) pump();
     scheduleRender(idle);
@@ -242,7 +281,8 @@ function scheduleRender(idle) {
   renderTimer = setTimeout(() => { renderTimer = null; render(); }, wait);
 }
 
-const whoOf = () => state.filters.who;
+/** The person as the search on screen uses them: flow name changes only list changes made by the person, whatever the box says now. */
+const whoOf = () => { const w = state.filters.who; return w && flowView() && w.choice !== "by" ? { person: w.person, choice: "by" } : w; };
 
 /** Start the filtering again after the person, the words or a filter changed (the unfinished pass is dropped), and draw what is there. */
 function refilter() {
@@ -251,7 +291,7 @@ function refilter() {
   $("#stale").textContent = fits ? "" : STALE_TEXT;
   $("#resultBody").hidden = !fits;
   if (!fits) { drawChips(); return; } // never show the old list under a label it does not match
-  state.pipe.setSource(state.entries);
+  feed();
   state.pipe.configure(whoOf(), state.filters);
   pump();
   scheduleRender(false);
@@ -267,6 +307,7 @@ function render() {
   $("#resultBody").hidden = !fits;
   drawEarlier();
   if (!fits) { drawChips(); return; }
+  feed();
   const p = state.pipe;
   const idle = p.idle;
   state.shown = p.shown;
@@ -276,12 +317,46 @@ function render() {
   state.parsed = p.parsed;
   state.rows = state.sort.key === "when" && state.sort.dir === "desc" ? state.shown.slice(0, state.drawn) : topEntries(state.shown, state.sort.key, state.sort.dir, state.drawn);
   drawReadLine();
+  drawFlowParts();
   drawPartial();
   drawChips();
-  if (idle) drawFacets();
+  if (idle && !flowView()) drawFacets();
   drawStatus(idle);
   if (tableIsCurrent()) drawMoreButton(); else drawTable();
-  if (state.reading) $("#progress").textContent = $("#stop").disabled ? STOPPING_TEXT : progressText({ checked: state.entries.length, total: state.total, found: hasFilters(state.filters) ? state.shown.length : null, keep: state.entries.length > 0 && !!state.readQuery?.olderOrEqualMs });
+  if (state.reading) $("#progress").textContent = $("#stop").disabled ? STOPPING_TEXT : progress({ checked: state.entries.length, total: state.total, found: flowView() || hasFilters(state.filters) ? state.shown.length : null, keep: state.entries.length > 0 && !!state.readQuery?.olderOrEqualMs });
+}
+
+/** What only flow name changes have: the note that everything is read, the person note, and no lists or ticks (they make no sense for this type). */
+function drawFlowParts() {
+  const flow = flowView();
+  $("#facets").hidden = flow;
+  $(".ticks").hidden = flow;
+  $("#table").classList.toggle("flowtable", flow);
+  // Name changes the period leaves out: said only when the search is over, and the nothing-found text says it itself when nothing is inside the period.
+  const settled = flow && state.pipe.idle && !state.reading && !!state.cov;
+  const more = settled && !emptyCarriesOutside({ cov: state.cov, total: state.flow.rows.length, oldAll: periodOldAll() }) ? flowOutsideNote(outsideNow()) : "";
+  $("#flowNote").hidden = !more;
+  $("#flowNote").textContent = more;
+  const note = flow ? flowPersonNote(unrecordedCount(state.flow.rows), whoOf()) : "";
+  $("#flowPerson").hidden = !note;
+  $("#flowPerson").textContent = note;
+}
+
+/** How many name changes the period leaves out that the person filter would list. */
+const outsideNow = () => outsideCount(state.flow.outside, whoOf());
+
+/** Before a flow name search: the lists and ticks that are not shown are emptied, and the person (if any) is "made by them". */
+function forgetHiddenFilters() {
+  const f = state.filters;
+  const fresh = emptyFilters();
+  f.section = fresh.section; f.kind = fresh.kind; f.person = fresh.person;
+  f.delegateOnly = false;
+  f.packageOnly = false;
+  state.choice = "by";
+  if (f.who && f.who.choice !== "by") f.who = { person: f.who.person, choice: "by" };
+  $("#delegateOnly").checked = false;
+  $("#packageOnly").checked = false;
+  syncWho(true);
 }
 
 /** When When or Type of change is not what the changes on screen were searched for, say so (the results stay). */
@@ -295,7 +370,7 @@ function drawEarlier() {
 /** The line under the results heading: the search, and which changes the person is picked for (it follows the Which changes box). */
 function drawReadLine() {
   if (!state.ctx) return;
-  $("#readLine").textContent = readLineText({ detail: state.readDetail, typeLabel: state.ctx.typeLabel, who: state.filters.who, tz: TZ });
+  $("#readLine").textContent = readLineText({ detail: state.readDetail, typeLabel: state.ctx.typeLabel, who: whoOf(), tz: TZ });
 }
 
 /** The coverage as it is now: a search still running is "running" (never complete). */
@@ -307,7 +382,7 @@ function coverageNow() {
 function drawPartial() {
   const cov = coverageNow();
   const can = !state.reading && !!state.cov && state.cov.canMore && sameChoice();
-  const note = cov ? partialNote({ ...cov, searched: searchedInMemory() }, TZ, { onPage: true, keepOk: can }) : null; // never name a button that is hidden
+  const note = cov ? (flowView() ? flowPartialNote(cov, TZ, { onPage: true, keepOk: can }) : partialNote({ ...cov, searched: searchedInMemory() }, TZ, { onPage: true, keepOk: can })) : null; // never name a button that is hidden
   $("#partialBox").hidden = !note;
   $("#partial").textContent = note || "";
   $("#keepGoing").hidden = !can;
@@ -316,10 +391,11 @@ function drawPartial() {
 function drawStatus(idle) {
   const n = state.entries.length;
   const status = $("#status");
-  const who = state.filters.who;
-  const about = who ? matchCounts(state.base) : null;
-  if (state.reading || !idle) status.textContent = readingStatusLine(state.shown.length, n, about, who?.choice);
-  else if (state.cov) status.textContent = statusLine(state.shown.length, n, state.cov, about, TZ, who?.choice);
+  const who = whoOf();
+  const flow = flowView();
+  const about = who && !flow ? matchCounts(state.base) : null;
+  if (state.reading || !idle) status.textContent = flow ? flowReadingLine(state.shown.length) : readingStatusLine(state.shown.length, n, about, who?.choice);
+  else if (state.cov) status.textContent = flow ? flowStatusLine({ shown: state.shown.length, total: state.flow.rows.length, checked: n, cov: state.cov, tz: TZ }) : statusLine(state.shown.length, n, state.cov, about, TZ, who?.choice);
   else status.textContent = "";
   $("#clear").hidden = !hasFilters(state.filters);
   $("#clear").textContent = clearLabel(state.filters);
@@ -329,6 +405,13 @@ function drawStatus(idle) {
   $("#searchAllTypes").hidden = true;
   if (!none) return;
   const typeId = state.asked?.type || DEFAULT_TYPE;
+  if (flow) {
+    $("#empty").textContent = flowEmptyText({
+      checked: n, cov: state.cov, tz: TZ, total: state.flow.rows.length, base: state.base.length, person: who ? personWords(who.person) : "",
+      oldAll: periodOldAll(), periodDetail: state.readDetail || "", unrecorded: unrecordedCount(state.flow.rows), outside: outsideNow(),
+    });
+    return;
+  }
   $("#empty").textContent = emptyText({
     checked: n, partial: state.cov.status !== "complete", filtered: hasFilters(state.filters), person: who ? personWords(who.person) : "", baseCount: state.base.length,
     baseSplit: who ? matchBreakdown(matchCounts(state.base)) : "", cover: coverageWords(state.cov, TZ),
@@ -343,7 +426,7 @@ function drawStatus(idle) {
 }
 
 function drawChips() {
-  const chips = filterChips(state.filters, state.people);
+  const chips = filterChips({ ...state.filters, who: whoOf() }, state.people);
   const box = $("#chips");
   box.hidden = chips.length === 0;
   keepFocus(box, () => box.replaceChildren(...chips.map((c) => el("button", { type: "button", "data-fk": `chip:${c.text}`, title: "Remove this filter", "aria-label": `Remove filter: ${c.text}`, text: c.text, onclick: () => { removeChip(state.filters, c.remove); syncControls(); state.drawn = PAGE_ROWS; refilter(); } }))), { fallback: $("#search") });
@@ -417,7 +500,7 @@ function drawFacet(name, firstNew = -1) {
 // ----- the table -----
 
 function drawHead() {
-  $("#headRow").replaceChildren(...COLUMNS.map(([key, label]) => {
+  $("#headRow").replaceChildren(...columns().map(([key, label]) => {
     const on = state.sort.key === key;
     return el("th", { "aria-sort": on ? (state.sort.dir === "desc" ? "descending" : "ascending") : "none" },
       el("button", {
@@ -434,14 +517,14 @@ function drawHead() {
   }));
 }
 
-const personLabel = (e) => (e.userId ? state.people.get(e.userId)?.label || whoLabel(e) : NO_USER);
+const personLabel = (e) => (e.flow ? (e.userId ? state.people.get(e.userId)?.label || flowWho(e) : NOT_RECORDED) : e.userId ? state.people.get(e.userId)?.label || whoLabel(e) : NO_USER);
 
 // Building 200 rows is a few thousand elements: on a slow computer that is one long block. So a table that nobody is
 // using with the keyboard is built in batches, and a table that is already on screen is not built again when nothing in it changed.
 const ROW_BATCH = 40;
 let tableToken = 0;
 /** What the rows on screen were built from: the same changes, words (for the marks), people (for the names) and open row. */
-const tableKey = () => `${state.filters.search}|${state.openSeq}`;
+const tableKey = () => `${flowView()}|${state.filters.search}|${state.openSeq}`;
 let drawnTable = null;
 function tableIsCurrent() {
   const d = drawnTable;
@@ -469,8 +552,8 @@ function drawTable(firstNew = -1) {
     const nodes = [];
     for (let i = from; i < to; i++) {
       const e = list[i];
-      nodes.push(entryRow(e));
-      if (e.seq === state.openSeq) nodes.push(detailRow(e));
+      nodes.push(e.flow ? flowTableRow(e) : entryRow(e));
+      if (e.seq === state.openSeq) nodes.push(e.flow ? flowDetailRow(e) : detailRow(e));
     }
     return nodes;
   };
@@ -517,6 +600,46 @@ function entryRow(e) {
       el("button", { type: "button", "data-fk": `r:${e.seq}:hide`, text: "Hide this kind", "aria-label": `Hide this kind: ${e.kind}`, onclick: (ev) => { ev.stopPropagation(); toggleChoice(state.filters, "kind", "exclude", e.kind); state.drawn = PAGE_ROWS; refilter(); } })));
 }
 
+/** One flow name change: when, who, the old and new name (told apart by their labels) with the flow's API name, and how it is known. */
+function flowTableRow(e) {
+  const f = e.flow;
+  const open = () => { state.openSeq = state.openSeq === e.seq ? null : e.seq; drawTable(); };
+  return el("tr", { class: `entry${e.seq === state.openSeq ? " open" : ""}`, onclick: open },
+    el("td", { class: `when${isBetween(f.rule) ? " between" : ""}`, "data-label": "When" }, el("button", { type: "button", class: "link", "data-fk": `r:${e.seq}:when`, "aria-expanded": String(e.seq === state.openSeq), onclick: (ev) => { ev.stopPropagation(); open(); } },
+      ...(isBetween(f.rule)
+        ? ["Between ", el("span", { class: "tm", text: formatLocal(f.evidence[0].ms, TZ) }), " and ", el("span", { class: "tm", text: formatLocal(f.evidence[1].ms, TZ) })] // the name of the button is the same words as whenWords gives
+        : [whenWords(e, TZ)]))),
+    el("td", { "data-label": "Who" }, hl(personLabel(e))),
+    el("td", { class: "what flowwhat", "data-label": "What changed" },
+      el("span", { class: "fn-line" }, el("span", { class: "fn-lab", text: "Old name" }), el("span", { class: "fn-name old" }, hl(f.oldName))),
+      el("span", { class: "fn-line" }, el("span", { class: "fn-lab", text: "New name" }), el("span", { class: "fn-name new" }, hl(f.newName))),
+      el("span", { class: "sub apiname" }, "Flow API name: ", hl(f.api))),
+    el("td", { class: "howcell", "data-label": "How it is known" }, f.how));
+}
+
+function flowDetailRow(e) {
+  const f = e.flow;
+  const status = el("span", { class: "copied-row", role: "status" });
+  const fb = el("div", { hidden: true });
+  const copy = async () => {
+    const text = flowTicketText(e, { orgName: state.orgName, tz: TZ });
+    const { copied } = await copyWithFallback(text, navigator.clipboard);
+    status.textContent = copied ? "Copied. Paste it into your ticket." : "";
+    showFallback(fb, text, !copied);
+  };
+  const basis = f.evidence.map((ev, i) => fact(i === 0 ? "Based on (first change in the audit trail)" : "Based on (second change in the audit trail)", flowEvidenceLine(ev, TZ)));
+  if (peopleNoteApplies(e)) basis.push(fact("About these people", PEOPLE_NOTE));
+  return el("tr", { class: "detailrow" }, el("td", { colspan: String(columns().length), class: "detail" },
+    el("dl", { class: "facts" },
+      fact("When (your time)", `${whenWords(e, TZ)} (${TZ})`), fact("When (UTC)", whenUtcWords(e)),
+      fact("Who", flowWho(e)), fact("Username", e.username),
+      fact("Old name", f.oldName), fact("New name", f.newName), fact("Flow API name", f.api), fact("How it is known", f.how), ...basis),
+    el("div", { class: "btns" },
+      el("button", { type: "button", "data-fk": `r:${e.seq}:d:copy`, class: "primary", text: "Copy for a ticket", onclick: copy }),
+      status),
+    fb));
+}
+
 function fact(label, value) {
   return value ? [el("dt", { text: label }), el("dd", { text: value })] : [];
 }
@@ -560,7 +683,7 @@ function showFallback(box, text, on) {
   ta.select();
 }
 
-const context = () => ({ ...state.ctx, who: state.filters.who, filters: state.filters, people: state.people, cov: { ...coverageNow(), searched: searchedInMemory() } });
+const context = () => ({ ...state.ctx, who: whoOf(), filters: state.filters, people: state.people, cov: { ...coverageNow(), searched: searchedInMemory() }, checked: state.entries.length, unrecorded: unrecordedCount(state.flow.rows), outside: flowView() && !state.reading && state.cov ? outsideNow() : 0 });
 
 /**
  * An export is made from the finished filter: the pass is run to its end first and the page is drawn from it, so the file,
@@ -569,7 +692,7 @@ const context = () => ({ ...state.ctx, who: state.filters.who, filters: state.fi
 function exportReady() {
   if (!state.ctx || (!state.reading && !state.cov)) return false;
   if (!coverageFits(state.cover, state.filters.who)) return false;
-  state.pipe.setSource(state.entries);
+  feed();
   state.pipe.configure(whoOf(), state.filters);
   state.pipe.finish();
   render();
@@ -579,7 +702,7 @@ const exportList = () => (state.sort.key === "when" && state.sort.dir === "desc"
 
 $("#copyShown").addEventListener("click", async () => {
   if (!exportReady()) return;
-  const text = shownText(exportList(), context());
+  const text = flowView() ? flowShownText(exportList(), context()) : shownText(exportList(), context());
   const { copied } = await copyWithFallback(text, navigator.clipboard);
   $("#copied").textContent = copied ? "Copied. Paste it into your ticket." : "";
   showFallback($("#copyFallback"), text, !copied);
@@ -602,7 +725,7 @@ function download(name, text, type) {
 
 $("#csv").addEventListener("click", () => {
   if (!exportReady()) return;
-  download(`setup_audit_trail_${stamp()}${state.reading || state.cov?.status !== "complete" ? "_not_complete" : ""}.csv`, toCsv(csvRows(exportList(), context())), "text/csv");
+  download(`setup_audit_trail_${stamp()}${state.reading || state.cov?.status !== "complete" ? "_not_complete" : ""}.csv`, toCsv(flowView() ? flowCsvRows(exportList(), context()) : csvRows(exportList(), context())), "text/csv");
 });
 
 // ---------- the boxes ----------
@@ -654,9 +777,20 @@ $("#period").addEventListener("change", () => {
 $("#type").replaceChildren(...CHANGE_TYPES.map((t) => el("option", { value: t.id, text: t.label })));
 $("#type").value = DEFAULT_TYPE;
 $("#type").addEventListener("change", () => {
-  const flows = $("#type").value === "flows";
-  $("#typeTip").hidden = !flows;
-  $("#typeTip").textContent = flows ? FLOWS_TIP : "";
+  const t = $("#type").value;
+  const tip = t === "flows" ? FLOWS_TIP : t === FLOW_NAMES_TYPE ? FLOW_TIP : "";
+  $("#typeTip").hidden = !tip;
+  $("#typeTip").textContent = tip;
+  if (t === FLOW_NAMES_TYPE) { // only changes made by the person can be listed for this type; the choice made before comes back when another type is chosen
+    if (state.keptChoice === null) state.keptChoice = state.choice;
+    state.choice = "by";
+    if (state.filters.who && state.filters.who.choice !== "by") { state.filters.who = { person: state.filters.who.person, choice: "by" }; state.drawn = PAGE_ROWS; if (searchedBefore()) refilter(); }
+  } else if (state.keptChoice !== null) {
+    state.choice = state.keptChoice;
+    state.keptChoice = null;
+    if (state.filters.who) { state.filters.who = { person: state.filters.who.person, choice: state.choice }; state.drawn = PAGE_ROWS; if (searchedBefore()) refilter(); }
+  }
+  syncWho(false);
 });
 $("#tzName").textContent = TZ;
 $("#search").setAttribute("title", SEARCH_HINT);
@@ -668,19 +802,20 @@ drawHead();
 /** Show or hide "Which changes", and (when `text`) put the picked person's words back in the box. */
 function syncWho(text) {
   const who = state.filters.who;
-  $("#choiceBox").hidden = !who;
+  const locked = flowLocked();
+  $("#choiceBox").hidden = !who || locked;
   $("#choiceHint").hidden = !who;
   if (who) {
     state.choice = who.choice;
     $("#choice").value = who.choice;
-    $("#choiceHint").textContent = who.choice === "by" ? BY_HINT : SEARCH_LIMIT_NOTE;
+    $("#choiceHint").textContent = locked ? FLOW_PERSON_HINT : who.choice === "by" ? BY_HINT : SEARCH_LIMIT_NOTE;
     drawReadLine();
   }
   if (text) $("#personInput").value = who ? personWords(who.person) : "";
 }
 
 function setPerson(p) {
-  state.filters.who = p ? { person: p, choice: state.choice } : null;
+  state.filters.who = p ? { person: p, choice: flowLocked() ? "by" : state.choice } : null;
   state.drawn = PAGE_ROWS;
   syncWho(true);
   if (searchedBefore()) refilter();

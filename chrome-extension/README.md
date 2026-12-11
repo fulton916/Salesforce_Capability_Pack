@@ -475,6 +475,8 @@ and nothing is saved.
 5. **Person**: after you pick one, choose **Changes made by them** (Salesforce looks for them in the whole period. It also finds changes where Salesforce recorded them as a second user, which happens with Login As; the exact meaning of that field is not proven, so the page claims no more), **Changes made to them** or **Both**. Salesforce cannot search for who a change was made to, so the last two read every change in the period and look for their Id, username, email or name. A match by name alone is marked "Matched by name only. It may be another person with this name." and counted apart from the sure ones (for "to" and "both"; with Changes made by them every match is sure): "6 changes may be about them. 0 are certain. 6 match by name only, so they could be about another person with the same name." **Changes made to them** does not look at who made the change (being the maker does not prove the name in the text is them). Another user recorded with a change is worded "Another user is recorded with this change (for example through Login As): <username>"; the page does not claim more.
 6. Narrow the results (none of this asks Salesforce anything): the words (all words, in any order, "quotes" for an exact phrase, a minus sign to leave one out; they match the plain name of the kind of change and Salesforce's own code); the lists **Area of Setup**, **Kind of change** and **Person** (tick to show only those, or **Hide**); the ticks **Only changes with another user recorded** and **Only changes from a managed package**. Salesforce's own codes get plain names from a fixed table (for example "Flow version created", "Picklist value added", "Apex class access turned on (permission set)"), or the code split into words when it is not in the table. Several codes can share one name (for example a field on a standard object and the same change on a custom object); the **Kind of change** list then has one row per name with the counts added up, and choosing or hiding it covers all its codes. Codes ending in "Custom" are fields on a custom object, shown as "(on a custom object or metadata type)". Tick **Show Salesforce's own codes** to see the codes (in the list too); the code is also in every opened row. The headings of the lists say, for example, "9 areas", "1 kind", "12 people". The type "Logging in as another user" covers Login As in Setup and the Login-As access codes (`suOrgAdmin%`, `suLog%`); the login and logout codes of both kinds read "Logged in as another user" and "Logged out as another user". A code in small letters only with no separators gets a space after its first verb ("Changed somethingelse"), or "Other change (<code>)" when it starts with none. Active filters show as chips (the person's chip reads "Made by: ..." style: "Changes made by them: X", "Changes made to them: X" or "Made by or to: X"). The Clear button names what it clears (for example "Clear the person, words and filters").
    When nothing is found the line above says only "Found 0 changes." and the box below says the one true thing for the search that was made: for a search asked for the person "Nothing found. X made no changes from A to B."; for a person picked after a search of everyone "Nothing found. None of the 370 changes from A to B were made by X." ("are about X", "were made by or are about X"); for a type of change "No changes of the type Flows from A to B." A chosen last day is shown as its last second ("2026-12-05 23:59:59"). Salesforce keeps about 180 days: a period that ended longer ago says "Salesforce keeps about 180 days of changes. This period is older than that, so there is nothing to search." (no search-everything button); one that only starts earlier adds "Salesforce keeps only about 180 days, so anything older than that is not in this list." to the finished line, the copy and the CSV.
+**Flow name changes** (a type of change, right after Flows): lists every flow whose name changed, with the old name, the new name, the flow's API name, when, who and how it is known. Salesforce does not write a "Renamed" line every time: each version of a flow keeps its own name, so this type compares the names a flow had, oldest first. It finds (1) Renamed lines with a different old and new name (the same line written twice within 2 seconds counts once), (2) a version saved again under a new name ("Version 2 was saved again under a new name": the "Created" line for a version that is still known, with another name than the line before it; the person is whoever wrote that Created line), (3) a new version saved under a name that differs from the closest lower version (a deleted version still tells its name; a version number used again after a deletion is handled), and (4) one version that shows another name later on an Activated or Deactivated line. Only (1), (2) and the version just below in (3) name a person; for (4) and for a jump over several versions the person is "Not recorded", and where nobody is recorded the page says that the people on the lines it is based on made those changes, not necessarily the name change. Lines like "Deleted flow version #-2" (a minus number) are not deletions: Salesforce writes them when someone saves over the same version, so they are ignored completely (a plain "Deleted flow version #2" is a real deletion). A Renamed line for the same new name between the pieces of evidence is shown instead. It always reads everything Salesforce keeps, whatever When says (the note under Type of change says so once), and lists only the changes inside the period (a change of the same version counts at its later time). When the period leaves out name changes that were found, one line near the results says how many ("15 more name changes are outside this period. To see them, choose Everything Salesforce keeps in When and press Search."; with a person picked it counts only theirs; it is also in the copied list and the CSV). A person picked works as "changes made by them" in memory; rows with nobody recorded are left out and the page says how many. The lists and ticks are hidden for this type, and choosing another type puts the Person box and the choice made before back. The column "How it is known" sorts by kind and then by version number. If not everything was read (a stopped search), name changes may be missing, but none is wrongly claimed: a new version is only listed when it was seen deleted or the flow was seen deleted, because an older line that was not read may have made the same version number before. Finding nothing is not proof that no name changed: the page only sees about 180 days and cannot see a name that changed before a flow's first change in the audit trail. Copy for a ticket, the copied list and the CSV carry the old name, new name, API name, how it is known and the changes it rests on. For the rows found by (3) over a jump of versions and by (4), the change happened somewhere between two pieces of evidence, so "When" there says "Between <first time> and <second time>" (table, opened row, ticket text and copied list), never one exact time; the CSV keeps one plain date in each of its first two columns (the later time, so Excel can sort), headed "When, or latest it can have changed (your time)" and "(UTC)" in this type, and has two extra columns "Earliest it can have changed (your time)" and "(UTC)", filled only for those rows. Sorting and the period stay on the later time. A line end inside a name is a space in the ticket text and the copied list.
+
 7. The table shows When (your time zone), Who, Area of Setup, What changed and Kind of change. Click a heading to sort. Click a row to open it: every fact, **Copy for a ticket**, **Only this kind** and **Only this person**. It draws 200 rows at a time with **Show 200 more**. **Copy the list shown** puts up to 100 changes in plain text; **Download the list shown (CSV for Excel)** gives every change that matches, in the current sort. Both start with the period, type of change, person and filters. A list that is not the whole period says so in the copy and in the file (also when it is made while the search is still running), and a copy or file is always made from the finished filter.
 
 It stays smooth with a very long list: the page works in small slices, drops an unfinished pass when you change a filter, and looks only at new changes while results arrive (tested with 650,000 changes: no slice over 100 ms, the result within a second).
@@ -482,7 +484,7 @@ It stays smooth with a very long list: the page works in small slices, drops an 
 What it reads (`SELECT` only): `SELECT Id, Action, Section, Display, CreatedDate, CreatedById, CreatedBy.Name, CreatedBy.Username, DelegateUser, ResponsibleNamespacePrefix FROM SetupAuditTrail WHERE ... ORDER BY CreatedDate DESC, Id DESC`. The first answer says how many changes the period has; later pages are asked for six at a time through the `-<offset>` ending of `nextRecordsUrl` and handed over in order (if the address has no such ending, one page at a time; a short or missing page is never called complete). A lost connection or a server error is tried again twice; a refusal is not. The period, the type of change (`Action LIKE '%flow%' OR ...` from a fixed list) and, for "Changes made by them", the person (`CreatedById = <Id> OR DelegateUser = <username>`) go in the query; Salesforce refuses a WHERE on Section and Display, so words are searched in memory. Salesforce keeps about 180 days.
 
 Try it: `python dev/dev_server.py --no-org`, then open
-<http://127.0.0.1:8765/tools/audit-trail/audit-trail.html?demo=1>. The demo has 487 made-up changes dated from the moment you open it (Riley Quinn recorded every way, a hidden maker, Login As, a flow that was renamed, a flow whose name changed with a new version and has no Renamed change, and texts such as `=...` and `<img ...>` that show as plain text), slow enough to try Stop and Keep searching. Add `&fail=1` to lose the connection part way (then Keep searching) and `&many=650000` for a very long made-up list (demo only).
+<http://127.0.0.1:8765/tools/audit-trail/audit-trail.html?demo=1>. The demo has 518 made-up changes dated from the moment you open it (Riley Quinn recorded every way, a hidden maker, Login As, a flow that was renamed, a flow whose name changed with a new version and has no Renamed change, and texts such as `=...` and `<img ...>` that show as plain text), slow enough to try Stop and Keep searching. Add `&fail=1` to lose the connection part way (then Keep searching) and `&many=650000` for a very long made-up list (demo only).
 
 ## Why does this case have this owner?
 
@@ -654,25 +656,38 @@ push it by policy.
 2. Click **Compare**. Each press reads the org again, so the result is current. While reading big
    groups the page shows "Step n of 5".
 
-The result starts with a sentence saying who has what, for example "Sales Rep has 4 things Sales
+The result starts with a sentence saying who has what, for example "Sales Rep has 3 things Sales
 Manager doesn't. Sales Manager has 21 things Sales Rep doesn't." or "Sales Manager has everything
-Sales Rep has, and 21 more." (or "Both groups have exactly the same access."). A muted line under it
+Sales Rep has, and 21 more." (or "Both groups have exactly the same access." when nothing differs at all; when neither group has extra but
+some things are set up differently, "Both groups give the same access, but 2 things are set up differently.",
+or, for a difference only in What's inside, "...but they are built from different permission sets or muting."). A muted line under it
 says what is counted: system permissions, objects, fields, apps and other access, and tabs, not
 permission sets. Under that:
 
-- **Where the groups differ:** one card per area, each with totals for both groups and the number of
-  things only one group has or that are set up differently. A card with no differences says
-  "✓ Same in both". Click a card to open its list.
-- **Worth a closer look:** broad access that only one group has (powerful system permissions, View
-  All / Modify All on objects). Check these first.
+- **What each group has extra:** a table with one row per area and one column per group. Each box
+  says how many things only that group has (or has more of) and names the first four in plain words,
+  for example "Account (Delete, View All)" or "Forecasts (shown by default)", then "and 12 more". Click
+  a box to open that list, showing exactly those rows. The area column shows the totals ("5 vs 6"),
+  "1 set up differently" for differences that are extra for neither group (a link to them), or
+  "✓ Same in both". What's inside is the last two rows, set apart by a thick line, and neither is
+  counted in the sentence above ("Not counted in the sentence above."): "Permission sets in the group"
+  (the permission sets only that group has) and "Removed by muting". The five rows above add up to the
+  numbers in that sentence. Removed by muting is not "extra": those people have less. Its box reads
+  "5 removed" with the names, has no group colour, and says "Nothing only here" when a group has none;
+  the row is left out when neither group has anything removed by muting. Items removed in both groups
+  but differently show "set up differently". Each box opens the What's inside list with exactly its rows.
+- **Powerful access that only one group has:** one block per group (powerful system permissions with a
+  plain sentence on what each lets people do, "Change every record" and "See every record" for objects,
+  with a link to those objects). It says so in one line when a group, or both, has none.
+- **Export report** (the button under the sentence at the top): see "The report" below.
 - **Notes** (folded away): anything the tool could not read, with what to do.
 
 The tabs, one list each:
 
 | Tab | Shows |
 |---|---|
-| Summary | org, name, API name, description, status, users assigned, permission sets in the group, muting permission set, and how many system permissions, objects, fields, apps and other access items, and tabs each group has. A row where the two groups differ is labelled **Different** |
-| System permissions | every system permission (Export Reports, View All Data…). Powerful ones are tagged |
+| Summary | org, name, API name, description, status, users assigned, permission sets in the group, muting permission set, and how many system permissions, objects, fields, apps and other access items, and tabs each group has. A row where the two groups differ is labelled: a count row says who has more ("Sales Manager has 5 more"); Org, Status and Muting permission set say **Different**; Name, API name and Description have no label. Search on this tab also matches the values of both groups (searching "sales" finds the Name row). A saved file with no status shows "Not recorded in the saved file" |
+| System permissions | every system permission (Export Reports, View All Data…). Powerful ones are tagged, with a short sentence on what they allow |
 | Objects | Read, Create, Edit, Delete, View All Fields, View All, Modify All per object |
 | Fields | No access / Read / Edit per field, in one collapsible block per object |
 | Apps and other access | apps, Visualforce pages, Apex classes, custom permissions, connected apps, named and external credentials, custom settings / metadata types, flows |
@@ -680,22 +695,38 @@ The tabs, one list each:
 | What's inside | "Permission sets in each group" (with license, and the muting permission set too), and "Removed by muting" (what muting removes, by kind) |
 
 Working with a list:
-- Each list shows **Only differences** until you choose **Everything**. Status words are "Only
-  <group name>", "Different" and "Same".
+- **Show** picks the rows: All differences (the start), "<group> has extra", Same in both, or
+  Everything, each with its count. On What's inside the two middle choices read "Only in <group>". The
+  choice is kept when you switch tabs. The tint and bold type in a row show which group has extra; the
+  Difference column says the same in words.
+- Most lists have one more control: Fields by **Object**, Apps and other access and What's inside by
+  **Type**, Objects by **Right** (Read ... Modify All). On What's inside the Type choices start with
+  "All permission sets" and "All removed by muting". System permissions and Objects have **Powerful
+  only**. Every number in these lists is the number of rows you get by choosing it, and Everything is never smaller than another Show choice. These start again when you switch tabs. Removed-by-muting rows are not tinted as "has extra".
+- **Search all lists** works on every tab and is kept when you switch; while it has text, the number on
+  each tab is how many rows match there. "Showing 12 of 340" and **Clear filters** appear when
+  anything is narrowed.
 - Click a column heading to sort (A to Z; click again for Z to A). Text ignores case, numbers sort by
   value, empty cells come last, and access columns sort from least to most access. The sort is
   remembered per list and is kept when you switch views or search.
 - Search ignores punctuation ("Account › Annual" finds Account's Annual Revenue) and opens matching
   objects in Fields.
 - "Show API names" prints the API name under every row. Labels are shown by default.
-- The number on each tab matches its card: things only one group has, plus things set up
-  differently.
+- The number on each tab is the number under All differences.
 
-**Download** saves a CSV that opens in Excel (it has a "Kind of item" column):
-- "This list, as shown (CSV for Excel)": the current view, with search and sort applied
-- "All differences (CSV for Excel)": the whole comparison, differences only
-- "Everything (CSV for Excel)": the whole comparison
+**Download** (above the list) has:
+- "This list, as shown (CSV for Excel)": the current view, with Show, search, narrowing and sort applied
 - "Save <group name> to a file": saves a group so you can load it later
+
+**The report** (button **Export report**, under the sentence at the top) is for handing the answer to a
+manager, an auditor or a colleague who cannot open the org and was not there. It is the whole comparison,
+whatever filters are on below ("Covers all differences, whatever filters are on below."):
+- "Print or save as PDF": opens your browser's print window with only the report (choose "Save as PDF" there). The suggested file name is the same as the other downloads. A report with more than 3,000 differences says so first, because it can take several seconds.
+- "Web page file, to send or keep (.html)": one file that opens in any browser, with no internet needed, no script and no outside links (`compare_<A>_vs_<B>_<date>.html`).
+- "All differences (CSV for Excel)": the whole comparison, differences only, without the Summary rows, so it has as many rows as the report's "All differences (n)" (it has a "Kind of item" column)
+- "Everything (CSV for Excel)": the whole comparison
+
+The report has, in order: the title and the two groups (API name, org and whether it is a sandbox, when it was read, users assigned, status; never the org address or Ids; "Loaded from a saved file" only for a side loaded from one); a red box "These results may be incomplete" with the full warnings (including one for each group that Salesforce has not finished updating), when there are any; the sentence and its explanation; "What each group has extra"; the powerful access only one group has (all of it, with the sentences); every difference, one section per area with the count in the heading, the Difference in words and the API name under each name (fields grouped by object, no cut at 2,000); the other notes; and "How to read this". It is on white paper with dark text whatever your browser's dark mode says, tables repeat their headings on each printed page, rows do not split across pages, a heading and its intro paragraph (never split) stay on the page where their table starts, and it fits A4 and Letter portrait. The two group colours are never the only sign.
 
 **Compare across orgs (sandbox vs production).** Save a group to a file, then load that saved group
 file on either side later, in another org or with no org at all. Items are matched by API name
@@ -1106,7 +1137,7 @@ or <http://127.0.0.1:8765/tools/user-access/user-access.html?demo=1> (two made-u
 <http://127.0.0.1:8765/tools/record-fields/record-fields.html?demo=1> (a made-up account with every kind of value) or
 <http://127.0.0.1:8765/tools/error-tracer/error-tracer.html?demo=1> (five made-up debug logs) or
 <http://127.0.0.1:8765/tools/who-grants/who-grants.html?demo=1> (a made-up org and three users) or
-<http://127.0.0.1:8765/tools/audit-trail/audit-trail.html?demo=1> (487 made-up audit trail changes).
+<http://127.0.0.1:8765/tools/audit-trail/audit-trail.html?demo=1> (518 made-up audit trail changes).
 
 ## Developing without reloading Chrome
 
@@ -1199,6 +1230,7 @@ Each tool has its own folder under `tools/`: `<tool>.html/.js/.css` is the page,
 | `tools/query/query-demo.js` | The made-up org behind `?demo=1` |
 | `tools/audit-trail/audit-trail.*` | The "Search the Setup Audit Trail" page (html, js, extra css on top of `shared/pack.css` and `shared/user-picker.css`) |
 | `tools/audit-trail/audit-trail-logic.js` | Period bounds, changes, the search words, the type-of-change list, the three pick lists and their counts, sorting, the honest wording, the copy text, the CSV rows and the demo's fake org. Pure, no browser APIs |
+| `tools/audit-trail/audit-trail-flownames.js` | The "Flow name changes" type: the comparison of the names a flow had, the rows, the words, the copy text and the CSV rows. Pure |
 | `tools/audit-trail/audit-trail-kinds.js` | The fixed table of plain names for Salesforce's own codes. Pure |
 | `tools/audit-trail/audit-trail-pipeline.js` | Filtering in small slices, so the page stays smooth with a very long list. Pure |
 | `tools/case-routing/case-routing.*` | The "Why does this case have this owner?" page (html, js, css on top of `shared/pack.css`) |
