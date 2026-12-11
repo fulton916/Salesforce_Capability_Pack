@@ -868,8 +868,8 @@ export async function run(test) {
     }
   });
 
-  await test("scan: no file in tools/ uses org-write, change-panel or the switch yet (the list below is extended by the piece that adds the first one)", () => {
-    const TOOLS_USING_CHANGES = ["login-check"]; // later pieces: add the tool folder names that may import shared/org-write.js and shared/change-panel.js
+  await test("scan: only the tool folders on the list below use org-write, change-panel or the switch (a later piece that adds one extends the list)", () => {
+    const TOOLS_USING_CHANGES = ["record-fields", "import-records", "login-check"]; // the tool folder names that may import shared/org-write.js and shared/change-panel.js
     const used = [];
     for (const f of sourceFiles()) {
       const rel = path.relative(ext(), f).replace(/\\/g, "/");

@@ -118,4 +118,11 @@ export const TOOLS = [
     group: "developer",
     context: true, // the page can start from the object of the Salesforce page that is open
   },
+  {
+    id: "import-records",
+    page: "tools/import-records/import-records.html",
+    title: "Import or update records",
+    description: "Correct existing records from an Excel sheet or a CSV file: match columns to fields, check every row, preview, save, and see what happened to each row",
+    group: "developer",
+  },
 ];

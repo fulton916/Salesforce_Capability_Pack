@@ -553,6 +553,27 @@ export function shortRead({ read, total, status, soql, items }) {
   };
 }
 
+/** The columns that can go to the Import or update records page: not a related record's field (Owner.Name), not `attributes`, not a child list. */
+export function handoverColumns(res, cols) {
+  return cols.filter((c) => !c.key.includes(".") && c.key !== "attributes" && !res.rows.some((r) => r[c.key] && typeof r[c.key] === "object"));
+}
+
+/** What the query page knows about the result, for shared/records-handover.js's handoverCheck: the one plain object, whether an Id column is there, whether
+ *  the result is made of aggregates, and how many rows are shown. */
+export function handoverFacts({ soql, tooling, res, cols, shownRows }) {
+  const items = res ? res.items : [];
+  return {
+    tooling: !!tooling, object: queryObject(soql || ""), hasId: !!res && cols.some((c) => c.key === "Id") && !res.countOnly,
+    hasAggregate: !!res && (res.countOnly || items.some((i) => i.kind === "count" || i.kind === "aggregate")), rowCount: shownRows,
+  };
+}
+
+/** The header and rows to hand over: the rows shown now (`indices`, after the filter and sort) in the columns that can go. Plain text cells. */
+export function handoverRows(res, cols, indices) {
+  const use = handoverColumns(res, cols);
+  return { header: use.map((c) => c.key), rows: indices.map((i) => use.map((c) => String(cellExport(res.rows[i][c.key])))) };
+}
+
 /** "1 row" / "4,000 rows". */
 export function rowsText(n) {
   return `${nf(n)} ${n === 1 ? "row" : "rows"}`;

@@ -38,7 +38,28 @@ export function confirmHint(plan, c, typed) {
 }
 
 const plural = (n, one, many) => `${n.toLocaleString("en-US")} ${n === 1 ? one : many}`;
-const clip = (s, n = 200) => (s.length > n ? s.slice(0, n) + "…" : s);
+const SHOWN_CHARS = 200;
+const clip = (s, n = SHOWN_CHARS) => (s.length > n ? s.slice(0, n) + "…" : s);
+/** The same line breaks for both sides when comparing and showing: Salesforce gives \r\n, a browser's text box gives \n. Display only; nothing sent or downloaded uses it. */
+export const sameBreaks = (s) => String(s ?? "").replace(/\r\n?/g, "\n");
+const looks = (s) => sameBreaks(s).replace(/\s+/g, " ").trim();
+export const INVISIBLE_TEXT = "Only spaces or line breaks are different.";
+/** One short sentence when the old and the new value differ only in something a person cannot see (trailing spaces, kinds of spaces, line breaks); "" otherwise. */
+export function invisibleNote(a, b) {
+  a = String(a ?? ""); b = String(b ?? "");
+  return a !== b && looks(a) === looks(b) ? INVISIBLE_TEXT : "";
+}
+/** The part of a long old and new value that the preview shows: [old, new]. Both get the same line breaks (\n) first. Each is cut at SHOWN_CHARS;
+ *  when both are the same for that long, both start a little before the first difference instead (with "…" on the side that was cut), so the
+ *  difference is in view. A value that is not cut is shown whole; a cut one has its whole text behind "Show all". */
+export function clipPair(a, b, n = SHOWN_CHARS) {
+  a = sameBreaks(a); b = sameBreaks(b);
+  if ((a.length <= n && b.length <= n) || a.slice(0, n) !== b.slice(0, n)) return [clip(a, n), clip(b, n)];
+  let d = n;
+  while (d < a.length && d < b.length && a[d] === b[d]) d++;
+  const from = Math.max(0, d - 30), cut = (s) => (from > 0 ? "…" : "") + s.slice(from, from + n) + (s.length > from + n ? "…" : "");
+  return [cut(a), cut(b)];
+}
 const exact = (v) => (v === null || v === undefined ? "null" : JSON.stringify(String(v)));
 
 // ---------- downloads (pure: they return the text of a CSV file) ----------
@@ -85,7 +106,16 @@ function el(tag, attrs = {}, ...kids) {
   for (const c of kids.flat()) if (c !== null && c !== undefined && c !== false) n.append(c instanceof Node ? c : document.createTextNode(String(c)));
   return n;
 }
-const table = (head, rows) => el("div", { class: "cp-wrap" }, el("table", {}, el("thead", {}, el("tr", {}, head.map((h) => el("th", { text: h })))), el("tbody", {}, rows.map((r) => el("tr", {}, r.map((c) => el("td", { text: c })))))));
+// On a narrow screen the CSS stacks each row (data-label names each cell); the roles keep it a table for a screen reader.
+const table = (head, rows) => el("div", { class: "cp-wrap" }, el("table", { role: "table" }, el("thead", { role: "rowgroup" }, el("tr", { role: "row" }, head.map((h) => el("th", { role: "columnheader", text: h })))), el("tbody", { role: "rowgroup" }, rows.map((r) => el("tr", { role: "row" }, r.map((c, i) => (c instanceof Node ? el("td", { role: "cell", "data-label": head[i] }, c) : el("td", { role: "cell", "data-label": head[i], text: c }))))))));
+/** A table cell for a value that may have been cut: the shown part, and when it was cut a "Show all" button that swaps in the whole text (text only). */
+function valueCell(shown, full) {
+  if (shown === full) return el("span", { class: "cp-valtext", text: full });
+  const text = el("span", { class: "cp-valtext", text: shown }), more = el("button", { type: "button", class: "mini", "aria-expanded": "false", text: "Show all" });
+  let all = false;
+  more.addEventListener("click", () => { all = !all; text.textContent = all ? full : shown; text.classList.toggle("cp-full", all); more.setAttribute("aria-expanded", String(all)); more.textContent = all ? "Show less" : "Show all"; });
+  return el("div", {}, text, " ", more);
+}
 
 function download(name, text) {
   const url = URL.createObjectURL(new Blob([text], { type: "text/csv;charset=utf-8" }));
@@ -115,9 +145,21 @@ function offNote() {
   return el("p", { class: "cp-off", role: "status", tabindex: "-1" }, OFF_TEXT.slice(0, at), link, OFF_TEXT.slice(at + mark.length));
 }
 
+/** What the preview table shows for one value: the stored value from the plan, always, with what a person recognises in front of it
+ *  when the tool gives that (a picklist's label, a lookup's name). The tool's text never replaces the stored value. */
+export function valueShown(describeValue, f, side) {
+  const raw = side === "old" ? f.oldText : f.newText;
+  let said;
+  try { said = describeValue?.(f, side); } catch { said = undefined; }
+  if (typeof said === "string" && said && said !== raw) return raw ? `${said} (${raw})` : said;
+  return raw || "(empty)";
+}
+
 /** Draws the panel for `plan` (from planUpdate / planCreate) inside `container`. Resolves to { destroy() } once drawn.
- *  options: onDone(result) after a save ends. */
-export async function mountChangePanel(container, plan, { onDone } = {}) {
+ *  options: onDone(result) after a save ends; onPress() the moment Save is pressed (before anything is read or sent); onStart() when the save begins
+ *  (after the switch was read again), then either onDone or onAbort() (the save could not be started after all, also when the switch was off at that moment);
+ *  describeValue(field, "old" | "new") -> text a person recognises, shown in front of the stored value. */
+export async function mountChangePanel(container, plan, { onDone, onPress, onStart, onAbort, describeValue } = {}) {
   container.replaceChildren();
   container.classList.add("change-panel");
   if (!(await readAllowChanges())) {
@@ -129,8 +171,8 @@ export async function mountChangePanel(container, plan, { onDone } = {}) {
   const changing = plan.rows.filter((r) => r.status === "change");
   const skipped = plan.rows.filter((r) => r.status === "blocked");
   const leave = (e) => { e.preventDefault(); e.returnValue = LEAVE_TEXT; return LEAVE_TEXT; };
-  let started = false, stopRequested = false, stopWatching = () => {}, focusTarget = null;
-  const showOff = () => { stopWatching(); window.removeEventListener("beforeunload", leave); container.replaceChildren(offNote()); container.firstChild.focus(); };
+  let started = false, destroyed = false, stopRequested = false, stopWatching = () => {}, focusTarget = null;
+  const showOff = () => { if (destroyed) return; stopWatching(); window.removeEventListener("beforeunload", leave); container.replaceChildren(offNote()); container.firstChild.focus(); };
 
   const heading = el("h2", { tabindex: "-1", text: `Review: ${plural(plan.counts.toSave, "record", "records")} to be ${verb}` });
   const org = el("p", { class: "cp-org" },
@@ -140,7 +182,11 @@ export async function mountChangePanel(container, plan, { onDone } = {}) {
   const counts = el("p", { class: "cp-counts", text: [`${plural(plan.counts.toSave, "record", "records")} will be ${verb}`, plan.counts.unchanged ? `${plural(plan.counts.unchanged, "record", "records")} already have these values` : "", skipped.length ? `${plural(skipped.length, "record", "records")} cannot be ${verb}` : ""].filter(Boolean).join(". ") + "." });
 
   const shown = changing.slice(0, SHOWN_RECORDS);
-  const previewRows = shown.flatMap((r) => r.fields.map((f, i) => [i === 0 ? r.name : "", f.label, ...(create ? [] : [clip(f.oldText || "(empty)")]), clip(f.newText || "(empty)")]));
+  const previewRows = shown.flatMap((r) => r.fields.map((f, i) => {
+    const o0 = create ? "" : valueShown(describeValue, f, "old"), n0 = valueShown(describeValue, f, "new"), o = sameBreaks(o0), n = sameBreaks(n0), [co, cn] = create ? ["", clip(n)] : clipPair(o, n);
+    const same = create ? "" : invisibleNote(o0, n0); // both sides have the same line breaks here, so a change of only a line break or a space is said in words
+    return [i === 0 ? r.name : "", f.label, ...(create ? [] : [valueCell(co, o)]), same ? el("div", {}, valueCell(cn, n), el("p", { class: "hint cp-invisible", text: same })) : valueCell(cn, n)];
+  }));
   const preview = changing.length
     ? el("div", {}, table(["Record", "Field", ...(create ? [] : ["Old value"]), "New value"], previewRows),
         changing.length > SHOWN_RECORDS ? el("p", { class: "hint", text: `Showing the first ${SHOWN_RECORDS} of ${changing.length.toLocaleString("en-US")} records. The download has all of them.` }) : null)
@@ -165,6 +211,7 @@ export async function mountChangePanel(container, plan, { onDone } = {}) {
   const progressBox = el("div", { class: "cp-progress", hidden: true }, progress, progressText, stopBtn);
   const results = el("div", { class: "cp-results", "aria-live": "off" });
   const error = el("p", { class: "error", role: "alert", hidden: true });
+  let confirmBox = null;
 
   const typed = () => ({ count: countBox.value, orgName: nameBox.value });
   const refresh = () => {
@@ -185,8 +232,12 @@ export async function mountChangePanel(container, plan, { onDone } = {}) {
   async function start() {
     if (started) return; // a second click or Enter does nothing
     started = true;
+    try { onPress?.(); } catch { /* the tool's listener must not break the panel */ }
     dropSecondClick();
-    if (!(await readAllowChanges())) { showOff(); return; } // the switch is read again now, not remembered from the preview
+    const on = await readAllowChanges(); // the switch is read again now, not remembered from the preview
+    if (destroyed) { try { onAbort?.(); } catch { /* the tool's listener must not break the panel */ } return; } // taken away while the switch was read: nothing is drawn or saved
+    if (!on) { showOff(); try { onAbort?.(); } catch { /* the tool's listener must not break the panel */ } return; }
+    try { onStart?.(); } catch { /* the tool's listener must not break the panel */ }
     saveBtn.disabled = false; saveBtn.setAttribute("aria-disabled", "true"); countBox.disabled = true; nameBox.disabled = true;
     error.hidden = true;
     progressBox.hidden = false; stopBtn.hidden = false;
@@ -208,13 +259,14 @@ export async function mountChangePanel(container, plan, { onDone } = {}) {
       progressBox.hidden = true;
       error.textContent = e instanceof WriteError ? e.plain : "The save could not be started.";
       error.hidden = false;
+      try { onAbort?.(); } catch { /* the tool's listener must not break the panel */ }
       if (e instanceof WriteError && (e.code === "NOT_CONFIRMED" || e.code === "RUN_ACTIVE")) { started = false; saveBtn.removeAttribute("aria-disabled"); countBox.disabled = false; nameBox.disabled = false; refresh(); countBox.focus(); }
-      else saveBtn.hidden = true;
+      else { saveBtn.hidden = true; confirmBox?.remove(); }
       return;
     }
     window.removeEventListener("beforeunload", leave);
     progressBox.hidden = true;
-    saveBtn.hidden = true; help.textContent = ""; // a save that has ended is not offered again, whatever the switch says later
+    saveBtn.hidden = true; help.textContent = ""; confirmBox?.remove(); // a save that has ended is not offered again, whatever the switch says later: no button and no confirm boxes
     showResult(result);
     try { onDone?.(result); } catch { /* the tool's listener must not break the panel */ }
   }
@@ -232,7 +284,7 @@ export async function mountChangePanel(container, plan, { onDone } = {}) {
       bad.length ? table(["Record", "Result", "Why", "Salesforce says"], bad.slice(0, SHOWN_RECORDS).map((r) => [r.name, RESULT_WORDS[r.status], r.reason, says(r)])) : null,
       bad.length > SHOWN_RECORDS ? el("p", { class: "hint", text: `Showing the first ${SHOWN_RECORDS} of ${bad.length.toLocaleString("en-US")} records with problems. The download has all of them.` }) : null,
       el("div", { class: "actions" }, dl, create ? null : el("span", { class: "hint", text: "The old-values file from before the save is still available above." })),
-      create ? null : el("p", { class: "hint", text: RESTORE_TEXT })].filter(Boolean));
+      create || !(s.saved || s.unknown) ? null : el("p", { class: "hint", text: RESTORE_TEXT })].filter(Boolean));
     focusTarget = head;
     head.focus();
   }
@@ -243,14 +295,14 @@ export async function mountChangePanel(container, plan, { onDone } = {}) {
     el("div", { class: "actions" }, oldBtn),
     el("details", { class: "cp-about" }, el("summary", { text: "About this file" }), el("p", { class: "hint", text: EXACT_TEXT })),
     plan.accessChecked === false ? el("p", { class: "hint cp-access", text: NO_ACCESS_CHECK_TEXT }) : null,
-    changing.length ? el("fieldset", { class: "cp-confirm" },
+    changing.length ? (confirmBox = el("fieldset", { class: "cp-confirm" },
       el("legend", { text: "Confirm" }),
       el("div", { class: "cp-field" }, el("label", { for: `${uid}-count`, text: `Type the number of records to ${create ? "create" : "change"} (${plan.confirm.count})` }), countBox),
       plan.confirm.needsOrgName ? el("div", { class: "cp-field" }, el("label", { for: `${uid}-name`, text: `This org is not a sandbox. Type its name (${plan.confirm.orgName})` }), nameBox) : null,
-      help, el("div", { class: "actions" }, saveBtn)) : null,
+      help, el("div", { class: "actions" }, saveBtn))) : null,
     error, progressBox, results].filter(Boolean));
   refresh();
   if (changing.length) countBox.focus(); else heading.focus();
-  stopWatching = watchAllowChanges(async () => { if (!started && !(await readAllowChanges())) showOff(); }); // never from the event's own value
-  return { destroy() { stopWatching(); window.removeEventListener("beforeunload", leave); container.replaceChildren(); } };
+  stopWatching = watchAllowChanges(async () => { if (!started && !(await readAllowChanges()) && !destroyed) showOff(); }); // never from the event's own value
+  return { destroy() { destroyed = true; stopWatching(); window.removeEventListener("beforeunload", leave); container.replaceChildren(); } };
 }

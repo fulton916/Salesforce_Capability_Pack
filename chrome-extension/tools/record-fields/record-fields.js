@@ -7,7 +7,8 @@ import { toCsv } from "../../shared/csv.js";
 import { startLiveReload } from "../../shared/livereload.js";
 import { issueUrl, FEEDBACK_TOOLS, versionText } from "../../shared/feedback.js";
 import { readRecord } from "./record-fields-read.js";
-import { DEMO_HINTS, IDS, demoFetch } from "./record-fields-demo.js";
+import { DEMO_HINTS, IDS, makeDemoFetch } from "./record-fields-demo.js";
+import { createEditor } from "./record-fields-edit.js";
 import { buildRows, filterRows, countText, topFacts, copyText, csvRows, guardedCount, guardNote, parseInput, createRunTracker, runLookup, recordHeading, errorWords, linkProblemText, notReturnedText, versionNoteText, EMPTY_WORD, HIDDEN_NOTE } from "./record-fields-logic.js";
 
 const params = new URLSearchParams(location.search);
@@ -39,6 +40,13 @@ try { manifestVersion = chrome.runtime.getManifest().version; } catch { /* dev s
 // Kept in memory for this page only.
 const state = { api: null, orgName: "", facts: null, rows: [], items: new Map(), shown: [], id: "" };
 const tracker = createRunTracker();
+// Changing values (only with "Allow changes to Salesforce" on): everything about it is in record-fields-edit.js. With the switch off it draws nothing.
+const editor = createEditor({
+  el, $, getState: () => state, locale: LOCALE,
+  rerender: async () => { const f = state.facts; if (f) { await editor.prepare(f); if (state.facts === f) render(); } }, // not when another record came meanwhile
+  // After a save: read the record again, keeping what is on screen (the save result) when that fails. Resolves to true when it was read.
+  reload: (id) => load(id, { keepSearch: true, keepResults: true }),
+});
 
 function showError(msg, raw) {
   const box = $("#error");
@@ -99,10 +107,12 @@ function rowItem(r) {
   }
   if (r.note) valueBox.append(el("div", { class: "fnote", text: r.note }));
   const canCopy = r.state === "value" && !r.file; // a file field holds no value to copy
-  return el("li", { class: "frow" },
+  const li = el("li", { class: "frow" },
     el("div", { class: "fname" }, el("span", { class: "flabel", text: r.label }), el("code", { class: "fapi", text: r.name }), el("span", { class: "ftype", text: r.typeText })),
     valueBox,
     el("div", { class: "fcopy" }, canCopy ? el("button", { class: "mini", type: "button", "aria-label": `Copy the value of ${r.label}`, text: "Copy", onclick: () => copy(r.shown, r.label, val) }) : null));
+  editor.decorate(r, li, valueBox);
+  return li;
 }
 
 function applyFilter() {
@@ -140,15 +150,22 @@ function render() {
   $("#copyFallback").hidden = true;
   $("#results").hidden = false;
   applyFilter();
+  editor.afterRender();
 }
 
 // ---------- reading ----------
 
 /** Start a lookup. The newest lookup wins: an older one that is still reading is dropped, whenever it answers. */
-function load(text, { keepSearch = false } = {}) {
+/** `from`: the button the person pressed (Refresh or Show). While reading it may be disabled or hidden, and the focus then falls to the page;
+ *  when the read ends and nothing usable has the focus, it goes back to that button, or to the error when reading failed. */
+const usable = (n) => !!n && n.isConnected && !n.disabled && !n.inert && !n.closest("[inert]") && n.checkVisibility?.() !== false;
+const focusLost = () => { const a = document.activeElement; return !a || a === document.body || !usable(a); };
+function giveFocusBack(target) { if (focusLost() && usable(target)) target.focus(); }
+function load(text, { keepSearch = false, keepResults = false, from = null } = {}) {
   const p = parseInput(text);
   showError("");
   if (p.error) {
+    editor.readFailed();
     // Nothing is being looked up, so nothing of an earlier record may stay on screen next to this sentence.
     tracker.cancel();
     state.facts = null;
@@ -157,28 +174,34 @@ function load(text, { keepSearch = false } = {}) {
     setProgress("");
     $("#refresh").disabled = false;
     showError(p.error);
+    giveFocusBack(from && $("#error"));
     return Promise.resolve(false);
   }
   $("#recordInput").value = p.id;
+  let read = false, failed = false; // read: true once this record was read and drawn
   return runLookup(tracker, p.id, (progress) => readRecord(state.api, p.id, { progress }), {
     onStart() {
       $("#refresh").disabled = true;
       if (!keepSearch) { $("#search").value = ""; $("#hideEmpty").checked = false; }
-      state.facts = null;
-      $("#results").hidden = true; // nothing from an earlier record stays on screen while this one is read
+      if (!keepResults) { state.facts = null; $("#results").hidden = true; } // nothing from an earlier record stays on screen while this one is read (a read after a save keeps the result of the save)
       setProgress("");
       showError("");
     },
     onProgress: setProgress,
-    onResult(facts) { state.facts = facts; state.id = facts.id; render(); },
-    onError(e) { const w = errorWords(e); showError(w.message, w.raw); },
-    onDone() { setProgress(""); $("#refresh").disabled = false; },
-  });
+    async onResult(facts) {
+      state.facts = facts; state.id = facts.id;
+      await editor.prepare(facts); // may this object be changed, and are the pending changes for this record?
+      if (state.facts === facts) { render(); read = true; } // not when another record was asked for meanwhile
+    },
+    onError(e) { failed = true; editor.readFailed(); const w = errorWords(e); showError(w.message, w.raw); },
+    onDone() { setProgress(""); $("#refresh").disabled = false; if (from) giveFocusBack(failed ? $("#error") : from); },
+  }).then(() => read);
 }
 
-$("#show").addEventListener("click", () => load($("#recordInput").value));
-$("#recordInput").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); load($("#recordInput").value); } });
-$("#refresh").addEventListener("click", () => { if (state.id) load(state.id, { keepSearch: true }); });
+// Asking for another record, or Refresh, first asks about changes that are not saved (editor.guard).
+$("#show").addEventListener("click", () => editor.guard(() => load($("#recordInput").value, { from: $("#show") })));
+$("#recordInput").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); editor.guard(() => load($("#recordInput").value, { from: $("#show") })); } });
+$("#refresh").addEventListener("click", () => { if (state.id) editor.guard(() => load(state.id, { keepSearch: true, from: $("#refresh") })); });
 let timer;
 $("#search").addEventListener("input", () => { clearTimeout(timer); timer = setTimeout(applyFilter, 120); });
 $("#hideEmpty").addEventListener("change", applyFilter);
@@ -233,10 +256,11 @@ function showOrg(o, host, via) {
 
 async function connect() {
   if (DEMO) {
-    state.api = new SfApi({ apiHost: "demo.invalid", sessionId: "demo", fetchImpl: demoFetch });
+    // base: the dev server's own address, the only address outside the extension that a change may be sent to (the made-up org answers it in memory)
+    state.api = new SfApi({ apiHost: "demo.invalid", sessionId: "demo", base: `${location.origin}/sf`, fetchImpl: makeDemoFetch() });
     $("#org").replaceChildren(el("span", { class: "badge demo", text: "DEMO" }), " Made-up org and records, no org connected");
     $("#demoHints").hidden = false;
-    $("#demoHintList").replaceChildren(...DEMO_HINTS.map(([id, text]) => el("li", {}, el("button", { class: "mini", type: "button", text: "Show", onclick: () => load(id) }), el("code", { text: id }), el("span", { text }))));
+    $("#demoHintList").replaceChildren(...DEMO_HINTS.map(([id, text]) => el("li", {}, el("button", { class: "mini", type: "button", text: "Show", onclick: () => editor.guard(() => load(id)) }), el("code", { text: id }), el("span", { text }))));
     return true;
   }
   try {
@@ -267,6 +291,7 @@ async function connect() {
 }
 
 async function start() {
+  await editor.init(); // reads the switch before the first record is drawn
   if (!(await connect())) return;
   const given = params.get("record") || (DEMO ? IDS.account : "");
   if (given) load(given); else $("#recordInput").focus();

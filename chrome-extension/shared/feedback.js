@@ -28,6 +28,7 @@ export const FEEDBACK_TOOLS = {
   audit: "Search the Setup Audit Trail (extension)",
   cases: "Why does this case have this owner? (extension)",
   query: "Run a query (SOQL) (extension)",
+  import: "Import or update records (extension)",
   menu: "Extension menu / other",
 };
 

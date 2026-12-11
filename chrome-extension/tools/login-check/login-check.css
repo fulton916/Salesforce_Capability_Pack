@@ -48,13 +48,6 @@
 #fixStatus:focus, #fixQuiet:focus, #fixDone:focus, #fixLate:focus { outline: 2px solid var(--link); outline-offset: 2px; }
 @media (max-width: 480px) {
   .fixbtn { width: 100%; }
-  /* the preview table (one row) is stacked so the old and the new value are not hidden to the right */
-  #fixPanel .cp-wrap { overflow-x: visible; border: 0; }
-  #fixPanel .cp-wrap table, #fixPanel .cp-wrap tbody, #fixPanel .cp-wrap tr, #fixPanel .cp-wrap td { display: block; width: auto; max-width: none; }
-  #fixPanel .cp-wrap thead { position: absolute; left: -9999px; }
-  #fixPanel > div > .cp-wrap td:nth-child(2)::before { content: "Field: "; }
-  #fixPanel > div > .cp-wrap td:nth-child(3)::before { content: "Old value: "; }
-  #fixPanel > div > .cp-wrap td:nth-child(4)::before { content: "New value: "; }
 }
 
 /* Narrow screens: each sign-in is a small block with its labels, instead of a cramped scrolling table. */

@@ -45,7 +45,7 @@ export function createFixer({ el, $, getState, describeUserLogin, readAgain, sho
     done.hidden = !noteLines.length;
   }
   function destroyPanel() {
-    if (panel) { try { panel.handle?.destroy(); } catch { /* gone */ } try { panel.watch?.disconnect(); } catch { /* gone */ } }
+    if (panel) { try { panel.handle?.destroy(); } catch { /* gone */ } }
     panel = null;
     host.replaceChildren();
     host.classList.remove("change-panel");
@@ -140,20 +140,16 @@ export function createFixer({ el, $, getState, describeUserLogin, readAgain, sho
     if (problem || !plan) { say(problem); focusIf(status); return; }
     say("");
     host.classList.add("change-panel");
-    const mineP = { handle: null, watch: null, key, user, started: false };
+    const mineP = { handle: null, key, user, started: false };
     panel = mineP;
-    watchSaving(mineP);
-    const handle = await mountChangePanel(host, plan, { onDone: (result) => finished(mineP, fix, facts, user, result) });
+    // The panel says when Save is pressed (before it reads the switch again), when the save could not start after all, and when it ended.
+    const handle = await mountChangePanel(host, plan, {
+      onPress: () => { mineP.started = true; lockPicker(true); },
+      onAbort: () => { mineP.started = false; lockPicker(false); },
+      onDone: (result) => finished(mineP, fix, facts, user, result),
+    });
     if (panel !== mineP || late()) { handle.destroy(); if (panel === mineP) destroyPanel(); else if (!panel) { host.replaceChildren(); host.classList.remove("change-panel"); } return; } // the person moved on while the panel was being drawn
     mineP.handle = handle;
-  }
-
-  /** The panel shows its progress box while a save runs: lock the user search then, and unlock it when the box goes away again. */
-  function watchSaving(p) {
-    if (typeof MutationObserver !== "function") return;
-    const sync = () => { const prog = host.querySelector(".cp-progress"); const on = !!prog && !prog.hidden; if (on) p.started = true; lockPicker(on); };
-    p.watch = new MutationObserver(sync);
-    p.watch.observe(host, { subtree: true, childList: true, attributes: true, attributeFilter: ["hidden"] });
   }
 
   async function finished(p, fix, facts, user, result) {
@@ -193,9 +189,7 @@ export function createFixer({ el, $, getState, describeUserLogin, readAgain, sho
       // A preview that is being made or an unused panel is dropped now (it was made under the other setting) and the focus goes to what replaces it.
       const midPreview = !saving && (statusText === PREVIEW_TEXT || (!!panel && !panel.started));
       epoch++; // an answer still on its way (a preview, the describe) is dropped
-      // The shared panel answers the same switch by itself (it puts its own "turned off" sentence in and focuses it, a moment later): wait for that, then take it away.
-      if (midPreview) await new Promise((r) => setTimeout(r, 0));
-      if (allowed !== on) return; // the switch moved again meanwhile: that change draws everything
+      // The shared panel answers the same switch by itself; a panel that was taken away (destroy) does nothing any more, so this can drop it at once.
       const a = document.activeElement;
       const refocus = midPreview && (lost() || host.contains(a) || rows.contains(a) || quiet.contains(a));
       if (midPreview) { destroyPanel(); say(""); }
