@@ -54,7 +54,7 @@
       <h2>Allow changes to Salesforce</h2>
       <label class="switch"><input type="checkbox" id="allow-switch"> Allow tools to change records in Salesforce</label>
       <p class="hint">Off by default. While it is off, every tool only reads your org. Tools that offer a change to records can save it only while this is on, and this counts for every Salesforce org you open in this browser, production too. Each change is shown to you first and needs your confirmation before anything is saved. Saved changes count as your own: they are made as the user you are signed in as, and Salesforce's own automation (flows, triggers, emails) runs as it would if you had typed them in.</p>
-      <p class="hint">Tools that use this today: All fields of this record (it can change a value that is not on the page layout, after you review it and confirm).</p>
+      <p class="hint">Tools that use this today: All fields of this record (it can change a value that is not on the page layout), Import or update records (it can update records, or create new ones, from a file), and Why can't this user log in? (it can unfreeze a frozen user or unlock a locked-out user, one user at a time; nothing else about the user can be changed). Each change is shown to you first and needs your confirmation.</p>
       <p id="allow-status" class="allow-status" role="status" aria-live="polite"></p>
     </section>
     <div class="row">

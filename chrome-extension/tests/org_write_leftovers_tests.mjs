@@ -102,6 +102,50 @@ export async function run(test) {
     assert.match(src, /saveBtn\.hidden = true; help\.textContent = ""/);
   });
 
+  await test("panel: after destroy() the panel does nothing: a switch answer that arrives late draws nothing, and a Save pressed just before it sends nothing", async () => {
+    const st = withSwitch(true);
+    await withPage(async ({ fireStorage }) => {
+      const org = createFakeOrg({ records: accounts(2) });
+      const mk = async (calls) => {
+        const plan = await planUpdate(org.api, upd(org, { Phone: "777" }));
+        const box = new El("div");
+        const handle = await mountChangePanel(box, plan, { onPress: () => calls.push("press"), onStart: () => calls.push("start"), onAbort: () => calls.push("abort"), onDone: () => calls.push("done") });
+        return { box, handle };
+      };
+      // 1. the switch is turned off, then the panel is taken away before its own answer arrives: nothing is written into the container
+      const realGet = st.get;
+      let release = null;
+      let calls = [];
+      let m = await mk(calls);
+      st.data[ALLOW_KEY] = false;
+      st.get = (k) => new Promise((r) => { release = () => r(realGet.call(st, k)); });
+      fireStorage();
+      await waitFor(() => release);
+      m.handle.destroy();
+      release();
+      await new Promise((r) => setTimeout(r, 30));
+      assert.equal(m.box.kids.length, 0, "no sentence is drawn after destroy");
+      st.get = realGet; st.data[ALLOW_KEY] = true;
+      // 2. Save is pressed (the boxes are right), the panel is taken away while the switch is read again: nothing is drawn or saved, onAbort says so
+      calls = [];
+      m = await mk(calls);
+      [...walk(m.box)].filter((n) => n.tagName === "input")[0].value = "2";
+      [...walk(m.box)].filter((n) => n.tagName === "input")[0].fire("input");
+      release = null;
+      st.get = (k) => new Promise((r) => { release = () => r(realGet.call(st, k)); });
+      byText(m.box, "button", "Save the changes").click();
+      assert.deepEqual(calls, ["press"], "the tool hears the press at once");
+      await waitFor(() => release);
+      m.handle.destroy();
+      release();
+      await new Promise((r) => setTimeout(r, 30));
+      assert.deepEqual(calls, ["press", "abort"], "no start and no done");
+      assert.equal(m.box.kids.length, 0);
+      st.get = realGet;
+      assert.ok([...org.records.values()].every((r) => r.Phone !== "777"), "nothing was saved");
+    });
+  });
+
   // ---------- 2. checkbox ----------
   await test("checkbox: clearing it (empty, null, undefined) is refused in the preview with a plain sentence, for updates and creates", async () => {
     withSwitch(true);

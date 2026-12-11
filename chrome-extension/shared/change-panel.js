@@ -171,8 +171,8 @@ export async function mountChangePanel(container, plan, { onDone, onPress, onSta
   const changing = plan.rows.filter((r) => r.status === "change");
   const skipped = plan.rows.filter((r) => r.status === "blocked");
   const leave = (e) => { e.preventDefault(); e.returnValue = LEAVE_TEXT; return LEAVE_TEXT; };
-  let started = false, stopRequested = false, stopWatching = () => {}, focusTarget = null;
-  const showOff = () => { stopWatching(); window.removeEventListener("beforeunload", leave); container.replaceChildren(offNote()); container.firstChild.focus(); };
+  let started = false, destroyed = false, stopRequested = false, stopWatching = () => {}, focusTarget = null;
+  const showOff = () => { if (destroyed) return; stopWatching(); window.removeEventListener("beforeunload", leave); container.replaceChildren(offNote()); container.firstChild.focus(); };
 
   const heading = el("h2", { tabindex: "-1", text: `Review: ${plural(plan.counts.toSave, "record", "records")} to be ${verb}` });
   const org = el("p", { class: "cp-org" },
@@ -234,7 +234,9 @@ export async function mountChangePanel(container, plan, { onDone, onPress, onSta
     started = true;
     try { onPress?.(); } catch { /* the tool's listener must not break the panel */ }
     dropSecondClick();
-    if (!(await readAllowChanges())) { showOff(); try { onAbort?.(); } catch { /* the tool's listener must not break the panel */ } return; } // the switch is read again now, not remembered from the preview
+    const on = await readAllowChanges(); // the switch is read again now, not remembered from the preview
+    if (destroyed) { try { onAbort?.(); } catch { /* the tool's listener must not break the panel */ } return; } // taken away while the switch was read: nothing is drawn or saved
+    if (!on) { showOff(); try { onAbort?.(); } catch { /* the tool's listener must not break the panel */ } return; }
     try { onStart?.(); } catch { /* the tool's listener must not break the panel */ }
     saveBtn.disabled = false; saveBtn.setAttribute("aria-disabled", "true"); countBox.disabled = true; nameBox.disabled = true;
     error.hidden = true;
@@ -301,6 +303,6 @@ export async function mountChangePanel(container, plan, { onDone, onPress, onSta
     error, progressBox, results].filter(Boolean));
   refresh();
   if (changing.length) countBox.focus(); else heading.focus();
-  stopWatching = watchAllowChanges(async () => { if (!started && !(await readAllowChanges())) showOff(); }); // never from the event's own value
-  return { destroy() { stopWatching(); window.removeEventListener("beforeunload", leave); container.replaceChildren(); } };
+  stopWatching = watchAllowChanges(async () => { if (!started && !(await readAllowChanges()) && !destroyed) showOff(); }); // never from the event's own value
+  return { destroy() { destroyed = true; stopWatching(); window.removeEventListener("beforeunload", leave); container.replaceChildren(); } };
 }

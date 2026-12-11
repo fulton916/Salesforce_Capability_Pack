@@ -38,7 +38,7 @@ One more switch, for testing the pack's change panel (shared/org-write.js) again
 Without it everything except GET is refused. With it, and only then, PATCH and POST to exactly
 /sf/services/data/vNN.N/composite/sobjects are forwarded (updating or creating records, at most 200 per request,
 allOrNone false, the header Sforce-Auto-Assign: FALSE required, a JSON body of at most 1 MB, no query string, same-origin and
-Host checks as for GET, and record types that are custom objects (ending in __c) or on the ordinary standard list read from shared/org-write.js). Nothing else is forwarded: no DELETE, no PUT, no other path, never the second org (/sf2/). The flag is
+Host checks as for GET, and record types that are custom objects (ending in __c) or on the ordinary standard list read from shared/org-write.js), plus one named exception: a UserLogin record may be updated, one record in the request, to set IsFrozen or IsPasswordLocked (one of them) to false (Unfreeze and Unlock on the login check page), and nothing else about it. Nothing else is forwarded: no DELETE, no PUT, no other path, never the second org (/sf2/). The flag is
 refused at start unless the org's OrganizationType, read from the org, is "Developer Edition" (so never production or a
 sandbox), and it cannot be combined with --no-org. /__changes tells a page whether the flag is on.
 
@@ -141,6 +141,24 @@ def _no_repeated_names(pairs):
     return dict(pairs)
 
 
+WRITE_USER_LOGIN = "UserLogin"
+WRITE_USER_LOGIN_FIELDS = ("IsFrozen", "IsPasswordLocked")
+WRITE_USER_LOGIN_ID = re.compile(r"^0Yw[a-zA-Z0-9]{12}(?:[a-zA-Z0-9]{3})?$")
+
+
+def user_login_refusal(method: str, recs: list, r: dict):
+    """Why a UserLogin record may not be forwarded, or None. Allowed: an update (PATCH) of exactly one record, which holds only its Id and
+    one of the two checkboxes IsFrozen / IsPasswordLocked, set to false (never true, never a text or a number). That is "Unfreeze" and "Unlock"."""
+    if method != "PATCH" or len(recs) != 1:
+        return "a UserLogin may only be updated, one record at a time"
+    if not isinstance(r.get("id"), str) or not WRITE_USER_LOGIN_ID.fullmatch(r["id"]):
+        return "a UserLogin Id must start with 0Yw"
+    fields = [k for k in r if k not in ("attributes", "id")]
+    if len(fields) != 1 or fields[0] not in WRITE_USER_LOGIN_FIELDS or r[fields[0]] is not False:
+        return "a UserLogin may only be changed by setting IsFrozen or IsPasswordLocked (one of them) to false"
+    return None
+
+
 def write_body_ok(method: str, raw: bytes):
     """True when `raw` is a body the dev server may forward for this method; otherwise a short reason. Fail-closed."""
     try:
@@ -162,7 +180,11 @@ def write_body_ok(method: str, raw: bytes):
         t = r["attributes"]["type"]
         if not isinstance(t, str) or len(t) > 80 or not WRITE_NAME.fullmatch(t):
             return "a record type is not a plain API name"
-        if not t.endswith("__c") and t not in WRITE_STANDARD:
+        if t == WRITE_USER_LOGIN:
+            why = user_login_refusal(method, recs, r)  # the one named exception: unfreeze or unlock one user, nothing else
+            if why:
+                return why
+        elif not t.endswith("__c") and t not in WRITE_STANDARD:
             return "a record type is not an ordinary business object or a custom object"
         if any(not isinstance(k, str) or (k not in ("attributes", "id") and not WRITE_NAME.fullmatch(k)) for k in r):
             return "a field name is not a plain API name"

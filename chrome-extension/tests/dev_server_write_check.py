@@ -208,6 +208,39 @@ check(st == 403, "flag: a Host that is not this server refused")
 st, _ = call(port, "PATCH", GOOD, upd, raw_headers=[("Transfer-Encoding", "chunked")])
 check(st in (411, 400, 403), "flag: chunked refused")
 check(len(seen) == 0, "flag: none of the refused requests reached the org")
+
+# the one named exception: a UserLogin may be unfrozen or unlocked (one record, one of two fields, only false) and nothing else
+UL = "0Yw000000000001AAA"
+def ul(**kw):
+    return {"allOrNone": False, "records": [{"attributes": {"type": "UserLogin"}, "id": UL, **kw}]}
+seen.clear()
+for good in ({"IsFrozen": False}, {"IsPasswordLocked": False}):
+    seen.clear()
+    st, _ = call(port, "PATCH", GOOD, ul(**good))
+    check(st == 200 and len(seen) == 1, f"flag: UserLogin {good} is forwarded")
+seen.clear()
+ul_bad = [
+    ("UserLogin freeze (true)", "PATCH", ul(IsFrozen=True)),
+    ("UserLogin lock (true)", "PATCH", ul(IsPasswordLocked=True)),
+    ("UserLogin text false", "PATCH", ul(IsFrozen="false")),
+    ("UserLogin number zero", "PATCH", ul(IsFrozen=0)),
+    ("UserLogin null", "PATCH", ul(IsFrozen=None)),
+    ("UserLogin both fields", "PATCH", ul(IsFrozen=False, IsPasswordLocked=False)),
+    ("UserLogin other field", "PATCH", ul(UserId="005000000000001AAA")),
+    ("UserLogin no field", "PATCH", ul()),
+    ("UserLogin create", "POST", {"allOrNone": False, "records": [{"attributes": {"type": "UserLogin"}, "IsFrozen": False}]}),
+    ("UserLogin create with id", "POST", ul(IsFrozen=False)),
+    ("UserLogin two records", "PATCH", {"allOrNone": False, "records": ul(IsFrozen=False)["records"] * 2}),
+    ("UserLogin and an account", "PATCH", {"allOrNone": False, "records": ul(IsFrozen=False)["records"] + upd["records"]}),
+    ("UserLogin other id prefix", "PATCH", {"allOrNone": False, "records": [{"attributes": {"type": "UserLogin"}, "id": "001000000000001AAA", "IsFrozen": False}]}),
+    ("UserLogin id with a long tail", "PATCH", {"allOrNone": False, "records": [{"attributes": {"type": "UserLogin"}, "id": UL + "AAA", "IsFrozen": False}]}),
+    ("a user", "PATCH", {"allOrNone": False, "records": [{"attributes": {"type": "User"}, "id": "005000000000001AAA", "IsActive": False}]}),
+    ("UserLogin lower case type", "PATCH", {"allOrNone": False, "records": [{"attributes": {"type": "userlogin"}, "id": UL, "IsFrozen": False}]}),
+]
+for name, m, b in ul_bad:
+    st, _ = call(port, m, GOOD, b)
+    check(st in (403, 405, 413) and st != 200, f"flag: refused: {name} ({st})")
+check(len(seen) == 0, "flag: none of the refused UserLogin requests reached the org")
 srv.shutdown()
 
 # 3. with the flag but no org: nothing is forwarded
