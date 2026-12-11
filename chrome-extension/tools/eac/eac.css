@@ -41,3 +41,16 @@
 .eac-load h5 { margin: 8px 0 4px; font-size: 1em; font-weight: 600; }
 .eac-warn-text { font-weight: 600; }
 
+/* "Add these people from here" (the one change this page can make; shared/change-panel.css draws the preview and the results panel) */
+.sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+.eac-add-host { margin: 8px 0 12px; }
+.eac-add-button { min-height: 32px; }
+.eac-add-nottried { margin: 8px 0; }
+.eac-add .change-panel { margin-top: 12px; }
+.eac-add-done { border: 1px solid var(--line); border-radius: var(--radius); padding: 12px 16px; margin: 12px 0; }
+.eac-add-done h3 { margin: 0 0 8px; font-size: 16px; }
+.eac-results { list-style: none; margin: 8px 0 12px; padding: 0; }
+.eac-results li { padding: 8px 0; border-top: 1px solid var(--line); overflow-wrap: break-word; }
+.eac-results .how { white-space: normal; }
+@media (max-width: 480px) { .eac-out button, .eac-add-button { width: 100%; } }
+

@@ -33,14 +33,24 @@
 // After a send nothing is ever retried. An answer that never arrives is reported as unknown (updates are read again to find out).
 // Stops: three groups in a row with problems, an expired login, a lost connection, the switch turned off, the Stop button.
 //
-// Named actions (NAMED_ACTIONS, plain frozen data): the only way to change an object that is not on the allow list. Two exist, both on
-//   UserLogin (key prefix 0Yw), the record that holds a user's frozen and locked-out state:
+// Named actions (NAMED_ACTIONS, plain frozen data; that table is the whole list of what each action may do): the only way to change an
+//   object that is not on the allow list. Three exist:
+//   On UserLogin (key prefix 0Yw), the record that holds a user's frozen and locked-out state:
 //     "unfreezeUser"  sets IsFrozen from true to false, "unlockUser" sets IsPasswordLocked from true to false.
 //   Only that direction, only that one field, exactly one record in a run, only an update, only when the caller names the action
 //   (without it UserLogin is refused like any object off the list, by `planUpdate`, `planCreate` and `canChangeObject`). The preview
 //   reads who the record belongs to (name, username, active or not) from the record's own UserId, here, and shows it as the row's name
 //   and in `plan.target`; the caller cannot supply it. `verifyRequest` knows the action and refuses any other request. Freezing,
 //   locking, passwords, activating and every other field stay impossible.
+//   On UserEmailCalendarSync (key prefix 0fm, Einstein Activity Capture's "who is in which configuration"):
+//     "addToEacConfiguration"  creates rows with exactly AssignedId (a user's Id, 005, never a profile) and ConfigurationId (063), both
+//   always there, the same configuration for every row, no user twice, at most 200 rows (one request). Only a create: no update, no
+//   ExternalId, no other field, no delete (the object has none). Right before the preview and again right before sending, this file reads
+//   the users (name, username, active) and ALL the assignments here (paged; never a WHERE or COUNT() on this object, which answer wrongly):
+//   a user who is already in the configuration is "nothing to do", one in another configuration is not added, an inactive or unreadable
+//   one is blocked, and whoever changed in between is not sent. What Salesforce answers to such a create has never been seen: a success
+//   whose Id is the placeholder 000000000000000AAA (or has none) is accepted, but it is only "accepted": the tool must read the assignments
+//   again afterwards, and only who is then in the configuration counts as added (`verifiedAfter` in the table).
 // Any other action name is refused.
 
 import { readAllowChanges } from "./menu-settings.js";
@@ -53,6 +63,12 @@ export const STOP_AFTER_BAD_GROUPS = 3;
 export const NAMED_ACTIONS = Object.freeze({ // name -> the one thing it may do. Read with `actionSpec` (own names only, so "__proto__" is nothing).
   unfreezeUser: Object.freeze({ object: "UserLogin", kind: "update", prefix: "0Yw", field: "IsFrozen", from: true, to: false }),
   unlockUser: Object.freeze({ object: "UserLogin", kind: "update", prefix: "0Yw", field: "IsPasswordLocked", from: true, to: false }),
+  addToEacConfiguration: Object.freeze({
+    object: "UserEmailCalendarSync", kind: "create", prefix: "0fm", maxRows: MAX_PER_REQUEST, verifiedAfter: true,
+    fields: Object.freeze(["AssignedId", "ConfigurationId"]), // exactly these two, both always there
+    valuePrefix: Object.freeze({ AssignedId: "005", ConfigurationId: "063" }), // a user (never a profile, 00e) and a configuration
+    same: "ConfigurationId", distinct: "AssignedId", // one configuration for the whole run, nobody twice
+  }),
 });
 /** The named action's fixed data, or null for anything that is not exactly the name of one (other types, inherited names, "__proto__"). */
 export function actionSpec(action) {
@@ -60,6 +76,7 @@ export function actionSpec(action) {
 }
 const ACTION_OBJECTS = new Set(Object.values(NAMED_ACTIONS).map((a) => a.object)); // objects only a named action may change
 const USER_ID = /^005[a-zA-Z0-9]{12}(?:[a-zA-Z0-9]{3})?$/;
+const actionFields = (spec) => (spec.kind === "create" ? spec.fields : [spec.field]); // the fields an action may set
 
 export class WriteError extends Error {
   constructor(code, plain) { super(plain); this.code = code; this.plain = plain; }
@@ -362,9 +379,11 @@ export function canUseAction(action, describe) {
   try {
     const spec = actionSpec(action);
     if (!spec) return { ok: false, why: "That kind of change is not available." };
-    const f = Array.isArray(describe?.fields) ? describe.fields.find((x) => x && x.name === spec.field) : null;
-    if (!describe || typeof describe !== "object" || describe.name !== spec.object || describe.queryable !== true || describe.keyPrefix !== spec.prefix || !f || f.type !== "boolean") return { ok: false, why: unreadable };
-    if (describe.updateable !== true || f.updateable !== true) return { ok: false, why: "Your Salesforce permissions do not allow you to do this." };
+    const create = spec.kind === "create", type = create ? "string" : "boolean"; // the add action's two fields are text fields
+    const fs = actionFields(spec).map((n) => (Array.isArray(describe?.fields) ? describe.fields.find((x) => x && x.name === n) : null));
+    if (!describe || typeof describe !== "object" || describe.name !== spec.object || describe.queryable !== true || describe.keyPrefix !== spec.prefix || fs.some((f) => !f || f.type !== type)) return { ok: false, why: unreadable };
+    const may = create ? "createable" : "updateable";
+    if (describe[may] !== true || fs.some((f) => f[may] !== true)) return { ok: false, why: "Your Salesforce permissions do not allow you to do this." };
     return { ok: true, why: null };
   } catch { return { ok: false, why: unreadable }; }
 }
@@ -412,7 +431,7 @@ function finishPlan(conn, kind, object, desc, ident, rows, snaps, fieldNames, ac
     counts: { total: rows.length, toSave: sendable, unchanged: rows.filter((r) => r.status === "unchanged").length, blocked: rows.filter((r) => r.status === "blocked").length },
     confirm: { count: sendable, needsOrgName: !ident.isSandbox, orgName: ident.orgName },
   });
-  const ids = new Set(rows.filter((r) => r.status === "change" && r.id).map((r) => r.id));
+  const ids = new Set(rows.filter((r) => r.status === "change" && (r.id || r.userId)).map((r) => r.id || key15(r.userId))); // a named create is checked by its users (first 15 characters)
   PLANS.set(plan, { conn, kind, object, desc, ident, rows, snaps, fieldNames, ids, fields: new Set(fieldNames), used: false, action, target });
   return plan;
 }
@@ -426,6 +445,7 @@ export async function planUpdate(api, input) {
     return Object.freeze({ id: typeof e.id === "string" ? e.id : null, values: plainRecord(e.values, "The values of a change") });
   });
   const spec = actionSpec(action);
+  if (spec && spec.kind !== "update") throw new WriteError("UNKNOWN_ACTION", "That kind of change is not available."); // a create action is not an update
   if (spec) { // a named action does exactly one thing: one record, its one field, the one new value (a boolean, nothing like "false" or 0)
     if (changes.length !== 1) throw new WriteError("BAD_ACTION", "This kind of change is done for one record at a time.");
     const keys = Object.keys(changes[0].values);
@@ -489,7 +509,9 @@ export async function planUpdate(api, input) {
 /** PREVIEW of a create. `records`: [{ FieldApiName: value }]. Nothing is read from the org except who and where. Copied first, like planUpdate. */
 export async function planCreate(api, input) {
   const { object, action, items: records } = takeInput(input, "records", "There is nothing to create.", (r) => plainRecord(r, "A record"));
-  if (action !== null) throw new WriteError("UNKNOWN_ACTION", "That kind of change is not available."); // every named action is an update
+  const spec = actionSpec(action);
+  if (action !== null && (!spec || spec.kind !== "create")) throw new WriteError("UNKNOWN_ACTION", "That kind of change is not available."); // an update action is not a create
+  if (spec) return planAdd(api, spec, action, object, records);
   const conn = connect(api);
   const desc = await begin(conn, "create", object, action);
   const names = [...new Set(records.flatMap((r) => Object.keys(r)))];
@@ -516,6 +538,85 @@ export async function planCreate(api, input) {
   return finishPlan(conn, "create", object, desc, ident, rows, rows.map(() => null), names);
 }
 
+// ---------- the named create: people into one Einstein Activity Capture configuration ----------
+const addRefused = (why) => new WriteError("BAD_ACTION", why);
+const hasPrefix = (v, prefix) => typeof v === "string" && ID.test(v) && v.startsWith(prefix);
+
+/** The whole request of a named create, checked against the action's table before anything is read from the org. Returns { configId, userIds }. */
+function checkAddInput(spec, object, records) {
+  if (object !== spec.object) throw new WriteError("UNKNOWN_ACTION", "That kind of change is not available.");
+  if (records.length > spec.maxRows) throw addRefused(`At most ${spec.maxRows} people can be added in one run (one request), and this has ${records.length.toLocaleString("en-US")}. Add them in parts of ${spec.maxRows}.`);
+  const want = [...spec.fields].sort().join();
+  const seen = new Set();
+  let configId = null;
+  for (const r of records) {
+    if (Object.keys(r).sort().join() !== want) throw addRefused(`Each person needs exactly ${spec.fields.join(" and ")}, nothing else.`);
+    for (const f of spec.fields) if (!hasPrefix(r[f], spec.valuePrefix[f])) throw addRefused(f === spec.distinct ? "Only a user (an Id that starts with 005) can be added here, not a profile or anything else." : "The configuration needs an Id that starts with 063.");
+    if (configId === null) configId = r[spec.same];
+    if (key15(r[spec.same]) !== key15(configId)) throw addRefused("Everyone in one run must go into the same configuration.");
+    if (seen.has(key15(r[spec.distinct]))) throw addRefused("A user appears twice in this run.");
+    seen.add(key15(r[spec.distinct]));
+  }
+  return { configId, userIds: records.map((r) => r[spec.distinct]) };
+}
+
+/** Reads, now, who these users are and every assignment of the object (paged; never a WHERE or COUNT() on it). Throws when either cannot be read. */
+async function readAddState(conn, spec, userIds) {
+  try {
+    const people = new Map();
+    for (const part of chunk(userIds, 100)) {
+      const { records } = await conn.query(`SELECT Id, Name, Username, IsActive, ProfileId FROM User WHERE Id IN (${part.map(soqlString).join(", ")})`);
+      for (const u of records) people.set(key15(u.Id), u);
+    }
+    const { records: assignments } = await conn.query(`SELECT Id, AssignedId, ConfigurationId FROM ${spec.object}`);
+    return { people, assignments };
+  } catch { throw new WriteError("NO_READ", "Who these people are, or who is in the configurations now, could not be read, so nothing can be shown for confirmation or saved."); }
+}
+
+/** What to do with one user right now: { status: "change" | "unchanged" | "blocked", code, reason, who }. `who` is null when the user cannot be read. */
+function addVerdict(userId, state, configId) {
+  const u = state.people.get(key15(userId));
+  const who = u && typeof u.Id === "string" && typeof u.Name === "string" && typeof u.Username === "string" && typeof u.IsActive === "boolean" ? { userId: u.Id, name: u.Name, username: u.Username, isActive: u.IsActive } : null;
+  if (!who) return { status: "blocked", code: "unreadable", reason: "This user could not be read (they may not exist, or you cannot see them), so they are not added.", who: null };
+  const mine = state.assignments.filter((a) => a && typeof a.AssignedId === "string" && (key15(a.AssignedId) === key15(userId) || (typeof u.ProfileId === "string" && key15(a.AssignedId) === key15(u.ProfileId))));
+  const valid = mine.filter((a) => typeof a.ConfigurationId === "string" && a.ConfigurationId);
+  if (valid.some((a) => key15(a.ConfigurationId) === key15(configId))) return { status: "unchanged", code: "already", reason: "Already in this configuration.", who };
+  if (valid.length) return { status: "blocked", code: "otherConfig", reason: "Already in another configuration. This does not move people: use Move.", who };
+  if (mine.length) return { status: "blocked", code: "unreadable", reason: "An assignment for this person could not be understood, so they are not added.", who };
+  if (!who.isActive) return { status: "blocked", code: "inactive", reason: "Inactive user: not added.", who };
+  return { status: "change", code: null, reason: "", who };
+}
+
+/** PREVIEW of a named create (planCreate with an action). The rows' names come from the User records read here, never from the caller. */
+async function planAdd(api, spec, action, object, records) {
+  const { configId, userIds } = checkAddInput(spec, object, records);
+  const conn = connect(api);
+  const desc = await begin(conn, "create", object, action);
+  const fields = checkFields(desc, "create", spec.fields);
+  const ident = await identityNow(conn).catch(() => { throw NO_IDENTITY(); });
+  const state = await readAddState(conn, spec, userIds);
+  const rows = records.map((r, index) => {
+    const v = addVerdict(r[spec.distinct], state, configId);
+    const row = { index, id: null, userId: r[spec.distinct], name: v.who ? whoText(v.who) : r[spec.distinct], status: v.status, code: v.code, reason: v.reason, fields: [] };
+    if (v.status === "change") row.fields = spec.fields.map((n) => ({ field: n, label: fields.get(n).label, type: fields.get(n).type, old: null, new: r[n], oldText: "", newText: r[n] }));
+    return row;
+  });
+  return finishPlan(conn, "create", object, desc, ident, rows, rows.map(() => null), [...spec.fields], null, action, Object.freeze({ configId }));
+}
+
+/** Before sending: who is still to be added, read again. `idxs` are plan rows; the rest are marked changed (with the reason). */
+async function recheckAdd(st, idxs, setRows) {
+  const spec = actionSpec(st.action);
+  const state = await readAddState(st.conn, spec, idxs.map((i) => st.rows[i].userId));
+  const send = [];
+  for (const i of idxs) {
+    const v = addVerdict(st.rows[i].userId, state, st.target.configId);
+    if (v.status === "change") send.push(i);
+    else setRows([i], "changed", `Changed since the preview, not added. ${v.reason}`, { code: v.code });
+  }
+  return send;
+}
+
 // ---------- confirmation ----------
 /** Whether what the person typed is right for this plan. `typed`: { count, orgName } (strings). Pure; the panel calls it to
  *  enable the Save button and `savePlan` calls it again. The number must match exactly (spaces around it are ignored);
@@ -535,6 +636,34 @@ export function checkConfirmation(plan, typed) {
 }
 
 // ---------- the one place a change is sent ----------
+/** An update action (unfreeze, unlock): exactly one record, its one field, its one new value. */
+function verifyUpdateAction(spec, records, plan, sentBefore) {
+  if (!Array.isArray(records) || records.length !== 1 || sentBefore !== 0) return "the action changes exactly one record";
+  if (!(plan.fields instanceof Set) || plan.fields.size !== 1 || !plan.fields.has(spec.field)) return "not the action's field";
+  const r0 = records[0];
+  if (!r0 || typeof r0 !== "object" || Object.keys(r0).sort().join() !== ["attributes", "id", spec.field].sort().join() || r0[spec.field] !== spec.to || typeof r0.id !== "string" || !r0.id.startsWith(spec.prefix)) return "not the action's one change";
+  return null;
+}
+
+/** A create action (add to a configuration): one request of at most `maxRows` records, each exactly the action's fields with the right kind of Id,
+ *  one configuration (the plan's), nobody twice, everybody one the preview showed. */
+function verifyAddRecords(spec, records, plan, sentBefore) {
+  if (!Array.isArray(records) || !records.length || records.length > spec.maxRows || sentBefore !== 0) return `an add is one request of at most ${spec.maxRows} records`;
+  if (!(plan.fields instanceof Set) || plan.fields.size !== spec.fields.length || !spec.fields.every((f) => plan.fields.has(f))) return "not the action's fields";
+  const config = plan.target?.configId;
+  if (!hasPrefix(config, spec.valuePrefix[spec.same]) || !(plan.ids instanceof Set)) return "the configuration of the preview is unknown";
+  const want = ["attributes", ...spec.fields].sort().join(), seen = new Set();
+  for (const r of records) {
+    if (!r || typeof r !== "object" || Object.keys(r).sort().join() !== want) return "not the action's fields";
+    for (const f of spec.fields) if (!hasPrefix(r[f], spec.valuePrefix[f])) return f === spec.distinct ? "not a user" : "not a configuration";
+    if (key15(r[spec.same]) !== key15(config)) return "another configuration than the preview's";
+    if (seen.has(key15(r[spec.distinct]))) return "a user twice";
+    seen.add(key15(r[spec.distinct]));
+    if (!plan.ids.has(key15(r[spec.distinct]))) return "a user the preview did not show";
+  }
+  return null;
+}
+
 /** The last check, on the request itself: why it must not be sent, or null. `plan`: { object, ids (the Ids the preview showed), fields (the checked fields) }. */
 export function verifyRequest(kind, object, records, plan, sentBefore) {
   if (kind !== "update" && kind !== "create") return "unknown kind";
@@ -545,10 +674,8 @@ export function verifyRequest(kind, object, records, plan, sentBefore) {
   if (!spec && typeof object === "string" && ACTION_OBJECTS.has(object)) return "an object only a named action may change";
   if (spec) {
     if (kind !== spec.kind || object !== spec.object) return "not what the action does";
-    if (!Array.isArray(records) || records.length !== 1 || sentBefore !== 0) return "the action changes exactly one record";
-    if (!(plan.fields instanceof Set) || plan.fields.size !== 1 || !plan.fields.has(spec.field)) return "not the action's field";
-    const r0 = records[0];
-    if (!r0 || typeof r0 !== "object" || Object.keys(r0).sort().join() !== ["attributes", "id", spec.field].sort().join() || r0[spec.field] !== spec.to || typeof r0.id !== "string" || !r0.id.startsWith(spec.prefix)) return "not the action's one change";
+    const why = spec.kind === "create" ? verifyAddRecords(spec, records, plan, sentBefore) : verifyUpdateAction(spec, records, plan, sentBefore);
+    if (why) return why;
   }
   if (!Array.isArray(records) || !records.length || records.length > MAX_PER_REQUEST) return "wrong number of records";
   if (!Number.isInteger(sentBefore) || sentBefore + records.length > MAX_PER_RUN) return "too many records in the run";
@@ -602,16 +729,17 @@ function classify(answer, n) {
 
 /** Whether the results are about what was sent. Updates: a result's id is the record sent at that place (first 15 characters); a failure
  *  may have no id. Creates: a success carries a plausible new Id (with the object's key prefix). */
-function answerFits(kind, results, sentIds, prefix) {
+function answerFits(kind, results, sentIds, prefix, spec = null) {
   return results.every((r, k) => {
     if (kind === "update") return r.id === undefined || r.id === null ? !r.success : typeof r.id === "string" && key15(r.id) === key15(sentIds[k]);
     if (!r.success) return true;
+    if (spec?.verifiedAfter) return r.id === undefined || r.id === null || (typeof r.id === "string" && ID.test(r.id)); // an Id (even a placeholder) or none: the answer is only "accepted", the page reads again
     return typeof r.id === "string" && ID.test(r.id) && (typeof prefix !== "string" || prefix.length !== 3 || r.id.startsWith(prefix));
   });
 }
 
 const blank = (st) => st.rows.map((r) => ({
-  index: r.index, id: r.id, name: r.name, newId: null, fields: r.fields,
+  index: r.index, id: r.id, userId: r.userId ?? null, code: r.code ?? null, name: r.name, newId: null, fields: r.fields,
   status: r.status === "change" ? "notsent" : "skipped", reason: r.status === "change" ? "Not sent." : r.reason, message: "", salesforceFields: [], errors: [],
 }));
 /** Every error Salesforce gave for one record (several validation rules can fail at once), kept whole. */
@@ -676,6 +804,9 @@ async function run(st, { onProgress, shouldStop, timeoutMs }) {
         if (reason) setRows([i], reason.startsWith("Changed") ? "changed" : "failed", reason); else send.push(i);
       }
     }
+    else if (kind === "create" && st.action) { // a named create: who is still to be added, read again right now
+      try { send = await recheckAdd(st, idxs, setRows); } catch { stop("the people could not be read again before saving", gi); break; }
+    }
     let bad = idxs.some((i) => out[i].status === "changed" || out[i].status === "failed");
     if (send.length) {
       if (!(await readAllowChanges())) { setRows(send, "notsent", "Not sent: changes to Salesforce were turned off in Settings."); stop("changes to Salesforce were turned off in Settings", gi + 1); settled += idxs.length; say(); break; }
@@ -685,11 +816,13 @@ async function run(st, { onProgress, shouldStop, timeoutMs }) {
       try { answer = await sendBatch(st, send, before, timeoutMs); } catch { /* the answer never came or could not be read */ }
       if (answer?.blocked) { setRows(send, "notsent", "Not sent: the request did not match the preview."); stop("the request did not match the preview, so nothing was sent", gi + 1); settled += idxs.length; say(); break; }
       let verdict = answer ? classify(answer, send.length) : { kind: "unknown" };
-      if (verdict.kind === "results" && !answerFits(kind, verdict.results, send.map((i) => st.rows[i].id), desc.keyPrefix)) verdict = { kind: "unknown" }; // an answer about other records is not trusted
+      if (verdict.kind === "results" && !answerFits(kind, verdict.results, send.map((i) => st.rows[i].id), desc.keyPrefix, actionSpec(st.action))) verdict = { kind: "unknown" }; // an answer about other records is not trusted
       if (verdict.kind === "results") {
         send.forEach((i, k) => {
           const res = verdict.results[k];
-          if (res.success) setRows([i], "saved", kind === "update" ? "Saved." : "Created.", { newId: kind === "create" ? res.id ?? null : null });
+          const spec = actionSpec(st.action);
+          if (res.success && spec?.verifiedAfter) setRows([i], "saved", "Accepted by Salesforce. Whether the person is really in the configuration is only known after reading it again.", { newId: typeof res.id === "string" && res.id.startsWith(spec.prefix) && !/^0{15}/.test(res.id) ? res.id : null }); // a placeholder Id is no Id
+          else if (res.success) setRows([i], "saved", kind === "update" ? "Saved." : "Created.", { newId: kind === "create" ? res.id ?? null : null });
           else { bad = true; const { reason, ...rest } = keepErrors(res.errors); setRows([i], "failed", reason, rest); }
         });
       } else if (verdict.kind === "refused") {

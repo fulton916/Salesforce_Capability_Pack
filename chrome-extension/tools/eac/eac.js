@@ -18,10 +18,13 @@ import {
   ALL_CONFIGS, configChoices, keepConfig, showChoices, showFor, scopeLine, NO_CONFIG_NEEDS_ALL_TEXT, toCsv,
 } from "../../shared/eac-logic.js";
 import { startLiveReload } from "../../shared/livereload.js";
+import { createAdder } from "./eac-add.js";
+import { createDemoEacOrg, demoRawFrom, DEMO_HINTS } from "./eac-demo-org.js";
 import { issueUrl, FEEDBACK_TOOLS, versionText } from "../../shared/feedback.js";
 
 const params = new URLSearchParams(location.search);
 const DEMO = params.has("demo");
+const CHANGES = DEMO && params.has("changes"); // the demo with the made-up org behind "Add these people from here" (the dev server then also turns the switch on)
 const DEV = params.has("dev"); // served by dev/dev_server.py, which forwards API calls to the org
 const HOST = params.get("host");
 
@@ -43,7 +46,7 @@ function el(tag, attrs = {}, ...children) {
 }
 
 const state = {
-  api: null,
+  api: null, demoOrg: null,
   eac: { rows: [], profileAssignments: [], profileRows: [], noConfig: null, sel: new Map(), plan: null, notFound: [], demoUsers: [], demoPermissions: [], accessNote: "", note: "", config: ALL_CONFIGS, show: "all", search: "", showApi: false, loaded: false, limits: new Map() },
 };
 
@@ -70,6 +73,7 @@ const stamp = () => new Date().toISOString().slice(0, 16).replace(/[-:T]/g, "");
 async function connect() {
   if (DEMO) {
     $("#org").replaceChildren(el("span", { class: "badge demo", text: "DEMO" }), " Made-up sample users, no org connected");
+    if (CHANGES) { $("#eacDemoHints").hidden = false; $("#eacDemoHintList").replaceChildren(...DEMO_HINTS.map((h) => el("li", { text: h }))); }
     return;
   }
   let session = null;
@@ -111,7 +115,12 @@ const NO_CONFIG_KEY = "\u0000noConfig";
 
 async function loadEacRaw() {
   if (DEMO) {
-    const raw = await (await fetch("../../samples/eac_all_demo.json")).json();
+    let raw = await (await fetch("../../samples/eac_all_demo.json")).json();
+    if (CHANGES) { // a made-up org in memory holds the assignments, so "Add these people from here" and the reading again afterwards run the real code on it
+      state.demoOrg ||= createDemoEacOrg(raw);
+      state.api = state.demoOrg.api;
+      raw = demoRawFrom(raw, state.demoOrg);
+    }
     eac.demoUsers = raw.users || [];
     eac.demoPermissions = raw.permissionAssignments || [];
     return raw;
@@ -133,6 +142,7 @@ async function showEveryone() {
     });
     // A fresh read: the old picks may no longer be true, so start the change again.
     eac.sel = new Map(); eac.notFound = []; eac.plan = null;
+    adder.drop({ forget: true }); // an old preview is never saved after new data was read; people sent earlier are read, not remembered
     $("#eacPreviewBox").hidden = true; $("#eacPasteResult").replaceChildren(); $("#eacPasteStatus").textContent = "";
     renderEac();
   } catch (e) {
@@ -330,8 +340,37 @@ $("#eacCsvNoConfig").addEventListener("click", () => download(`email_calendar_no
 
 const TYPED = "__typed";
 
+/** While a save runs, the picks and the buttons that would change what is being saved cannot be used. */
+function lockPage(on) {
+  for (const id of ["eacLoad", "eacPreview", "eacAction", "eacTarget", "eacTargetId", "eacSelShown", "eacSelClear", "eacPasteGo", "eacPaste"]) $(`#${id}`).disabled = on;
+  $("#eacGroups").inert = on;
+}
+
+/** After a save: the page's own lists are read again (the picks stay). Resolves to the assignment rows now in the org, or null when they could not be read completely. */
+async function refreshAfterAdd() {
+  try {
+    const raw = await loadEacRaw();
+    const built = buildEacRows(raw);
+    eac.config = keepConfig(built.rows, eac.config);
+    Object.assign(eac, { rows: built.rows, profileAssignments: built.profileAssignments, profileRows: built.profileRows, noConfig: built.noConfig, accessNote: raw.accessNote || "", loaded: true, note: raw.partial || "", limits: new Map() });
+    renderEacSummary();
+    drawTargetChoices();
+    renderEacGroups();
+    return raw.partial ? null : raw.assignments || []; // a part that could not be read must never look like "nobody is in it"
+  } catch { return null; }
+}
+
+const adder = createAdder({
+  el, $, download, lockPage,
+  getApi: () => state.api,
+  describeObject: () => (DEMO ? state.api.get(`/services/data/v${state.api.apiVersion}/sobjects/UserEmailCalendarSync/describe/`) : state.api.describe("UserEmailCalendarSync")),
+  refresh: refreshAfterAdd,
+  previewAgain: () => runPreview(),
+});
+
 function selectionChanged() {
   eac.plan = null;
+  adder.drop(); // another list, configuration or kind of change: an old preview can no longer be saved
   $("#eacPreviewBox").hidden = true;
   const n = eac.sel.size;
   $("#eacSelCount").textContent = `${num(n)} ${n === 1 ? "row" : "rows"} picked`;
@@ -370,8 +409,7 @@ function renderProfileList() {
 }
 
 /** Rebuild the action and configuration lists after a read. Keeps what was chosen when it is still there. */
-function renderChangeControls() {
-  $("#eacChangeNote").textContent = READ_ONLY_NOTE;
+function drawTargetChoices() {
   const known = knownConfigs(eac.rows, eac.profileRows);
   const keep = $("#eacTarget").value;
   $("#eacTarget").replaceChildren(
@@ -379,6 +417,11 @@ function renderChangeControls() {
     ...known.map((c) => el("option", { value: c.id, text: `${c.name} (${num(c.count)} ${c.count === 1 ? "user" : "users"})` })),
     el("option", { value: TYPED, text: "A configuration Id I type…" }));
   if ([...$("#eacTarget").options].some((o) => o.value === keep)) $("#eacTarget").value = keep;
+}
+
+function renderChangeControls() {
+  $("#eacChangeNote").textContent = READ_ONLY_NOTE;
+  drawTargetChoices();
   $("#eacTargetWrap").hidden = !ACTIONS[chosenAction()]?.needsTarget;
   renderTargetHelp();
   renderProfileList();
@@ -447,16 +490,20 @@ function nameList(items) {
 }
 
 /** One table to load: copy, download, and its own steps in Salesforce Inspector. */
+let addMounted = false; // set when this preview has an Add list with "Add these people from here" under it
 function renderLoad(plan, load, part) {
   const status = el("span", { role: "status" });
   const holder = el("div", {});
   const n = load.rows.length;
+  const out = el("div", { class: "eac-out" },
+    el("button", { class: plan.action === "add" ? "" : "primary", text: `Copy for Salesforce Inspector: ${load.label}`, onclick: () => copyOut(load.text, "text", holder, status) }),
+    el("button", { text: `Download CSV (Data Loader): ${load.label}`, onclick: () => download(changeFileName(plan.action, stamp(), part), load.csv, "text/csv") }),
+    status);
+  const addHost = plan.action === "add" && load.key === "add" ? el("div", { class: "eac-add-host" }) : null; // Move's last step also adds, but only Add can be done from here
+  if (addHost) { addMounted = true; adder.mount(plan, addHost, out); }
   return el("div", { class: "eac-load" },
     el("h5", { text: `${load.label} (${num(n)} ${n === 1 ? "row" : "rows"})` }),
-    el("div", { class: "eac-out" },
-      el("button", { class: "primary", text: `Copy for Salesforce Inspector: ${load.label}`, onclick: () => copyOut(load.text, "text", holder, status) }),
-      el("button", { text: `Download CSV (Data Loader): ${load.label}`, onclick: () => download(changeFileName(plan.action, stamp(), part), load.csv, "text/csv") }),
-      status),
+    out, addHost,
     holder,
     el("ol", { class: "eac-steps" }, inspectorSteps(load).map((t) => el("li", { text: t }))));
 }
@@ -473,6 +520,12 @@ function renderSteps(plan, steps, prefix) {
 }
 
 function renderPreview(plan) {
+  addMounted = false;
+  renderPreviewBox(plan);
+  if (!addMounted) adder.drop(); // no Add list under this preview: nothing of an earlier one is kept
+}
+
+function renderPreviewBox(plan) {
   const box = $("#eacPreviewBox");
   box.hidden = false;
   box.replaceChildren();
@@ -590,6 +643,7 @@ selectionChanged();
 
 connect();
 startLiveReload();
+adder.init();
 
 // Header links to GitHub's new-issue form. Only tool, extension version and browser go in the link.
 {

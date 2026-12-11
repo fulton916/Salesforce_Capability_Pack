@@ -95,7 +95,7 @@ export const TOOLS = [
     id: "eac",
     page: "tools/eac/eac.html",
     title: "Einstein Activity Capture (email and calendar)",
-    description: "See who is in each configuration and who is not connected; prepare adds, moves and removes for Salesforce Inspector",
+    description: "See who is in each configuration and who is not connected; prepare adds, moves and removes for Salesforce Inspector, or add users to a configuration from the page when changes are allowed",
   },
   {
     id: "page-details",

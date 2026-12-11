@@ -3,8 +3,9 @@
 
 // Build Einstein Activity Capture changes as text (issue #42). Pure: no browser or network APIs, and nothing here writes to the org.
 //
-// The extension only READS. It prepares rows for the admin to load themselves: pasted into Salesforce Inspector's Data Import,
-// or downloaded as a CSV for Data Loader.
+// This file only prepares text. It prepares rows for the admin to load themselves: pasted into Salesforce Inspector's Data Import,
+// or downloaded as a CSV for Data Loader. Only Add can also be done from the page (eac-add.js, with "Allow changes to Salesforce" on, after a
+// preview and a typed confirmation); Move and Remove need deletes, which this extension never does.
 //   Add     insert  UserEmailCalendarSync    AssignedId, ConfigurationId
 //   Remove  delete  PermissionSetAssignment  Id   (the user's own assignments that grant Einstein Activity Capture)
 //   Move    Remove, then give the permission back (insert PermissionSetAssignment), then Add to the target
@@ -53,7 +54,7 @@ export const NOT_VERIFIED_NOTE = "We have not verified this load in a real org. 
 export const NO_UNDO_ADD = "To undo an add, read again and use Remove.";
 export const AFTER_STEP = "Then click Pull data again here to check the result.";
 export const INSPECTOR_UNVERIFIED = "The menu words are how Salesforce Inspector names them, as far as we know. We have not checked them in your version.";
-export const READ_ONLY_NOTE = "This page does not change anything in your org. You load the text yourself, in the step below.";
+export const READ_ONLY_NOTE = "This page does not change anything in your org by itself. You load the text yourself, in the step below. Only an Add can also be done from here, and only when \"Allow changes to Salesforce\" is on in Settings: after a preview and your confirmation. Move and Remove are never done from here.";
 export const HOW_REMOVE_WORKS = "A user in a configuration of more than 500 users leaves it when their Einstein Activity Capture permission is removed. So Remove deletes the permission assignments that give them that permission. Data Loader cannot remove the configuration row itself.";
 export const GIVE_BACK_NOTE = "Giving the permission back does not put them back in the configuration by itself. Add them to the configuration as well.";
 export const MOVE_ORDER_NOTE = "Load each step only after the one before has finished. After step 1, click Pull data again to check that they have left the old configuration.";

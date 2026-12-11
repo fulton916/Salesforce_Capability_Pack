@@ -7,6 +7,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Einstein Activity Capture (email and calendar)</title>
 <link rel="stylesheet" href="../../shared/pack.css">
+<link rel="stylesheet" href="../../shared/change-panel.css">
 <link rel="stylesheet" href="eac.css">
 </head>
 <body>
@@ -71,7 +72,10 @@
         <div id="eacProfileList" hidden></div>
         <div class="actions"><button id="eacPreview" class="primary">Preview</button><span id="eacPreviewStatus" role="status"></span></div>
         <div id="eacPreviewBox" hidden></div>
+        <div id="eacAddDone" class="eac-add-done" hidden></div>
       </details>
+      <!-- One live region per message: the messages of "Add these people from here" are said through #eacAddSay. The visible lines are not live themselves. -->
+      <p id="eacAddSay" class="sr-only" role="status"></p>
       <p class="help" id="eacScopeNote" hidden></p>
       <p class="eac-scope" id="eacScope"></p>
       <div id="eacGroups"></div>
@@ -81,6 +85,11 @@
       </details>
     </div>
   </section>
+
+  <details id="eacDemoHints" class="eac-change" hidden>
+    <summary>Made-up people for the demo</summary>
+    <ul id="eacDemoHintList"></ul>
+  </details>
 
   <p class="footer">Read-only: this page only reads from your org and never changes anything. Changes are prepared as text for you to load yourself. Nothing about the users is saved.</p>
 </main>

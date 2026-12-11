@@ -57,7 +57,7 @@ export async function run(test) {
 
   // ---------- the two actions: what they are ----------
   await test("actions: exactly unfreezeUser and unlockUser, plain frozen data, one field each, only true to false, only an update on UserLogin 0Yw", () => {
-    assert.deepEqual(Object.keys(NAMED_ACTIONS), ["unfreezeUser", "unlockUser"]);
+    assert.deepEqual(Object.keys(NAMED_ACTIONS), ["unfreezeUser", "unlockUser", "addToEacConfiguration"]); // the third is tested in eac_add_tests.mjs
     assert.deepEqual(NAMED_ACTIONS.unfreezeUser, { object: "UserLogin", kind: "update", prefix: "0Yw", field: "IsFrozen", from: true, to: false });
     assert.deepEqual(NAMED_ACTIONS.unlockUser, { object: "UserLogin", kind: "update", prefix: "0Yw", field: "IsPasswordLocked", from: true, to: false });
     assert.ok(Object.isFrozen(NAMED_ACTIONS) && Object.isFrozen(NAMED_ACTIONS.unfreezeUser) && Object.isFrozen(NAMED_ACTIONS.unlockUser));
