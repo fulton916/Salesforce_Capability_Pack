@@ -13,6 +13,7 @@ import { toCsv } from "../shared/csv.js";
 import { TOOLS } from "../shared/tool-list.js";
 import { SECTION_TITLES, SECTION_HELP, versionNumber, compareSnapshots, toRows, humanize, filterRows, givesCounts, groupStatus, tabDiffText, sortRows, sortGrouped, sortSection, changeClearsResults, sameGroupOnBothSides, SAME_GROUP_NOTE, connectFailureText } from "../tools/compare-groups/compare-groups-logic.js";
 import { matchPsgs, searchWords } from "../shared/pick.js";
+import { oneGroup, oneToRows } from "../tools/compare-groups/compare-groups-one-logic.js";
 
 const STORE_FILE = "shared/menu-settings.js"; // the only file allowed to use chrome.storage
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -33,6 +34,7 @@ async function test(name, fn) {
 
 await (await import("./user_access_tests.mjs")).run(test);
 await (await import("./compare_groups_tests.mjs")).run(test);
+await (await import("./compare_groups_one_tests.mjs")).run(test);
 await (await import("./eac_tests.mjs")).run(test);
 await (await import("./user_access_cross_org_tests.mjs")).run(test);
 await (await import("./feedback_tests.mjs")).run(test);
@@ -436,7 +438,7 @@ await test("an expired session (401) still shows the session message, also when 
 
 await test("a saved group file records apiVersion as a string and survives a save and load", async () => {
   const s = await takeSnapshot(apiWith(versionedRoutes()), "0PG1");
-  assert.equal(s.schema, "sf-psg-snapshot/3");
+  assert.equal(s.schema, "sf-psg-snapshot/4");
   assert.equal(typeof s.apiVersion, "string");
   const back = validateSnapshot(JSON.parse(JSON.stringify(s)));
   assert.equal(back.apiVersion, "68.0");
@@ -445,14 +447,14 @@ await test("a saved group file records apiVersion as a string and survives a sav
   assert.equal(compareSnapshots(sample("sample_a.json"), sample("sample_b.json")).highlights.filter((h) => /API version|earlier copy/.test(h.text)).length, 0, "the demo shows no version note");
 });
 
-await test("saved files of schema /1 and /2 still load and compare as before", () => {
-  for (const schema of ["sf-psg-snapshot/1", "sf-psg-snapshot/2", "sf-psg-snapshot/3"]) {
+await test("saved files of schema /1 to /3 still load and compare as before", () => {
+  for (const schema of ["sf-psg-snapshot/1", "sf-psg-snapshot/2", "sf-psg-snapshot/3", "sf-psg-snapshot/4"]) {
     const f = structuredClone(sample("sample_a.json"));
     f.schema = schema;
-    if (schema !== "sf-psg-snapshot/3") delete f.apiVersion;
+    if (schema !== "sf-psg-snapshot/3" && schema !== "sf-psg-snapshot/4") delete f.apiVersion;
     assert.equal(validateSnapshot(f), f);
   }
-  assert.throws(() => validateSnapshot({ ...sample("sample_a.json"), schema: "sf-psg-snapshot/4" }), /Not a saved group file/);
+  assert.throws(() => validateSnapshot({ ...sample("sample_a.json"), schema: "sf-psg-snapshot/5" }), /Not a saved group file/);
   const two = structuredClone(sample("sample_a.json"));
   two.schema = "sf-psg-snapshot/2";
   delete two.apiVersion;
@@ -590,7 +592,7 @@ await test("contents, setup access and tabs", () => {
   assert.equal(muted.find((r) => r.label === "Export Reports").kind, "System permission");
   assert.ok(muted.some((r) => r.label === "Export Reports"));
   assert.equal(muted.find((r) => r.key === "Account.AnnualRevenue").label, "Account › Annual Revenue");
-  assert.equal(row("setupAccess", "Approve_Discounts").status, "onlyB");
+  assert.equal(row("customPermissions", "Approve_Discounts").status, "onlyB");
   assert.equal(row("tabs", "Widget__c").status, "differ");
   assert.equal(row("tabs", "standard-Campaign").status, "onlyA");
 });
@@ -711,7 +713,7 @@ await test("verdict counts what each group gives that the other does not", () =>
     "Big Group has 19 things Small Group doesn't. Small Group has 2 things Big Group doesn't.");
   // the second, muted line says what is counted
   assert.ok(r.highlights.find((x) => x.kind === "verdict").detail ===
-    "Counts system permissions, objects, fields, apps and other access, and tabs (not permission sets). If both groups have an item but one has more, such as Edit instead of Read, it counts for that group. A tab shown differently counts for the group that shows it more.");
+    "Counts system permissions, custom permissions, objects, fields, apps and other access, and tabs (not permission sets). If both groups have an item but one has more, such as Edit instead of Read, it counts for that group. A tab shown differently counts for the group that shows it more.");
   assert.deepEqual(givesCounts(compareSnapshots(A, structuredClone(A)).sections), { a: 0, b: 0 });
   assert.ok(compareSnapshots(A, structuredClone(A)).highlights[0].text.startsWith("Both groups"));
 });
@@ -771,7 +773,7 @@ await test("filterRows and CSV follow differences-only and search", () => {
   assert.ok(s.length > 1 && s.slice(1).every((r) => /Annual/.test(r[2])));
   assert.ok(toRows(R, null, { diffOnly: true }).slice(1).every((r) => r[0] === "Summary" || r[4] !== "Same"));
   const kinds = toRows(R, "components").filter((r) => r[1] === "Removed by muting").map((r) => r[9]);
-  assert.ok(kinds.length && kinds.every((k) => ["Object", "Field", "System permission", "Tab", "App or other access"].includes(k)), kinds.join());
+  assert.ok(kinds.length && kinds.every((k) => ["Object", "Field", "System permission", "Custom permission", "Tab", "App or other access"].includes(k)), kinds.join());
 });
 
 await test("search treats punctuation as a separator", () => {
@@ -926,7 +928,166 @@ await test("component permission sets are read in chunks, not one huge IN list",
   const log = [];
   const s = await takeSnapshot(apiWith(routes, log), "0PG1");
   assert.equal(s.components.length, 450);
-  assert.equal(log.filter((q) => q.includes("FROM PermissionSet WHERE Id IN")).length, 3);
+  assert.equal(log.filter((q) => q.startsWith("SELECT Id, Name, Label") && q.includes("FROM PermissionSet WHERE Id IN")).length, 3);
+});
+
+// ---------- "Comes from": which permission set inside the group gives each thing ----------
+
+const SRC_A = "0PSSRCA0000001AAA";
+const SRC_B = "0PSSRCB0000001AAA";
+const SRC_MUTE = "0PSMUTE00000001AAA";
+
+/** A group with two ordinary permission sets (Alpha, Beta) and a muting set; what each set gives is in `give`. */
+function sourceRoutes(give = {}) {
+  const r = snapshotRoutes();
+  const row = (parent, o, ...on) => ({ ParentId: parent, SobjectType: o, ...Object.fromEntries(OP_FIELDS.map((f) => [f.name, on.includes(f.name)])) });
+  r.query.unshift(
+    [/FROM PermissionSetGroupComponent/, () => [{ PermissionSetId: SRC_A }, { PermissionSetId: SRC_B }, { PermissionSetId: SRC_MUTE }]],
+    [/SELECT Id, Name, Label.*FROM PermissionSet WHERE Id IN/, () => [
+      { Id: SRC_A, Name: "Alpha", Label: "Alpha Set", Type: "Regular" }, { Id: SRC_B, Name: "Beta", Label: "Beta Set", Type: "Regular" },
+      { Id: SRC_MUTE, Name: "Sales_Muting", Label: "Sales Muting", Type: "Muting" },
+    ]],
+    [/SELECT Id, Permissions.*FROM PermissionSet WHERE Id IN/, () => give.user || [
+      { Id: SRC_A, PermissionsP001: true, PermissionsModifyAllData: false, PermissionsP005: true },
+      { Id: SRC_B, PermissionsP001: true, PermissionsModifyAllData: true, PermissionsP005: false },
+    ]],
+    [/FROM ObjectPermissions WHERE ParentId IN/, () => give.objects || [
+      row(SRC_A, "Account", "PermissionsRead"), row(SRC_B, "Account", "PermissionsRead", "PermissionsEdit"), row(SRC_B, "Other__c", "PermissionsRead"),
+    ]],
+    [/FROM FieldPermissions WHERE ParentId IN/, () => give.fields || [
+      { ParentId: SRC_A, Field: "Account.Industry", PermissionsRead: true, PermissionsEdit: false }, { ParentId: SRC_B, Field: "Account.Industry", PermissionsRead: true, PermissionsEdit: false },
+    ]],
+    [/FROM PermissionSetTabSetting WHERE ParentId IN/, () => give.tabs || [{ ParentId: SRC_A, Name: "standard-Account", Visibility: "DefaultOn" }]],
+    [/SELECT ParentId, SetupEntityId.*FROM SetupEntityAccess WHERE ParentId IN/, () => give.setup || [
+      { ParentId: SRC_B, SetupEntityId: "01pAAA000000001AAA", SetupEntityType: "ApexClass" },
+      { ParentId: SRC_A, SetupEntityId: "0CPAAA000000001AAA", SetupEntityType: "CustomPermission" },
+      { ParentId: SRC_B, SetupEntityId: "0CPAAA000000001AAA", SetupEntityType: "CustomPermission" },
+      { ParentId: SRC_A, SetupEntityId: "0ZZAAA000000099AAA", SetupEntityType: "ApexClass" }, // not in the aggregate: left out
+    ]],
+  );
+  return r;
+}
+
+await test("sources: the group's permission sets give each thing, and two sets with different rights are both named", async () => {
+  const s = await takeSnapshot(apiWith(sourceRoutes()), "0PG1");
+  assert.equal(s.schema, "sf-psg-snapshot/4");
+  const src = s.sources;
+  assert.deepEqual(src.sets, ["Alpha", "Beta"]);
+  assert.deepEqual(src.userPermissions, { PermissionsP001: "0,1", PermissionsModifyAllData: "1", PermissionsP005: "0" });
+  assert.deepEqual(src.objectPermissions, { Account: { Read: "0,1", Edit: "1" } }, "only objects the aggregate (or muting) has");
+  assert.deepEqual(src.fieldPermissions, { "Account.Industry": { Read: "0,1" } });
+  assert.deepEqual(src.tabSettings, { "standard-Account": { DefaultOn: "0" } });
+  assert.equal(src.setupAccess["ApexClass|acme__Svc"], "1");
+  assert.equal(src.setupAccess["CustomPermission|Can_Do"], "0,1");
+  assert.ok(!JSON.stringify(src).includes("0ZZAAA"), "an item the aggregate does not have is not kept");
+  const r = compareSnapshots(s, s);
+  const acc = r.sections.objectPermissions.find((x) => x.key === "Account");
+  assert.equal(acc.aFrom.text, "Alpha Set (Read), Beta Set (Read, Edit)");
+  assert.equal(r.sections.userPermissions.find((x) => x.key === "PermissionsP001").aFrom.text, "Alpha Set, Beta Set", "same thing from both: names only");
+  assert.equal(r.sections.customPermissions.find((x) => x.key === "Can_Do").aFrom.text, "Alpha Set, Beta Set");
+  assert.equal(r.sections.setupAccess.find((x) => x.key === "acme__Svc").aFrom.text, "Beta Set");
+});
+
+await test("sources: something the aggregate has and no readable set gives says so, and never guesses", async () => {
+  // P200 is in the aggregate but neither set has it; Account Edit is in the aggregate but no set row says Edit
+  const s = await takeSnapshot(apiWith(sourceRoutes({ objects: [{ ParentId: SRC_A, SobjectType: "Account", PermissionsRead: true }] })), "0PG1");
+  const r = compareSnapshots(s, s);
+  assert.equal(r.sections.userPermissions.find((x) => x.key === "PermissionsP200").aFrom.text, "Could not tell which permission set gives this");
+  assert.equal(r.sections.objectPermissions.find((x) => x.key === "Account").aFrom.text, "Alpha Set (Read). Could not tell which permission set gives Edit".replace("Alpha Set (Read)", "Alpha Set"));
+  // a right nobody gives, with nobody giving anything
+  const t = await takeSnapshot(apiWith(sourceRoutes({ objects: [] })), "0PG1");
+  assert.equal(compareSnapshots(t, t).sections.objectPermissions.find((x) => x.key === "Account").aFrom.text, "Could not tell which permission set gives this");
+  assert.ok(!/Alpha|Beta/.test(compareSnapshots(t, t).sections.objectPermissions.find((x) => x.key === "Account").aFrom.text));
+});
+
+await test("sources: a failed read keeps the rest, says so once, and is not shown as an empty answer", async () => {
+  const routes = sourceRoutes();
+  routes.query.unshift([/FROM FieldPermissions WHERE ParentId IN/, () => { throw new Error("field read refused"); }]);
+  const s = await takeSnapshot(apiWith(routes), "0PG1");
+  assert.deepEqual(Object.keys(s.sources).sort(), ["error", "failed"]);
+  assert.equal(s.sources.failed, true);
+  assert.deepEqual(s.fieldPermissions["Account.Industry"], { Read: true, Edit: false }, "the rest of the result still works");
+  assert.ok(!s.warnings.some((w) => /permission set gives/.test(w)), "not a warning that raises the alert");
+  const r = compareSnapshots(s, s);
+  assert.ok(r.sections.objectPermissions.every((x) => !x.aFrom && !x.bFrom), "no Comes from lines");
+  const notes = r.highlights.filter((h) => /Comes from/.test(h.text));
+  assert.equal(notes.length, 2, "one note for each group");
+  assert.ok(notes.every((n) => n.level === "info" && /could not be read/.test(n.text)));
+  const one = oneGroup(s);
+  assert.equal(one.notes.filter((n) => /Comes from/.test(n.text)).length, 1);
+  assert.ok(!oneToRows(one)[0].includes("Comes from"));
+});
+
+await test("sources: a 401 while reading them keeps the session-expired behaviour", async () => {
+  const inner = fakeFetch(sourceRoutes());
+  const api = new SfApi({ apiHost: "acme.my.salesforce.com", sessionId: "S", fetchImpl: async (url, o) => {
+    if (/FROM\+ObjectPermissions\+WHERE\+ParentId\+IN|FROM%20ObjectPermissions%20WHERE%20ParentId%20IN/.test(url)) {
+      return { ok: false, status: 401, text: async () => JSON.stringify([{ message: "Session expired or invalid", errorCode: "INVALID_SESSION_ID" }]) };
+    }
+    return inner(url, o);
+  } });
+  await assert.rejects(takeSnapshot(api, "0PG1"), (e) => e.status === 401 && /session has expired/.test(e.message));
+});
+
+await test("sources: many permission sets are read in chunks of 50, and the answers are joined", async () => {
+  const ids = Array.from({ length: 120 }, (_, i) => `0PSM${String(i).padStart(11, "0")}AAA`);
+  const routes = sourceRoutes();
+  const seen = [];
+  routes.query.unshift(
+    [/FROM PermissionSetGroupComponent/, () => ids.map((PermissionSetId) => ({ PermissionSetId }))],
+    [/SELECT Id, Name, Label.*FROM PermissionSet WHERE Id IN/, (q) => (q.match(/'\w+'/g) || []).map((x) => ({ Id: x.slice(1, -1), Name: `S${x.slice(5, 16)}`, Label: `Set ${x.slice(5, 16)}`, Type: "Regular" }))],
+    [/SELECT Id, Permissions.*FROM PermissionSet WHERE Id IN/, () => []],
+    [/FROM ObjectPermissions WHERE ParentId IN/, (q) => {
+      const found = q.match(/'0PSM\w+'/g) || [];
+      seen.push(found.length);
+      return found.filter((x, i) => i % 49 === 0).map((x) => ({ ParentId: x.slice(1, -1), SobjectType: "Account", PermissionsRead: true }));
+    }],
+    [/SELECT ParentId.*FROM (FieldPermissions|PermissionSetTabSetting|SetupEntityAccess) WHERE ParentId IN/, (q) => { seen.push((q.match(/'0PSM\w+'/g) || []).length); return []; }],
+  );
+  const s = await takeSnapshot(apiWith(routes), "0PG1");
+  assert.equal(s.sources.sets.length, 120);
+  assert.ok(seen.length >= 12 && seen.every((n) => n <= 50), `${seen.join(",")}`);
+  assert.equal(seen.filter((n) => n === 50).length >= 6, true);
+  // every 49th set of each chunk gives Read on Account: five sets from three chunks, joined into one answer
+  assert.equal(s.sources.objectPermissions.Account.Read.split(",").length, 5);
+});
+
+await test("sources: what muting takes away says which set gave it; the queries are plain GETs", async () => {
+  const methods = [];
+  const inner = fakeFetch(sourceRoutes());
+  const api = new SfApi({ apiHost: "acme.my.salesforce.com", sessionId: "S", fetchImpl: async (url, o) => { methods.push(o?.method || "GET"); return inner(url, o); } });
+  const s = await takeSnapshot(api, "0PG1");
+  assert.ok(s.muting.effective.userPermissions.PermissionsP005, "P005 is muted and Alpha gives it");
+  assert.equal(s.sources.userPermissions.PermissionsP005, "0");
+  assert.ok(methods.length > 20 && methods.every((m) => m === "GET"), [...new Set(methods)].join());
+  const one = oneGroup(s);
+  const muted = one.sections.components.find((r) => r.part === "muted" && r.key === "PermissionsP005");
+  assert.equal(muted.fromText, "Alpha Set");
+});
+
+await test("BotDefinition and the custom permission description are read; a refused Description column does not lose the names", async () => {
+  const routes = sourceRoutes();
+  routes.query.unshift(
+    [/FROM CustomPermission/, (q) => {
+      if (q.includes("Description")) return [{ Id: "0CPAAA000000001AAA", DeveloperName: "Can_Do", NamespacePrefix: null, MasterLabel: "Can Do", Description: "  Lets  you do it " }];
+      return [{ Id: "0CPAAA000000001AAA", DeveloperName: "Can_Do", NamespacePrefix: null, MasterLabel: "Can Do" }];
+    }],
+    [/SELECT SetupEntityId, SetupEntityType FROM SetupEntityAccess/, () => [
+      { SetupEntityId: "0CPAAA000000001AAA", SetupEntityType: "CustomPermission" }, { SetupEntityId: "1BAAAA000000001AAA", SetupEntityType: "BotDefinition" },
+    ]],
+    [/FROM BotDefinition/, (q) => { assert.ok(!/NamespacePrefix/.test(q), "no column that was not checked"); return [{ Id: "1BAAAA000000001AAA", DeveloperName: "Helper", MasterLabel: "Helper Bot" }]; }],
+  );
+  const s = await takeSnapshot(apiWith(routes), "0PG1");
+  assert.equal(s.setupAccess["CustomPermission|Can_Do"].description, "Lets you do it");
+  assert.deepEqual([s.setupAccess["BotDefinition|Helper"].typeLabel, s.setupAccess["BotDefinition|Helper"].label], ["Einstein bot", "Helper Bot"]);
+  assert.ok(!s.warnings.some((w) => /bot/i.test(w)), "the bot is named, so no 'listed by Id' warning");
+  // the org refuses the Description column: names still come through, no description
+  const refuse = sourceRoutes();
+  refuse.query.unshift([/FROM CustomPermission/, (q) => { if (q.includes("Description")) throw new Error("No such column 'Description'"); return [{ Id: "0CPAAA000000001AAA", DeveloperName: "Can_Do", MasterLabel: "Can Do" }]; }]);
+  const t = await takeSnapshot(apiWith(refuse), "0PG1");
+  assert.equal(t.setupAccess["CustomPermission|Can_Do"].label, "Can Do");
+  assert.ok(!("description" in t.setupAccess["CustomPermission|Can_Do"]));
+  assert.ok(!t.warnings.some((w) => /Can Do|custom permission/i.test(w)));
 });
 
 await test("external credential principals are read through the Tooling API; unnamed items are listed by Id with a plain warning", async () => {

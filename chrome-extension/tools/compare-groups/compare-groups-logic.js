@@ -2,6 +2,7 @@
 // or distribute this software without written permission.
 
 import { searchWords, matchesWords } from "../../shared/pick.js";
+import { comesFrom, sourcesState, sourcesNote } from "./compare-groups-sources.js";
 
 // Compare two PSG snapshots. Pure functions, no browser or network access.
 //
@@ -101,6 +102,7 @@ export const SECTION_TITLES = {
   overview: "Summary",
   components: "What's inside",
   userPermissions: "System permissions",
+  customPermissions: "Custom permissions",
   objectPermissions: "Objects",
   fieldPermissions: "Fields",
   setupAccess: "Apps and other access",
@@ -111,9 +113,10 @@ export const SECTION_HELP = {
   overview: "The two groups side by side.",
   components: "The permission sets each group is built from, and anything its muting permission set removes.",
   userPermissions: "System-wide permissions such as Export Reports or View All Data.",
+  customPermissions: "Permissions your org made up, which flows, Apex code and page layouts can check. Each has the description the org gave it.",
   objectPermissions: "What users can do with each kind of record: read, create, edit, delete, and see or change everyone's records.",
   fieldPermissions: "Whether users can see (Read) or change (Edit) each field.",
-  setupAccess: "Apps, custom permissions, Visualforce pages, Apex classes and other things users are allowed to use.",
+  setupAccess: "Apps, Visualforce pages, Apex classes, Einstein bots and other things users are allowed to use. Custom permissions have their own list.",
   tabs: "How each tab is set for users: shown, available but hidden by default, or hidden.",
 };
 
@@ -195,8 +198,9 @@ export const PART_SETS_HELP = "The permission sets each group is built from. A u
 const MUTING_SET_GROUP = "Muting permission set";
 export const PART_MUTED = "Removed by muting";
 
-const KIND_WORDS = { user: "System permission", object: "Object", field: "Field", tab: "Tab", setup: "App or other access" };
+const KIND_WORDS = { user: "System permission", custom: "Custom permission", object: "Object", field: "Field", tab: "Tab", setup: "App or other access" };
 const KIND_ORDER = Object.values(KIND_WORDS);
+const MUTED_AREA = { user: "userPermissions", custom: "customPermissions", object: "objectPermissions", field: "fieldPermissions", tab: "tabs", setup: "setupAccess" };
 
 function compareComponents(a, b, labels, fieldLabels) {
   const map = (s) => Object.fromEntries((s.components || []).map((c) => [c.name, c]));
@@ -230,10 +234,14 @@ function compareComponents(a, b, labels, fieldLabels) {
     if (x && y && x.what !== y.what) status = "differ"; // same item, different things removed
     return {
       key: m.key,
+      sKey: m.sKey, // the snapshot's own key: for "Comes from"
       label: m.label,
       group: m.kind,
       kind: m.kind,
       part: "muted",
+      area: m.area,
+      rights: m.rights,
+      description: m.description || null,
       // Older (v1) snapshots cannot say the item was really given, so only their side says "may not have been given".
       legacy: (!!x && mutedA.legacy) || (!!y && mutedB.legacy),
       status,
@@ -257,22 +265,27 @@ function mutedItems(s, labels, fieldLabels) {
   if (!m) return { items, legacy: false };
   const e = m.effective;
   const names = (flags) => flagsOn(flags).map((f) => FLAG_LABELS[f] || f);
-  const add = (kind, k, label, list) => {
-    items[`muted|${kind}|${k}`] = { key: k, label, kind: KIND_WORDS[kind], what: list.length ? `${list.join(", ")} removed` : "Removed" };
+  // `area` and `rights` say where to look up which permission set gives the item ("Comes from").
+  // `k` is the key the snapshot uses ("Type|Name" for setup items and custom permissions); `api` is the real API name that is shown and exported.
+  const add = (kind, k, label, list, area, rights = [], description = null, api = k) => {
+    items[`muted|${kind}|${k}`] = { key: api, sKey: k, label, kind: KIND_WORDS[kind], what: list.length ? `${list.join(", ")} removed` : "Removed", area, rights, description };
   };
   const src = e || m;
-  for (const [k, label] of Object.entries(src.userPermissions || {})) add("user", k, clean(label), []);
+  for (const [k, label] of Object.entries(src.userPermissions || {})) add("user", k, clean(label), [], "userPermissions");
   for (const [k, flags] of Object.entries(src.objectPermissions || {})) {
-    if (flagsOn(flags).length) add("object", k, objectName(labels, k), names(flags));
+    if (flagsOn(flags).length) add("object", k, objectName(labels, k), names(flags), "objectPermissions", flagsOn(flags));
   }
   for (const [k, flags] of Object.entries(src.fieldPermissions || {})) {
     const on = names(flags);
-    if (on.length) add("field", k, fieldName(labels, fieldLabels, k), on);
+    if (on.length) add("field", k, fieldName(labels, fieldLabels, k), on, "fieldPermissions", flagsOn(flags));
   }
   for (const [k, vis] of Object.entries(src.tabSettings || {})) {
-    add("tab", k, objectName(labels, k.replace(/^standard-/, "")), []);
+    add("tab", k, objectName(labels, k.replace(/^standard-/, "")), [], "tabs", [vis]);
   }
-  for (const [k, entry] of Object.entries(e?.setupAccess || {})) add("setup", k, setupLabel(entry), []);
+  for (const [k, entry] of Object.entries(e?.setupAccess || {})) {
+    const custom = entry.type === "CustomPermission";
+    add(custom ? "custom" : "setup", k, setupLabel(entry), [], custom ? "customPermissions" : "setupAccess", [], clean(entry.description) || null, entry.name || k);
+  }
   return { items, legacy: !e };
 }
 
@@ -351,19 +364,29 @@ function setupLabel(e) {
   return clean(e.label) || humanize(e.name);
 }
 
-function compareSetup(a, b) {
+const isCustomPermission = (e) => e && e.type === "CustomPermission";
+
+/** One row per setup item. Custom permissions have their own list (`wantCustom`); everything else stays in "Apps and other access". */
+function compareSetup(a, b, wantCustom = false) {
   const sa = a.setupAccess || {};
   const sb = b.setupAccess || {};
-  return keysOf(sa, sb).map((k) => {
+  return keysOf(sa, sb).filter((k) => isCustomPermission(sa[k] || sb[k]) === wantCustom).map((k) => {
     const e = sa[k] || sb[k];
-    return {
+    const row = {
       key: e.name,
+      sKey: k,
       label: setupLabel(e),
-      group: e.typeLabel || e.type,
+      group: wantCustom ? "" : e.typeLabel || e.type,
       status: presence(k in sa, k in sb),
       a: k in sa,
       b: k in sb,
     };
+    if (wantCustom) {
+      // The org's own description of the custom permission, from the first group that has one (optional in saved files).
+      const d = clean(sa[k]?.description) || clean(sb[k]?.description);
+      if (d) row.description = d;
+    }
+    return row;
   }).sort(byLabel);
 }
 
@@ -383,6 +406,8 @@ function compareTabs(a, b, labels) {
       status,
       a: va ? TAB_LABELS[va] || va : null,
       b: vb ? TAB_LABELS[vb] || vb : null,
+      rawA: va,
+      rawB: vb,
     };
   }).sort(byLabel);
 }
@@ -437,6 +462,7 @@ function overview(a, b, sections) {
   add("Permission sets in the group", nSets(a), nSets(b), [nSets(a), nSets(b)]);
   add("Muting permission set", a.muting?.label || a.muting?.name || "None", b.muting?.label || b.muting?.name || "None");
   add("System permissions turned on", has(sections.userPermissions, "a"), has(sections.userPermissions, "b"), [has(sections.userPermissions, "a"), has(sections.userPermissions, "b")]);
+  add("Custom permissions turned on", has(sections.customPermissions, "a"), has(sections.customPermissions, "b"), [has(sections.customPermissions, "a"), has(sections.customPermissions, "b")]);
   add("Objects with access", has(sections.objectPermissions, "a"), has(sections.objectPermissions, "b"), [has(sections.objectPermissions, "a"), has(sections.objectPermissions, "b")]);
   add("Fields with access", has(sections.fieldPermissions, "a"), has(sections.fieldPermissions, "b"), [has(sections.fieldPermissions, "a"), has(sections.fieldPermissions, "b")]);
   add("Apps and other access items", has(sections.setupAccess, "a"), has(sections.setupAccess, "b"), [has(sections.setupAccess, "a"), has(sections.setupAccess, "b")]);
@@ -449,7 +475,7 @@ const plural = (n, one, many = one + "s") => `${n} ${n === 1 ? one : many}`;
 // ---------- who has extra: the one definition ----------
 
 // The areas that count in the verdict sentence, in the order the page shows them. What's inside comes last and is not counted.
-export const COUNTED_AREAS = ["userPermissions", "objectPermissions", "fieldPermissions", "setupAccess", "tabs"];
+export const COUNTED_AREAS = ["userPermissions", "customPermissions", "objectPermissions", "fieldPermissions", "setupAccess", "tabs"];
 export const AREA_ORDER = [...COUNTED_AREAS, "components"];
 export const AREA_TITLES = { ...SECTION_TITLES, components: "What's inside (permission sets and muting)" };
 
@@ -481,6 +507,7 @@ export function extraOf(section, r) {
       return { a: d > 0, b: d < 0 };
     }
     case "userPermissions":
+    case "customPermissions":
     case "setupAccess":
     case "components":
       return { a: r.status === "onlyA", b: r.status === "onlyB" };
@@ -548,6 +575,7 @@ function extraItem(section, r, side) {
 function totalsOf(key, rows, part = "") {
   const has = {
     userPermissions: (v) => !!v,
+    customPermissions: (v) => !!v,
     setupAccess: (v) => !!v,
     objectPermissions: (v) => Array.isArray(v) && v.length > 0,
     fieldPermissions: (v) => v === "Read" || v === "Edit",
@@ -625,7 +653,7 @@ export function cellInfo(area, side, name) {
 // ---------- powerful access only one group has ----------
 
 /** A list of names for a sentence: "A", "A and B", "A, B and C", and "A, B, C and 2 more" past three. */
-function nameList(names, max = 3) {
+export function nameList(names, max = 3) {
   const num = (n) => n.toLocaleString("en-US");
   if (names.length <= max) return names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}` : names.join("");
   return `${names.slice(0, max).join(", ")} and ${num(names.length - max)} more`;
@@ -698,6 +726,8 @@ export function sortText(r, col, nameA = "A", nameB = "B") {
       if (tabText) return tabText;
       return statusText(r.status, nameA, nameB);
     }
+    case "from": return String(r.fromText ?? r.aFrom?.text ?? "");
+    case "lic": return String(r.sub ?? "");
     default: return "";
   }
 }
@@ -847,7 +877,7 @@ function highlights(a, b, sections) {
   else if (gives.b && !gives.a) push("verdict", "info", `${B} has everything ${A} has, and ${num(gives.b)} more.`);
   else push("verdict", "info", `${A} has ${things(gives.a)} ${B} doesn't. ${B} has ${things(gives.b)} ${A} doesn't.`);
   // Second, muted line under the verdict: what the numbers count (they do not match one card).
-  out.at(-1).detail = "Counts system permissions, objects, fields, apps and other access, and tabs (not permission sets). If both groups have an item but one has more, such as Edit instead of Read, it counts for that group. A tab shown differently counts for the group that shows it more.";
+  out.at(-1).detail = "Counts system permissions, custom permissions, objects, fields, apps and other access, and tabs (not permission sets). If both groups have an item but one has more, such as Edit instead of Read, it counts for that group. A tab shown differently counts for the group that shows it more.";
 
   // System permissions first, one line each.
   for (const r of sections.userPermissions.filter((x) => x.highRisk && x.status !== "same")) {
@@ -868,6 +898,7 @@ function highlights(a, b, sections) {
   const n = (k, st) => sections[k].filter((r) => r.status === st).length;
   const summary = [
     ["userPermissions", "system permission"],
+    ["customPermissions", "custom permission"],
     ["objectPermissions", "object"],
     ["fieldPermissions", "field"],
     ["setupAccess", "app or other access item", "apps or other access items"],
@@ -891,6 +922,8 @@ function highlights(a, b, sections) {
   }
   const note = versionNote(a, b, A, B);
   if (note) push("note", "warn", note);
+  // Not "warn": nothing is missing from the access shown, only the "Comes from" lines.
+  for (const t of sourceNotes([[a, A], [b, B]])) push("note", "info", t);
   for (const [s, name] of [[a, A], [b, B]]) {
     const st = s.psg.status;
     if (st !== "Updated") {
@@ -906,17 +939,43 @@ function highlights(a, b, sections) {
   return out;
 }
 
+/**
+ * Add `aFrom` / `bFrom` ({ text, short, unknown, found }) to every row a group has: which permission set inside that group gives it.
+ * A group whose file has no sources gets none (the page says so once in the notes).
+ */
+function attachSources(sections, a, b) {
+  const rightsOfField = (s, k) => flagsOn(s.fieldPermissions?.[k]);
+  for (const [side, s] of [["a", a], ["b", b]]) {
+    if (sourcesState(s) !== "ok") continue;
+    const raw = side === "a" ? "rawA" : "rawB";
+    const put = (r, area, key, rights) => { r[`${side}From`] = comesFrom(s, area, key, rights); };
+    for (const r of sections.userPermissions) if (r[side]) put(r, "userPermissions", r.key);
+    for (const r of sections.customPermissions) if (r[side]) put(r, "customPermissions", r.sKey);
+    for (const r of sections.setupAccess) if (r[side]) put(r, "setupAccess", r.sKey);
+    for (const r of sections.objectPermissions) if (r[side].length) put(r, "objectPermissions", r.key, r[side]);
+    for (const r of sections.fieldPermissions) if (r[side] !== "No access") put(r, "fieldPermissions", r.key, rightsOfField(s, r.key));
+    for (const r of sections.tabs) if (r[raw]) put(r, "tabs", r.key, [r[raw]]);
+  }
+}
+
+/** The notes about "Comes from" for one or two groups: a file with no sources, or sources that could not be read. */
+export function sourceNotes(list) {
+  return list.map(([s, name]) => sourcesNote(s, name)).filter(Boolean);
+}
+
 export function compareSnapshots(a, b) {
   const labels = { ...(b.objectLabels || {}), ...(a.objectLabels || {}) };
   const fieldLabels = { ...(b.fieldLabels || {}), ...(a.fieldLabels || {}) };
   const sections = {
     components: compareComponents(a, b, labels, fieldLabels),
     userPermissions: compareUserPermissions(a, b),
+    customPermissions: compareSetup(a, b, true),
     objectPermissions: compareObjects(a, b, labels),
     fieldPermissions: compareFields(a, b, labels, fieldLabels),
-    setupAccess: compareSetup(a, b),
+    setupAccess: compareSetup(a, b, false),
     tabs: compareTabs(a, b, labels),
   };
+  attachSources(sections, a, b);
   sections.overview = overview(a, b, sections);
   const counts = Object.fromEntries(Object.entries(sections).map(([k, rows]) => [k, tally(rows)]));
   // Regular permission sets and the muting permission set itself are counted apart.
@@ -1048,8 +1107,9 @@ function hayOf(r, withValues = false) {
   let h = HAY.get(r);
   if (h === undefined) {
     // Summary rows also match what each group says ("sales" finds the Name row); other tabs match names only.
+    // "Comes from" text is not searched: set names repeat object names, so it would only add noise.
     const vals = withValues ? [r.a, r.b].filter((v) => v !== null && v !== undefined && v !== "").map(String) : [];
-    h = searchWords([r.key, r.label, r.group, ...vals].filter((v) => v).join(" ")).join(" ");
+    h = searchWords([r.key, r.label, r.group, r.description, ...vals].filter((v) => v).join(" ")).join(" ");
     HAY.set(r, h);
   }
   return h;
@@ -1165,27 +1225,36 @@ export function toRows(result, onlySection = null, opts = {}) {
   const A = result.a.psg.label || result.a.psg.developerName;
   const B = result.b.psg.label || result.b.psg.developerName;
   const header = ["Section", "Group", "Item", "API name", "Difference", A, B, `Only ${A}`, `Only ${B}`, "Kind of item"];
-  const rows = [header];
   const withSub = (v, sub) => (v === null ? "No" : sub ? `${cell(v)} · ${sub}` : cell(v));
+  const shown = [];
   for (const [k, all] of Object.entries(result.sections)) {
     if (onlySection && k !== onlySection) continue;
     if (!onlySection && !summary && k === "overview") continue;
     const f = onlySection ? filter : { ...filter, narrow: "", powerful: false };
-    for (const r of shownRows(all, k, f, onlySection ? sort : null, A, B)) {
-      const muted = r.part === "muted";
-      rows.push([
-        SECTION_TITLES[k],
-        muted ? (r.legacy ? MUTED_LEGACY : MUTED_GROUP) : r.group || "",
-        r.label,
-        r.key,
-        r.status === "differ" && r.more ? `Different (more in ${r.more === "a" ? A : B})` : statusText(r.status, A, B),
-        withSub(r.a, r.aSub),
-        withSub(r.b, r.bSub),
-        cell(r.aExtra || []),
-        cell(r.bExtra || []),
-        r.kind || "",
-      ]);
-    }
+    for (const r of shownRows(all, k, f, onlySection ? sort : null, A, B)) shown.push([k, r]);
+  }
+  // Columns added at the end, so the ones people already use keep their place: only when there is something to put in them.
+  const withDesc = shown.some(([, r]) => r.description);
+  const fromA = sourcesState(result.a) === "ok";
+  const fromB = sourcesState(result.b) === "ok";
+  const rows = [[...header, ...(withDesc ? ["Description"] : []), ...(fromA ? [`Comes from ${A}`] : []), ...(fromB ? [`Comes from ${B}`] : [])]];
+  for (const [k, r] of shown) {
+    const muted = r.part === "muted";
+    rows.push([
+      SECTION_TITLES[k],
+      muted ? (r.legacy ? MUTED_LEGACY : MUTED_GROUP) : r.group || "",
+      r.label,
+      r.key,
+      r.status === "differ" && r.more ? `Different (more in ${r.more === "a" ? A : B})` : statusText(r.status, A, B),
+      withSub(r.a, r.aSub),
+      withSub(r.b, r.bSub),
+      cell(r.aExtra || []),
+      cell(r.bExtra || []),
+      r.kind || "",
+      ...(withDesc ? [r.description || ""] : []),
+      ...(fromA ? [r.aFrom?.text || ""] : []),
+      ...(fromB ? [r.bFrom?.text || ""] : []),
+    ]);
   }
   return rows;
 }
@@ -1198,6 +1267,11 @@ export function changeClearsResults(hasResult, before, after) {
   // groupName (the API name) is compared too, so two picks whose Ids collide (the demo samples share one) still count as a change.
   return (before?.psgId || "") !== (after?.psgId || "") || (before?.fileName || "") !== (after?.fileName || "")
     || String(before?.groupName || "").toLowerCase() !== String(after?.groupName || "").toLowerCase();
+}
+
+/** Did a side's pick change (group, file or group API name)? Used to cancel a read that is still going. */
+export function pickChanged(before, after) {
+  return changeClearsResults(true, before, after);
 }
 
 /** The org's identity for matching: its org Id when known, else its name, else "". Never a group Id. */
@@ -1268,7 +1342,7 @@ export const REPORT_HOW_TO = [
   "The report was made by reading the org. Nothing was changed.",
 ];
 
-const REPORT_AREAS = ["userPermissions", "objectPermissions", "fieldPermissions", "setupAccess", "tabs", "components"];
+const REPORT_AREAS = ["userPermissions", "customPermissions", "objectPermissions", "fieldPermissions", "setupAccess", "tabs", "components"];
 
 function whenText(iso, timeZone) {
   const d = new Date(iso);
@@ -1371,6 +1445,7 @@ function areaModel(result, key, A, B) {
   };
   const cellsOf = {
     userPermissions: (r) => [yesNo(r.a), yesNo(r.b)],
+    customPermissions: (r) => [yesNo(r.a), yesNo(r.b)],
     setupAccess: (r) => [yesNo(r.a), yesNo(r.b)],
     objectPermissions: (r) => [r.a.length ? r.a.map((f) => FLAG_LABELS[f] || f).join(", ") : "No access", r.b.length ? r.b.map((f) => FLAG_LABELS[f] || f).join(", ") : "No access"],
     fieldPermissions: (r) => [r.a, r.b],
@@ -1398,11 +1473,12 @@ function areaModel(result, key, A, B) {
     return out;
   }
   if (!rows.length) return out;
-  const first = { userPermissions: "Permission", objectPermissions: "Object", fieldPermissions: "Field", setupAccess: "Name", tabs: "Tab" }[key];
+  const first = { userPermissions: "Permission", customPermissions: "Custom permission", objectPermissions: "Object", fieldPermissions: "Field", setupAccess: "Name", tabs: "Tab" }[key];
   const columns = [...(key === "setupAccess" ? [{ kind: "type", label: "Type" }] : []), { kind: "name", label: first }, side(A, "a"), side(B, "b"), diffCol];
   const extra = (r) => ({
     ...(key === "setupAccess" ? { type: r.group } : {}),
     ...(key === "userPermissions" && r.highRisk ? { tag: "Powerful", note: HIGH_RISK_DOES[r.key] || "" } : {}),
+    ...(key === "customPermissions" && r.description ? { note: r.description } : {}),
   });
   const mk = (r) => row(r, cellsOf[key](r), extra(r));
   let groups;

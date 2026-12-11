@@ -13,7 +13,7 @@ export const TOOLS = [
     id: "compare-groups",
     page: "tools/compare-groups/compare-groups.html",
     title: "Compare permission set groups",
-    description: "Find out how two permission set groups differ",
+    description: "See what one permission set group gives, or how two differ",
   },
   {
     id: "user-access",

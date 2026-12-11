@@ -22,7 +22,7 @@ To update: download the zip again, unzip it over the same folder, then click the
 
 They use the Salesforce login you already have. They are read-only unless you turn on "Allow changes to Salesforce" in Settings (off by default). Today one tool uses it: **All fields of this record** can change a value that is not on the page layout, after a preview and a typed confirmation.
 
-- **Compare permission set groups**: find out how two groups differ.
+- **Compare permission set groups**: see what one group gives, which of its permission sets gives each thing, or how two groups differ.
 - **User access summary and comparison**: see what a user can access, compare two users (or the same person in two orgs).
 - **What broke since yesterday?**: see in plain words what failed in this org since yesterday (flows, background jobs, data loads, deployments, failed sign-ins) and what needs attention now (approvals waiting on inactive people, limits, quiet integrations), with a summary to copy for the morning call.
 - **Einstein Activity Capture (email and calendar)**: see who is in each configuration (or in one configuration) and who is not connected, download the lists for Excel, and prepare adds, moves and removes as text for Salesforce Inspector.

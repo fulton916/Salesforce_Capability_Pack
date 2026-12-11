@@ -63,7 +63,7 @@ const fakeDoc = (() => {
   return { createElement: (t) => new FNode(t), createTextNode: (d) => ({ nodeType: 3, data: String(d) }) };
 })();
 
-const S = (sections) => ({ components: [], userPermissions: [], objectPermissions: [], fieldPermissions: [], setupAccess: [], tabs: [], ...sections });
+const S = (sections) => ({ components: [], userPermissions: [], customPermissions: [], objectPermissions: [], fieldPermissions: [], setupAccess: [], tabs: [], ...sections });
 
 export async function run(test) {
   console.log("compare groups: extra, panel, filters");
@@ -188,7 +188,7 @@ export async function run(test) {
   });
 
   await test("Show choices: counts equal the rows listed, with search and narrowing applied", () => {
-    for (const k of ["userPermissions", "objectPermissions", "fieldPermissions", "setupAccess", "tabs", "components"]) {
+    for (const k of ["userPermissions", "customPermissions", "objectPermissions", "fieldPermissions", "setupAccess", "tabs", "components"]) {
       for (const f of [{}, { search: "a" }, { search: "account" }, { narrow: k === "objectPermissions" ? "Read" : "" }]) {
         const c = showCounts(BIG.sections[k], k, f);
         for (const m of ["diff", "a", "b", "same", "all", "neither"]) assert.equal(shownRows(BIG.sections[k], k, { ...f, show: m }).length, c[m], `${k} ${m} ${JSON.stringify(f)}`);
@@ -337,7 +337,7 @@ export async function run(test) {
     assert.ok(/shownRows\(state\.result\.sections\[state\.tab\], state\.tab, filters\(\)/.test(js), "the list is shownRows");
     assert.ok(/toRows\(state\.result, state\.tab, \{ \.\.\.filters\(\), sort/.test(js), "the CSV takes the same filters");
     const open = js.slice(js.indexOf("function openTab"), js.indexOf("function renderTabs"));
-    assert.ok(/state\.narrow = ""/.test(open) && /state\.powerful = false/.test(open) && !/state\.search = ""/.test(open) && !/state\.show =/.test(open));
+    assert.ok(/state\.narrow = startNarrow\(k\)/.test(open) && /state\.powerful = false/.test(open) && !/state\.search = ""/.test(open) && !/state\.show =/.test(open));
     assert.ok(/function resetFilters/.test(js) && /resetFilters\(\);\s*\n\s*state\.allRisks/.test(js), "a new comparison resets the filters");
     assert.ok(/"aria-label": info\.label/.test(js) && /cellInfo\(area, side, name\)/.test(js));
     assert.ok(/matches/.test(js) && html.includes('placeholder="Search all lists…"'));
@@ -368,8 +368,8 @@ export async function run(test) {
     assert.equal(muted.part, "muted");
     assert.equal(muted.counted, false);
     assert.equal(rows[0].counted, false);
-    assert.deepEqual([muted.a.count, muted.b.count], [4, 0]);
-    assert.deepEqual(cellInfo(muted, "a", "Sales Rep"), { count: 4, headline: "4 removed", empty: "", label: "Removed by muting: 4 only in Sales Rep. Show them" });
+    assert.deepEqual([muted.a.count, muted.b.count], [5, 0]);
+    assert.deepEqual(cellInfo(muted, "a", "Sales Rep"), { count: 5, headline: "5 removed", empty: "", label: "Removed by muting: 5 only in Sales Rep. Show them" });
     assert.deepEqual(cellInfo(muted, "b", "Sales Manager"), { count: 0, headline: "", empty: "Nothing only here", label: "" });
     assert.equal(cellInfo(rows[0], "a", "Sales Rep").label, "Permission sets in the group: Sales Rep has 1 extra. Show them");
     assert.equal(cellInfo({ part: "sets", title: "T", a: { count: 0 }, b: { count: 0 } }, "b", "X").empty, "Nothing extra");
@@ -447,7 +447,7 @@ export async function run(test) {
     const js = src("compare-groups.js");
     const clear = js.slice(js.indexOf("function clearResults"), js.indexOf("/** Run `change` on one side"));
     assert.ok(/clearTimeout\(searchTimer\)/.test(clear));
-    assert.ok(/setTimeout\(\(\) => \{ if \(state\.result\) \{ renderTabs\(\); renderTable\(\); \} \}, SEARCH_DELAY\)/.test(js));
+    assert.ok(/setTimeout\(\(\) => \{ if \(hasResult\(\)\) \{ renderTabs\(\); renderTable\(\); \} \}, SEARCH_DELAY\)/.test(js));
     assert.ok(js.indexOf("let searchTimer") < js.indexOf("function clearResults"));
   });
 
@@ -466,7 +466,7 @@ export async function run(test) {
   for (const [name, res] of [["the sample groups", R], ["a larger made-up pair", BIG]]) {
     await test(`report (${name}): holds every difference, as many as the All differences lists`, () => {
       const m = reportModel(res, { now: new Date(0) });
-      assert.deepEqual(m.areas.map((a) => a.key), ["userPermissions", "objectPermissions", "fieldPermissions", "setupAccess", "tabs", "components"]);
+      assert.deepEqual(m.areas.map((a) => a.key), ["userPermissions", "customPermissions", "objectPermissions", "fieldPermissions", "setupAccess", "tabs", "components"]);
       let total = 0;
       for (const a of m.areas) {
         const inModel = a.parts.reduce((n, p) => n + p.groups.reduce((k, g) => k + g.rows.length, 0), 0);
@@ -613,12 +613,12 @@ export async function run(test) {
     const html = fileOf(res);
     const heads = [...html.matchAll(/<h2>([^<]*)<\/h2>/g)].map((m) => m[1]);
     assert.deepEqual(heads.filter((h) => /\(\d/.test(h) && !h.startsWith("All differences")), [
-      "System permissions (0 differences)", "Objects (0 differences)", "Fields (0 differences)", "Apps and other access (0 differences)", "Tab settings (1 difference)", "What's inside (0 differences)",
+      "System permissions (0 differences)", "Custom permissions (0 differences)", "Objects (0 differences)", "Fields (0 differences)", "Apps and other access (0 differences)", "Tab settings (1 difference)", "What's inside (0 differences)",
     ]);
-    assert.equal((html.match(/No differences\./g) || []).length, 5);
+    assert.equal((html.match(/No differences\./g) || []).length, 6);
     assert.ok(/Different: hidden in Sales Rep|Only Copy|Different: .* in Copy/.test(html) || html.includes("Zed"), "the tab row is listed");
     const big = fileOf(R);
-    const order = ["System permissions (", "Objects (", "Fields (", "Apps and other access (", "Tab settings (", "What's inside ("].map((s) => big.indexOf(`<h2>${s}`));
+    const order = ["System permissions (", "Custom permissions (", "Objects (", "Fields (", "Apps and other access (", "Tab settings (", "What's inside ("].map((s) => big.indexOf(`<h2>${s}`));
     assert.deepEqual(order, [...order].sort((p, q) => p - q));
     assert.ok(order.every((i) => i > 0));
     assert.ok(big.includes("Only Sales Manager: Delete, View All"), "objects: the rights each group has extra, in words");
@@ -658,7 +658,7 @@ export async function run(test) {
     const css = src("compare-groups.css");
     const menus = [...html.matchAll(/<details class="menu[^"]*">([^]*?)<\/details>/g)].map((m) => m[1]);
     assert.equal(menus.length, 2);
-    const ids = (t) => [...t.matchAll(/<button id="(\w+)">([^<]*)</g)].map((m) => [m[1], m[2]]);
+    const ids = (t) => [...t.matchAll(/<button id="(\w+)"[^>]*>([^<]*)</g)].map((m) => [m[1], m[2]]);
     assert.deepEqual(ids(menus[0]), [
       ["reportPrint", "Print or save as PDF"], ["reportHtml", "Web page file, to send or keep (.html)"],
       ["csvDiff", "All differences (CSV for Excel)"], ["csvAll", "Everything (CSV for Excel)"],
@@ -679,7 +679,7 @@ export async function run(test) {
     assert.ok(/@media print/.test(css) && /body\.print-report > :not\(#reportHost\)/.test(css));
     assert.ok(/currentReportModel/.test(js) && !/filters\(\)/.test(js.slice(js.indexOf("function currentReportModel"), js.indexOf("function printReport"))), "the report ignores the page's filters");
     assert.ok(/createHTMLDocument/.test(js));
-    assert.ok(/model\.differences > REPORT_BIG/.test(js) && html.includes('id="reportNote"'), "a very big report says so before it is built");
+    assert.ok(/big > REPORT_BIG/.test(js) && html.includes('id="reportNote"'), "a very big report says so before it is built");
     assert.ok(html.includes('id="reportHost"'));
     // the file is named like the CSV files
     assert.ok(/download\(`\$\{baseName\(\)\}\.html`/.test(js));
