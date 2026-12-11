@@ -5,7 +5,7 @@
 A Chrome extension with tools that only read your org by default: **Compare permission set groups**, **User access summary and
 comparison**, **What broke since yesterday?**, **Einstein Activity Capture (email and calendar)**, **Territory & role hierarchy**, **Why can a user see this record?**, **All fields of this record**, **Where is it used?**,
 **Page details for a ticket**, **Error Tracer: read a debug log**, **Where does a user get this permission?**, **Who has this permission?**, **Why can't this user log in?**, **Will this email be delivered?** and
-**Search the Setup Audit Trail** and **Why does this case have this owner?**. Two developer tools, **Run a query (SOQL)** and **Import or update records**, are off until you turn on "Show developer tools in the menu" in Settings.
+**Search the Setup Audit Trail**, **Why does this case have this owner?** and **Did everything reach production?**. Two developer tools, **Run a query (SOQL)** and **Import or update records**, are off until you turn on "Show developer tools in the menu" in Settings.
 
 It works in any org you can log in to. It uses the Salesforce login you already have in the
 browser, so there is nothing to set up in the org. It only reads, unless you turn on **Allow changes to Salesforce** in Settings (off by default, see below). Four tools use it: **All fields of this record** can change a value that is not on the page layout, the developer tool **Import or update records** can correct many records, or create new ones, from a file, **Why can't this user log in?** can unfreeze or unlock the user it shows, and **Einstein Activity Capture (email and calendar)** can add the people on its Add list to one configuration (not tried in a real org yet).
@@ -69,6 +69,10 @@ Search the Setup Audit Trail:
 
 Why does this case have this owner?:
 - Why did this case go to that queue or person: who changed the owner and when, what the active case assignment rule does with it today, which flows set the owner, and what Omni-Channel did?
+
+Did everything reach production?:
+- We went live yesterday: which flows, validation rules, scheduled jobs and custom fields from the sandbox did not arrive in production, or arrived switched off?
+- Which new fields have no profile or permission set that can read them, and what do I do in Setup about each?
 
 ## Known limits
 
@@ -594,6 +598,31 @@ against the case as it is now).
 Try it: `python dev/dev_server.py --no-org`, then open <http://127.0.0.1:8765/tools/case-routing/case-routing.html?demo=1> (a made-up case).
 Against an org: `--target-org <alias>` and `?dev=1&record=<case Id>`.
 
+## Did everything reach production?
+
+A read-only page for the day after a go-live. Pick the other org from the orgs open in this browser (log in to both, each in its own tab),
+check which one is "From" (where the work was built) and which is "To" (where it should have arrived), and press **Compare the two orgs**.
+It lists only what is in "From" but is missing or switched off in "To", in five groups:
+
+- **Flows**: active in "From", but missing in "To", or there but not active (a draft, or switched off).
+- **Validation rules**: missing in "To", or active in "From" and switched off in "To". Matched by object and rule name.
+- **Scheduled jobs**: scheduled and running in "From", but not scheduled in "To", or there but paused or ended. Only jobs a person scheduled by name (scheduled Apex) can be matched; the page says how many scheduled jobs it left out, and why. A job whose name ends in a generated number (for example `Name_1796955422381`) is matched by its name without that number, and only when the rest of the name is the same; if one org has several jobs with the same name, only how many are scheduled is compared, never which one is which.
+- **Custom fields that are missing**: in "From" but not in "To". An object that is missing as a whole is ONE row, with its custom fields listed under it; the page says both numbers (whole objects with their fields, and single fields). Rows are grouped by object, installed-package items by package, and you can search and hide a whole group. Items from an installed package say to install or upgrade the package, not to deploy. Custom fields of objects Salesforce does not name to this page (often Data Cloud objects) are not compared; the page says how many, once, near the top.
+- **Custom fields nobody can read**: in both orgs, some profile or permission set can read the field in "From" and none can in "To". Fields Salesforce does not allow to have access settings (required fields, master-detail fields) are never listed here; a note says how many. A field whose access settings could not be checked is listed by name under "Could not be checked" and is not counted as a difference.
+
+Each row says in plain words what is wrong and what to do in Setup. Everything is matched by API name (with the package prefix), never by Id,
+and capital letters do not matter. Two flows with the same label but different API names are two flows.
+
+- **The top line.** One short sentence with the counts per kind ("64 flows, 4 validation rules, 1 scheduled job and 7 custom fields are missing or switched off in <To>"), then in a few words what was not fully compared; the details are in the lines below it.
+- **Direction.** The page names each org and says which is production. The production org is "To" by default; an org whose trial date could not be read is shown as "type not known" (never as Production) and you choose the direction. If neither or both are production it says so, and you choose with **Swap**. The same org on both sides is refused.
+- **Hide what is expected to differ.** The **Hide** button on a row removes it from the lists, the counts and the download. A "Hidden by you" box shows how many are hidden and brings them back. Hidden rows are kept only while the page is open.
+- **Download.** The differences shown, as a CSV for Excel. The file has the same rows as the page. If anything was not fully compared the file says so in a note line, and so does a count of hidden rows.
+- **Not compared.** A list that could not be read in one org (or only partly, or you pressed **Stop**) is shown as "not compared" with the reason, never as a difference, and the page never says everything arrived while any kind was not compared.
+- **What it does not compare.** The page lists this itself: whether the inside of a flow or rule is the same (a separate tool will come later), things that exist only in "To", flows not active in "From", when a job runs, standard fields and field types, and everything else in the org.
+- **Time.** In a big org the field access settings are about 180,000 rows and take a couple of minutes; the page shows how far each list has come and shows each kind of difference as soon as it is read (with "not final yet, not an all-clear" until everything is read). Changing the org or pressing Swap during a read stops it. Nothing is saved.
+
+Try it without an org: `tools/go-live-check/go-live-check.html?demo=1` (made-up orgs; pick "Example Sandbox" to see every kind of difference, or "Example Partner Sandbox" to see a list that could not be read).
+
 ## All fields of this record
 
 For an admin who has a record open and needs a value that is not on its page layout. Open a record, click the icon and choose
@@ -697,7 +726,7 @@ push it by policy.
    debug log") and **Where does a user get this permission?** ("Find every profile, permission set and group that
    gives a user one permission"), **Who has this permission?** ("List every active user who has one permission, and
    how each one gets it"), **Why can't this user log in?** ("Find out why a user cannot sign in (inactive, frozen, locked, login hours, IP address, verification) and what to do"), **Will this email be delivered?** ("Find the sender addresses Salesforce will not send from because their domain is not verified, and the flows and email alerts that use them") and **Search the Setup Audit Trail** ("Find who changed what in Setup, without
-   downloading a file") and **Why does this case have this owner?** ("Find out why a case went to its owner or queue: owner history, assignment rule, flows and Omni-Channel"). On any other tab the buttons are greyed out; go to a Salesforce tab and click the icon again.
+   downloading a file") and **Why does this case have this owner?** ("Find out why a case went to its owner or queue: owner history, assignment rule, flows and Omni-Channel"), and **Did everything reach production?** ("After a go-live, compare two orgs and list the flows, validation rules, scheduled jobs and custom fields that did not arrive or arrived switched off"). On any other tab the buttons are greyed out; go to a Salesforce tab and click the icon again.
    The record button reads the record Id from the address of the tab. On a Salesforce tab with no
    record open it stays enabled, says "Open a record first", and the page opens with an empty record
    box.
@@ -1186,7 +1215,7 @@ one again, or press **Show all tools**, to bring it back. Each change saves at o
 
 **Change the order.** The menu lists the tools in the order Settings shows them. Moves stay inside a group: a developer tool moves only among developer tools, and the first and last tool of each group have that arrow switched off. Press the up or down arrow beside a tool to move it
 one place (the arrow stays under your keyboard focus, so you can press it again), or drag a row to a new place. The default order is:
-Compare permission set groups, User access summary and comparison, What broke since yesterday?, Territory & role hierarchy, Why can a user see this record?, All fields of this record,
+Compare permission set groups, User access summary and comparison, What broke since yesterday?, Territory & role hierarchy, Did everything reach production?, Why can a user see this record?, All fields of this record,
 Where is it used?, Where does a user get this permission?, Who has this permission?, Why can't this user log in?, Will this email be delivered?, Search the Setup Audit Trail, Why does this case have this owner?,
 Einstein Activity Capture (email and calendar), Page details for a ticket, Error Tracer: read a debug log. The developer group has two tools so far: Run a query (SOQL) and Import or update records. **Put tools back in the default order** returns both groups to it and does not change which tools are on
 or off. Tools you have turned off still show in Settings, so you can move them and turn them back on.
@@ -1294,7 +1323,7 @@ Each tool has its own folder under `tools/`: `<tool>.html/.js/.css` is the page,
 | `tools/user-access/user-access.*` | The User access summary and comparison page (html, js, and a little extra css on top of `shared/pack.css` and `shared/user-picker.css`) |
 | `tools/user-access/user-access-read.js` | Reads one user's access from the org (`readUserAccess`) |
 | `tools/user-access/user-access-logic.js` | Turns user access into rows and compares two users, or one person in two orgs (`compareAcrossOrgs`); CSV. Pure, no browser APIs |
-| `tools/user-access/user-access-orgs.js` | Which other orgs are open in this browser (`groupTabsByOrg`: tabs and a session finder in, distinct orgs out), the same-org check and the plain sentences. Pure |
+| `tools/user-access/user-access-orgs.js` | Which other orgs are open in this browser (`groupTabsByOrg`: tabs and a session finder in, distinct orgs out), the same-org check and the plain sentences. The general part now lives in `shared/orgs-logic.js` and is re-exported here; what stays is the wording about persons and custom settings. Pure |
 | `shared/eac-logic.js`, `shared/eac-read.js` | Einstein Activity Capture, for the Einstein Activity Capture page and the User access page: status words, joining the two objects into rows, counts, filter (also by one configuration) and CSV (pure); and the reads (`SELECT` and one describeGlobal) |
 | `tools/eac/eac.html`, `eac.js`, `eac.css`, `eac-read.js` | The Einstein Activity Capture page, and its reads for pasted names and permission assignments (`SELECT` only) |
 | `tools/eac/eac-changes.js` | Einstein Activity Capture changes as text: picks, skip rules, the preview plan, tab-separated text, CSV and undo text, the typed configuration Id check, pasted-name matching (pure; nothing is loaded into the org by the extension) |
@@ -1350,6 +1379,10 @@ Each tool has its own folder under `tools/`: `<tool>.html/.js/.css` is the page,
 | `tools/audit-trail/audit-trail-flownames.js` | The "Flow name changes" type: the comparison of the names a flow had, the rows, the words, the copy text and the CSV rows. Pure |
 | `tools/audit-trail/audit-trail-kinds.js` | The fixed table of plain names for Salesforce's own codes. Pure |
 | `tools/audit-trail/audit-trail-pipeline.js` | Filtering in small slices, so the page stays smooth with a very long list. Pure |
+| `tools/go-live-check/go-live-check.*` | The "Did everything reach production?" page (html, js, css on top of `shared/pack.css` and `shared/user-picker.css`) |
+| `tools/go-live-check/go-live-check-logic.js` | The comparison of two orgs: matching by API name, which scheduled jobs can be matched, "not compared" for lists that could not be read, hiding, the verdict, the CSV rows. Pure |
+| `tools/go-live-check/go-live-check-read.js` | Reads flows, validation rules, scheduled jobs, custom fields, field access and objects from one org (GET and SELECT only), and asks Salesforce whether a field can have access settings |
+| `shared/orgs-logic.js`, `shared/orgs-read.js` | What the pages that compare two orgs share: grouping the open tabs by org, the same-org check, choice labels and messages, side names; finding the other open orgs. Used by User access summary and comparison and Did everything reach production? |
 | `tools/case-routing/case-routing.*` | The "Why does this case have this owner?" page (html, js, css on top of `shared/pack.css`) |
 | `tools/case-routing/case-routing-logic.js` | History pairing, assignment rule entries and first match, flow and Omni-Channel wording, the ticket text. Pure |
 | `tools/case-routing/case-routing-read.js` | Reads the case, its history, the rule list and entries, flows and Omni-Channel (GET and SELECT, plus the one fixed Metadata read) |

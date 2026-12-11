@@ -1,0 +1,85 @@
+/* Copyright (c) 2026 Sean R Fulton. All rights reserved. No permission is granted to use, copy, modify,
+   or distribute this software without written permission. */
+/* Additions for the "Did everything reach production?" page. pack.css (shared) is loaded first and does the rest. */
+.orgpick select, #orgB { min-width: 280px; max-width: 100%; }
+#orgMsg { white-space: pre-line; }
+details.tech { font-size: 12px; margin-top: 8px; }
+details.tech summary { cursor: pointer; }
+details.tech div { margin-top: 4px; font-family: var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+
+.direction { display: grid; grid-template-columns: 1fr auto 1fr; gap: 16px; align-items: center; }
+.dirbox { padding: 12px 16px; border-radius: var(--radius); border: 1px solid var(--line); background: var(--panel); }
+.dirbox.from { border-left: 4px solid var(--a); }
+.dirbox.to { border-left: 4px solid var(--b); }
+.dirbox .dir-label { font-size: 12px; color: var(--muted); font-weight: 600; text-transform: uppercase; letter-spacing: .04em; }
+.dirbox .dir-name { font-size: 17px; font-weight: 600; margin: 2px 0; overflow-wrap: anywhere; }
+.dirbox .dir-host { font: 12px var(--mono); color: var(--muted); overflow-wrap: anywhere; }
+.dirnote { color: var(--warn); font-weight: 500; min-height: 1.2em; margin: 8px 0 0; }
+@media (max-width: 640px) { .direction { grid-template-columns: 1fr; } }
+
+.readgrid table { margin-top: 16px; font-size: 13px; }
+.readgrid td.status { font: 12px var(--mono); color: var(--muted); }
+.readgrid td.status.bad { color: var(--risk); }
+.readgrid td.status.done { color: var(--good); }
+
+.actions.center { justify-content: center; }
+.verdict.bad { color: var(--risk); }
+.verdict.warn { color: var(--warn); }
+.verdict-lines { max-width: 60em; margin: 0.4rem auto 0.6rem; padding-left: 1.2rem; text-align: left; font-size: 0.92rem; }
+.verdict-lines:empty { display: none; }
+
+.kindbox { margin-bottom: 12px; }
+.kindbox > summary { cursor: pointer; font-weight: 600; font-size: 16px; padding: 4px 0; }
+.kindbox .count { font: 500 12px var(--mono); margin-left: 8px; padding: 0 6px; border: 1px solid var(--line); border-radius: var(--radius); }
+.kindbox .count.some { color: var(--risk); border-color: var(--risk); }
+.kindbox .count.zero { color: var(--muted); }
+.kindnote { color: var(--text); background: var(--warn-bg); border-left: 3px solid var(--warn); border-radius: var(--radius); padding: 8px 12px; margin: 8px 0; }
+.kindnote.none { background: none; border-left-color: var(--line); color: var(--muted); }
+.kindbox td.what { min-width: 200px; max-width: 320px; font-weight: 500; overflow-wrap: anywhere; }
+.kindbox td.problem { min-width: 220px; }
+.kindbox td.fix { min-width: 240px; color: var(--muted); }
+.kindbox td.act { white-space: nowrap; }
+.tag { display: inline-block; font-size: 12px; line-height: 18px; color: var(--muted); border: 1px solid var(--line); border-radius: var(--radius); padding: 0 4px; margin-left: 6px; font-weight: 500; }
+.moreline { display: flex; gap: 12px; align-items: center; margin: 8px 0; color: var(--muted); font-size: 14px; }
+
+.cards .card .card-title { display: flex; justify-content: space-between; gap: 8px; }
+.cards .card.has { border-color: var(--risk); }
+.cards .card .card-line { color: var(--muted); font-size: 13px; }
+
+/* the search box, groups of rows, and the object rows */
+.searchbar label { display: block; font-weight: 600; margin-bottom: 4px; }
+.searchbar input[type="search"] { width: 100%; max-width: 520px; }
+.searchbar .help { margin: 6px 0 0; }
+.kindnote.summary { background: var(--panel); border-left-color: var(--accent); font-weight: 500; }
+details.group { border: 1px solid var(--line); border-radius: var(--radius); margin: 8px 0; padding: 0 12px; background: var(--panel); }
+details.group > summary { cursor: pointer; padding: 8px 0; font-weight: 600; overflow-wrap: anywhere; }
+details.group .gcount { font: 500 12px var(--mono); color: var(--muted); margin-left: 6px; }
+.groupbar { margin: 0 0 8px; }
+.tag.solo { margin-left: 0; color: var(--text); }
+.tag.warn { color: var(--warn); border-color: var(--warn); }
+details.fieldnames { margin-top: 6px; font-weight: 400; font-size: 13px; }
+details.fieldnames summary { cursor: pointer; color: var(--link); }
+details.fieldnames div { margin-top: 4px; font-family: var(--mono); font-size: 12px; overflow-wrap: anywhere; }
+td .api { font: 12px var(--mono); color: var(--muted); overflow-wrap: anywhere; font-weight: 400; }
+.hiddengroup { margin: 6px 0; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.verdict:focus { outline: none; }
+
+/* a phone-sized window: every row is a small card, so "What to do" and Hide are never off to the side */
+@media (max-width: 640px) {
+  .kindbox table.rows, .kindbox table.rows tbody, .kindbox table.rows tr, .kindbox table.rows td,
+  #hiddenTable table, #hiddenTable tbody, #hiddenTable tr, #hiddenTable td,
+  .readgrid table, .readgrid tbody, .readgrid tr, .readgrid td { display: block; width: auto; }
+  .kindbox table.rows thead, #hiddenTable thead, .readgrid thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+  .kindbox table.rows tr, #hiddenTable tr, .readgrid tr { border: 1px solid var(--line); border-radius: var(--radius); margin: 0 0 10px; padding: 6px 10px; background: var(--panel); }
+  .kindbox table.rows td, #hiddenTable td, .readgrid td { border: 0; padding: 4px 0; min-width: 0; max-width: none; }
+  .kindbox td.what, .kindbox td.problem, .kindbox td.fix { min-width: 0; max-width: none; }
+  .kindbox table.rows td[data-label]::before, #hiddenTable td[data-label]::before, .readgrid td[data-label]::before {
+    content: attr(data-label); display: block; font-size: 12px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .03em;
+  }
+  .kindbox table.rows td.what[data-label]::before { display: none; }
+  .kindbox td.act { padding-top: 8px; }
+  .readgrid td.listname { font-weight: 600; }
+  .tablewrap { overflow-x: visible; box-shadow: none; }
+  .moreline { flex-wrap: wrap; }
+  .direction { grid-template-columns: 1fr; }
+}

@@ -12,7 +12,9 @@ import {
   statusText, plural, countText, toRows, toRowsSingle, toCsv, itemsOf, hasDetails,
   userCardLines, orgParts, SINGLE_VALUE_KEYS, customSettingsLine, customSettingsSkippedNote, customSettingsFailedNote, customSettingsHiddenNote,
 } from "./user-access-logic.js";
-import { groupTabsByOrg, choiceLabel, sameOrg, id15, orgListMessage, crossPickerLabels, SAME_ORG_TEXT, SAME_DEV_ORG_TEXT, NO_SECOND_DEV_ORG_TEXT } from "./user-access-orgs.js";
+import { choiceLabel, sameOrg, id15, orgListMessage, SAME_ORG_TEXT } from "../../shared/orgs-logic.js";
+import { findOtherOrgs as findOtherOrgsShared } from "../../shared/orgs-read.js";
+import { crossPickerLabels } from "./user-access-orgs.js";
 import { startLiveReload } from "../../shared/livereload.js";
 import { issueUrl, FEEDBACK_TOOLS, versionText } from "../../shared/feedback.js";
 
@@ -299,48 +301,11 @@ for (const side of ["a", "b"]) setupCombo(side);
 
 // ---------- the same person in another org ----------
 
-/** The orgs (other than this one) that can be compared with, as choices {id, name, host, api, isSandbox, users?}. */
+/** The orgs (other than this one) that can be compared with, as choices {id, name, host, api, isSandbox, users?}.
+ *  The finding itself is shared (shared/orgs-read.js); the page only hands it what it has. */
 async function findOtherOrgs() {
-  const skipped = [];
-  const choices = [];
-  let message = "";
-  if (DEMO) {
-    for (const o of state.cross.demoOrgs) choices.push({ id: o.id, name: o.name, host: o.host, isSandbox: o.isSandbox, users: o.users });
-  } else if (DEV) {
-    // The dev server holds the second login (--second-org) under /sf2/.
-    try {
-      const res = await fetch(`${location.origin}/sf2/services/data/`);
-      if (!res.ok) { message = NO_SECOND_DEV_ORG_TEXT; skipped.push({ host: "/sf2/", reason: `HTTP ${res.status}` }); } else {
-        const api = new SfApi({ apiHost: location.host, sessionId: "dev", base: `${location.origin}/sf2` });
-        const org = await readOrg(api, "second dev server org");
-        choices.push({ id: org.id, name: org.name, host: "second dev server org", isSandbox: org.isSandbox, api });
-      }
-    } catch (e) {
-      message = NO_SECOND_DEV_ORG_TEXT;
-      skipped.push({ host: "/sf2/", reason: e?.message || String(e) });
-    }
-  } else if (typeof chrome !== "undefined" && chrome.tabs && chrome.cookies) {
-    const tabs = await chrome.tabs.query({});
-    const g = await groupTabsByOrg(tabs, (h) => findSession(h, chrome.cookies), { skipOrgId: state.orgA?.id });
-    skipped.push(...g.skipped);
-    await Promise.all(g.orgs.map(async (o) => {
-      try {
-        const api = new SfApi(o.session);
-        const org = await readOrg(api, o.apiHost);
-        choices.push({ id: org.id || o.orgId, name: org.name, host: o.apiHost, isSandbox: org.isSandbox, api });
-      } catch (e) {
-        // The session was found but the org could not be read (for example it expired): the page names this org.
-        skipped.push({ host: o.apiHost, reason: e?.message || String(e), unreadable: true });
-      }
-    }));
-    choices.sort((x, y) => String(x.host).localeCompare(String(y.host)));
-  } else {
-    skipped.push({ host: "(this page)", reason: "The browser's tab list is not available here." });
-  }
-  // Never offer the org that is already open (by Id).
-  const own = choices.filter((c) => sameOrg(c.id, state.orgA?.id));
-  if (own.length && own.length === choices.length && DEV) message = SAME_DEV_ORG_TEXT;
-  return { choices: choices.filter((c) => !sameOrg(c.id, state.orgA?.id)), skipped, message };
+  const tabs = !DEMO && !DEV && typeof chrome !== "undefined" && chrome.tabs && chrome.cookies ? await chrome.tabs.query({}) : null;
+  return findOtherOrgsShared({ ownOrgId: state.orgA?.id, demoOrgs: DEMO ? state.cross.demoOrgs : null, dev: DEV, tabs });
 }
 
 async function refreshOrgs() {
