@@ -19,7 +19,7 @@ import {
 } from "../../shared/eac-logic.js";
 import { startLiveReload } from "../../shared/livereload.js";
 import { createAdder } from "./eac-add.js";
-import { holdBack, HELD_TEXT, OFFERED_TEXT, AGAIN_TEXT } from "./eac-add-logic.js";
+import { holdBack, applyAccess, anywayLabel, accessLine, NO_ACCESS_KNOWN_TEXT, NO_ACCESS_MARK, withNoAccessMark, ACCESS_UNKNOWN_TEXT, HELD_TEXT, OFFERED_TEXT, AGAIN_TEXT } from "./eac-add-logic.js";
 import { createDemoEacOrg, demoRawFrom, DEMO_HINTS } from "./eac-demo-org.js";
 import { issueUrl, FEEDBACK_TOOLS, versionText } from "../../shared/feedback.js";
 
@@ -48,7 +48,8 @@ function el(tag, attrs = {}, ...children) {
 
 const state = {
   api: null, demoOrg: null,
-  eac: { rows: [], profileAssignments: [], profileRows: [], noConfig: null, sel: new Map(), plan: null, notFound: [], demoUsers: [], demoPermissions: [], accessNote: "", note: "", unread: false, config: ALL_CONFIGS, show: "all", search: "", showApi: false, loaded: false, limits: new Map() },
+  eac: { rows: [], profileAssignments: [], profileRows: [], noConfig: null, sel: new Map(), plan: null, notFound: [], demoUsers: [], demoPermissions: [], accessNote: "", note: "", unread: false, config: ALL_CONFIGS, show: "all", search: "", showApi: false, loaded: false, limits: new Map(),
+    accessIds: null, statusesRead: true }, // accessIds: Set of 15 character Ids of people with Einstein Activity Capture access, null when that list could not be read; statusesRead: false when the connection statuses could not be read
 };
 
 /** Plain wording for a failure. A 401 already has plain wording from sfconn.js. */
@@ -58,11 +59,13 @@ const rawOf = (e, fallback) => (e?.status === 401 ? "" : e?.message || String(e 
 function download(name, text, type) {
   const url = URL.createObjectURL(new Blob([text], { type }));
   const a = el("a", { href: url, download: name });
+  const inMenu = $$(".menu").find((m) => m.contains(document.activeElement)); // a menu that closes must not take the focus with it
   document.body.append(a);
-  a.click();
+  a.click(); // (the click on this link also closes every menu, see below)
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
   $$(".menu").forEach((m) => { m.open = false; });
+  inMenu?.querySelector("summary")?.focus();
 }
 document.addEventListener("click", (e) => { if (!e.target.closest(".menu")) $$(".menu").forEach((m) => { m.open = false; }); });
 
@@ -134,7 +137,11 @@ async function loadEacRaw() {
   return readEacRaw(state.api, { strict: true, progress: (t) => { $("#eacProgress").textContent = t; } }); // strict: a partial answer is an error here, never a shorter list
 }
 
+/** What the page keeps of who has access and whether the connection statuses were read (from one read of the org). */
+const accessFrom = (raw) => ({ accessIds: Array.isArray(raw.accessUserIds) ? new Set(raw.accessUserIds.map((i) => String(i).slice(0, 15))) : null, statusesRead: raw.statusesRead !== false });
+
 async function showEveryone() {
+  adder.retireResult(); // the person pulls the data again: a result of an earlier save is not the present state any more
   $("#eacError").hidden = true;
   const hadFocus = document.activeElement === $("#eacLoad"); // a button that is switched off while it reads drops the focus: it goes back to it afterwards
   $("#eacLoad").disabled = true;
@@ -145,7 +152,7 @@ async function showEveryone() {
     eac.config = keepConfig(built.rows, eac.config); // Pull data again keeps the chosen configuration if it is still there
     Object.assign(eac, {
       rows: built.rows, profileAssignments: built.profileAssignments, profileRows: built.profileRows, noConfig: built.noConfig,
-      accessNote: raw.accessNote || "", loaded: true, note: raw.partial || "", unread: raw.unread === true, limits: new Map(),
+      accessNote: raw.accessNote || "", loaded: true, note: raw.partial || "", unread: raw.unread === true, limits: new Map(), ...accessFrom(raw),
     });
     // A fresh read: the old picks may no longer be true, so start the change again.
     eac.sel = new Map(); eac.notFound = []; eac.plan = null;
@@ -185,17 +192,17 @@ function renderEacSummary() {
   drawConfigChoices();
   const c = eacCounts(eac.rows, { config: eac.config });
   $("#eacConfigNote").textContent = EMPTY_CONFIG_NOTE;
-  $("#eacSummary").textContent = eac.rows.length ? eacSummaryLine(c) : "No one has an email and calendar connection or assignment.";
+  $("#eacSummary").textContent = eac.rows.length ? eacSummaryLine(c, { statusesRead: eac.statusesRead }) : "No one has an email and calendar connection or assignment.";
   const extra = [
     `${num(c.inactive)} inactive ${c.inactive === 1 ? "user" : "users"} still assigned`,
-    `${num(c.nothingSynced)} connected with nothing synced yet`,
+    eac.statusesRead ? `${num(c.nothingSynced)} connected with nothing synced yet` : "",
     eac.config ? "" : eac.noConfig ? `${num(eac.noConfig.length)} with access but in no configuration` : "",
   ].filter(Boolean);
   $("#eacExtra").textContent = `${extra.join(". ")}.`;
   $("#eacCountsTitle").textContent = eac.config ? `Counts for \u201c${eac.config}\u201d by status` : "Counts by configuration and status";
   $("#eacCounts").replaceChildren(
-    eac.config ? null : countList("By configuration", c.byConfig, (i) => `${i.name}${i.notConnected ? ` (${i.notConnected} not connected)` : ""}`),
-    countList("By status", c.byStatus, (i) => i.text),
+    eac.config ? null : countList("By configuration", c.byConfig, (i) => `${i.name}${i.notConnected && eac.statusesRead ? ` (${i.notConnected} not connected)` : ""}`),
+    eac.statusesRead ? countList("By status", c.byStatus, (i) => i.text) : null,
   );
   const note = [profileNote(eac.profileAssignments), eac.accessNote, eac.note].filter(Boolean).join(" ");
   $("#eacNote").hidden = !note;
@@ -243,7 +250,7 @@ function moreButton(key, total, limit) {
   if (total <= limit) return null;
   return el("div", { class: "more" },
     `Showing ${num(limit)} of ${num(total)}. `,
-    el("button", { onclick: () => { eac.limits.set(key, limit + EAC_PAGE); renderEacGroups(); }, text: `Show ${EAC_PAGE} more` }),
+    el("button", { "data-focus-key": `more:${key}`, onclick: () => { eac.limits.set(key, limit + EAC_PAGE); renderEacGroups(); }, text: `Show ${EAC_PAGE} more` }),
     " Or search to narrow the list, or download it to get everyone.");
 }
 
@@ -252,9 +259,9 @@ function configSection(group, total) {
   const csvRows = eac.rows.filter((r) => r.configuration === group.name);
   return el("div", { class: "eac-group" },
     el("div", { class: "eac-group-head" },
-      el("h3", { text: group.name }),
+      el("h3", { text: group.name, tabindex: "-1", "data-focus-key": `head:${group.name}` }),
       el("span", { class: "count", text: `${num(total)} ${total === 1 ? "member" : "members"}${group.rows.length !== total ? `, ${num(group.rows.length)} shown` : ""}` }),
-      el("button", { text: `Select all ${num(group.rows.length)} shown`, onclick: () => { for (const r of group.rows) addSel(entryFromRow(r)); renderEacGroups(); } }),
+      el("button", { text: `Select all ${num(group.rows.length)} shown`, "data-focus-key": `select:${group.name}`, onclick: () => { for (const r of group.rows) addSel(entryFromRow(r)); renderEacGroups(); } }),
       el("button", { text: "This configuration (CSV for Excel)", onclick: () => download(`email_calendar_${slug(group.name)}_${stamp()}.csv`, toCsv(eacCsvRows(csvRows)), "text/csv") })),
     memberTable(group.rows, limit),
     moreButton(group.name, group.rows.length, limit));
@@ -267,9 +274,9 @@ function noConfigSection(list) {
   const total = eac.noConfig.length;
   return el("div", { class: "eac-group" },
     el("div", { class: "eac-group-head" },
-      el("h3", { text: NO_CONFIG_TITLE }),
+      el("h3", { text: NO_CONFIG_TITLE, tabindex: "-1", "data-focus-key": `head:${NO_CONFIG_KEY}` }),
       el("span", { class: "count", text: `${num(total)} ${total === 1 ? "user" : "users"}${list.length !== total ? `, ${num(list.length)} shown` : ""}` }),
-      el("button", { text: `Select all ${num(list.length)} shown`, onclick: () => { for (const u of list) addSel(entryFromUser(u)); renderEacGroups(); } }),
+      el("button", { text: `Select all ${num(list.length)} shown`, "data-focus-key": `select:${NO_CONFIG_KEY}`, onclick: () => { for (const u of list) addSel(entryFromUser(u)); renderEacGroups(); } }),
       el("button", { text: "These users (CSV for Excel)", onclick: () => download(`email_calendar_no_configuration_${stamp()}.csv`, toCsv(noConfigCsvRows(eac.noConfig)), "text/csv") })),
     el("div", { class: "tablewrap" }, el("table", {}, el("thead", {}, el("tr", {}, head.map((h) => el("th", {}, h)))), el("tbody", {}, body))),
     moreButton(NO_CONFIG_KEY, list.length, limit));
@@ -314,7 +321,14 @@ function renderEacGroups() {
         : show === "notConnected" ? (eac.config ? "Everyone in this configuration is connected." : "Everyone is connected.") : show === "inactive" ? "No inactive user is still assigned." : "Nothing to show here." }));
     }
   }
+  // A button in the lists that redraws them (Select all, Show more) must not leave the focus on the page's body: it goes to the same button in the new
+  // lists, or to the heading of that list when the button is gone (Show more after the last page).
+  const had = document.activeElement?.closest?.("#eacGroups") ? document.activeElement.getAttribute("data-focus-key") : null;
   $("#eacGroups").replaceChildren(...parts);
+  if (had && (!document.activeElement || document.activeElement === document.body)) {
+    const group = had.slice(had.indexOf(":") + 1), at = (k) => $$("#eacGroups [data-focus-key]").find((n) => n.getAttribute("data-focus-key") === k);
+    (at(had) || at(`select:${group}`) || at(`head:${group}`) || $("#eacGroups [data-focus-key]"))?.focus();
+  }
 }
 
 $("#eacLoad").addEventListener("click", showEveryone);
@@ -363,12 +377,12 @@ async function refreshAfterAdd() {
     const raw = await loadEacRaw();
     const built = buildEacRows(raw);
     eac.config = keepConfig(built.rows, eac.config);
-    Object.assign(eac, { rows: built.rows, profileAssignments: built.profileAssignments, profileRows: built.profileRows, noConfig: built.noConfig, accessNote: raw.accessNote || "", loaded: true, note: raw.partial || "", unread: raw.unread === true, limits: new Map() });
+    Object.assign(eac, { rows: built.rows, profileAssignments: built.profileAssignments, profileRows: built.profileRows, noConfig: built.noConfig, accessNote: raw.accessNote || "", loaded: true, note: raw.partial || "", unread: raw.unread === true, limits: new Map(), ...accessFrom(raw) });
     renderEacSummary();
     drawTargetChoices();
     renderEacGroups();
     return raw.partial ? null : raw.assignments || []; // a part that could not be read must never look like "nobody is in it"
-  } catch { return null; }
+  } catch { return null; } finally { $("#eacProgress").textContent = ""; } // the progress of this read is over, also when it failed
 }
 
 const adder = createAdder({
@@ -383,6 +397,8 @@ function selectionChanged() {
   eac.plan = null;
   adder.drop(); // another list, configuration or kind of change: an old preview can no longer be saved
   adder.setOfferAgain(false); // the tick "add these people again" is for one preview, not for the next pick
+  adder.setAnyway(false); // the same for "add these people anyway" (no access found): picks, configuration or data changed
+  adder.retireResult(); // a result of an earlier save is about that moment, not about what is picked now
   $("#eacPreviewBox").hidden = true;
   const n = eac.sel.size;
   $("#eacSelCount").textContent = `${num(n)} ${n === 1 ? "row" : "rows"} picked`;
@@ -453,6 +469,7 @@ async function findPasted() {
   const out = $("#eacPasteResult");
   out.replaceChildren();
   if (!tokens.length) { status.textContent = "Paste at least one username or email first."; return; }
+  const hadFocus = document.activeElement === $("#eacPasteGo");
   $("#eacPasteGo").disabled = true;
   status.textContent = "Looking them up…";
   try {
@@ -477,6 +494,11 @@ async function findPasted() {
     out.append(el("p", { class: "eac-bad-text", text: e?.incomplete ? "The names could not be looked up completely, so nobody was picked and nobody is said to be missing. Try again." : plainError(e, "The names could not be looked up. Your user may not have permission to read users.") }));
   } finally {
     $("#eacPasteGo").disabled = false;
+    // the button was switched off while it looked, which drops the focus: it goes to the line that says what was found (it is read out from there), else back to the button
+    if (hadFocus && (!document.activeElement || document.activeElement === document.body)) {
+      const line = out.firstElementChild;
+      if (line) { line.setAttribute("tabindex", "-1"); line.focus(); } else $("#eacPasteGo").focus();
+    }
   }
 }
 
@@ -545,6 +567,7 @@ function renderPreviewBox(plan) {
   if (plan.error) { box.append(el("p", { class: "eac-bad-text", text: plan.error })); return; }
   const parts = [el("h4", { text: "Preview" }), el("p", { class: "eac-summary", text: previewSummary(plan) })];
   if (eac.unread) parts.push(el("div", { class: "eac-warn", text: UNREAD_PREVIEW_TEXT }));
+  if (plan.action === "add" && plan.accessUnknown) parts.push(el("div", { class: "eac-warn", text: ACCESS_UNKNOWN_TEXT }));
   if (plan.action !== "add") parts.push(el("div", { class: "eac-warn", text: CHANGE_WARNING }), el("p", { class: "help", text: NOT_VERIFIED_NOTE }));
   const users = [...plan.items].sort((x, y) => x.name.localeCompare(y.name));
   if (users.length) {
@@ -552,7 +575,8 @@ function renderPreviewBox(plan) {
       nameList(users.map((i) => {
         const n = i.removals?.length || 0;
         const how = n > 1 ? ` (${n} assignments, and they lose Einstein Activity Capture only when all are deleted)` : "";
-        return `${i.name}${i.fromName ? ` (now in ${i.fromName})` : ""}${how}${i.note ? ` ${i.note}` : ""}${i.flagNotes?.length ? ` Check: ${i.flagNotes.join(" ")}` : ""}`;
+        const line = `${i.name}${i.fromName ? ` (now in ${i.fromName})` : ""}${how}${i.note ? ` ${i.note}` : ""}${i.flagNotes?.length ? ` Check: ${i.flagNotes.join(" ")}` : ""}`;
+        return i.noAccess ? withNoAccessMark(line) : line;
       })));
   }
   const involved = involvedPermissions(plan);
@@ -582,6 +606,14 @@ function renderPreviewBox(plan) {
     parts.push(el("div", { class: "eac-skip" }, el("h4", { text: `${g.title} (${num(g.entries.length)})` }), el("p", { class: "help", text: skipHelp(plan.action, g.code) }),
       nameList(g.entries.map((e) => (e.detail ? `${e.name} (${e.detail})` : e.name)))));
   }
+  if (plan.noAccess?.length) {
+    const n = plan.noAccess.length;
+    const tick = el("input", { type: "checkbox", id: "eacAddAnyway" });
+    tick.checked = adder.offeredAnyway();
+    tick.setAttribute("aria-describedby", "eacAddAnywayHelp");
+    tick.addEventListener("change", async () => { adder.setAnyway(tick.checked); await runPreview(); $("#eacAddAnyway")?.focus(); });
+    parts.push(el("p", { class: "help", id: "eacAddAnywayHelp", text: NO_ACCESS_KNOWN_TEXT }), el("label", { class: "check eac-anyway", for: "eacAddAnyway" }, tick, ` ${anywayLabel(n)}`));
+  }
   if (plan.notFound.length) parts.push(el("div", { class: "eac-skip" }, el("h4", { text: `Not found (${num(plan.notFound.length)})` }), el("p", { class: "help", text: "These pasted names matched no user." }), nameList(plan.notFound)));
   if (duplicatesText(plan)) parts.push(el("p", { class: "help", text: duplicatesText(plan) }));
   box.append(...parts);
@@ -589,7 +621,7 @@ function renderPreviewBox(plan) {
   plan.previewed = true; // only now may any text be built
   let out = null;
   try { out = outputFor(plan); } catch (e) { box.append(el("p", { class: "eac-bad-text", text: e.message })); return; }
-  if (!out) { box.append(el("p", { text: plan.heldBack && !plan.items.length ? "Nothing to load: everyone who is left was sent earlier in this visit (see above)." : "Nothing to load: every pick was skipped." })); return; }
+  if (!out) { box.append(el("p", { text: plan.heldBack && !plan.items.length ? "Nothing to load: everyone who is left was sent earlier in this visit (see above)." : plan.noAccess?.length && !plan.noAccessIn ? "Nothing to load: everyone who is left has no Einstein Activity Capture access (see above)." : "Nothing to load: every pick was skipped." })); return; }
   box.append(el("h4", { text: "Load it" }),
     el("p", { class: "help", text: `Steps in Salesforce Inspector. ${INSPECTOR_UNVERIFIED}` }),
     ...renderSteps(plan, out.steps, ""),
@@ -622,6 +654,7 @@ async function runPreview() {
     const status = $("#eacPreviewStatus");
     $("#eacPreview").disabled = true;
     status.textContent = "Reading their permission assignments…";
+    const hadFocus = document.activeElement === $("#eacPreview"); // a button that is switched off while it reads drops the focus: it goes back to it afterwards
     try {
       permissions = await readPermissions(entries.map((e) => e.userId));
     } catch (e) {
@@ -634,12 +667,16 @@ async function runPreview() {
     } finally {
       status.textContent = "";
       $("#eacPreview").disabled = false;
+      if (hadFocus && (!document.activeElement || document.activeElement === document.body)) $("#eacPreview").focus();
     }
   }
   const plan = planChange({ action, targetId: chosenTarget(), typedTarget: $("#eacTarget").value === TYPED, entries, rows: eac.rows, notFound: eac.notFound, permissions: permissions || (ACTIONS[action]?.needsPermissions ? [] : null) });
   if (!plan.error && !eac.sel.size) plan.error = "Pick at least one user first.";
   // people a save was already sent for in this visit are not offered again (they may be in the configuration already), unless pulled again and ticked
-  if (action === "add" && !plan.error) holdBack(plan, adder.isHeld, { again: adder.offeredAgain() });
+  if (action === "add" && !plan.error) {
+    holdBack(plan, adder.isHeld, { again: adder.offeredAgain() });
+    applyAccess(plan, eac.accessIds, { anyway: adder.offeredAnyway() }); // people with no Einstein Activity Capture access found are left out unless ticked; reasons that came first stay
+  }
   eac.plan = plan;
   renderPreview(plan);
 }

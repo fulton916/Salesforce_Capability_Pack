@@ -118,6 +118,10 @@ export const DEMO_EXTRA_USERS = [
   user(4, "Lou Lost", "lou.lost@example.com"), user(5, "Cal Changed", "cal.changed@example.com"), user(6, "Ivy Inactive", "ivy.inactive@example.com", false),
   user(7, "Alma Already", "alma.already@example.com"), user(8, "Oscar Other", "oscar.other@example.com"), user(9, "Una Unmoved", "una.unmoved@example.com"),
 ];
+/** Made-up people who are active but have no Einstein Activity Capture access: the page leaves them out of the Add list unless the person ticks the box. */
+export const DEMO_NO_ACCESS_USERS = [
+  user(21, "Nora Noaccess", "nora.noaccess@example.com"), user(22, "Nils Nopermission", "nils.nopermission@example.com"), user(23, "Neta Nothing", "neta.nothing@example.com"),
+];
 const DEMO_EXTRA_ASSIGNMENTS = [{ AssignedId: DEMO_EXTRA_USERS[6].Id, ConfigurationId: CONFIG_SALES }, { AssignedId: DEMO_EXTRA_USERS[7].Id, ConfigurationId: CONFIG_EXEC }];
 export const DEMO_HINTS = [
   "To try \"Add these people from here\" with the made-up org: turn on changes with &changes=1 on the address, paste the usernames below, choose Add and the configuration \"Sales Team Standard\", and press Preview.",
@@ -127,6 +131,7 @@ export const DEMO_HINTS = [
   "lou.lost@example.com: if he is in the run, the answer to the whole save is lost (he was not saved, the others were), so nobody's result is known from the answer.",
   "cal.changed@example.com: someone else puts him into another configuration between the preview and the save, so he is not sent.",
   "ivy.inactive@example.com, alma.already@example.com and oscar.other@example.com: not added (inactive; already in the configuration; in another configuration). una.unmoved@example.com: an ordinary success.",
+  "nora.noaccess@example.com, nils.nopermission@example.com and neta.nothing@example.com: no Einstein Activity Capture access. Pasted together with the others, they are left out of the Add list with the reason; the box \"Add these people anyway\" brings them in, and the results then mark them.",
   "This is only a made-up org. What a real org answers has never been seen.",
 ];
 
@@ -134,7 +139,7 @@ export const DEMO_HINTS = [
 export function createDemoEacOrg(raw) {
   const named = (u) => u?.Name;
   let calReads = 0, calMoved = false, sawCal = false;
-  const users = [...(raw.users || []), ...DEMO_EXTRA_USERS];
+  const users = [...(raw.users || []), ...DEMO_EXTRA_USERS, ...DEMO_NO_ACCESS_USERS];
   const org = createEacOrg({
     users, assignments: [...(raw.assignments || []), ...DEMO_EXTRA_ASSIGNMENTS],
     onCreate: (u) => ({ "Sam Silent": "silent", "Rex Refused": "refuse", "Lou Lost": "lose-unsaved" })[named(u)] || "ok",

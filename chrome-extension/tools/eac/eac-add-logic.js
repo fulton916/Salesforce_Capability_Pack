@@ -66,6 +66,48 @@ export function holdBack(plan, isHeld, { again = false } = {}) {
   return plan;
 }
 
+// ---------- people without Einstein Activity Capture access ----------
+/** The reason a person is left out of the Add list. */
+export const NO_ACCESS_REASON = "No Einstein Activity Capture access: give them the permission first, then add them.";
+/** What is known and what is not, said next to the tick that brings them in. */
+export const NO_ACCESS_KNOWN_TEXT = "What we know: this page read who has Einstein Activity Capture access (a permission set with \"Use Einstein Activity Capture\" or \"... Standard\", also through a profile or a group), and these people are not on that list. Salesforce's own Setup offers only people who have access. What we do not know: whether this page read the access correctly in your org, and what Salesforce does with someone who is added without access. Nobody has seen that.";
+/** In the preview, after a name, for a person brought in without access. */
+export const NO_ACCESS_MARK = "No access found on this page: will be added anyway, so capture may not start until they have it.";
+/** A preview line (name and notes) with the no-access note after it, as a new sentence. */
+export const withNoAccessMark = (text) => `${String(text).replace(/[.\s]+$/, "")}. ${NO_ACCESS_MARK}`;
+/** When the list of people with access could not be read, so nobody is left out because of it. */
+export const ACCESS_UNKNOWN_TEXT = "Whether these people have Einstein Activity Capture access could not be checked (the list of people with access could not be read, or not completely), so nobody was left out because of it. Check in Setup (Users, open the person, Permission Set Assignments) that they have access before you add them.";
+/** Added to a result line of someone brought in without access whose result is not "added". */
+const NO_ACCESS_AFTER = "This page did not find Einstein Activity Capture access for this person.";
+export const anywayLabel = (n) => `Add ${n === 1 ? "this person" : `these ${num(n)} people`} anyway`;
+/** One line for the Add part under the preview, or "". */
+export function accessLine(plan) {
+  if (!plan || plan.action !== "add") return "";
+  if (plan.accessUnknown) return ACCESS_UNKNOWN_TEXT;
+  const n = plan.noAccess?.length || 0;
+  if (!n) return "";
+  if (plan.noAccessIn) return `${people(n)} without access found ${n === 1 ? "is" : "are"} on this list because you ticked the box. They will be added to the configuration, but this page found no Einstein Activity Capture access for them, so capture may not start until they have it.`;
+  return `${people(n)} ${n === 1 ? "is" : "are"} left out of this list: no Einstein Activity Capture access found. Give them the permission first, then add them (named in the preview above).`;
+}
+/** Takes the people without Einstein Activity Capture access out of an Add plan (after holdBack), or marks them when `anyway`. Changes the plan.
+ *  `ids`: a Set of 15 character Ids of people with access, or null when that list could not be read (then nobody is left out because of it).
+ *  Left out: `plan.noAccess` (and a skipped entry with the code "noAccess", after the other reasons). Brought in: they stay in `plan.items`, each with `noAccess: true`. */
+export function applyAccess(plan, ids, { anyway = false } = {}) {
+  plan.noAccess = []; plan.noAccessIn = false; plan.accessUnknown = false;
+  if (!plan || plan.action !== "add" || plan.error || !Array.isArray(plan.items)) return plan;
+  if (!(ids instanceof Set)) { plan.accessUnknown = true; return plan; }
+  const keep = [];
+  for (const i of plan.items) (ids.has(id15(i.userId)) ? keep : plan.noAccess).push(i);
+  if (!plan.noAccess.length) return plan;
+  if (anyway === true) { for (const i of plan.noAccess) i.noAccess = true; plan.noAccessIn = true; return plan; }
+  plan.items = keep;
+  for (const i of plan.noAccess) plan.skipped.push({ name: i.name, userId: i.userId, code: "noAccess", detail: "" });
+  return plan;
+}
+
+/** The configuration's name for the preview table: a configuration with no name is "Unnamed configuration (Id 063...)", and the table adds the Id by itself. */
+export const shownConfigName = (name) => (/^Unnamed configuration \(Id [^)]*\)$/.test(String(name || "")) ? "Unnamed configuration" : name);
+
 /** An Id in groups of five characters, to compare by eye ("063A1 b2C3d 4E5f6 AAA"). Spaces are for reading only. */
 export const groupedId = (id) => String(id ?? "").replace(/(.{5})(?=.)/g, "$1 ");
 
@@ -86,7 +128,7 @@ export const addRecords = (items, configId) => items.map((i) => ({ AssignedId: i
 /** True when the user is directly in this configuration in these assignment rows. */
 export const inConfiguration = (assignments, userId, configId) => (assignments || []).some((a) => id15(a?.AssignedId) === id15(userId) && id15(a?.ConfigurationId) === id15(configId));
 
-export const RESULT_ORDER = ["added", "acceptedNotShown", "acceptedUnchecked", "unknownIn", "unknownOut", "unknownUnchecked", "expired", "expiredIn", "refused", "refusedIn", "refusedUnchecked", "changed", "changedIn", "notSent", "notSentIn", "already", "otherConfig", "inactive"];
+export const RESULT_ORDER = ["added", "addedNoAccess", "acceptedNotShown", "acceptedUnchecked", "unknownIn", "unknownOut", "unknownUnchecked", "expired", "expiredIn", "refused", "refusedIn", "refusedUnchecked", "changed", "changedIn", "notSent", "notSentIn", "already", "otherConfig", "inactive", "noAccess"];
 export const RESULT_WORDS = {
   added: ["Added", "Reading the configuration again shows this person in it."],
   acceptedNotShown: ["Accepted, but not in the configuration", "Salesforce accepted it, but the person does not show up in the configuration yet. Check in Setup, and read again in a minute."],
@@ -104,11 +146,13 @@ export const RESULT_WORDS = {
   changedIn: ["Not sent, but in the configuration now", "This person changed after the preview, so they were not sent. They are in the configuration now, but not because of this save; we cannot say how they got there. Not counted as added."],
   notSent: ["Not sent", "This person was not sent."],
   notSentIn: ["Not sent, but in the configuration now", "This person was not sent. They are in the configuration now, but not because of this save; we cannot say how they got there. Not counted as added."],
+  addedNoAccess: ["Added, but no access found", "Reading the configuration again shows this person in it. This page did not find Einstein Activity Capture access for them, so capture may not start until they have it."],
+  noAccess: ["Left out: no access", NO_ACCESS_REASON],
   already: ["Already in it", "Already in this configuration: nothing to do."],
   otherConfig: ["In another configuration", "In another configuration, so not added here. Use Move to change that."],
   inactive: ["Inactive", "Inactive user: not added."],
 };
-const SKIP_KIND = { alreadyThere: "already", useMove: "otherConfig", profileOnly: "otherConfig", inactive: "inactive", badId: "notSent" };
+const SKIP_KIND = { alreadyThere: "already", useMove: "otherConfig", profileOnly: "otherConfig", inactive: "inactive", noAccess: "noAccess", badId: "notSent" };
 const ROW_KIND = { already: "already", otherConfig: "otherConfig", inactive: "inactive", unreadable: "notSent" };
 
 const refusal = (r) => (r.errors?.length ? r.errors.map((e) => e.message).filter(Boolean).join(" | ") : r.message || "");
@@ -133,11 +177,16 @@ export function kindOfRow(row, after, configId) {
 }
 
 /** Every person of a run, one line each: [{ name, userId, kind, result, words, says }]. `skipped`: the page's own plan.skipped ({name, code, detail}), listed after the people that were sent. */
-export function judgeAdd({ result, configId, after, skipped = [], part = null }) {
+export function judgeAdd({ result, configId, after, skipped = [], part = null, noAccessIds = null }) {
+  const marked = noAccessIds instanceof Set ? noAccessIds : new Set(); // 15 character Ids of people brought in without access
   const rows = result.rows.map((r) => {
-    const kind = kindOfRow(r, after, configId), [result_, words] = RESULT_WORDS[kind];
+    const flagged = marked.has(id15(r.userId));
+    let kind = kindOfRow(r, after, configId);
+    if (flagged && kind === "added") kind = "addedNoAccess";
+    const [result_, words0] = RESULT_WORDS[kind];
+    const words = flagged && kind !== "addedNoAccess" ? `${words0} ${NO_ACCESS_AFTER}` : words0;
     const extra = kind === "changed" || kind === "notSent" || kind === "notSentIn" ? (r.reason || "").replace(/^Changed since the preview, not added\.\s*/, "") : "";
-    return { name: r.name, userId: r.userId, kind, result: result_, words: extra && kind === "changed" ? `${words} ${extra}` : extra && (kind === "notSent" || kind === "notSentIn") ? `${words} ${extra}` : words, says: kind === "refused" || kind === "refusedIn" || kind === "refusedUnchecked" ? refusal(r) : "", ...(part ? { part } : {}) };
+    return { name: r.name, userId: r.userId, kind, result: result_, words: extra && kind === "changed" ? `${words} ${extra}` : extra && (kind === "notSent" || kind === "notSentIn") ? `${words} ${extra}` : words, says: kind === "refused" || kind === "refusedIn" || kind === "refusedUnchecked" ? refusal(r) : "", ...(flagged ? { noAccess: true } : {}), ...(part ? { part } : {}) };
   });
   const seen = new Set(rows.map((r) => id15(r.userId)));
   for (const s of skipped) {
@@ -160,6 +209,7 @@ export function summaryAdd(rows, { stopped = null, configName = "" } = {}) {
   const t = tallyAdd(rows), where = configName ? ` in ${configName}` : " in the configuration";
   const parts = [`${people(t.added || 0)} added and confirmed${where}`];
   const more = (k, text) => { if (t[k]) parts.push(`${num(t[k])} ${text}`); };
+  more("addedNoAccess", "added to the configuration, but this page found no access for them, so capture may not start until they have it");
   more("acceptedNotShown", "accepted by Salesforce but not in the configuration");
   more("acceptedUnchecked", "accepted by Salesforce, not checked");
   more("unknownIn", "with a lost answer, in the configuration now");
@@ -177,6 +227,7 @@ export function summaryAdd(rows, { stopped = null, configName = "" } = {}) {
   more("already", "already in it");
   more("otherConfig", "in another configuration");
   more("inactive", "inactive");
+  more("noAccess", "left out because they have no Einstein Activity Capture access");
   return `${parts.join(". ")}.${stopped ? ` The save stopped because ${stopped}.` : ""}`;
 }
 

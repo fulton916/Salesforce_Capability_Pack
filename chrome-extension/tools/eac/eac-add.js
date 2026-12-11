@@ -12,7 +12,7 @@ import { planCreate, canUseAction, WriteError } from "../../shared/org-write.js"
 import { mountChangePanel } from "../../shared/change-panel.js";
 import {
   ADD_ACTION, ADD_OBJECT, MAX_PART, BUTTON_TEXT, NOT_TRIED_TEXT, MEANING_TEXT, UNSEEN_TEXT, PREVIEW_TEXT, READING_AGAIN_TEXT, AFTER_ADD_DONE,
-  FOOTER_READ_ONLY, FOOTER_CHANGES, COMPARE_FIRST_TEXT, addView, partLine, addRecords, judgeAdd, summaryAdd, addResultsCsv, needsLook, targetNote, collectParts, groupedId,
+  FOOTER_READ_ONLY, FOOTER_CHANGES, COMPARE_FIRST_TEXT, addView, partLine, addRecords, judgeAdd, summaryAdd, addResultsCsv, needsLook, targetNote, collectParts, groupedId, accessLine, shownConfigName,
 } from "./eac-add-logic.js";
 
 const SETTINGS_MARK = "the extension's Settings";
@@ -24,6 +24,8 @@ const num = (n) => Number(n).toLocaleString("en-US");
  *            previewAgain() (the page makes the Add list again, for the people still to add), download(name, text, type) }. */
 export function createAdder({ el, $, getApi, describeObject, refresh, lockPage, previewAgain, download }) {
   let epoch = 0, current = null, panel = null, saving = false, previewing = false, watcher = null, allowed = false, spoken = 0, partsDone = 0, keepParts = false;
+  let anyway = false; // the tick "Add these people anyway" (people without access found): for one preview, off again when the picks, the configuration or the data change
+  let result = null; // the result on the page: { at: Date, file: rows of the download, downloaded: bool, short: bool } or null
   let said = "", pulled = false, again = false, all = []; // the last text sent to the live region; pulled/again: see isHeld; all: the results of the parts so far
   // `${configuration}|${user}` of people a save was sent for (accepted, or the answer was lost) in this visit. They are not offered again, whatever a reading
   // of the org shows: "accepted" does not mean "in it" (the read after the save may be short, or Salesforce may add them a moment later), and sending again
@@ -112,6 +114,7 @@ export function createAdder({ el, $, getApi, describeObject, refresh, lockPage, 
           note.text ? el("p", { class: note.needsTick ? "eac-warn eac-add-target" : "help eac-add-target", text: note.text }) : null,
           tick ? el("label", { class: "check eac-add-compared", for: "eacAddCompared" }, tick, ` ${note.tick}`) : null,
           part.text ? el("p", { class: "help eac-add-part", text: part.text }) : null,
+          accessLine(c.plan) ? el("p", { class: c.plan.noAccessIn || c.plan.accessUnknown ? "eac-warn eac-add-access" : "help eac-add-access", text: accessLine(c.plan) }) : null,
           el("p", { class: "eac-warn eac-add-nottried", text: NOT_TRIED_TEXT })].filter(Boolean));
         c.slot.append(btn); // beside the copy and download buttons
       }
@@ -161,11 +164,16 @@ export function createAdder({ el, $, getApi, describeObject, refresh, lockPage, 
     const mineP = { handle: null, started: false };
     panel = mineP;
     const noName = c.plan.typedTarget === true && c.plan.targetKnown !== true; // a typed Id nobody is in has no name: "Unnamed configuration" would look like a name
+    const marked = new Set(items.filter((i) => i.noAccess).map((i) => id15(i.userId)));
     const handle = await mountChangePanel(c.panelHost, plan, {
       onPress: () => { mineP.started = true; saving = true; lockPage(true); },
       onAbort: () => { mineP.started = false; saving = false; lockPage(false); },
       onDone: (result) => finished(c, plan, items, result),
-      describeValue: (f, side) => (side === "new" && f.field === "ConfigurationId" && c.plan.targetName ? (noName ? "Typed Id, no name known" : c.plan.targetName) : undefined),
+      describeValue: (f, side) => {
+        if (side !== "new") return undefined;
+        if (f.field === "AssignedId" && marked.has(id15(f.newText))) return "No access found, added anyway"; // the person was brought in with the tick: marked in the table too
+        return f.field === "ConfigurationId" && c.plan.targetName ? (noName ? "Typed Id, no name known" : shownConfigName(c.plan.targetName)) : undefined;
+      },
     });
     if (panel !== mineP || late()) { handle.destroy(); if (panel === mineP) destroyPanel(); return; } // the person moved on while the panel was being drawn
     mineP.handle = handle;
@@ -186,11 +194,13 @@ export function createAdder({ el, $, getApi, describeObject, refresh, lockPage, 
     const first = pl.part === 1, parted = pl.total > 1;
     // each part lists only its own people: the page's skipped people (already in it, inactive, ...) belong to the first part, because from the second on
     // the people of the parts before are "already in it" in the lists that were read again
-    const rows = judgeAdd({ result, configId: plan.target.configId, after: Array.isArray(after) ? after : null, skipped: first ? c.plan.skipped : [], part: parted ? pl.part : null });
+    const rows = judgeAdd({ result, configId: plan.target.configId, after: Array.isArray(after) ? after : null, skipped: first ? c.plan.skipped : [], part: parted ? pl.part : null,
+      noAccessIds: new Set(items.filter((i) => i.noAccess).map((i) => id15(i.userId))) }); // the mark comes from the preview, not from the read after the save
     const lostFocus = lost() || c.panelHost.contains(document.activeElement);
     all = collectParts(all, rows);
     const everyone = all.slice(); // what the download holds: every part so far, each person once, with the part number
     if (left > 0 && result.rows.some((r) => r.status === "saved" || r.status === "unknown" || r.status === "failed")) { partsDone++; keepParts = true; } else { partsDone = 0; all = []; }
+    if (left <= 0) anyway = false; // the series is done: the tick does not carry over to the next preview
     drawResult(rows, { stopped: result.stopped, configName: c.plan.targetName, read: Array.isArray(after), more: left > 0, part: parted ? `Part ${pl.part} of ${pl.total}: ` : "", everyone: parted ? everyone : null, last: parted && left === 0 });
     destroyPanel();
     saving = false;
@@ -207,7 +217,8 @@ export function createAdder({ el, $, getApi, describeObject, refresh, lockPage, 
     const look = needsLook(rows).length;
     const head = el("h3", { tabindex: "-1", "aria-describedby": "eacAddSummary", text: `${part}${look ? "Done: some people need a look" : "Done"}` });
     const file = everyone || rows; // with parts the file has every part so far, each person once, with the part number
-    const dl = el("button", { type: "button", class: "primary", text: everyone ? (last ? "Download the results of all parts (.csv)" : "Download the results of the parts so far (.csv)") : "Download the results (.csv)", onclick: () => download(`eac_add_results_${new Date().toISOString().slice(0, 16).replace(/[-:T]/g, "")}.csv`, addResultsCsv(file), "text/csv") });
+    result = { at: new Date(), file, downloaded: false, label: everyone ? (last ? "Download the results of all parts (.csv)" : "Download the results of the parts so far (.csv)") : "Download the results (.csv)" };
+    const dl = downloadButton(result);
     // a list, not a table: each person is one block that reads the same at 375 px and at 1280 px
     const table = el("ul", { class: "eac-results", "aria-label": "Result for each person" }, rows.map((r) => el("li", {},
       el("strong", { text: r.name }), " ", el("span", { class: r.kind === "added" ? "eac-ok" : "eac-result", text: `${r.result}.` }),
@@ -219,6 +230,25 @@ export function createAdder({ el, $, getApi, describeObject, refresh, lockPage, 
       more ? el("p", { class: "hint", text: "More people are still to be added: a new preview for the next part is below." }) : null,
       table, el("div", { class: "actions" }, dl)].filter(Boolean));
     doneBox.hidden = false;
+  }
+
+  function downloadButton(r, text = r.label) {
+    return el("button", { type: "button", class: "primary", text, onclick: () => { r.downloaded = true; download(`eac_add_results_${new Date().toISOString().slice(0, 16).replace(/[-:T]/g, "")}.csv`, addResultsCsv(r.file), "text/csv"); } });
+  }
+  /** The result on the page is about the moment of the save: when the person pulls the data again, picks other people, another configuration or another kind
+   *  of change, it must not stay as if it were the present. It is taken away; but when the results were not downloaded yet, one short line with the download
+   *  stays ("Results of the save at 14:32"), without any statement about who is in the configuration. A result that was downloaded is just removed. */
+  function retireResult() {
+    if (!result || doneBox.hidden) return;
+    const inside = doneBox.contains(document.activeElement);
+    if (result.downloaded) { doneBox.replaceChildren(); doneBox.hidden = true; result = null; return; }
+    if (result.short) return; // already the short line
+    result.short = true;
+    const t = result.at, hhmm = `${String(t.getHours()).padStart(2, "0")}:${String(t.getMinutes()).padStart(2, "0")}`;
+    const btn = downloadButton(result, "Download these results (.csv)");
+    doneBox.replaceChildren(el("p", { class: "hint eac-done-line", text: `Results of the save at ${hhmm}. They say what was true then, not necessarily now.` }), el("div", { class: "actions" }, btn));
+    doneBox.hidden = false;
+    if (inside) focusIf(btn);
   }
 
   /** Reads the switch, draws the footer and watches the switch. The page calls it once. */
@@ -242,7 +272,11 @@ export function createAdder({ el, $, getApi, describeObject, refresh, lockPage, 
   }
 
   return {
-    mount, drop, init, isSaving: () => saving, isHeld,
+    mount, drop, init, retireResult,
+    isSaving: () => saving, isHeld,
+    /** The tick "Add these people anyway" (people with no access found): only for one preview. */
+    offeredAnyway: () => anyway,
+    setAnyway: (on) => { anyway = on === true; },
     /** The page was pulled again: the people held back can now be offered again, but only when the person ticks the box. */
     pulledAgain: () => { pulled = true; again = false; },
     canOfferAgain: () => pulled,

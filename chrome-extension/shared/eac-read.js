@@ -230,7 +230,7 @@ export async function readEacRaw(api, { forUser = null, progress = () => {}, str
   }
   const main = failures.length ? "Part of the Einstein Activity Capture data could not be read, so the list may be incomplete." : "";
   const partial = [main, ...gaps].filter(Boolean).join(" ");
-  return { statuses: statuses || [], assignments, configs, users: [...users.values()], profiles, profileMembers, accessUserIds, accessNote, warnings, partial, unread: unread || !!partial };
+  return { statuses: statuses || [], assignments, configs, users: [...users.values()], profiles, profileMembers, accessUserIds, accessNote, statusesRead: statuses !== null, warnings, partial, unread: unread || !!partial };
 }
 
 /** One user's EAC list items for the summary (matched later by configuration name). */

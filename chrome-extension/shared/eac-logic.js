@@ -387,8 +387,10 @@ export function noConfigCsvRows(list) {
 }
 
 /** The sentence at the top of the everyone view. For one configuration (`c.scope`), it says which one. */
-export function eacSummaryLine(c) {
-  const line = `${c.users} ${c.users === 1 ? "user" : "users"}: ${c.connectedUsers} connected, ${c.notConnectedUsers} not connected.`;
+export function eacSummaryLine(c, { statusesRead = true } = {}) {
+  // when the connection statuses could not be read, everybody would look "not connected": no such count is given then
+  const line = statusesRead === false ? `${c.users} ${c.users === 1 ? "user" : "users"}. The connection statuses could not be read, so it is not said who is connected.`
+    : `${c.users} ${c.users === 1 ? "user" : "users"}: ${c.connectedUsers} connected, ${c.notConnectedUsers} not connected.`;
   return c.scope ? `In the configuration “${c.scope}”: ${line}` : line;
 }
 

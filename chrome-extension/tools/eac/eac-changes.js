@@ -263,6 +263,7 @@ const SKIP_TITLES = {
   severalRows: "Skipped: more than one assignment of their own",
   noPermission: "Skipped: no Einstein Activity Capture permission found",
   profilePermission: "Skipped: their profile gives them Einstein Activity Capture",
+  noAccess: "Left out: no Einstein Activity Capture access",
 };
 export const skipTitle = (code) => SKIP_TITLES[code] || "Skipped";
 
@@ -411,6 +412,7 @@ export function skipHelp(action, code) {
     noPermission: "No Einstein Activity Capture permission was found for them. It may already be removed; click Pull data again to see the current list.",
     profilePermission: "Their profile gives them Einstein Activity Capture. Deleting assignments would not remove it: change it on the profile, or the user's profile, in Setup.",
     badId: "The Id is missing or does not look right.",
+    noAccess: "No Einstein Activity Capture access: give them the permission first, then add them. Below you can bring them in anyway.",
   };
   return t[code] || "";
 }
