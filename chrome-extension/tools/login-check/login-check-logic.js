@@ -625,7 +625,7 @@ const DEMO_HINTS = [
   "Ines Inactive: the user is inactive.",
   "Frank Frozen: the user is frozen.",
   "Lena Locked: locked out by wrong passwords.",
-  "To try the Unfreeze and Unlock buttons (they are made-up, nothing real changes), add &changes=1 to the address of this page: Frank Frozen (frozen), Lena Locked (locked out), Bo Both (frozen and locked out), Ivy Inactivefrozen (frozen and inactive), Rex Refused (Salesforce refuses the save), Cal Changed (someone else changed it after the preview), Nina Notallowed (your permissions do not allow it).",
+  "To try the Unfreeze and Unlock buttons (they are made-up, nothing real changes), add &changes=1 to the address of this page: Frank Frozen (frozen), Lena Locked (locked out), Bo Both (frozen and locked out), Ivy Inactivefrozen (frozen and inactive), Rex Refused (Salesforce refuses the save), Cal Changed (someone else changed it after the preview), Lou Lost (the answer to the save is lost, and the user is no longer frozen afterwards), Nina Notallowed (your permissions do not allow it).",
   "Walt Wrong: the last attempt had a wrong password.",
   "Hana Hours: outside the profile's login hours right now (the page shows the hours).",
   "Ivan IPblocked: the address was not allowed.",
@@ -748,6 +748,7 @@ export function demoModel(now = new Date()) {
   put(19, "Ivy Inactivefrozen", "ivy.inactivefrozen@example.com", frozen(), { isActive: false });
   put(20, "Rex Refused", "rex.refused@example.com", frozen());
   put(21, "Cal Changed", "cal.changed@example.com", frozen());
+  put(23, "Lou Lost", "lou.lost@example.com", frozen());
   put(22, "Nina Notallowed", "nina.notallowed@example.com", frozen());
   const users = Object.values(facts).map((f) => ({ ...f.user, isActive: f.user.isActive }));
   return { org: { name: "Demo org (made up)" }, hints: DEMO_HINTS, users, facts };

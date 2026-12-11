@@ -765,7 +765,7 @@ export async function run(test) {
   await test("demo: covers every case in the brief, and every user answers", () => {
     const names = Object.values(demo.facts).map((f) => f.user.name);
     for (const n of ["Ines", "Frank", "Lena", "Walt", "Hana", "Ivan", "Vera", "Sam", "Fiona", "Nora", "Paul", "Una", "Automated", "Pete", "Olga", "Pam", "Bram"]) assert.ok(names.some((x) => x.startsWith(n)), n);
-    assert.equal(demo.users.length, 22);
+    assert.equal(demo.users.length, 23);
     assert.equal(demo.users.filter((u) => !u.isActive).length, 2);
     const keys = Object.values(demo.facts).map((f) => analyze(f, { now: NOW, timeZone: TZ }).headline.key);
     for (const k of ["inactive", "frozen", "locked", "last-wrongPassword", "hoursNow", "last-ip", "last-verification", "last-sso", "recovered", "nothing", "system"]) assert.ok(keys.includes(k), k);

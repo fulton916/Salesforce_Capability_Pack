@@ -12,7 +12,7 @@ import path from "node:path";
 import { ALLOW_KEY, useDevStorage } from "../shared/menu-settings.js";
 import { planUpdate, planCreate, savePlan, checkConfirmation, canChangeObject, canUseAction, actionSpec, verifyRequest, NAMED_ACTIONS, CHANGED_TEXT } from "../shared/org-write.js";
 import { createFakeOrg, fakeDescribe, fakeId } from "../dev/fake-org.js";
-import { FIXES, statesToFix, fixView, afterWords, sameUser, SETTINGS_LINE, FOOTER_READ_ONLY, FOOTER_CHANGES } from "../tools/login-check/login-check-change-logic.js";
+import { FIXES, statesToFix, fixView, afterWords, frozenNote, lastChangedLine, FROZEN_ON_PURPOSE, sameUser, SETTINGS_LINE, FOOTER_READ_ONLY, FOOTER_CHANGES } from "../tools/login-check/login-check-change-logic.js";
 import { demoModel } from "../tools/login-check/login-check-logic.js";
 import { createDemoOrg, demoDescribe } from "../tools/login-check/login-check-demo-org.js";
 
@@ -507,9 +507,73 @@ export async function run(test) {
     assert.ok(!no.some((t) => /Unfreezing does not/.test(t)), "no 'what it does not do' after a failure");
     assert.match(afterWords({ fix: frozen, status: "changed", after: after({ isFrozen: true }), name: "Cal" })[0], /^Not saved: the state changed since the preview\./);
     assert.match(afterWords({ fix: frozen, status: "changed", after: after(), name: "Cal" })[0], /^Cal is no longer frozen now, but this page did not make the change|^Cal .* now, but this page did not make the change/);
-    assert.match(afterWords({ fix: frozen, status: "unknown", after: after({ isFrozen: true }), name: "Ada" })[0], /We do not know whether this was saved.*still shows as frozen, so it was probably not saved\./);
+    assert.match(afterWords({ fix: frozen, status: "unknown", after: after({ isFrozen: true }), name: "Ada" })[0], /We do not know whether this was saved.*still shows as frozen, so it may not have been saved/);
     assert.match(afterWords({ fix: frozen, status: "notsent", stopped: "changes to Salesforce were turned off in Settings", after: after({ isFrozen: true }), name: "Ada" })[0], /^Not saved\..*turned off in Settings/);
     assert.match(afterWords({ fix: frozen, status: "failed", reason: "x", after: null, name: "Ada" })[0], /could not be read again/);
+  });
+
+  await test("page: afterWords never claims more than is known, for every status and every state read again", () => {
+    const frozen = FIXES[0], locked = FIXES[1];
+    for (const fix of [frozen, locked]) {
+      const set = fix.key === "frozen" ? "isFrozen" : "isPasswordLocked";
+      const states = { "still set": { user: { isActive: true }, userLogin: { state: "read", isFrozen: false, isPasswordLocked: false, [set]: true } },
+        "not set": { user: { isActive: true }, userLogin: { state: "read", isFrozen: false, isPasswordLocked: false } }, "not read": null };
+      for (const status of ["saved", "failed", "changed", "unknown", "notsent", "skipped"]) {
+        for (const [sn, after] of Object.entries(states)) {
+          const text = afterWords({ fix, status, reason: status === "failed" ? "Refused." : "", after, name: "Ada" }).join(" ");
+          const at = `${fix.key} ${status} ${sn}`;
+          // "this page did not make the change" and "Not saved" are only for answers that say so
+          assert.equal(/did not make the change/.test(text), status !== "saved" && status !== "unknown" && sn === "not set", at);
+          assert.equal(/Not saved/.test(text), !["saved", "unknown"].includes(status) && sn !== "not set", at);
+          // "Saved." / "was saved" only when the answer said saved; "probably" is never said
+          assert.equal(/^Saved\.|The change was saved|Salesforce said this was saved/.test(text), status === "saved", at);
+          assert.ok(!/probably/.test(text), at);
+          // an unknown answer never says the page did or did not make the change
+          if (status === "unknown") {
+            assert.match(text, /answer from Salesforce did not arrive/, at);
+            assert.ok(!/was not saved|did not make|Not saved|Saved\./.test(text), at);
+            if (sn === "not set") assert.match(text, /cannot say whether it made the change/, at);
+          }
+          // the new state is only called new when it was read as new
+          assert.equal(new RegExp(`Ada ${fix.done}`).test(text), sn === "not set", at);
+          assert.equal(/still show/.test(text), sn === "still set" && (status === "saved" || status === "unknown"), at);
+        }
+      }
+    }
+    const notSet = { user: { isActive: true }, userLogin: { state: "read", isFrozen: false, isPasswordLocked: false } };
+    assert.match(afterWords({ fix: FIXES[0], status: "unknown", after: notSet, name: "Ada" })[0], /^Ada is no longer frozen now\. The answer from Salesforce did not arrive, so this page cannot say whether it made the change\./);
+  });
+
+  await test("page: the sentence over the Unfreeze button, with or without when the login record was last changed", () => {
+    assert.match(FROZEN_ON_PURPOSE, /frozen on purpose.*someone is leaving.*misused.*ask first/);
+    assert.equal(frozenNote(null, "UTC"), FROZEN_ON_PURPOSE);
+    for (const bad of [undefined, {}, { at: "" }, { at: "not a date" }, { at: 5 }]) assert.equal(lastChangedLine(bad, "UTC"), "", String(bad && bad.at));
+    const l = lastChangedLine({ at: "2026-12-01T10:00:00.000+0000", by: "Pat Example" }, "UTC");
+    assert.match(l, /last changed on Dec 1, 2026, 10:00 AM UTC by Pat Example\./);
+    assert.ok(!/frozen by/.test(l), "it does not say who froze the user");
+    assert.ok(!/ by \./.test(lastChangedLine({ at: "2026-12-01T10:00:00.000Z", by: "" }, "UTC")) && /last changed on/.test(lastChangedLine({ at: "2026-12-01T10:00:00.000Z" }, "UTC")));
+    assert.ok(frozenNote({ at: "2026-12-01T10:00:00.000Z", by: "Pat" }, "UTC").startsWith(FROZEN_ON_PURPOSE));
+    const page = read("tools", "login-check", "login-check-change.js");
+    assert.match(page, /r\.key === "frozen" \? el\("p", \{ class: "hint fixwhy", text: frozenNote/, "only over the Unfreeze button");
+    assert.match(page, /readLastChanged\(facts\.userLogin\.id\)\.catch\(\(\) => null\)/, "an unreadable field leaves that part out");
+  });
+
+  await test("demo org: Lou Lost - the answer is lost, the user is unfrozen afterwards, the page says it cannot tell", async () => {
+    withSwitch(true);
+    const m = demoModel(new Date("2026-12-09T20:00:00Z")), d = createDemoOrg(m.facts), f = Object.values(m.facts).find((x) => x.user.name === "Lou Lost");
+    d.viewing(f.user.id);
+    const plan = await planUpdate(d.api, { object: "UserLogin", action: "unfreezeUser", changes: [{ id: f.userLogin.id, values: { IsFrozen: false } }] });
+    const result = await savePlan(plan, { count: "1", orgName: "Demo org (made up)" });
+    assert.equal(result.rows[0].status, "unknown");
+    const again = d.reread(f.user.id);
+    assert.equal(again.userLogin.isFrozen, false);
+    const text = afterWords({ fix: FIXES[0], status: "unknown", reason: result.rows[0].reason, after: again, name: "Lou Lost" }).join(" ");
+    assert.match(text, /no longer frozen now\. The answer from Salesforce did not arrive, so this page cannot say whether it made the change/);
+    assert.ok(!/did not make the change/.test(text));
+    // the sentence over the button reads a login record's last change without counting as a read of its state
+    const q = await d.api.query(`SELECT LastModifiedDate, LastModifiedBy.Name FROM UserLogin WHERE Id = '${f.userLogin.id}'`);
+    assert.equal(typeof q.records[0].LastModifiedDate, "string");
+    assert.equal(q.records[0].LastModifiedBy.Name, "Pat Example (made up)");
   });
 
   await test("page: sameUser compares the first 15 characters of the Ids and nothing else", () => {

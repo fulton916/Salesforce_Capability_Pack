@@ -9,7 +9,7 @@
 import { readAllowChanges, watchAllowChanges } from "../../shared/menu-settings.js";
 import { planUpdate, canUseAction, WriteError } from "../../shared/org-write.js";
 import { mountChangePanel } from "../../shared/change-panel.js";
-import { FIXES, statesToFix, fixView, stateLine, sameUser, afterWords, FOOTER_CHANGES, PREVIEW_TEXT, READING_AGAIN_TEXT } from "./login-check-change-logic.js";
+import { FIXES, statesToFix, fixView, stateLine, sameUser, afterWords, frozenNote, FOOTER_CHANGES, PREVIEW_TEXT, READING_AGAIN_TEXT } from "./login-check-change-logic.js";
 
 const SETTINGS_MARK = "the extension's Settings";
 
@@ -67,10 +67,11 @@ export function createFixer({ el, $, getState, describeUserLogin, readAgain, sho
     if (mine !== epoch) return;
     allowed = value === true;
     footer.textContent = allowed ? FOOTER_CHANGES : footerRead;
-    const draw = (access) => {
+    const draw = (access, info = null) => {
       const view = fixView(facts, { allowed, access });
       rows.replaceChildren(...view.rows.map((r) => el("div", { class: `fixrow ${r.state}` },
         r.state === "button" ? el("p", { class: "fixline", text: stateLine(r.key, facts.user.name) }) : null,
+        r.state === "button" && r.key === "frozen" ? el("p", { class: "hint fixwhy", text: frozenNote(info, facts.orgTimeZone || undefined) }) : null,
         r.state === "button" ? el("button", { type: "button", class: "primary fixbtn", text: r.button, "data-action": r.action, onclick: () => preview(r.key, facts) }) : null,
         r.state !== "button" ? el("p", { class: "hint fixwhy", text: r.why }) : null,
         r.state === "button" ? el("p", { class: "hint", text: "You see a preview first and confirm before anything is changed." }) : null)));
@@ -81,13 +82,22 @@ export function createFixer({ el, $, getState, describeUserLogin, readAgain, sho
     };
     if (!fixes.length || !allowed) { draw(null); return; }
     draw({ state: "checking" });
-    let access;
+    let access, info = null;
+    // When the login record was last changed and by whom: optional. If it cannot be read, that part is left out and nothing else is affected.
+    const asked = fixes.some((f) => f.key === "frozen") && facts.userLogin.id ? readLastChanged(facts.userLogin.id).catch(() => null) : Promise.resolve(null);
     try {
       const d = await describeUserLogin();
       access = { state: "read", byAction: Object.fromEntries(FIXES.map((f) => [f.action, canUseAction(f.action, d)])) };
     } catch { access = { state: "unreadable" }; }
+    info = await asked;
     if (mine !== epoch) return;
-    draw(access);
+    draw(access, info);
+  }
+
+  async function readLastChanged(id) {
+    const { api } = getState();
+    const r = (await api.query(`SELECT LastModifiedDate, LastModifiedBy.Name FROM UserLogin WHERE Id = '${id}'`)).records?.[0];
+    return r && typeof r.LastModifiedDate === "string" ? { at: r.LastModifiedDate, by: r.LastModifiedBy?.Name || "" } : null;
   }
 
   async function preview(key, facts) {

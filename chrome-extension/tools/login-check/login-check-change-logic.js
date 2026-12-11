@@ -5,6 +5,8 @@
 // Pure: no page, no network, no storage. The page part is login-check-change.js; the one code that can send a change is
 // shared/org-write.js (the named actions "unfreezeUser" and "unlockUser"), which this file only names.
 
+import { whenStamp } from "./login-check-logic.js";
+
 export const FIXES = Object.freeze([
   Object.freeze({ key: "frozen", action: "unfreezeUser", field: "IsFrozen", verb: "unfreeze", button: "Unfreeze this user", done: "is no longer frozen", still: "is still frozen" }),
   Object.freeze({ key: "locked", action: "unlockUser", field: "IsPasswordLocked", verb: "unlock", button: "Unlock this user", done: "is no longer locked out", still: "is still locked out" }),
@@ -67,10 +69,14 @@ export function afterWords({ fix, status, reason = "", message = "", stopped = n
     if (stillSet === false) out.push(`Saved. ${name} ${fix.done}.`);
     else if (stillSet === true) out.push(`Salesforce said this was saved, but when ${name} was read again they still show as ${fix.key === "frozen" ? "frozen" : "locked out"}. Check in Setup.`);
     else out.push(`The change was saved, but ${name} could not be read again, so the answer above is out of date. Press "Find out why" to read it again.`);
+  } else if (status === "unknown") {
+    // The answer was lost: this page cannot say whether it made the change, so it never says it did or did not.
+    const was = fix.key === "frozen" ? "frozen" : "locked out";
+    if (stillSet === false) out.push(`${name} ${fix.done} now. The answer from Salesforce did not arrive, so this page cannot say whether it made the change. Nothing was sent again.`);
+    else if (stillSet === true) out.push(`We do not know whether this was saved: the answer from Salesforce did not arrive. Read again, ${name} still shows as ${was}, so it may not have been saved, or the save may still be arriving. Nothing was sent again.`);
+    else out.push("We do not know whether this was saved: the answer from Salesforce did not arrive. The user could not be read again either, so check in Setup. Nothing was sent again.");
   } else if (stillSet === false) {
     out.push(`${name} ${fix.done} now, but this page did not make the change. ${why || (status === "changed" ? "It had already changed since the preview." : "")}`.trim());
-  } else if (status === "unknown") {
-    out.push(`We do not know whether this was saved: the answer from Salesforce did not arrive. ${stillSet === true ? `Read again, ${name} still shows as ${fix.key === "frozen" ? "frozen" : "locked out"}, so it was probably not saved. ` : "The user could not be read again either, so check in Setup. "}Nothing was sent again.`.trim());
   } else {
     out.push(notSaved(read ? "" : " The user could not be read again, so the answer above may be out of date."));
   }
@@ -85,3 +91,14 @@ export function afterWords({ fix, status, reason = "", message = "", stopped = n
   }
   return out;
 }
+
+/** The sentence over the Unfreeze button. `info`: { at: ISO date text, by: name } from the user's login record, or null when it could not be read
+ *  (then the sentence is left out). It says "last changed", not "frozen by": another change may have been the last one. */
+export const FROZEN_ON_PURPOSE = "A user is often frozen on purpose, for example when someone is leaving or an account may be misused, so ask first if you do not know why.";
+export function lastChangedLine(info, timeZone) {
+  const d = info && typeof info.at === "string" ? new Date(info.at) : null;
+  if (!d || Number.isNaN(d.getTime())) return "";
+  const by = typeof info.by === "string" && info.by.trim() ? ` by ${info.by.trim()}` : "";
+  return `The login record of this user was last changed on ${whenStamp(d, timeZone)}${by}. That change may not be the freezing.`;
+}
+export const frozenNote = (info, timeZone) => [FROZEN_ON_PURPOSE, lastChangedLine(info, timeZone)].filter(Boolean).join(" ");
