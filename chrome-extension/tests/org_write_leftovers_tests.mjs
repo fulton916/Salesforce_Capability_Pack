@@ -288,7 +288,10 @@ export async function run(test) {
         const res = await org.fetch(`${org.api.base}/services/data/v${org.api.apiVersion}/query/?q=${encodeURIComponent("SELECT Id, Name, IsSandbox, OrganizationType, TrialExpirationDate FROM Organization")}`, init);
         const body = JSON.parse(await res.text());
         const last = !endless && stats.organization > 1;
-        return { ok: true, status: 200, text: async () => JSON.stringify(last ? body : { ...body, done: false, nextRecordsUrl: nextUrl }) };
+        // a read in pages must stay whole: the total is the rows of all pages (two), and no next address is used twice
+        const again = typeof nextUrl === "string" && endless ? nextUrl.replace(/-\d+$/, `-${stats.organization}`) : nextUrl;
+        const total = endless ? undefined : 2;
+        return { ok: true, status: 200, text: async () => JSON.stringify(last ? { ...body, totalSize: total } : { ...body, totalSize: total, done: false, nextRecordsUrl: again }) };
       }
       return org.fetch(url, init);
     } };
