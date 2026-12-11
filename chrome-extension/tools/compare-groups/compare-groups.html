@@ -18,28 +18,31 @@
 
 <main>
   <section class="panel">
-    <h2 class="step">Choose two permission set groups to compare</h2>
+    <h2 class="step" id="stepHead">Choose a permission set group</h2>
+    <p class="hint" id="pickHint">Choose one group to see what it gives and which permission set gives each thing. Add a second group to compare the two.</p>
     <div class="pickers">
-      <div class="picker" data-side="a">
-        <label class="pick-label" for="input-a"><span class="side a">A</span> First group</label>
-        <div class="combo org-only">
-          <input type="text" id="input-a" class="psg-input" role="combobox" aria-expanded="false" aria-autocomplete="list" aria-controls="list-a" autocomplete="off" placeholder="Start typing a name, e.g. Sales">
-          <ul class="psg-list" id="list-a" role="listbox" hidden></ul>
+      <div class="pickcol">
+        <div class="picker" data-side="a">
+          <label class="pick-label" for="input-a"><span class="side a">A</span> First group</label>
+          <div class="combo org-only">
+            <input type="text" id="input-a" class="psg-input" role="combobox" aria-expanded="false" aria-autocomplete="list" aria-controls="list-a" autocomplete="off" placeholder="Start typing a name, e.g. Sales">
+            <ul class="psg-list" id="list-a" role="listbox" hidden></ul>
+          </div>
+          <div class="chosen"></div>
         </div>
-        <div class="chosen"></div>
+        <div class="actions">
+          <button id="compare" class="primary big" disabled>Show what it gives</button>
+          <span id="compareHint" class="hint">Choose a group first.</span>
+        </div>
       </div>
       <div class="picker" data-side="b">
-        <label class="pick-label" for="input-b"><span class="side b">B</span> Second group</label>
+        <label class="pick-label" for="input-b"><span class="side b">B</span> Second group (optional, to compare)</label>
         <div class="combo org-only">
           <input type="text" id="input-b" class="psg-input" role="combobox" aria-expanded="false" aria-autocomplete="list" aria-controls="list-b" autocomplete="off" placeholder="Start typing a name, e.g. Service">
           <ul class="psg-list" id="list-b" role="listbox" hidden></ul>
         </div>
         <div class="chosen"></div>
       </div>
-    </div>
-    <div class="actions">
-      <button id="compare" class="primary big" disabled>Compare</button>
-      <span id="compareHint" class="hint">Choose both groups first.</span>
     </div>
     <div id="progressBox" class="progress" hidden>
       <div class="pbar"><div class="pfill" id="pfill"></div></div>
@@ -48,48 +51,64 @@
     </div>
     <div id="error" class="error" hidden></div>
     <details class="files">
-      <summary>Compare with a saved file instead (for example, a group from another org)</summary>
+      <summary>Use a saved file instead (for example, a group from another org)</summary>
       <p class="hint">After a comparison, use <b>Download → Save … to a file</b>. You can load that file here later, in this org or another one.</p>
       <div class="file-row"><span class="side a">A</span> <input type="file" class="snap" data-side="a" accept=".json,application/json" aria-label="Saved group file for the first group"></div>
-      <div class="file-row"><span class="side b">B</span> <input type="file" class="snap" data-side="b" accept=".json,application/json" aria-label="Saved group file for the second group"></div>
+      <div class="file-row"><span class="side b">B</span> <input type="file" class="snap" data-side="b" accept=".json,application/json" aria-label="Saved group file for the second group (optional)"></div>
     </details>
   </section>
 
   <section id="results" hidden>
     <div class="alert" id="warnAlert" role="alert" hidden>These results may be incomplete or misleading. See Notes below.</div>
     <div class="panel hero">
-      <div class="vs">
-        <div class="who a" id="whoA"></div>
-        <div class="vs-mid">vs</div>
-        <div class="who b" id="whoB"></div>
+      <div class="cmp-only">
+        <div class="vs">
+          <div class="who a" id="whoA"></div>
+          <div class="vs-mid">vs</div>
+          <div class="who b" id="whoB"></div>
+        </div>
+        <p class="verdict" id="verdict"></p>
+        <p class="verdict-note" id="verdictNote"></p>
       </div>
-      <p class="verdict" id="verdict"></p>
-      <p class="verdict-note" id="verdictNote"></p>
+      <div class="one-only" id="oneHero" hidden></div>
       <div class="hero-actions">
         <details class="menu report-menu">
           <summary class="button primary">Export report ▾</summary>
           <div class="menu-items">
             <button id="reportPrint">Print or save as PDF</button>
             <button id="reportHtml">Web page file, to send or keep (.html)</button>
-            <button id="csvDiff">All differences (CSV for Excel)</button>
+            <button id="csvDiff" class="cmp-only">All differences (CSV for Excel)</button>
             <button id="csvAll">Everything (CSV for Excel)</button>
-            <p class="menu-note">Covers all differences, whatever filters are on below.</p>
+            <p class="menu-note" id="menuNote">Covers all differences, whatever filters are on below.</p>
           </div>
         </details>
+        <button id="compareMore" class="one-only" hidden>Compare with another group</button>
       </div>
       <p class="hint" id="reportNote" role="status" hidden></p>
     </div>
 
-    <div class="panel" id="extraPanel">
+    <div class="panel cmp-only" id="extraPanel">
       <h2>What each group has extra</h2>
       <p class="hint">What one group gives that the other does not. Click a box to see the list.</p>
       <div id="extraTable"></div>
     </div>
 
-    <div class="panel" id="riskPanel">
+    <div class="panel cmp-only" id="riskPanel">
       <h2>Powerful access that only one group has</h2>
       <p class="hint">This access lets people see or change a lot of data, or change how the org works. If the people in the group need it, there is nothing to do. If they don't, take it out of the group's permission sets, or mute it.</p>
       <div id="riskGroups"></div>
+    </div>
+
+    <div class="panel one-only" id="onePower" hidden>
+      <h2>Powerful access this group gives</h2>
+      <p class="hint">This access lets people see or change a lot of data, or change how the org works. If the people in the group need it, there is nothing to do. If they don't, take it out of the group's permission sets, or mute it.</p>
+      <div id="onePowerList"></div>
+    </div>
+
+    <div class="panel one-only" id="oneGives" hidden>
+      <h2>What this group gives</h2>
+      <p class="hint">Click a box to see the list.</p>
+      <div id="oneGivesTable"></div>
     </div>
 
     <div class="panel" id="detail">
@@ -99,6 +118,7 @@
         <input type="search" id="search" placeholder="Search all lists…" aria-label="Search all lists">
         <label class="field" id="showWrap">Show <select id="showSel"></select></label>
         <label class="field" id="narrowWrap" hidden><span id="narrowLabel">Right</span> <select id="narrowSel"></select></label>
+        <label class="field" id="fromWrap" hidden>Comes from <select id="fromSel"></select></label>
         <label class="check" id="powerWrap" hidden><input type="checkbox" id="powerOnly"> Powerful only</label>
         <label class="check"><input type="checkbox" id="showApi"> Show API names</label>
         <details class="menu">
@@ -116,6 +136,7 @@
         <button class="link" id="expandAll">Expand all</button>
         <button class="link" id="collapseAll">Collapse all</button>
       </div>
+      <p class="hint" id="fromNote" hidden></p>
       <p class="scrollhint">Scroll sideways to see all columns.</p>
       <div class="tablewrap" id="table"></div>
     </div>

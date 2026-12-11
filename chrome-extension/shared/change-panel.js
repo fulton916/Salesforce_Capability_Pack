@@ -10,7 +10,7 @@
 // open turns into that sentence when the switch is turned off (the browser's storage change event, through menu-settings.js).
 
 import { readAllowChanges, watchAllowChanges } from "./menu-settings.js";
-import { savePlan, checkConfirmation, WriteError, CHANGED_TEXT } from "./org-write.js";
+import { savePlan, checkConfirmation, WriteError, CHANGED_TEXT, actionSpec } from "./org-write.js";
 import { toCsv } from "./csv.js";
 
 export const SHOWN_RECORDS = 50;
@@ -167,19 +167,21 @@ export async function mountChangePanel(container, plan, { onDone, onPress, onSta
     return { destroy() { container.replaceChildren(); } };
   }
   const create = plan.kind === "create";
-  const verb = create ? "created" : "changed";
+  const people = actionSpec(plan.action)?.verifiedAfter === true; // adding people: Salesforce's answer only says "accepted", the tool reads again afterwards
+  const [one, many] = people ? ["person", "people"] : ["record", "records"];
+  const verb = people ? "added" : create ? "created" : "changed";
   const changing = plan.rows.filter((r) => r.status === "change");
   const skipped = plan.rows.filter((r) => r.status === "blocked");
   const leave = (e) => { e.preventDefault(); e.returnValue = LEAVE_TEXT; return LEAVE_TEXT; };
-  let started = false, stopRequested = false, stopWatching = () => {}, focusTarget = null;
-  const showOff = () => { stopWatching(); window.removeEventListener("beforeunload", leave); container.replaceChildren(offNote()); container.firstChild.focus(); };
+  let started = false, destroyed = false, stopRequested = false, stopWatching = () => {}, focusTarget = null;
+  const showOff = () => { if (destroyed) return; stopWatching(); window.removeEventListener("beforeunload", leave); container.replaceChildren(offNote()); container.firstChild.focus(); };
 
-  const heading = el("h2", { tabindex: "-1", text: `Review: ${plural(plan.counts.toSave, "record", "records")} to be ${verb}` });
+  const heading = el("h2", { tabindex: "-1", text: `Review: ${plural(plan.counts.toSave, one, many)} to be ${verb}` });
   const org = el("p", { class: "cp-org" },
     el("strong", { text: plan.org.name }), " ",
     el("span", { class: plan.org.isSandbox ? "badge sbx" : "badge prod", text: plan.org.label || (plan.org.isSandbox ? "Sandbox" : "Production") }),
     "");
-  const counts = el("p", { class: "cp-counts", text: [`${plural(plan.counts.toSave, "record", "records")} will be ${verb}`, plan.counts.unchanged ? `${plural(plan.counts.unchanged, "record", "records")} already have these values` : "", skipped.length ? `${plural(skipped.length, "record", "records")} cannot be ${verb}` : ""].filter(Boolean).join(". ") + "." });
+  const counts = el("p", { class: "cp-counts", text: [`${plural(plan.counts.toSave, one, many)} will be ${verb}`, plan.counts.unchanged ? (people ? `${plural(plan.counts.unchanged, one, many)} already in the configuration` : `${plural(plan.counts.unchanged, "record", "records")} already have these values`) : "", skipped.length ? `${plural(skipped.length, one, many)} cannot be ${verb}` : ""].filter(Boolean).join(". ") + "." });
 
   const shown = changing.slice(0, SHOWN_RECORDS);
   const previewRows = shown.flatMap((r) => r.fields.map((f, i) => {
@@ -192,7 +194,7 @@ export async function mountChangePanel(container, plan, { onDone, onPress, onSta
         changing.length > SHOWN_RECORDS ? el("p", { class: "hint", text: `Showing the first ${SHOWN_RECORDS} of ${changing.length.toLocaleString("en-US")} records. The download has all of them.` }) : null)
     : el("p", { class: "hint", text: "Nothing to save." });
   const skippedBox = skipped.length
-    ? el("details", { class: "cp-skipped" }, el("summary", { text: `${plural(skipped.length, "record", "records")} cannot be ${verb}` }),
+    ? el("details", { class: "cp-skipped" }, el("summary", { text: `${plural(skipped.length, one, many)} cannot be ${verb}` }),
         table(["Record", "Why"], skipped.slice(0, SHOWN_RECORDS).map((r) => [r.name, r.reason])),
         skipped.length > SHOWN_RECORDS ? el("p", { class: "hint", text: `Showing the first ${SHOWN_RECORDS} of ${skipped.length}. The results download has all of them.` }) : null)
     : null;
@@ -204,7 +206,7 @@ export async function mountChangePanel(container, plan, { onDone, onPress, onSta
   const countBox = el("input", { type: "text", id: `${uid}-count`, inputmode: "numeric", autocomplete: "off", "aria-describedby": `${uid}-help` });
   const nameBox = el("input", { type: "text", id: `${uid}-name`, autocomplete: "off", "aria-describedby": `${uid}-help` });
   const help = el("p", { id: `${uid}-help`, class: "hint", "aria-live": "polite" });
-  const saveBtn = el("button", { type: "button", class: "primary big", text: create ? "Create the records" : "Save the changes", disabled: true });
+  const saveBtn = el("button", { type: "button", class: "primary big", text: people ? "Add these people" : create ? "Create the records" : "Save the changes", disabled: true });
   const stopBtn = el("button", { type: "button", text: "Stop after this group", hidden: true });
   const progress = el("progress", { max: String(Math.max(plan.rows.length, 1)), value: "0", "aria-label": "Progress" });
   const progressText = el("p", { class: "cp-progress-text", role: "status", "aria-live": "polite", tabindex: "-1" });
@@ -234,7 +236,9 @@ export async function mountChangePanel(container, plan, { onDone, onPress, onSta
     started = true;
     try { onPress?.(); } catch { /* the tool's listener must not break the panel */ }
     dropSecondClick();
-    if (!(await readAllowChanges())) { showOff(); try { onAbort?.(); } catch { /* the tool's listener must not break the panel */ } return; } // the switch is read again now, not remembered from the preview
+    const on = await readAllowChanges(); // the switch is read again now, not remembered from the preview
+    if (destroyed) { try { onAbort?.(); } catch { /* the tool's listener must not break the panel */ } return; } // taken away while the switch was read: nothing is drawn or saved
+    if (!on) { showOff(); try { onAbort?.(); } catch { /* the tool's listener must not break the panel */ } return; }
     try { onStart?.(); } catch { /* the tool's listener must not break the panel */ }
     saveBtn.disabled = false; saveBtn.setAttribute("aria-disabled", "true"); countBox.disabled = true; nameBox.disabled = true;
     error.hidden = true;
@@ -273,7 +277,7 @@ export async function mountChangePanel(container, plan, { onDone, onPress, onSta
     const s = result.summary;
     const bad = result.rows.filter((r) => !["saved", "skipped"].includes(r.status));
     const head = el("h2", { tabindex: "-1", text: result.stopped ? "The save stopped" : "Done" });
-    const parts = [`${plural(s.saved, "record", "records")} ${create ? "created" : "saved"}`, s.failed ? `${s.failed.toLocaleString("en-US")} not saved` : "", s.changed ? `${s.changed.toLocaleString("en-US")} ${CHANGED_TEXT.replace(/^Changed/, "changed").replace(/\.$/, "")}` : "", s.unknown ? `${s.unknown.toLocaleString("en-US")} unknown (check them in Salesforce)` : "", s.notsent ? `${s.notsent.toLocaleString("en-US")} not sent` : "", s.skipped ? `${s.skipped.toLocaleString("en-US")} skipped` : ""].filter(Boolean);
+    const parts = [`${plural(s.saved, one, many)} ${people ? "accepted by Salesforce (checked next, by reading the configuration again)" : create ? "created" : "saved"}`, s.failed ? `${s.failed.toLocaleString("en-US")} not saved` : "", s.changed ? `${s.changed.toLocaleString("en-US")} ${CHANGED_TEXT.replace(/^Changed/, "changed").replace(/\.$/, "")}` : "", s.unknown ? `${s.unknown.toLocaleString("en-US")} unknown (check them in Salesforce)` : "", s.notsent ? `${s.notsent.toLocaleString("en-US")} not sent` : "", s.skipped ? `${s.skipped.toLocaleString("en-US")} skipped` : ""].filter(Boolean);
     const dl = el("button", { type: "button", class: "primary", text: "Download the results (.csv)" });
     dl.addEventListener("click", () => download(`results-${plan.object}-${stampName()}.csv`, resultsCsv(plan, result)));
     results.replaceChildren(...[head,
@@ -295,12 +299,12 @@ export async function mountChangePanel(container, plan, { onDone, onPress, onSta
     plan.accessChecked === false ? el("p", { class: "hint cp-access", text: NO_ACCESS_CHECK_TEXT }) : null,
     changing.length ? (confirmBox = el("fieldset", { class: "cp-confirm" },
       el("legend", { text: "Confirm" }),
-      el("div", { class: "cp-field" }, el("label", { for: `${uid}-count`, text: `Type the number of records to ${create ? "create" : "change"} (${plan.confirm.count})` }), countBox),
+      el("div", { class: "cp-field" }, el("label", { for: `${uid}-count`, text: `Type the number of ${many} to ${people ? "add" : create ? "create" : "change"} (${plan.confirm.count})` }), countBox),
       plan.confirm.needsOrgName ? el("div", { class: "cp-field" }, el("label", { for: `${uid}-name`, text: `This org is not a sandbox. Type its name (${plan.confirm.orgName})` }), nameBox) : null,
       help, el("div", { class: "actions" }, saveBtn))) : null,
     error, progressBox, results].filter(Boolean));
   refresh();
   if (changing.length) countBox.focus(); else heading.focus();
-  stopWatching = watchAllowChanges(async () => { if (!started && !(await readAllowChanges())) showOff(); }); // never from the event's own value
-  return { destroy() { stopWatching(); window.removeEventListener("beforeunload", leave); container.replaceChildren(); } };
+  stopWatching = watchAllowChanges(async () => { if (!started && !(await readAllowChanges()) && !destroyed) showOff(); }); // never from the event's own value
+  return { destroy() { destroyed = true; stopWatching(); window.removeEventListener("beforeunload", leave); container.replaceChildren(); } };
 }

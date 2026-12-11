@@ -42,6 +42,11 @@ function el(tag, attrs = {}, ...children) {
   return n;
 }
 
+/** Replace the children of a node. A null, undefined or false child is skipped (replaceChildren would write the word "null"). */
+function fill(node, ...children) {
+  node.replaceChildren(...children.flat().filter((c) => c !== null && c !== undefined && c !== false));
+}
+
 const DEMO_THIS = "Example Production"; // the made-up org of this tab in the demo (the other made-up orgs are in samples/go_live_check_demo.json)
 
 const guard = createRunGuard();
@@ -89,7 +94,7 @@ function orgBadge(o) {
 }
 
 function showOrg(o) {
-  $("#org").replaceChildren(el("strong", { text: o.name || o.host }), " ", orgBadge(o), o.host ? " " : null, o.host ? el("span", { class: "host", text: o.host }) : null);
+  fill($("#org"), el("strong", { text: o.name || o.host }), " ", orgBadge(o), o.host ? " " : null, o.host ? el("span", { class: "host", text: o.host }) : null);
   document.title = `Did everything reach production? – ${o.name || o.host}`;
 }
 
@@ -390,7 +395,7 @@ function draw() {
   const notes = [...r.notes, ...r.caveats];
   $("#notesPanel").hidden = !notes.length && !state.raw.length;
   $("#notesTitle").textContent = `Notes (${notes.length})`;
-  $("#notes").replaceChildren(...notes.map((t) => el("li", { text: t })),
+  fill($("#notes"), ...notes.map((t) => el("li", { text: t })),
     state.raw.length ? el("li", {}, el("details", { class: "tech" }, el("summary", { text: "Technical details" }), el("div", { text: state.raw.join("\n") }))) : null);
 }
 

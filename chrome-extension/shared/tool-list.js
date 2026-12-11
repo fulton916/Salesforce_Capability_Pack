@@ -13,7 +13,7 @@ export const TOOLS = [
     id: "compare-groups",
     page: "tools/compare-groups/compare-groups.html",
     title: "Compare permission set groups",
-    description: "Find out how two permission set groups differ",
+    description: "See what one permission set group gives, or how two differ",
   },
   {
     id: "user-access",
@@ -83,6 +83,12 @@ export const TOOLS = [
     description: "Find out why a user cannot sign in (inactive, frozen, locked, login hours, IP address, verification) and what to do",
   },
   {
+    id: "email-check",
+    page: "tools/email-check/email-check.html",
+    title: "Will this email be delivered?",
+    description: "Find the sender addresses Salesforce will not send from because their domain is not verified, and the flows and email alerts that use them",
+  },
+  {
     id: "audit-trail",
     page: "tools/audit-trail/audit-trail.html",
     title: "Search the Setup Audit Trail",
@@ -101,7 +107,7 @@ export const TOOLS = [
     id: "eac",
     page: "tools/eac/eac.html",
     title: "Einstein Activity Capture (email and calendar)",
-    description: "See who is in each configuration and who is not connected; prepare adds, moves and removes for Salesforce Inspector",
+    description: "See who is in each configuration and who is not connected; prepare adds, moves and removes for Salesforce Inspector, or add users to a configuration from the page when changes are allowed",
   },
   {
     id: "page-details",

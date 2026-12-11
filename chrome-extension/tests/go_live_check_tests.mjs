@@ -19,7 +19,7 @@ import {
   KINDS, compareOrgs, accessCandidates, withFieldLabels, allRows, shownRows, hiddenRows, kindCounts, verdict, defaultDirection, orgKind,
   csvRows, csvText, jobExclusion, jobRows, stateWords, fieldRow, ruleRow, flowRow, isGranted, NOT_COMPARED, whyUnreadable, fullName, SAME_ORG_TEXT,
   groupRows, groupRowIds, hiddenGroups, rowMatches, kindLine, missingSummary, isFinding, jobNameShape, jobGroupWords, jobGroupKey, objectNamespace,
-  orgKindLabel, readDoneText, jobBaseName, aliveCount, unnamedFieldsText, hideLabel, unhideLabel, JOBS_MATCHED,
+  orgKindLabel, readDoneText, jobBaseName, aliveCount, unnamedFieldsText, pageOrderRows, hideLabel, unhideLabel, JOBS_MATCHED,
 } from "../tools/go-live-check/go-live-check-logic.js";
 import { readOrgFacts, readPermissionable, readFieldLabels, readPaged } from "../tools/go-live-check/go-live-check-read.js";
 import { createRunGuard, runComparison } from "../tools/go-live-check/go-live-check-run.js";
@@ -592,7 +592,7 @@ export async function run(test) {
     const hidden = new Set(["jobs|monthly archive run"]);
     const lines = csvRows(r, hidden);
     const data = lines.slice(1).filter((l) => l[0] !== "Note");
-    const shown = shownRows(r, hidden);
+    const shown = pageOrderRows(r, hidden);
     assert.equal(data.length, shown.length);
     for (const [i, row] of shown.entries()) {
       assert.equal(data[i][1].includes(row.label), true);
@@ -1432,5 +1432,34 @@ export async function run(test) {
     assert.ok(page.includes('"aria-label": hideLabel(r)') && page.includes('"aria-label": unhideLabel(row)'));
     assert.ok(/"aria-label": `Hide the group \$\{g\.title\}/.test(page), "the group button names its group");
     assert.ok(/"aria-label": `Bring back the group/.test(page));
+  });
+
+  await test("go-live: the page never hands null, undefined or false to replaceChildren (it would write the word null)", () => {
+    const page = readFileSync(new URL("../tools/go-live-check/go-live-check.js", import.meta.url), "utf8");
+    assert.ok(/function fill\(/.test(page), "the filtering helper exists");
+    assert.ok(/fill\(\$\("#notes"\)/.test(page) && /fill\(\$\("#org"\)/.test(page));
+    const calls = [...page.matchAll(/\.replaceChildren\(([\s\S]*?)\);\r?\n/g)].map((m) => m[1]);
+    assert.ok(calls.length > 3);
+    for (const c of calls) assert.ok(!/:\s*(null|undefined|false)\s*[,)]/.test(c) && !/:\s*(null|undefined|false)\s*$/.test(c), `a possible null child in: ${c.slice(0, 80)}`);
+  });
+
+  await test("go-live: the file says 1 difference hidden \"is\" not in it, more than 1 \"are\"", () => {
+    const r = cmp(SBX, PROD);
+    const all = ids(r);
+    const noteOf = (h) => csvRows(r, new Set(h)).filter((l) => l[0] === "Note").map((l) => l[1]).find((t) => /hidden by the person/.test(t));
+    assert.equal(noteOf([all[0]]), "1 difference hidden by the person who made this file is not in it.");
+    assert.equal(noteOf([all[0], all[1]]), "2 differences hidden by the person who made this file are not in it.");
+  });
+
+  await test("go-live: the file rows are in the page's order (kind, then group), not the order of the lists", () => {
+    const r = cmp(SBX, PROD);
+    const data = csvRows(r, new Set()).slice(1).filter((l) => l[0] !== "Note");
+    const page = [];
+    for (const k of r.kinds) for (const g of groupRows(k.rows)) for (const row of g.rows) page.push(row);
+    assert.equal(data.length, page.length);
+    assert.deepEqual(data.map((l) => [l[0], l[3], l[8]]), page.map((row) => [KINDS.find((k) => k.id === row.kind).title, row.api, row.group?.title || ""]));
+    const seen = new Set();
+    let prev = null;
+    for (const l of data) { const g = `${l[0]}|${l[8]}`; if (g !== prev) { assert.ok(!seen.has(g), `group ${g} is split`); seen.add(g); } prev = g; }
   });
 }

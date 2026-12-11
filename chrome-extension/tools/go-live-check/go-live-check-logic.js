@@ -541,6 +541,9 @@ export function groupRows(rows) {
   }
   return [...by.values()].sort((a, b) => a.rank - b.rank || a.title.localeCompare(b.title));
 }
+/** The shown rows in the order the page draws them: kind by kind, and inside a kind group by group (`groupRows`). */
+export const pageOrderRows = (result, hidden = new Set()) =>
+  result.kinds.flatMap((k) => groupRows(k.rows.filter((r) => !hidden.has(r.id))).flatMap((g) => g.rows));
 /** The ids of the rows of one group of a kind (all of them, whatever is hidden or searched for), for hiding the group. */
 export const groupRowIds = (k, groupId) => k.rows.filter((r) => (r.group?.id || "all") === groupId).map((r) => r.id);
 /** Groups that have hidden rows, for the "Hidden by you" panel: [{kind, kindTitle, groupId, title, hidden, total}]. */
@@ -682,7 +685,7 @@ export const CSV_HEADER = ["Kind", "What", "Object", "API name", "What is wrong"
 export function csvRows(result, hidden = new Set()) {
   const { from, to } = result.names;
   const out = [CSV_HEADER];
-  for (const r of shownRows(result, hidden)) {
+  for (const r of pageOrderRows(result, hidden)) {
     const kind = kindOf(r.kind);
     const what = r.code === "objectMissing" ? `Object ${r.label} (missing as a whole, ${plural(r.fieldCount || 0, "custom field")})`
       : r.unchecked ? `${kind.what} ${r.label} (could not be checked)` : `${kind.what} ${r.label}`;
@@ -702,7 +705,7 @@ export function csvRows(result, hidden = new Set()) {
   if (result.objectsUnread?.length) note(`THE LIST OF OBJECTS COULD NOT BE READ in ${result.objectsUnread.join(" and ")}, so a whole missing object cannot be told from single missing fields.`);
   for (const c of result.caveats) note(`THIS LIST MAY BE INCOMPLETE. ${c}`);
   const nh = hiddenRows(result, hidden).length;
-  if (nh) note(`${plural(nh, "difference")} hidden by the person who made this file are not in it.`);
+  if (nh) note(`${plural(nh, "difference")} hidden by the person who made this file ${nh === 1 ? "is" : "are"} not in it.`);
   for (const n of result.notes) note(n);
   return out;
 }
