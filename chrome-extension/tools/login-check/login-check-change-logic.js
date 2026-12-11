@@ -72,11 +72,11 @@ export function afterWords({ fix, status, reason = "", message = "", stopped = n
   } else if (status === "unknown") {
     // The answer was lost: this page cannot say whether it made the change, so it never says it did or did not.
     const was = fix.key === "frozen" ? "frozen" : "locked out";
-    if (stillSet === false) out.push(`${name} ${fix.done} now. The answer from Salesforce did not arrive, so this page cannot say whether it made the change. Nothing was sent again.`);
+    if (stillSet === false) out.push(`${name} ${fix.done}. The answer from Salesforce did not arrive, so this page cannot say whether it made the change. Nothing was sent again.`);
     else if (stillSet === true) out.push(`We do not know whether this was saved: the answer from Salesforce did not arrive. Read again, ${name} still shows as ${was}, so it may not have been saved, or the save may still be arriving. Nothing was sent again.`);
     else out.push("We do not know whether this was saved: the answer from Salesforce did not arrive. The user could not be read again either, so check in Setup. Nothing was sent again.");
   } else if (stillSet === false) {
-    out.push(`${name} ${fix.done} now, but this page did not make the change. ${why || (status === "changed" ? "It had already changed since the preview." : "")}`.trim());
+    out.push(`${name} ${fix.done}, but this page did not make the change. ${why || (status === "changed" ? "It had already changed since the preview." : "")}`.trim());
   } else {
     out.push(notSaved(read ? "" : " The user could not be read again, so the answer above may be out of date."));
   }

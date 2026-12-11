@@ -71,7 +71,7 @@ export function createFixer({ el, $, getState, describeUserLogin, readAgain, sho
       const view = fixView(facts, { allowed, access });
       rows.replaceChildren(...view.rows.map((r) => el("div", { class: `fixrow ${r.state}` },
         r.state === "button" ? el("p", { class: "fixline", text: stateLine(r.key, facts.user.name) }) : null,
-        r.state === "button" && r.key === "frozen" ? el("p", { class: "hint fixwhy", text: frozenNote(info, facts.orgTimeZone || undefined) }) : null,
+        r.state === "button" && r.key === "frozen" ? el("p", { class: "hint fixwhy", "data-note": "frozen", text: frozenNote(info, facts.orgTimeZone || undefined) }) : null,
         r.state === "button" ? el("button", { type: "button", class: "primary fixbtn", text: r.button, "data-action": r.action, onclick: () => preview(r.key, facts) }) : null,
         r.state !== "button" ? el("p", { class: "hint fixwhy", text: r.why }) : null,
         r.state === "button" ? el("p", { class: "hint", text: "You see a preview first and confirm before anything is changed." }) : null)));
@@ -82,16 +82,22 @@ export function createFixer({ el, $, getState, describeUserLogin, readAgain, sho
     };
     if (!fixes.length || !allowed) { draw(null); return; }
     draw({ state: "checking" });
-    let access, info = null;
+    let access;
     // When the login record was last changed and by whom: optional. If it cannot be read, that part is left out and nothing else is affected.
     const asked = fixes.some((f) => f.key === "frozen") && facts.userLogin.id ? readLastChanged(facts.userLogin.id).catch(() => null) : Promise.resolve(null);
     try {
       const d = await describeUserLogin();
       access = { state: "read", byAction: Object.fromEntries(FIXES.map((f) => [f.action, canUseAction(f.action, d)])) };
     } catch { access = { state: "unreadable" }; }
-    info = await asked;
     if (mine !== epoch) return;
-    draw(access, info);
+    draw(access); // the button does not wait for the optional read
+    // When that read answers later, its sentence is added in place (the sentence about freezing on purpose was there from the start); the button is not drawn again.
+    // A late answer is dropped when the person moved on (another user, a new look-up, a switch, a finished save): the epoch has changed then.
+    asked.then((info) => {
+      if (!info || mine !== epoch || getState().facts !== facts) return;
+      const note = rows.querySelector('[data-note="frozen"]');
+      if (note) note.textContent = frozenNote(info, facts.orgTimeZone || undefined);
+    });
   }
 
   async function readLastChanged(id) {

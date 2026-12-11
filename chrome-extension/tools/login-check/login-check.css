@@ -37,6 +37,7 @@
 .fixrow { border: 1px solid var(--line); border-left: 3px solid var(--warn); border-radius: var(--radius); padding: 8px 12px; margin: 8px 0; }
 .fixrow .fixline { margin: 0 0 8px; font-weight: 600; overflow-wrap: anywhere; }
 .fixrow .hint { margin: 6px 0 0; }
+.fixrow .fixwhy + .fixbtn { margin-top: 10px; }
 .fixrow.cannot, .fixrow.checking { border-left-color: var(--muted); }
 .fixrow.cannot .fixwhy, .fixrow.checking .fixwhy { margin: 0; }
 .fixdone { background: var(--panel); border: 1px solid var(--line); border-left: 3px solid var(--good); border-radius: var(--radius); padding: 8px 12px; margin: 12px 0 0; overflow-wrap: anywhere; }
