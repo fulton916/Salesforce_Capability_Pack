@@ -3,7 +3,7 @@
   "version": "0.16.0",
   "private": true,
   "license": "UNLICENSED",
-  "description": "Salesforce Capability Pack Chrome extension (read-only tools: compare permission set groups, user access, what broke since yesterday, Einstein Activity Capture (email and calendar), territory and role hierarchy, record visibility, every field of a record, flow usage, page details for a ticket, Error Tracer to read a debug log, where a user gets a permission, who has a permission, why a user cannot log in, searching the Setup Audit Trail, why a case has its owner, running a read-only query, and importing or updating records from a file while changes are turned on). This file only tells Node the code is ES modules, for the offline tests.",
+  "description": "Salesforce Capability Pack Chrome extension (read-only tools: compare permission set groups, user access, what broke since yesterday, Einstein Activity Capture (email and calendar), territory and role hierarchy, record visibility, every field of a record, flow usage, page details for a ticket, Error Tracer to read a debug log, where a user gets a permission, who has a permission, why a user cannot log in, which sender domains are not verified, searching the Setup Audit Trail, why a case has its owner, running a read-only query, and importing or updating records from a file while changes are turned on). This file only tells Node the code is ES modules, for the offline tests.",
   "type": "module",
   "scripts": {
     "test": "node tests/run_tests.mjs"
