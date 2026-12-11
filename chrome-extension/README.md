@@ -4,7 +4,7 @@
 
 A Chrome extension with tools that only read your org by default: **Compare permission set groups**, **User access summary and
 comparison**, **What broke since yesterday?**, **Einstein Activity Capture (email and calendar)**, **Territory & role hierarchy**, **Why can a user see this record?**, **All fields of this record**, **Where is it used?**,
-**Page details for a ticket**, **Error Tracer: read a debug log**, **Where does a user get this permission?**, **Who has this permission?**, **Why can't this user log in?** and
+**Page details for a ticket**, **Error Tracer: read a debug log**, **Where does a user get this permission?**, **Who has this permission?**, **Why can't this user log in?**, **Will this email be delivered?** and
 **Search the Setup Audit Trail** and **Why does this case have this owner?**. Two developer tools, **Run a query (SOQL)** and **Import or update records**, are off until you turn on "Show developer tools in the menu" in Settings.
 
 It works in any org you can log in to. It uses the Salesforce login you already have in the
@@ -56,6 +56,9 @@ Where does a user get this permission?:
 
 Why can't this user log in?:
 - A user says "I can't log in": is the user inactive, frozen or locked out, was the last attempt refused for login hours, IP address, a wrong password, an unfinished verification or single sign-on, and what should I do?
+
+Will this email be delivered?:
+- Which sender addresses will Salesforce not send from, because their domain is not verified, and which flows and email alerts use them?
 
 Who has this permission?:
 - Who can delete accounts, or has Modify All Data, and how did each of them get it (profile, permission set or group)?
@@ -430,6 +433,25 @@ Not read: the org's own trusted IP ranges and lockout settings, whether the user
 Try it: `python dev/dev_server.py --no-org`, then open
 <http://127.0.0.1:8765/tools/login-check/login-check.html?demo=1>. The demo has seventeen made-up users (inactive, frozen, locked, wrong password, outside login hours, IP not allowed, verification not finished, single sign-on, fixed since a failure, nothing found, privileged, unreadable, a system user, a program that was refused, a failure five weeks ago, only programs signing in, a background sign-in newer than a person's failure) and a list of things to try.
 
+## Will this email be delivered?
+
+Salesforce no longer sends email from a sender address whose domain is not verified (Salesforce Help article 005316090, "Spring '26 Email-Sending Domain Verification Requirement"). A blocked email gives no error on screen; Setup > Email Logs shows "550 5.7.1 Delivery not authorized, message discarded". This page lists every sending domain of the org (org-wide addresses, active users' addresses, email alerts, flows), marks each one, and names the flows and email alerts that use the ones that are not verified. **It checks the setup. It does not know whether an email was delivered.**
+
+1. Open **Will this email be delivered?** and press **Check the senders**. It reads everything at once (about 50 seconds for an org with 436 active flows); **Stop** ends it early and the answer then says it is not complete.
+2. Read the headline and "What to do". Each domain is marked **Verified** (an active DKIM key, or a verified Authorized Email Domain; one is enough, and it says which), **Not verified**, **Does not need it (public provider)** (gmail.com, hotmail.com and outlook.com; yahoo.com and icloud.com are not exempt) or **Could not tell**. The list is worst first, with the org-wide addresses, the number of active users, the flows and the email alerts of each domain, and what to do in Setup. "Needs attention" is the default; choose "All sending domains" to see the rest.
+3. **Look up one address**: type or paste an address (or only a domain) to get the answer for it.
+4. **Sender decided when it runs**: flows whose sender is the person who runs them, the Automated Process user, the Default Workflow User, or a variable or record field are listed as such. A flow with no sender set sends as whoever runs it. They are never counted as fine and never guessed. **Could not be looked into** lists flows (for example from installed packages) and email alerts that could not be read.
+5. The deliverability setting "Use a substitute email address for unverified domains" is shown when Salesforce lets this page read it. On API version 68.0 it is not among the readable email settings, so the page says so and where to look in Setup, and the outcome reads "blocked, or sent from a substitute address if that setting is on". The daily email limits (single, mass, workflow) are shown.
+6. **Copy for a ticket** and **Download all as CSV** (all domains, then the senders decided when they run, then what could not be looked into or read; the file name says `-not-complete` when something was not checked).
+
+Rules it follows: a domain is **never** called "not verified" while the DKIM key list or the Authorized Email Domain list could not be read ("Could not tell", and the page says what is missing). A DKIM key covers the patterns in its `DomainMatchPattern` (a comma list; a wildcard `*.example.com` covers subdomains but not `example.com` itself; checked by creating keys in a developer org). A key that is not active, or active but not in status Active, does not verify. A subdomain of a verified domain is plainly "Not verified": Salesforce's release note "Verify Your Email Domain Ownership" says each domain and subdomain needs its own verification, and an active DKIM key's domain must match the whole domain of the From address. A subdomain covered only by a wildcard key (`*.example.com`) is "Could not tell": Salesforce does not say whether that counts (a bare domain covered only by a `*.` pattern is "Not verified"). A domain covered only by a DKIM key of platform type "Unified Messaging" is "Could not tell" too: Salesforce describes those as Marketing Cloud Next's keys and nothing confirms they verify email sent from Salesforce itself; the page says why and what to check in Setup > DKIM Keys. If the org does not show the DKIM key columns that say which subdomains a key covers (or its platform type), what depends on them is "Could not tell" and the page says so. The bold headline never reads as an all-clear: whatever was not checked, was decided when the flow runs, or could not be read is named in the same sentence, and the same sentence heads the ticket copy and the CSV. A verified domain with an org-wide address that is not verified is shown as such in its label, not as a plain "Verified". The search box also finds flows and email alerts in the "decided when it runs" and "could not be looked into" lists. Flow variables are never resolved (a flow can change them while it runs); constants, plain text templates and formulas that are only a quoted text are.
+
+What it does not cover: emails sent by Apex code; email sent through the Gmail or Outlook integration, Einstein Activity Capture or Marketing Cloud (not affected by the rule); the deliverability access level in Setup (no way to read it was found); whether each person's own address is verified (only org-wide addresses show it); an email alert started by a workflow rule, approval process or Apex (only flows that start it are named). Emails sent by Apex code are named at the top of the page too.
+
+What it reads (`SELECT` and GET only, on the org's newest API version): `EmailDomainKey`, Tooling `AuthorizedEmailDomain`, `OrgWideEmailAddress`, `User` (email and type only; counts per domain are kept in memory), Tooling `EmailAdministrationSettings` (`Metadata`), `/limits/`, `FlowDefinitionView` and one Tooling `Flow` row per active flow (only the email steps are kept), Tooling `WorkflowAlert` (the list, then `Metadata` one request per alert with an org-wide sender), and `SenderEmailAddress` when a flow step names one. Checked read-only in a sandbox: all of these. Not verified: an email alert with an org-wide sender whose `Metadata.senderAddress` holds the address (the key exists and is empty for the other two sender types; the developer org's org-wide address could not be verified without clicking an emailed link, so no such alert could be made), the Setup wording of the substitute setting, and what Salesforce does for the Automated Process user.
+
+Try it: `python dev/dev_server.py --no-org`, then open <http://127.0.0.1:8765/tools/email-check/email-check.html?demo=1> (a made-up org: verified, wildcard, authorized, unverified, subdomain, public provider, inactive key, flows decided when they run, unreadable parts; `?demo=unreadable` has the lists unreadable).
+
 ## Who has this permission?
 
 Use it when an auditor asks **who can do this, and how did they get it**: "who can delete accounts?", "who has Modify All Data?".
@@ -651,6 +673,7 @@ push it by policy.
 - For Error Tracer, permission to see debug logs (seeing other people's logs may need more; ask your administrator).
 - For Where does a user get this permission?, access to see users, permission sets, groups and their object and field permissions (View Setup and Configuration is normal).
 - For Why can't this user log in?, access to see users, Login History, Verification History and profiles (View Setup and Configuration, plus Manage Users for Login History, is normal). A part you cannot read is named on the page, never shown as fine.
+- For Will this email be delivered?, access to see DKIM keys, Authorized Email Domains, org-wide addresses, users, flows and email alerts (View Setup and Configuration is normal). A list you cannot read is named on the page, and no domain is then called "not verified".
 - For Search the Setup Audit Trail, View Setup and Configuration (the same permission Setup's audit trail page needs).
 - To name Apex classes and pages: read access to them is normal with View Setup. Items it cannot
   name are kept by Id with a note at the top.
@@ -671,7 +694,7 @@ push it by policy.
    ticket"), **Error Tracer: read a debug log** ("See what failed, where and for which user, from a
    debug log") and **Where does a user get this permission?** ("Find every profile, permission set and group that
    gives a user one permission"), **Who has this permission?** ("List every active user who has one permission, and
-   how each one gets it"), **Why can't this user log in?** ("Find out why a user cannot sign in (inactive, frozen, locked, login hours, IP address, verification) and what to do") and **Search the Setup Audit Trail** ("Find who changed what in Setup, without
+   how each one gets it"), **Why can't this user log in?** ("Find out why a user cannot sign in (inactive, frozen, locked, login hours, IP address, verification) and what to do"), **Will this email be delivered?** ("Find the sender addresses Salesforce will not send from because their domain is not verified, and the flows and email alerts that use them") and **Search the Setup Audit Trail** ("Find who changed what in Setup, without
    downloading a file") and **Why does this case have this owner?** ("Find out why a case went to its owner or queue: owner history, assignment rule, flows and Omni-Channel"). On any other tab the buttons are greyed out; go to a Salesforce tab and click the icon again.
    The record button reads the record Id from the address of the tab. On a Salesforce tab with no
    record open it stays enabled, says "Open a record first", and the page opens with an empty record
@@ -1106,7 +1129,7 @@ one again, or press **Show all tools**, to bring it back. Each change saves at o
 **Change the order.** The menu lists the tools in the order Settings shows them. Moves stay inside a group: a developer tool moves only among developer tools, and the first and last tool of each group have that arrow switched off. Press the up or down arrow beside a tool to move it
 one place (the arrow stays under your keyboard focus, so you can press it again), or drag a row to a new place. The default order is:
 Compare permission set groups, User access summary and comparison, What broke since yesterday?, Territory & role hierarchy, Why can a user see this record?, All fields of this record,
-Where is it used?, Where does a user get this permission?, Who has this permission?, Why can't this user log in?, Search the Setup Audit Trail, Why does this case have this owner?,
+Where is it used?, Where does a user get this permission?, Who has this permission?, Why can't this user log in?, Will this email be delivered?, Search the Setup Audit Trail, Why does this case have this owner?,
 Einstein Activity Capture (email and calendar), Page details for a ticket, Error Tracer: read a debug log. The developer group has two tools so far: Run a query (SOQL) and Import or update records. **Put tools back in the default order** returns both groups to it and does not change which tools are on
 or off. Tools you have turned off still show in Settings, so you can move them and turn them back on.
 
@@ -1245,6 +1268,8 @@ Each tool has its own folder under `tools/`: `<tool>.html/.js/.css` is the page,
 | `tools/login-check/login-check.*` | The "Why can't this user log in?" page (html, js, extra css on top of `shared/pack.css` and `shared/user-picker.css`) |
 | `tools/login-check/login-check-logic.js` | Plain words for sign-in statuses, the headline order, login hours and IP ranges, the passkey rule, the copy text and the demo's made-up org. Pure, no browser APIs |
 | `tools/login-check/login-check-read.js` | The queries (`SELECT` only) for the user, lock state, Login History, Verification History, assignments, the org time zone and one profile's Tooling `Metadata`; each part fails on its own |
+| `tools/email-check/email-check.*` | The "Will this email be delivered?" page (html, js, extra css on top of `shared/pack.css`) |
+| `tools/email-check/email-check-logic.js`, `-senders.js`, `-read.js`, `-demo.js` | Domain checks and the answer, the sender of a flow step or alert, the reads (GET and `SELECT` only), the made-up demo org |
 | `tools/who-grants/who-grants-read.js` | Reads the user's assignments, groups, parts, muting sets and the object or field permissions for one permission (GET and `SELECT` only; the newest API version for this page only) |
 | `tools/what-broke/what-broke.*`, `what-broke-logic.js`, `what-broke-read.js`, `what-broke-sections.js`, `what-broke-flows.js`, `what-broke-jobs.js`, `what-broke-loads.js`, `what-broke-stopped.js`, `what-broke-deploys.js`, `what-broke-logins.js`, `what-broke-approvals.js`, `what-broke-limits.js`, `what-broke-quiet.js`, `what-broke-viewer.js`, `what-broke-demo.js`, `shared/login-words.js` (also used by login-check), `shared/current-user.js` (also used by Page details) | The "What broke since yesterday?" page: the frame (period, answer, copy, CSV, the section contract) and one small module per section; the demo is a made-up org behind the same reads. GET and SELECT only |
 | `tools/who-has/who-has.*` | The "Who has this permission?" page (html, js, extra css on top of `shared/pack.css`, `shared/user-picker.css` and `shared/permission-pages.css`) |

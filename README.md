@@ -35,6 +35,7 @@ They use the Salesforce login you already have. They are read-only unless you tu
 - **Where does a user get this permission?**: find every profile, permission set and group that gives a user one permission.
 - **Why can't this user log in?**: find out why a user cannot sign in (inactive, frozen, locked, login hours, IP address, verification) and what to do.
 - **Who has this permission?**: list every active user who has one permission, and how each one gets it.
+- **Will this email be delivered?**: find the sender addresses Salesforce will not send from because their domain is not verified, and the flows and email alerts that use them. It checks the setup; it does not know whether an email was delivered.
 - **Search the Setup Audit Trail**: find who changed what in Setup, without downloading a file.
 - **Run a query (SOQL)** (a developer tool, off until you turn on "Show developer tools in the menu"): write a query with suggestions, see the rows, and download them as CSV or copy them into Excel.
 - **Import or update records** (a developer tool, off until you turn on "Show developer tools in the menu"; saving also needs "Allow changes to Salesforce" in Settings): correct existing records or create new ones from an Excel sheet or a CSV file. It matches columns to fields, checks every row, shows a preview, saves, and tells you what happened to each row (with the new Id of every record it created). Rows from "Run a query (SOQL)" can be taken over, for updating only.

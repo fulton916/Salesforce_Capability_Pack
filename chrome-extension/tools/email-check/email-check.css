@@ -1,0 +1,64 @@
+/* Copyright (c) 2026 Sean R Fulton. All rights reserved. No permission is granted to use, copy, modify,
+   or distribute this software without written permission. */
+/* Additions for the "Will this email be delivered?" page. shared/pack.css is loaded first. */
+.strong-note { font-weight: 600; margin-bottom: 0; }
+#panelAbout p { max-width: 820px; }
+#demoKind { padding: 8px 12px; font-size: 15px; max-width: 100%; }
+.hero { text-align: left; border-left: 4px solid var(--line); }
+.hero[data-tone="bad"] { border-left-color: var(--risk); }
+.hero[data-tone="warn"], .hero[data-tone="unsure"] { border-left-color: var(--warn); }
+.hero[data-tone="unsure"] { border-left-style: dashed; }
+.hero[data-tone="ok"] { border-left-color: var(--good); }
+.headline { font-size: 20px; font-weight: 600; margin: 0; overflow-wrap: anywhere; text-align: left; }
+.headline.bad { color: var(--risk); }
+.headline.warn { color: var(--warn); }
+.headline.ok { color: var(--good); }
+.headline.unsure { color: var(--text); }
+#lines p { margin: 8px 0 0; max-width: 820px; overflow-wrap: anywhere; }
+#todo ul { margin: 8px 0 0; padding-left: 20px; max-width: 820px; }
+#todo .lead, .lead { margin: 12px 0 0; font-weight: 600; }
+.resultactions { display: flex; gap: 12px; align-items: center; justify-content: flex-start; flex-wrap: wrap; margin-top: 12px; }
+#copied { color: var(--good); font-size: 14px; }
+#copyFallback { margin-top: 12px; text-align: left; }
+#copyFallback textarea { width: 100%; font: 13px var(--mono); }
+.plainlist { list-style: none; padding-left: 0; margin: 4px 0 12px; font-size: 14px; }
+.plainlist li { padding: 6px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+.plainlist li:first-child { border-top: 0; }
+.lookuprow { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+.lookuprow .pick-label { margin: 0; }
+.lookuprow input { flex: 1 1 280px; min-width: 0; }
+#lookupAnswer { margin-top: 12px; }
+#lookupAnswer .answer { border: 1px solid var(--line); border-left: 4px solid var(--line); border-radius: var(--radius); padding: 12px 16px; max-width: 820px; }
+#lookupAnswer .answer[data-mark="verified"], #lookupAnswer .answer[data-mark="public"] { border-left-color: var(--good); }
+#lookupAnswer .answer[data-mark="notverified"] { border-left-color: var(--risk); }
+#lookupAnswer .answer[data-mark="unknown"] { border-left-color: var(--warn); border-left-style: dashed; }
+#lookupAnswer p { margin: 8px 0 0; overflow-wrap: anywhere; }
+#lookupAnswer ul { margin: 8px 0 0; padding-left: 20px; }
+.toolbar select { padding: 6px 10px; }
+
+ul.domains { list-style: none; margin: 0; padding: 0; }
+li.dom { border: 1px solid var(--line); border-left: 4px solid var(--line); border-radius: var(--radius); padding: 12px 16px; margin: 0 0 8px; }
+li.dom[data-mark="notverified"] { border-left-color: var(--risk); }
+li.dom[data-mark="unknown"] { border-left-color: var(--warn); border-left-style: dashed; }
+li.dom[data-mark="verified"], li.dom[data-mark="public"] { border-left-color: var(--good); }
+li.dom[data-mark="public"] { border-left-color: var(--line); }
+.dom-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; }
+.dom-name { font: 600 15px var(--mono); overflow-wrap: anywhere; }
+.chip { font-size: 12px; line-height: 20px; font-weight: 600; padding: 0 8px; border-radius: var(--radius); border: 1px solid currentColor; white-space: nowrap; }
+.chip.verified { color: var(--good); }
+.chip.notverified { color: var(--risk); }
+.chip.public { color: var(--muted); }
+.chip.unknown { color: var(--warn); border-style: dashed; }
+.dom-counts { color: var(--muted); font-size: 14px; margin: 4px 0; }
+.dom p { margin: 6px 0; max-width: 820px; overflow-wrap: anywhere; }
+.dom .todo { margin: 6px 0; padding-left: 20px; max-width: 820px; }
+.dom details { margin-top: 8px; font-size: 14px; }
+.dom details > summary { cursor: pointer; color: var(--link); }
+.dom details h3 { font-size: 14px; margin: 8px 0 2px; }
+.dom details ul { margin: 2px 0 4px; padding-left: 20px; }
+.sub { color: var(--muted); font-size: 13px; }
+.apiname { font: 12px var(--mono); color: var(--muted); }
+#notesPanel #tech { font: 12px var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; margin-top: 4px; }
+#coveragePanel ul { margin: 0; padding-left: 20px; max-width: 820px; }
+#coveragePanel li { margin: 4px 0; }
+.lead-line { font-weight: 600; }

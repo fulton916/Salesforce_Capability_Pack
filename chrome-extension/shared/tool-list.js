@@ -77,6 +77,12 @@ export const TOOLS = [
     description: "Find out why a user cannot sign in (inactive, frozen, locked, login hours, IP address, verification) and what to do",
   },
   {
+    id: "email-check",
+    page: "tools/email-check/email-check.html",
+    title: "Will this email be delivered?",
+    description: "Find the sender addresses Salesforce will not send from because their domain is not verified, and the flows and email alerts that use them",
+  },
+  {
     id: "audit-trail",
     page: "tools/audit-trail/audit-trail.html",
     title: "Search the Setup Audit Trail",
