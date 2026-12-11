@@ -745,7 +745,7 @@ export async function run(test) {
     const page = read("tools/import-records/import-records.js");
     assert.ok(/S\.leftBehind = S\.outcomes\.some\(\(o\) => NOT_SAVED\.has\(o\.status\)\)/.test(page), "set when the save ends with rows that were not saved (unchanged and empty rows do not count)");
     assert.ok(/S\.phase !== "saved" \|\| S\.leftBehind/.test(page.match(/addEventListener\("beforeunload"[^\n]*/)[0]));
-    assert.ok(/function startOver\(\) \{\s*if \(S\.leftBehind && !confirm\(/.test(page));
+    assert.ok(/function startOver\(\) \{\s*if \(!confirmKeepIds\("Starting over"\)\) return;\s*if \(S\.leftBehind && !confirm\(/.test(page));
     assert.ok(/resultsCsv\(S\.table[^\n]*S\.leftBehind = false/.test(page) && /notSavedCsv\(S\.table[^\n]*S\.leftBehind = false/.test(page), "either file counts");
     assert.ok(/function takeBack[\s\S]*?S\.leftBehind = false/.test(page));
     const readme = read("README.md");

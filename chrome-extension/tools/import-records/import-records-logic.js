@@ -626,8 +626,11 @@ export function checkRows(table, ctx) {
     const row = { no: r.no, empty: false, id: mapping.idCol >= 0 ? String(r.cells[mapping.idCol] ?? "").trim() : "", status: "ready", values: {}, problems: [], notes: [] };
     const missing = (c) => r.short !== undefined && c >= r.short;
     const endsAfter = () => { const h = table.header[r.short - 1]; return h ? `"${h}"` : `column ${r.short}`; };
-    if (create) { if (row.id && looksLikeRecordId(row.id, ctx.keyPrefix)) row.looksExisting = true; }
-    else {
+    if (create) { // a cell that is the Id of a record of this kind, in ANY column that is not matched to a field (whatever the column is called), makes the row look like a record that exists
+      const hits = [];
+      table.header.forEach((h, c) => { if (mapping.fieldOf[c] || missing(c)) return; const cell = String(r.cells[c] ?? "").trim(); if (looksLikeRecordId(cell, ctx.keyPrefix)) hits.push({ col: c, name: h || `column ${c + 1}`, id: cell }); });
+      if (hits.length) { row.looksExisting = true; row.existingIds = hits; row.id = hits[0].id; }
+    } else {
       const idWhy = idProblem(row.id, ctx.keyPrefix, ctx.objectLabel);
       if (idWhy) row.problems.push(idWhy);
       else {
@@ -668,7 +671,7 @@ export function checkRows(table, ctx) {
     Object.assign(row.values, ctx.fixed?.values || {}); // one value for every row (already checked once, see checkFixed)
     if (create && ctx.refFound) for (const [name, v] of Object.entries(row.values)) { // a lookup must point at a record that is there
       const f = fieldsByName.get(name);
-      if (f?.type === "reference" && typeof v === "string" && !ctx.refFound.has(key15(v))) row.problems.push(`${f.label}: the record ${v} was not found in your org (it may not exist, or you may not see it), so the new record cannot point to it.`);
+      if (f?.type === "reference" && typeof v === "string" && !ctx.refFound.has(key15(v)) && !referencedKindUnchecked(f, v, ctx.refPrefixes, ctx.refUnchecked)) row.problems.push(`${f.label}: the record ${v} was not found in your org (it may not exist, or you may not see it), so the new record cannot point to it.`);
     }
     if (create && !row.problems.length && !Object.keys(row.values).length) row.problems.push("Nothing to create: every cell of this row is blank.");
     return row;
@@ -695,15 +698,48 @@ export function findRepeats(rows) {
   return [...groups.values()].filter((nos) => nos.length > 1).map((nos) => ({ nos }));
 }
 /** What a file to create records from needs a yes for: rows that hold the Id of a record of this kind (they look like records that exist), and rows that are completely equal. Ready rows only. */
-export function createNotices(checked) {
+export function createNotices(checked, table = null) {
   const ready = checked.filter((r) => r.status === "ready");
-  return { existing: ready.filter((r) => r.looksExisting).map((r) => ({ no: r.no, id: r.id })), repeats: findRepeats(ready) };
+  const existing = ready.filter((r) => r.looksExisting).map((r) => ({ no: r.no, id: r.id, ids: (r.existingIds || [{ id: r.id }]).map((x) => x.id), columns: [...new Set((r.existingIds || []).map((x) => x.name))] }));
+  return { existing, columns: [...new Set(existing.flatMap((x) => x.columns))], repeats: findRepeats(ready), results: table ? resultsFileInfo(table) : null };
 }
 const rowList = (nos, name, max = 10) => nos.slice(0, max).map(name).join(", ") + (nos.length > max ? `, and ${nf(nos.length - max)} more` : "");
-/** The sentence about rows that hold the Id of a record of this kind. `found`: how many of those Ids exist in the org right now (null when not looked up). */
+const columnList = (names) => `${names.length === 1 ? "the column" : "the columns"} ${names.slice(0, 4).map((x) => `"${x}"`).join(", ")}${names.length > 4 ? `, and ${nf(names.length - 4)} more` : ""}`;
+/** The sentence about rows that hold the Id of a record of this kind in a column that is not used. `found`: how many of those rows have an Id that exists in the org right now (null when not looked up). */
 export function existingNoticeText(notice, objectLabel, found, name = String) {
-  const n = notice.existing.length;
-  return `${n === 1 ? "1 row holds" : `${nf(n)} rows hold`} the Id of a record of this kind (${objectLabel}) (row${n === 1 ? "" : "s"} ${rowList(notice.existing.map((x) => x.no), name)}). These rows look like records that already exist, and creating them would make each of them a second time${found === null ? "" : found === 0 ? " (none of those Ids was found in your org right now, so they may come from another org)" : ` (${nf(found)} of those Ids ${found === 1 ? "is" : "are"} in your org right now)`}. The Id column is not used when creating. If you meant to change those records, go back and choose "Update records that exist".`;
+  const n = notice.existing.length, cols = notice.columns?.length ? ` in ${columnList(notice.columns)}` : "";
+  return `${n === 1 ? "1 row holds" : `${nf(n)} rows hold`} the Id of a record of this kind (${objectLabel}) (row${n === 1 ? "" : "s"} ${rowList(notice.existing.map((x) => x.no), name)})${cols}. These rows look like records that already exist, and creating them would make each of them a second time${found === null ? "" : found === 0 ? " (none of those Ids was found in your org right now, so they may come from another org)" : ` (${nf(found)} of those ${found === 1 ? "rows has an Id that is" : "rows have Ids that are"} in your org right now)`}. ${notice.columns?.length > 1 ? "Those columns are" : notice.columns?.length ? "That column is" : "An Id column is"} not used when creating. If you meant to change those records, go back and choose "Update records that exist".`;
+}
+
+const RESULT_HEAD = ["row", "result", "new record id", "reason", "salesforce says"];
+/** Whether the table is a results file made by this page (its first columns are Row, Result, [New record Id,] Reason, Salesforce says, as the page writes them, in both ways of working):
+ *  { width (how many of the first columns are the page's own), hasIds (the New record Id column is there), created, saved (how many rows say Created / Saved), rows } or null. */
+export function resultsFileInfo(table) {
+  const h = (table?.header || []).map((x) => String(x).trim().toLowerCase());
+  if (h[0] !== RESULT_HEAD[0] || h[1] !== RESULT_HEAD[1]) return null;
+  const hasIds = h[2] === RESULT_HEAD[2], at = hasIds ? 3 : 2;
+  if (h[at] !== RESULT_HEAD[3] || h[at + 1] !== RESULT_HEAD[4]) return null;
+  const rows = table.rows.filter((r) => !r.empty), word = (r) => String(r.cells[1] ?? "").trim().toLowerCase();
+  return { width: at + 2, hasIds, created: rows.filter((r) => word(r) === "created").length, saved: rows.filter((r) => word(r) === "saved").length, rows: rows.length };
+}
+/** Keeps the page's own columns of a results file out of the matching (a column called Reason would otherwise be matched to a field of that name). Changes and returns `mapping`. */
+export function markResultsColumns(mapping, info, mode = "update") {
+  if (!info) return mapping;
+  for (let i = 0; i < info.width; i++) {
+    if (mapping.idCol === i) mapping.idCol = -1;
+    mapping.fieldOf[i] = ""; mapping.kinds[i] = "results";
+    mapping.notes[i] = mode !== "create" && info.hasIds && i === 2 ? "This column holds the new Ids of records an earlier run created. It is not used unless you choose \"The record Id\" for it, to change those records." : "This column comes from the results file this page made, so it is not used.";
+  }
+  return mapping;
+}
+/** What to tell the person about a file that is a results file (plain words): the note under the file, and, when creating, the question in step 4. */
+export function resultsFileText(info, mode = "update") {
+  const made = `This file is a results file made by this page (its first columns are ${info.hasIds ? "Row, Result, New record Id, Reason, Salesforce says" : "Row, Result, Reason, Salesforce says"}).`;
+  const done = info.created ? `${plural(info.created, "row is", "rows are")} marked "Created": ${info.created === 1 ? "that record exists" : "those records exist"} already${info.hasIds ? ", with the new Id in the column \"New record Id\"" : " (the column with the new Ids is not in this file)"}.`
+    : info.saved ? `${plural(info.saved, "row is", "rows are")} marked "Saved": ${info.saved === 1 ? "that record was" : "those records were"} changed already.` : "No row is marked \"Created\" or \"Saved\".";
+  const other = `The file for another try is the other download, "Download the rows that were not ${mode === "create" || info.created ? "created" : "saved"}": it holds only the rows that did not work, in your own columns.`;
+  if (mode === "create") return `${made} ${done} Creating from it would make ${info.created ? "each of those records a second time, and also new records from the rows that did not work" : "new records from all its rows, also the ones that did not work"}. ${other}`;
+  return `${made} ${done} ${info.hasIds ? "The page does not use its columns. To change the records that were created, choose \"The record Id\" for the column \"New record Id\", and match the columns with the values to write. " : ""}${other}`;
 }
 /** The sentence about rows that are completely equal. */
 export function repeatNoticeText(notice, name = String) {
@@ -725,6 +761,34 @@ export function referencedIds(checked, fieldsByName, prefixes) {
     }
   }
   return out;
+}
+
+/** The kind of record a lookup value points at (the first kind the field may point to whose key prefix is the Id's), or "". */
+const referencedKind = (f, v, prefixes) => f.referenceTo.find((o) => prefixes?.get(o) && prefixes.get(o) === String(v).slice(0, 3)) || "";
+/** Whether this lookup value points at a kind of record the check could not read (`unchecked`: Map or Set of kind names, or the list `readReferenced` gives): Salesforce then decides when saving. */
+function referencedKindUnchecked(f, v, prefixes, unchecked) {
+  if (!unchecked) return false;
+  const kind = referencedKind(f, v, prefixes), names = unchecked instanceof Map || unchecked instanceof Set ? unchecked : new Set(unchecked.map((u) => u.object));
+  return !!kind && names.has(kind);
+}
+/** The fields (and the rows) that could not be checked because a kind of record they point to could not be read: [{ object, labels: [field labels], rows: n, why }]. `unchecked`: [{ object, why }]. */
+export function uncheckedLookups(checked, fieldsByName, prefixes, unchecked) {
+  return (unchecked || []).map((u) => {
+    const labels = new Set(), rows = new Set();
+    for (const row of checked) {
+      if (row.empty) continue;
+      for (const [name, v] of Object.entries(row.values)) {
+        const f = fieldsByName.get(name);
+        if (f?.type === "reference" && typeof v === "string" && referencedKind(f, v, prefixes) === u.object) { labels.add(f.label); rows.add(row.no); }
+      }
+    }
+    return { object: u.object, labels: [...labels], rows: rows.size, why: u.why };
+  }).filter((x) => x.rows);
+}
+/** The sentence about lookups that could not be checked. */
+export function uncheckedLookupsText(list) {
+  const parts = list.map((x) => `${x.labels.join(" and ")} (${plural(x.rows, "row", "rows")} point${x.rows === 1 ? "s" : ""} to ${x.object} records, which could not be read: ${String(x.why).replace(/[.!?]+$/, "")})`);
+  return `Could not check that the records exist for: ${parts.join("; ")}. Those rows go on as they are, and Salesforce decides when saving: a record that is not there is refused then, row by row.`;
 }
 
 /** The problems of a row as one text: every message ends with a full stop. */
@@ -756,6 +820,7 @@ export function mayPreview(summary, leftOut, notices = null, acks = {}) {
   if (!summary.ready) return { ok: false, why: notices ? "There is no row with something to create." : "There is no row with something to change." };
   if (notices?.existing?.length && !acks.existing) return { ok: false, why: `${plural(notices.existing.length, "row looks", "rows look")} like ${notices.existing.length === 1 ? "a record that already exists" : "records that already exist"}. Say yes or no to the question in step 4 first.` };
   if (notices?.repeats?.length && !acks.repeats) return { ok: false, why: "Some rows are completely equal. Say yes or no to the question in step 4 first." };
+  if (notices?.results && !acks.results) return { ok: false, why: "This file is a results file made by this page. Say yes or no to the question in step 4 first." };
   return { ok: true, why: "" };
 }
 
@@ -819,8 +884,10 @@ const original = (table, no) => { const r = table.rows.find((x) => x.no === no);
 export function resultsCsv(table, outcomes, fixedLines = [], opts = {}) {
   const extra = (o) => fixedLines.map((l) => (o.status === "empty" ? "" : l.shown));
   const create = opts.mode === "create"; // creating: the new Id of every created record, so a mistake can be undone by hand
-  return toCsv([["Row", "Result", ...(create ? ["New record Id"] : []), "Reason", "Salesforce says", ...table.header, ...fixedLines.map((l) => `Set for every row: ${l.label} (${l.name})`)],
-    ...outcomes.map((o) => [o.no, OUTCOME_WORDS[o.status], ...(create ? [o.newId || ""] : []), o.reason, o.says, ...original(table, o.no), ...extra(o)])]);
+  const header = table?.header || [], earlier = create ? opts.earlier || [] : []; // `earlier`: the records created by runs before this one in this visit of the page [{ label, newId, object }], after the rows of this run
+  return toCsv([["Row", "Result", ...(create ? ["New record Id"] : []), "Reason", "Salesforce says", ...header, ...fixedLines.map((l) => `Set for every row: ${l.label} (${l.name})`)],
+    ...(table ? outcomes.map((o) => [o.no, OUTCOME_WORDS[o.status], ...(create ? [o.newId || ""] : []), o.reason, o.says, ...original(table, o.no), ...extra(o)]) : []),
+    ...earlier.map((e) => [e.label, OUTCOME_WORDS.created, e.newId, `Created by an earlier run on this page (${e.object || "record"}), before the rows that were not created were corrected and used again.`, "", ...header.map(() => ""), ...fixedLines.map(() => "")])]);
 }
 /** Only the rows that were not saved, with the original columns as they came (ready to correct and use again). */
 export function notSavedCsv(table, outcomes, set = NOT_SAVED) {
@@ -830,28 +897,28 @@ export function notSavedCsv(table, outcomes, set = NOT_SAVED) {
 export function problemsCsv(table, checked) {
   return toCsv([["Row", "Problem", ...table.header], ...checked.filter((r) => r.status === "problem").map((r) => [r.no, problemText(r), ...original(table, r.no)])]);
 }
-/** After the rows of a take-back were edited in the box and read again: every row keeps the number it had in the FIRST file (`was`). Rows are found again by their content; rows that were
- *  edited are paired in order when the count of edited rows is the same and a cell still shows they are the same row; any other row gets `was: null` (no number is shown, never a wrong one).
+/** After the rows of a take-back were edited in the box and read again: every row keeps the number it had in the FIRST file (`was`) only when that is certain; any other row gets `was: null`
+ *  (no number is shown, never a wrong one). Two tables never prove that an edited row is the old row with one cell changed (the person may have deleted a row and added another), so only
+ *  these are certain: a row whose cells are exactly those of ONE old row and of no other row on either side (a row that moved is found too), and every row when the whole table is unchanged.
+ *  Rows with equal cells cannot be told apart, so they get no number unless the whole table is unchanged. An edited row has no number then, and neither has a row that was added.
  *  Does nothing (the new table is a new file) when the old table was not a take-back or nothing of it is found again. Changes `fresh` and returns it. */
 export function inheritWas(old, fresh) {
   if (!old?.rows?.some((r) => r.was !== undefined) || !fresh?.rows) return fresh;
   const width = fresh.header.length, cellsOf = (r) => Array.from({ length: width }, (_, i) => plainBreaks(r.cells[i]));
   if (old.header.length !== width || old.header.some((h, i) => h !== fresh.header[i])) return fresh;
+  const oldRows = old.rows.filter((r) => !r.empty), newRows = fresh.rows.filter((r) => !r.empty);
   const sig = (r) => JSON.stringify(cellsOf(r));
-  const pool = new Map();
-  for (const r of old.rows) pool.set(sig(r), [...(pool.get(sig(r)) || []), r]);
-  const unmatchedNew = [], taken = new Set();
-  for (const r of fresh.rows) {
-    const hit = r.empty ? null : pool.get(sig(r))?.shift();
-    if (hit) { r.was = hit.was; taken.add(hit); } else unmatchedNew.push(r);
+  const same = oldRows.length === newRows.length && oldRows.every((r, i) => sig(r) === sig(newRows[i]));
+  const group = (rows) => { const m = new Map(); for (const r of rows) m.set(sig(r), [...(m.get(sig(r)) || []), r]); return m; };
+  const og = group(oldRows);
+  let found = 0;
+  if (same) { oldRows.forEach((r, i) => { newRows[i].was = r.was; }); found = oldRows.length; }
+  else for (const [k, rows] of group(newRows)) {
+    const o = og.get(k);
+    if (!o) continue;
+    found++;
+    if (o.length === 1 && rows.length === 1) rows[0].was = o[0].was; // equal rows on either side: which is which cannot be known
   }
-  const unmatchedOld = old.rows.filter((r) => !taken.has(r) && !r.empty);
-  const edited = unmatchedNew.filter((r) => !r.empty);
-  let found = taken.size;
-  if (edited.length === unmatchedOld.length) edited.forEach((r, i) => {
-    const a = cellsOf(r), b = cellsOf(unmatchedOld[i]);
-    if (a.some((c, k) => c.trim() !== "" && c === b[k])) { r.was = unmatchedOld[i].was; found++; }
-  });
   if (!found) { for (const r of fresh.rows) delete r.was; return fresh; } // nothing in common: a new file
   for (const r of fresh.rows) if (r.was === undefined) r.was = null;
   return fresh;

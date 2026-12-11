@@ -107,7 +107,7 @@ export async function run(test) {
     const n = createNotices(out);
     assert.deepEqual(n.existing.map((x) => x.no), [2]);
     const text = existingNoticeText(n, "Account", 1);
-    assert.match(text, /1 row holds the Id of a record of this kind \(Account\) \(row 2\)/); assert.match(text, /look like records that already exist/); assert.match(text, /a second time/); assert.match(text, /1 of those Ids is in your org right now/);
+    assert.match(text, /1 row holds the Id of a record of this kind \(Account\) \(row 2\)/); assert.match(text, /look like records that already exist/); assert.match(text, /a second time/); assert.match(text, /1 of those rows has an Id that is in your org right now/); assert.match(text, /in the column "Id"/);
     assert.match(existingNoticeText(n, "Account", 0), /none of those Ids was found/);
     assert.deepEqual(mayPreview({ problem: 0, ready: 4 }, false, n, {}).ok, false);
     assert.match(mayPreview({ problem: 0, ready: 4 }, false, n, {}).why, /looks like a record that already exists/);
@@ -213,7 +213,7 @@ export async function run(test) {
     await assert.rejects(() => savePlan(plan, { count: "1", orgName: "" }), (e) => e.code === "PLAN_USED");
     assert.equal(org.sends().length, 1); assert.ok(mutated);
     const page = read("tools/import-records/import-records.js");
-    for (const [name, re] of [["answer about existing rows", /\$\("#ackExisting"\)\.addEventListener\("change"[\s\S]*?closePreview\(/], ["answer about equal rows", /\$\("#ackRepeats"\)\.addEventListener\("change"[\s\S]*?closePreview\(/], ["a new check asks again", /function invalidate[\s\S]*?S\.acks = \{ existing: false, repeats: false \}/]]) assert.ok(re.test(page), name);
+    for (const [name, re] of [["answer about existing rows", /\$\("#ackExisting"\)\.addEventListener\("change"[\s\S]*?closePreview\(/], ["answer about equal rows", /\$\("#ackRepeats"\)\.addEventListener\("change"[\s\S]*?closePreview\(/], ["a new check asks again", /function invalidate[\s\S]*?S\.acks = \{ existing: false, repeats: false, results: false \}/]]) assert.ok(re.test(page), name);
     assert.ok(/rowsToSend\(S\.checked, S\.mode\)/.test(page) && /planCreate\(S\.api, \{ object: S\.object, records: sent\.map/.test(page) && /planUpdate\(S\.api/.test(page));
     assert.ok(!/savePlan/.test(page) && !/\bfetch\(/.test(page));
   }));
@@ -274,26 +274,30 @@ export async function run(test) {
   });
 
   await test("create: a take-back, an edit of the box and a second take-back keep the row number of the first file in brackets", () => {
-    const first = tableOf([["Account Name", "Tier"], ["a", "Gold"], ["b", "Gold"], ["c", "Gold"], ["d", "Gold"]]); // rows 2..5
+    const first = tableOf([["Account Name", "Tier", "Phone"], ["a", "Gold", "1"], ["b", "Gold", "2"], ["c", "Gold", "3"], ["d", "Gold", "4"]]); // rows 2..5
     const back1 = tableFromNotSaved(first, [{ no: 3, status: "refused" }, { no: 4, status: "refused" }, { no: 5, status: "refused" }]);
     assert.deepEqual(back1.rows.map((r) => [r.no, r.was]), [[2, 3], [3, 4], [4, 5]]);
-    // the person edits one cell in the box and reads it again
-    const edited = readTable(tableToText(back1.header, back1.rows.map((r) => ownCells(r))).replace("b\tGold", "b2\tGold"), undefined, "created").table;
+    // nothing was changed in the box: every row keeps its number
+    const same = readTable(tableToText(back1.header, back1.rows.map((r) => ownCells(r))), undefined, "created").table;
+    inheritWas(back1, same);
+    assert.deepEqual(same.rows.map((r) => r.was), [3, 4, 5]);
+    // the person edits one cell in the box and reads it again: an edited row cannot be told from a deleted one and an added one, so it has no number; the others keep theirs
+    const edited = readTable(tableToText(back1.header, back1.rows.map((r) => ownCells(r))).replace("b\tGold\t2", "b2\tGold\t2"), undefined, "created").table;
     inheritWas(back1, edited);
-    assert.deepEqual(edited.rows.map((r) => r.was), [3, 4, 5], "the edited row keeps its number too");
+    assert.deepEqual(edited.rows.map((r) => r.was), [null, 4, 5], "the edited row has no number, never a wrong one");
     const back2 = tableFromNotSaved(edited, [{ no: 3, status: "refused" }, { no: 4, status: "refused" }]);
     assert.deepEqual(back2.rows.map((r) => [r.no, r.was]), [[2, 4], [3, 5]], "never the number of the second table");
     // a row deleted in the box: the others are found by their content
-    const gone = readTable("Account Name\tTier\nc\tGold\nd\tGold", undefined, "created").table;
+    const gone = readTable("Account Name\tTier\tPhone\nc\tGold\t3\nd\tGold\t4", undefined, "created").table;
     inheritWas(back1, gone);
     assert.deepEqual(gone.rows.map((r) => r.was), [4, 5]);
     // an edit and a deletion at once cannot be told apart safely: no number rather than a wrong one
-    const both = readTable("Account Name\tTier\nb2\tGold\nd\tGold", undefined, "created").table;
+    const both = readTable("Account Name\tTier\tPhone\nb2\tGold\t2\nd\tGold\t4", undefined, "created").table;
     inheritWas(back1, both);
     assert.deepEqual(both.rows.map((r) => r.was), [null, 5]);
     assert.deepEqual(tableFromNotSaved(both, [{ no: 2, status: "refused" }, { no: 3, status: "refused" }]).rows.map((r) => r.was), [null, 5]);
     // something unrelated is a new file: nothing is invented
-    const other = readTable("Account Name\tTier\nz\tSilver", undefined, "created").table;
+    const other = readTable("Account Name\tTier\tPhone\nz\tSilver\t9", undefined, "created").table;
     inheritWas(back1, other);
     assert.equal(other.rows[0].was, undefined);
     assert.ok(/inheritWas\(S\.table, r\.table\)/.test(read("tools/import-records/import-records.js")));

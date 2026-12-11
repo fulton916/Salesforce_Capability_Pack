@@ -26,6 +26,11 @@
     <p class="hint">Each button puts made-up rows into the box in step 2. Add <code>&amp;changes=1</code> to the address to turn on saving, <code>&amp;prod=1</code> to make the made-up org a production org. To try the waits: <code>&amp;slow=1500</code> makes every read take that many milliseconds longer, <code>&amp;slowsave=2500</code> makes the save take that long (<code>&amp;fast=1</code> removes the wait on a save).</p>
   </section>
 
+  <div class="note-soft" id="idsBox" hidden>
+    <p id="idsText" role="status"></p>
+    <button type="button" id="idsDownload">Download the new Ids so far (.csv)</button>
+  </div>
+
   <fieldset class="bare" id="lockable">
     <section class="panel" id="stepObject">
       <h2 class="step">1. What do you want to do, and with which records?</h2>
@@ -59,6 +64,7 @@
         <input type="file" id="file" accept=".csv,.tsv,.txt,text/csv,text/plain">
       </div>
       <p class="hint" id="readNote" role="status"></p>
+      <div class="note-soft" id="fileKindNote" role="status" hidden></div>
       <div class="error" id="readError" role="alert" hidden></div>
       <div id="firstRowsBox" hidden>
         <h3 class="sub-h">The first rows</h3>
@@ -121,6 +127,11 @@
           <p id="repeatText"></p>
           <label class="check leave"><input type="checkbox" id="ackRepeats"> <span>Yes, create every one of these rows, so equal records will exist more than once.</span></label>
         </div>
+        <div class="note-soft" id="resultsFileBox" hidden>
+          <p id="resultsFileText"></p>
+          <label class="check leave"><input type="checkbox" id="ackResultsFile"> <span>Yes, I know what this file is, and I want every row of it created as a new record.</span></label>
+        </div>
+        <div class="note-soft" id="uncheckedBox" role="status" hidden><p id="uncheckedText"></p></div>
         <details class="notes" id="converted" hidden><summary id="convertedSummary"></summary><ul id="convertedList"></ul></details>
         <div id="problemsBox" hidden>
           <h3 class="sub-h">Rows with problems</h3>

@@ -18,7 +18,8 @@ import {
   MAX_BYTES, DELIMITER_NAMES, decodeBytes, readTable, tableFromRows, listFields, idLabel, matchColumns, mappingProblems, questionsFor, needsZone, browserZone, zoneList, zoneLabel,
   checkRows, summarizeCheck, checkSentence, rowsToSend, mayPreview, rowOutcomes, outcomeCounts, OUTCOME_WORDS, NOT_SAVED, resultsCsv, notSavedCsv, problemsCsv,
   tableFromNotSaved, showInZone, ownCells, shortRowsText, resolveObject, previewRows, problemText, checkFixed, tableToText, idOnlyMapping, RICH_NOTE, createListGate,
-  createNotices, existingNoticeText, repeatNoticeText, referencedIds, looksLikeRecordId, takeBackSet, inheritWas, unknownCreateText, ID_COLUMN_CREATE_NOTE, key15,
+  createNotices, existingNoticeText, repeatNoticeText, referencedIds, takeBackSet, inheritWas, unknownCreateText, ID_COLUMN_CREATE_NOTE, key15,
+  resultsFileInfo, markResultsColumns, resultsFileText, uncheckedLookups, uncheckedLookupsText,
 } from "./import-records-logic.js";
 import { readObjectList, readDescribe, readExisting, readReferenced } from "./import-records-read.js";
 import { demoApi, DEMO_ORG, DEMO_HINTS, sampleText, demoMode, demoObject } from "./import-records-demo.js";
@@ -49,7 +50,9 @@ try { manifestVersion = chrome.runtime.getManifest().version; } catch { /* dev s
 // Everything the page knows, in memory only.
 const S = {
   api: null, orgName: "", isSandbox: null, allowed: false, mode: "update", userName: "", linkHost: "",
-  acks: { existing: false, repeats: false }, notices: null, existingFound: null, resultsDownloaded: false, // creating: the person's yes to rows that look like existing records, and to equal rows
+  acks: { existing: false, repeats: false, results: false }, notices: null, existingFound: null, resultsDownloaded: false, // creating: the person's yes to rows that look like existing records, to equal rows, and to a results file
+  unchecked: [], fileInfo: null, // lookups that could not be checked (a kind of record that could not be read); what the loaded file is, when it is a results file of this page
+  earlier: [], idsDownloaded: true, runNo: 0, // creating: the records made by runs before this one in this visit ({ label, newId, object }), whether the results file with every new Id was downloaded, and the number of runs
   objects: [], prefixes: new Map(), object: "", describe: null, fields: [], fieldsByName: new Map(), idFieldLabel: "",
   table: null, source: "", mapping: null, choices: { blanks: "leave", dates: {}, numbers: {}, zone: browserZone(), fixed: [] }, fixedDone: null, held: null, boxText: null, boxFromRows: false,
   rev: 0, checked: null, summary: null, leftOut: false, checking: false, problemsShown: PROBLEMS_PAGE,
@@ -87,6 +90,25 @@ function settle(targets, own = []) {
   }
 }
 const plural = (n, one, many) => `${nf(n)} ${n === 1 ? one : many}`;
+
+// ---------- the new Ids of the records this page created ----------
+// Without the new Ids a mistake cannot be undone by hand, and they are only in the results file. While that file was not downloaded, everything that would throw the results away asks first.
+const createdNow = () => (S.outcomes || []).filter((o) => o.status === "created" && o.newId);
+const idCount = () => createdNow().length + S.earlier.length;
+const idsAtRisk = () => idCount() > 0 && !S.idsDownloaded;
+/** Asks before something throws the new Ids away (`what` says what the person is about to do). True when it may go on (the file was downloaded, nothing was created, or the person said yes). */
+function confirmKeepIds(what) {
+  if (!idsAtRisk()) return true;
+  const n = idCount(), button = S.outcomes && S.phase === "saved" ? "\"Download all rows with their result (.csv)\" in step 6" : "\"Download the new Ids so far (.csv)\" at the top of the page";
+  return confirm(`${what} would lose the new Ids of ${plural(n, "record", "records")} this page created. They are only in the results file, and it has not been downloaded. Without them a mistake cannot be undone. Press Cancel, then press the button ${button}, and come back. Go on without the file?`);
+}
+function forgetIds() { S.earlier = []; S.idsDownloaded = true; renderIdsBox(); }
+/** The new Ids of the runs before this one, to download while the rows are corrected (the results file of the next run holds them too). */
+function renderIdsBox() {
+  const show = S.earlier.length > 0 && S.phase === "setup";
+  $("#idsBox").hidden = !show;
+  if (show) $("#idsText").textContent = `${plural(S.earlier.length, "record was", "records were")} created by an earlier run on this page. Their new Ids are only kept here until you close or leave this page${S.idsDownloaded ? " (you have downloaded them)" : ""}. The results file of the next run holds them too.`;
+}
 
 // ---------- the way of working: update records that exist, or create new ones ----------
 const creating = () => S.mode === "create";
@@ -132,7 +154,9 @@ function renderObjectList() {
 /** The radio was pressed: with rows loaded and nothing saved the person is asked first (what is loaded is cleared), like for a change of the kind of record. */
 function onModeChange(value) {
   if (value === S.mode) return;
+  if (!confirmKeepIds(`Switching to "${MODE_NAMES[value]}"`)) { setRadio(S.mode); return; }
   if (S.table && S.phase === "setup" && !confirm(`You have ${plural(S.table.dataRows, "row", "rows")} loaded and nothing is saved. Switching to "${MODE_NAMES[value]}" clears them. Switch anyway?`)) { setRadio(S.mode); return; }
+  forgetIds();
   switchMode(value);
 }
 function switchMode(m) {
@@ -194,6 +218,7 @@ function clearRows() {
   invalidate("");
   $("#readNote").textContent = ""; showError($("#readError"), "");
   $("#boxNote").hidden = true; $("#boxDiff").hidden = true; $("#fixedNote").textContent = "";
+  S.fileInfo = null; $("#fileKindNote").hidden = true; renderIdsBox();
   $("#firstRowsBox").hidden = true; $("#stepMatch").hidden = true; $("#stepCheck").hidden = true; $("#stepSave").hidden = true; $("#stepResults").hidden = true;
 }
 
@@ -211,7 +236,9 @@ async function useObject(text) {
   const r = resolveObject(text, S.objects);
   if (r.error) { objNote(r.error, "bad"); return false; }
   if (r.object === S.object && S.describe) { objNote(readyNote(), "good"); return true; }
+  if (S.object && !confirmKeepIds("Changing the kind of record")) { $("#objectInput").value = S.object; return false; }
   if (S.table && S.phase === "setup" && S.object && !confirm(`You have ${plural(S.table.dataRows, "row", "rows")} loaded and nothing is saved. Changing the kind of record clears them. Change anyway?`)) { $("#objectInput").value = S.object; return false; }
+  forgetIds();
   const early = blockedByName(r.object);
   if (early) { clearObject(); objNote(`Records of ${r.object} cannot be changed with this tool: ${early}.`, "bad"); return false; }
   objNote(`Reading the fields of ${r.object}...`);
@@ -240,6 +267,8 @@ function loadTable(table, source, { keep = false, box = "box", idOnly = false } 
   if (!(sameHeader && S.mapping)) {
     if (idOnly) { const r = idOnlyMapping(mapping); mapping = r.mapping; S.held = r.held; } else S.held = null;
   }
+  S.fileInfo = resultsFileInfo(table);
+  if (S.fileInfo && !(sameHeader && S.mapping)) markResultsColumns(mapping, S.fileInfo, S.mode); // a results file of this page: its own columns are never matched to fields
   if (!sameHeader) S.choices = { ...S.choices, dates: {}, numbers: {} };
   if (box === "rows") $("#paste").value = tableToText(table.header, table.rows.map((r) => ownCells(r, table.header.length)));
   else if (box === "file") $("#paste").value = "";
@@ -267,12 +296,21 @@ function renderRows() {
   if (shortRowsText(t)) bits.push(shortRowsText(t));
   if (t.apostrophes) bits.push(`${plural(t.apostrophes, "cell", "cells")} started with ' before a sign; that is how downloaded files protect a spreadsheet, so it was taken away`);
   $("#readNote").textContent = bits.filter(Boolean).map((b) => b.replace(/[.!?]+$/, "")).join(". ") + "."; // one full stop between the parts, never two
+  $("#fileKindNote").hidden = !S.fileInfo;
+  $("#fileKindNote").textContent = S.fileInfo ? resultsFileText(S.fileInfo, S.mode) : "";
   const head = el("tr", {}, el("th", { class: "num", scope: "col", text: "Row" }), t.header.map((h, i) => el("th", { scope: "col", title: h, text: h || `(column ${i + 1}, no name)` })));
   const body = previewRows(t).map((r) => el("tr", {}, el("td", { class: "num", text: rowName(r.no) }), r.cells.slice(0, t.header.length).map((c) => el("td", { title: c, text: c }))));
   $("#firstRows").replaceChildren(el("thead", {}, head), el("tbody", {}, body));
   $("#firstRowsBox").hidden = false;
 }
 
+/** Loading rows while the results of a run are shown replaces them: the new Ids of that run are asked about first (the page normally keeps the rows locked then). */
+function leaveResults(what) {
+  if (!S.outcomes || S.phase !== "saved") return true;
+  if (!confirmKeepIds(what)) return false;
+  forgetIds();
+  return true;
+}
 const readFailed = (text) => showError($("#readError"), S.table ? `${text} The rows read before are still the ones in use below.` : text);
 function readPasted() {
   const my = ++readSeq;
@@ -282,6 +320,7 @@ function readPasted() {
   const r = readTable(text, undefined, creating() ? "created" : "changed");
   if (my !== readSeq) return;
   if (!r.ok) { readFailed(r.error); return; }
+  if (!leaveResults("Reading other rows")) return;
   if (S.table) inheritWas(S.table, r.table); // rows taken back earlier keep their number from the first file
   loadTable(r.table, `Read from the pasted text (${DELIMITER_NAMES[r.table.delimiter] || "comma"} separated)`, { idOnly: S.held !== null });
 }
@@ -297,6 +336,7 @@ async function readFile(file) {
   const d = decodeBytes(bytes);
   const r = readTable(d.text, undefined, creating() ? "created" : "changed");
   if (!r.ok) { readFailed(r.error); return; }
+  if (!leaveResults("Loading another file")) { $("#file").value = ""; return; }
   loadTable(r.table, `Read from ${file.name} (${DELIMITER_NAMES[r.table.delimiter] || "comma"} separated, ${d.encoding})${d.note ? ". " + d.note : ""}`, { box: "file" });
 }
 
@@ -445,7 +485,7 @@ function gates() {
 function invalidate(note) {
   S.rev++;
   S.checked = null; S.fixedDone = null; S.summary = null; S.leftOut = false; checkSeq++; S.checking = false;
-  S.acks = { existing: false, repeats: false }; S.notices = null; S.existingFound = null; // a new check asks again
+  S.acks = { existing: false, repeats: false, results: false }; S.notices = null; S.existingFound = null; S.unchecked = []; // a new check asks again
   showError($("#checkError"), ""); $("#checkProgress").textContent = "";
   closePreview(note === undefined ? "You changed the rows, the matching or a choice after the preview, so the preview was closed. Nothing was saved. Check and preview again." : note);
   renderCheck();
@@ -484,14 +524,15 @@ async function runCheck() {
       });
       if (!existing) return; // a newer check, or a change, came first: that one decides
     } else {
-      // creating: first which of the Ids in an Id column (if any) are records that exist, then which of the records the rows point to exist. Reads only.
-      const cells = S.mapping.idCol >= 0 ? rows.map((r) => String(r.cells[S.mapping.idCol] ?? "").trim()).filter((c) => looksLikeRecordId(c, S.describe.keyPrefix)) : [];
+      // creating: first which of the Ids in any column that is not used (an Id column, this page's own results file, whatever it is called) are records that exist, then which of the records the rows point to exist. Reads only.
+      const first = checkRows(S.table, rowCtx({}));
+      const cells = [...new Set(first.flatMap((r) => (r.existingIds || []).map((x) => x.id)))];
       if (cells.length) {
         $("#checkProgress").textContent = `Looking for the records whose Ids are in your file: 0 of ${nf(cells.length)}`;
         idsFound = await readExisting(S.api, S.object, cells, { progress: (done, total) => { if (my === checkSeq) $("#checkProgress").textContent = `Looking for the records whose Ids are in your file: ${nf(done)} of ${nf(total)}`; }, isStale: stale });
         if (!idsFound) return;
       }
-      const wanted = referencedIds(checkRows(S.table, rowCtx({})), S.fieldsByName, S.prefixes);
+      const wanted = referencedIds(first, S.fieldsByName, S.prefixes);
       if (wanted.size) {
         $("#checkProgress").textContent = "Looking for the records the rows point to: 0";
         refFound = await readReferenced(S.api, wanted, { progress: (done, total) => { if (my === checkSeq) $("#checkProgress").textContent = `Looking for the records the rows point to: ${nf(done)} of ${nf(total)}`; }, isStale: stale });
@@ -505,11 +546,12 @@ async function runCheck() {
     gates(); settle(["#check", "#paste"]); return;
   }
   if (stale()) { return; } // a newer check, or a change, came first: that one decides
-  S.checked = checkRows(S.table, rowCtx({ existing, refFound }));
+  S.checked = checkRows(S.table, rowCtx({ existing, refFound, refUnchecked: refFound?.unchecked }));
   S.summary = summarizeCheck(S.checked);
-  S.notices = creating() ? createNotices(S.checked) : null;
-  S.existingFound = creating() && idsFound ? S.notices.existing.filter((x) => idsFound.has(key15(x.id))).length : null;
-  S.acks = { existing: false, repeats: false };
+  S.notices = creating() ? createNotices(S.checked, S.table) : null;
+  S.existingFound = creating() && idsFound ? S.notices.existing.filter((x) => x.ids.some((id) => idsFound.has(key15(id)))).length : null;
+  S.unchecked = creating() ? uncheckedLookups(S.checked, S.fieldsByName, S.prefixes, refFound?.unchecked) : [];
+  S.acks = { existing: false, repeats: false, results: false };
   S.leftOut = false; S.problemsShown = PROBLEMS_PAGE; S.checking = false;
   $("#checkProgress").textContent = "";
   closePreview("The rows were checked again, so the old preview was closed.");
@@ -534,6 +576,10 @@ function renderCheck() {
   if (nt?.existing.length) { $("#existingText").textContent = existingNoticeText(nt, S.describe.label || S.object, S.existingFound, rowName); $("#ackExisting").checked = S.acks.existing; }
   $("#repeatBox").hidden = !nt?.repeats.length;
   if (nt?.repeats.length) { $("#repeatText").textContent = repeatNoticeText(nt, rowName); $("#ackRepeats").checked = S.acks.repeats; }
+  $("#resultsFileBox").hidden = !nt?.results;
+  if (nt?.results) { $("#resultsFileText").textContent = resultsFileText(nt.results, "create"); $("#ackResultsFile").checked = S.acks.results; }
+  $("#uncheckedBox").hidden = !S.unchecked.length;
+  $("#uncheckedText").textContent = S.unchecked.length ? uncheckedLookupsText(S.unchecked) : "";
   const bad = S.checked.filter((r) => r.status === "problem");
   $("#problemsBox").hidden = !bad.length;
   if (!bad.length) return;
@@ -609,6 +655,8 @@ function done(result) {
   S.phase = "saved";
   S.outcomes = rowOutcomes(S.table, S.checked, S.preview.sent, S.preview.plan, result, S.leftOut, { mode: S.mode, object: S.object, nameField: nameFieldOf() });
   S.resultFilter = "all"; S.resultsShown = RESULTS_PAGE; S.resultsDownloaded = false;
+  S.runNo++;
+  if (creating() && createdNow().length) S.idsDownloaded = false; // new Ids that no file holds yet (the file of this run holds the earlier ones too)
   $("#takeUnknown").checked = false;
   S.leftBehind = S.outcomes.some((o) => NOT_SAVED.has(o.status));
   lock(true);
@@ -647,7 +695,7 @@ function renderResults() {
     $("#unknownHelp").textContent = `${plural(unknown, "row has", "rows have")} the result "Unknown": the answer from Salesforce did not arrive, so ${unknown === 1 ? "that record" : "those records"} may or may not have been created. Nothing was sent again. ${unknownCreateText(S.object, nameFieldOf())}`;
     $("#takeUnknownText").textContent = `Also take back the ${plural(unknown, "row", "rows")} with the result "Unknown". Careful: ${unknown === 1 ? "it may" : "they may"} exist already, and creating ${unknown === 1 ? "it" : "them"} again may create ${unknown === 1 ? "it" : "them"} twice. Without this, they are not in the download and not taken back.`;
   }
-  $("#resultsNote").textContent = `The first download holds every row with its result${creating() ? ", the new Id of every record that was created (so a mistake can be undone by hand)," : ""} then your columns as they came. The second holds only the rows that were not ${creating() ? "created" : "saved"}, with your columns exactly as they came, ready to correct${creating() ? " and read again here in \"Create new records\" (rows with the result Unknown are only in it if you tick the box above)" : ""}. Rows that already had the right values are not in it. A cell that starts with = + - or @ gets a ' in front in both files, so a spreadsheet does not run it as a formula. When you load the file again, this page takes that ' away by itself and says how many it took away. Downloading first matters: "Correct the rows" below replaces this list.`;
+  $("#resultsNote").textContent = `The first download holds every row with its result${creating() ? ", the new Id of every record that was created (so a mistake can be undone by hand)," : ""} then your columns as they came. The second holds only the rows that were not ${creating() ? "created" : "saved"}, with your columns exactly as they came, ready to correct${creating() ? " and read again here in \"Create new records\" (rows with the result Unknown are only in it if you tick the box above)" : ""}. Rows that already had the right values are not in it. A cell that starts with = + - or @ gets a ' in front in both files, so a spreadsheet does not run it as a formula. When you load the file again, this page takes that ' away by itself and says how many it took away. Downloading first matters: "Correct the rows" below replaces this list${creating() ? ", and starting over, leaving this page, or changing the way of working or the kind of record loses the new Ids of the records created (this page warns you first). While you correct the rows the page keeps those Ids, and the next results file holds them too" : ""}.`;
   box.hidden = false;
 }
 
@@ -664,8 +712,11 @@ function takeBack() {
   const t = tableFromNotSaved(S.table, S.outcomes, takeBackSet(S.mode, $("#takeUnknown").checked));
   if (!t.rows.length) return;
   const unknownBehind = unknownLeftOut() && !S.resultsDownloaded;
+  // the records this run created are kept (their new Ids), so the results file of the next run, and the button at the top, still hold them: correcting the rows loses nothing
+  S.earlier = [...S.earlier, ...createdNow().map((o) => ({ label: `Run ${S.runNo}, row ${rowName(o.no)}`, newId: o.newId, object: S.object }))];
   S.phase = "setup"; S.outcomes = null; S.leftBehind = false;
   lock(false);
+  renderIdsBox();
   loadTable(t, `The ${nf(t.dataRows)} rows that were not ${creating() ? "created" : "saved"}, taken back from the last ${creating() ? "run" : "save"} (numbered again from 2; the numbers in the first file are in brackets)`, { keep: true, box: "rows" });
   if (unknownBehind) S.leftBehind = true; // the rows with an unknown result are only in the results file
   $("#stepMatch").scrollIntoView?.({ block: "start" });
@@ -673,7 +724,9 @@ function takeBack() {
 }
 
 function startOver() {
+  if (!confirmKeepIds("Starting over")) return;
   if (S.leftBehind && !confirm("Rows that were not saved have not been downloaded or taken back. Starting over loses them. Start over anyway?")) return;
+  forgetIds();
   S.phase = "setup"; S.outcomes = null;
   lock(false);
   clearRows();
@@ -773,15 +826,17 @@ $("#leaveOut").addEventListener("change", () => { S.leftOut = $("#leaveOut").che
 $("#preview").addEventListener("click", runPreview);
 $("#resultFilter").addEventListener("change", () => { S.resultFilter = $("#resultFilter").value; S.resultsShown = RESULTS_PAGE; renderResults(); });
 $("#resultsShowMore").addEventListener("click", () => { S.resultsShown += RESULTS_PAGE; renderResults(); settle(["#resultsShowMore", "#resultFilter"]); });
-$("#resultsDownload").addEventListener("click", () => { if (S.outcomes) download(`import-results-${S.object}-${stamp()}.csv`, resultsCsv(S.table, S.outcomes, S.fixedDone?.lines || [], { mode: S.mode })); S.leftBehind = false; S.resultsDownloaded = true; });
+$("#resultsDownload").addEventListener("click", () => { if (S.outcomes) download(`import-results-${S.object}-${stamp()}.csv`, resultsCsv(S.table, S.outcomes, S.fixedDone?.lines || [], { mode: S.mode, earlier: S.earlier })); S.leftBehind = false; S.resultsDownloaded = true; S.idsDownloaded = true; });
+$("#idsDownload").addEventListener("click", () => { download(`new-record-ids-${S.object}-${stamp()}.csv`, resultsCsv(null, [], [], { mode: "create", earlier: S.earlier })); S.idsDownloaded = true; renderIdsBox(); });
 $("#notSavedDownload").addEventListener("click", () => { if (S.outcomes) download(`${creating() ? "not-created" : "not-saved"}-${S.object}-${stamp()}.csv`, notSavedCsv(S.table, S.outcomes, takeBackSet(S.mode, $("#takeUnknown").checked))); S.leftBehind = false; if (unknownLeftOut() && !S.resultsDownloaded) S.leftBehind = true; });
 $("#takeUnknown").addEventListener("change", () => { renderResults(); });
 for (const r of document.querySelectorAll('input[name="mode"]')) r.addEventListener("change", () => onModeChange(document.querySelector('input[name="mode"]:checked').value));
 $("#ackExisting").addEventListener("change", () => { S.acks.existing = $("#ackExisting").checked; closePreview("You changed your answer about the rows that look like records that exist after the preview, so the preview was closed. Nothing was created. Preview again."); gates(); });
 $("#ackRepeats").addEventListener("change", () => { S.acks.repeats = $("#ackRepeats").checked; closePreview("You changed your answer about the equal rows after the preview, so the preview was closed. Nothing was created. Preview again."); gates(); });
+$("#ackResultsFile").addEventListener("change", () => { S.acks.results = $("#ackResultsFile").checked; closePreview("You changed your answer about the results file after the preview, so the preview was closed. Nothing was created. Preview again."); gates(); });
 $("#takeBack").addEventListener("click", takeBack);
 $("#startOver").addEventListener("click", startOver);
-addEventListener("beforeunload", (e) => { if (S.table && (S.phase !== "saved" || S.leftBehind)) { e.preventDefault(); e.returnValue = ""; } });
+addEventListener("beforeunload", (e) => { if ((S.table && (S.phase !== "saved" || S.leftBehind)) || idsAtRisk()) { e.preventDefault(); e.returnValue = ""; } });
 watchAllowChanges(async () => {
   const was = S.allowed;
   await readSwitch();
