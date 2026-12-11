@@ -26,10 +26,21 @@
     <p class="hint">Each button puts made-up rows into the box in step 2. Add <code>&amp;changes=1</code> to the address to turn on saving, <code>&amp;prod=1</code> to make the made-up org a production org. To try the waits: <code>&amp;slow=1500</code> makes every read take that many milliseconds longer, <code>&amp;slowsave=2500</code> makes the save take that long (<code>&amp;fast=1</code> removes the wait on a save).</p>
   </section>
 
+  <div class="note-soft" id="idsBox" hidden>
+    <p id="idsText" role="status"></p>
+    <button type="button" id="idsDownload">Download the new Ids so far (.csv)</button>
+  </div>
+
   <fieldset class="bare" id="lockable">
     <section class="panel" id="stepObject">
-      <h2 class="step">1. Which records do you want to change?</h2>
-      <p class="hint">This page changes records that already exist, from rows you paste or load. It cannot create records yet. Only ordinary business records (accounts, contacts, cases, opportunities and your own objects) can be changed here; users, profiles, permissions, groups and sharing cannot.</p>
+      <h2 class="step">1. What do you want to do, and with which records?</h2>
+      <fieldset class="choice" id="modeChoice">
+        <legend>What do you want to do?</legend>
+        <label class="check"><input type="radio" name="mode" value="update" checked> <span>Update records that exist (usual choice): every row holds the Id of a record, and its values are written to that record</span></label>
+        <label class="check"><input type="radio" name="mode" value="create"> <span>Create new records: every row becomes a new record. No Id column is needed</span></label>
+        <p class="hint" id="modeHint" role="status"></p>
+      </fieldset>
+      <p class="hint" id="objectHint">Only ordinary business records (accounts, contacts, cases, opportunities and your own objects) can be changed here; users, profiles, permissions, groups and sharing cannot.</p>
       <div id="objectForm" class="inputrow">
         <label class="pick-label" for="objectInput">Kind of record (name or API name)</label>
         <input type="text" id="objectInput" list="objectList" spellcheck="false" aria-describedby="objectNote" autocapitalize="off">
@@ -41,7 +52,7 @@
 
     <section class="panel" id="stepRows" hidden>
       <h2 class="step">2. Your rows</h2>
-      <p class="hint">Paste rows copied from Excel, or choose a CSV file. The first row holds the column names; every row after it is one record. The rows are read in this page only: nothing is uploaded, and nothing is kept when you close the page.</p>
+      <p class="hint">Paste rows copied from Excel, or choose a CSV file. The first row holds the column names; every row after it is one record (<span id="rowsHintMode">to be updated</span>). The rows are read in this page only: nothing is uploaded, and nothing is kept when you close the page.</p>
       <label class="pick-label" for="paste">Paste rows here</label>
       <textarea id="paste" rows="6" spellcheck="false" autocomplete="off" autocapitalize="off" placeholder="Id&#9;Phone&#10;001...&#9;+1 555 0100"></textarea>
       <p class="hint" id="boxNote" role="status" hidden></p>
@@ -53,6 +64,7 @@
         <input type="file" id="file" accept=".csv,.tsv,.txt,text/csv,text/plain">
       </div>
       <p class="hint" id="readNote" role="status"></p>
+      <div class="note-soft" id="fileKindNote" role="status" hidden></div>
       <div class="error" id="readError" role="alert" hidden></div>
       <div id="firstRowsBox" hidden>
         <h3 class="sub-h">The first rows</h3>
@@ -62,24 +74,29 @@
 
     <section class="panel" id="stepMatch" hidden>
       <h2 class="step">3. Which column goes where?</h2>
-      <p class="hint">One column must be the record Id. Every other column can go to one field, or be left out with "Do not use". Matching by API name or label is done for you; check it. Spaces and line breaks at the start and end of a cell are removed, as Salesforce does.</p>
+      <p class="hint" id="matchHint">One column must be the record Id. Every other column can go to one field, or be left out with "Do not use". Matching by API name or label is done for you; check it. Spaces and line breaks at the start and end of a cell are removed, as Salesforce does.</p>
       <div class="note-soft" id="idOnlyBox" role="status" hidden>
         <p>These rows were read from your org a moment ago, so only the Id column is matched and the other columns are on "Do not use". Otherwise a value read earlier could be written back over a newer one by accident (someone may have changed the record since). Choose the columns you want to write, or take them all:</p>
         <button type="button" id="useAllMatched">Use all matched columns</button>
+      </div>
+      <div class="note-soft" id="createNote" hidden>
+        <p><strong>Creating records.</strong> <span id="requiredLine"></span></p>
+        <p>An empty cell means "not set": nothing is written for that field, so Salesforce's own default applies (the field stays empty, or gets the value your org gives it). An empty cell in a required field is a problem row. A checkbox cell that is empty is left out, not set to false.</p>
+        <p>Only the fields you may set on a new record can be matched. Records that a column points to (an account, an owner, a record type) are found by their <strong>Id</strong>: names of related records are not looked up. Before anything is sent, this page checks that those records exist.</p>
       </div>
       <ul class="maplist" id="mapList"></ul>
       <div class="alert-soft" id="matchProblems" role="status" hidden></div>
       <div id="questions"></div>
       <fieldset class="choice" id="fixedBox">
         <legend>Set one value for every row</legend>
-        <p class="hint">Optional. Give a field the same value on every record, without a column for it. The value is checked like a cell (dates as YYYY-MM-DD, numbers as digits with a dot) and appears in the check, the preview and the results file. A field that has a column above cannot be set here too.</p>
+        <p class="hint" id="fixedHint">Optional. Give a field the same value on every record, without a column for it. The value is checked like a cell (dates as YYYY-MM-DD, numbers as digits with a dot) and appears in the check, the preview and the results file. A field that has a column above cannot be set here too.</p>
         <ul class="fixedlist" id="fixedList"></ul>
         <div class="inputrow">
           <label class="pick-label inline" for="fixedField">Field</label>
           <select id="fixedField"></select>
           <label class="pick-label inline" for="fixedText">Value</label>
           <input type="text" id="fixedText" spellcheck="false" autocomplete="off">
-          <label class="check"><input type="checkbox" id="fixedEmpty"> Make empty</label>
+          <label class="check" id="fixedEmptyLabel"><input type="checkbox" id="fixedEmpty"> Make empty</label>
           <button type="button" id="fixedAdd">Add</button>
         </div>
         <p class="objnote" id="fixedNote" role="status"></p>
@@ -90,18 +107,31 @@
         <label class="check"><input type="radio" name="blanks" value="empty"> Empty the field</label>
         <p class="hint" id="blankHint">A blank cell does not change the field.</p>
       </fieldset>
-      <p class="hint">Record types and dependent picklists are not considered here: a picklist value is checked against all the active values of its field, and Salesforce checks the rest when it saves.</p>
+      <p class="hint" id="picklistHint">Record types and dependent picklists are not considered here: a picklist value is checked against all the active values of its field, and Salesforce checks the rest when it saves.</p>
     </section>
 
     <section class="panel" id="stepCheck" hidden>
       <h2 class="step">4. Check the rows</h2>
-      <p class="hint">The check reads from your org (it does not change anything). It looks at every row: the Id, whether the record is there, and every value.</p>
+      <p class="hint" id="checkHint">The check reads from your org (it does not change anything). It looks at every row: the Id, whether the record is there, and every value.</p>
       <div class="actions tight"><button type="button" class="primary" id="check">Check the rows</button><span class="hint" id="checkWhy"></span></div>
       <p id="checkProgress" role="status" class="progress-line"></p>
       <div class="error" id="checkError" role="alert" hidden></div>
       <div id="checkResult" hidden>
         <p class="statusline" id="checkSummary" role="status" tabindex="-1"></p>
         <p class="hint" id="fixedLine" hidden></p>
+        <div class="note-soft" id="existingBox" hidden>
+          <p id="existingText"></p>
+          <label class="check leave"><input type="checkbox" id="ackExisting"> <span>Yes, I want these rows created as new records, so those records will exist twice.</span></label>
+        </div>
+        <div class="note-soft" id="repeatBox" hidden>
+          <p id="repeatText"></p>
+          <label class="check leave"><input type="checkbox" id="ackRepeats"> <span>Yes, create every one of these rows, so equal records will exist more than once.</span></label>
+        </div>
+        <div class="note-soft" id="resultsFileBox" hidden>
+          <p id="resultsFileText"></p>
+          <label class="check leave"><input type="checkbox" id="ackResultsFile"> <span>Yes, I know what this file is, and I want every row of it created as a new record.</span></label>
+        </div>
+        <div class="note-soft" id="uncheckedBox" role="status" hidden><p id="uncheckedText"></p></div>
         <details class="notes" id="converted" hidden><summary id="convertedSummary"></summary><ul id="convertedList"></ul></details>
         <div id="problemsBox" hidden>
           <h3 class="sub-h">Rows with problems</h3>
@@ -117,7 +147,8 @@
 
   <section class="panel" id="stepSave" hidden>
     <h2 class="step">5. Preview and save</h2>
-    <p class="hint">The preview reads the records again and shows, for each one, the old and the new value. Nothing is saved until you confirm in the preview.</p>
+    <p class="hint" id="saveHint">The preview reads the records again and shows, for each one, the old and the new value. Nothing is saved until you confirm in the preview.</p>
+    <p class="hint" id="ownerNote" role="status" hidden></p>
     <div class="actions tight"><button type="button" class="primary" id="preview">Preview the changes</button><span class="hint" id="previewWhy"></span></div>
     <p id="previewStatus" role="status" class="progress-line"></p>
     <div id="changePanel"></div>
@@ -141,6 +172,8 @@
     </div>
     <div class="tablewrap stack" tabindex="0" role="region" aria-label="Result of each row"><table id="resultsTable"></table></div>
     <p class="more" id="resultsMore" hidden><button type="button" id="resultsShowMore"></button></p>
+    <div class="alert-soft" id="unknownHelp" role="status" hidden></div>
+    <label class="check leave" id="takeUnknownLabel" hidden><input type="checkbox" id="takeUnknown"> <span id="takeUnknownText"></span></label>
     <div class="actions">
       <button type="button" id="takeBack">Correct the rows that were not saved (back to step 3)</button>
       <button type="button" id="startOver">Start over with new rows</button>
@@ -148,7 +181,7 @@
     <p class="hint" id="resultsNote"></p>
   </section>
 
-  <p class="footer"><b>What this page does:</b> it updates existing records, only after you check the rows, preview the changes and confirm. It never deletes records, never creates records yet, and keeps nothing after you close it. Changing records must be turned on in the extension's Settings ("Allow changes to Salesforce").</p>
+  <p class="footer"><b>What this page does:</b> it updates existing records or creates new ones, only after you check the rows, preview the changes and confirm. It never deletes records, never sends anything twice by itself, and keeps nothing after you close it. Changing records must be turned on in the extension's Settings ("Allow changes to Salesforce").</p>
 </main>
 <script type="module" src="import-records.js"></script>
 </body>
