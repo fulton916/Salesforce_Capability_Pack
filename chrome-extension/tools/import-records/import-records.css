@@ -1,0 +1,85 @@
+/* Copyright (c) 2026 Sean R Fulton. All rights reserved. No permission is granted to use, copy, modify,
+   or distribute this software without written permission. */
+/* Additions for the Import or update records page. pack.css and change-panel.css (shared) are loaded first. */
+header.top.sticky { position: sticky; top: 0; z-index: 5; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+fieldset.bare { border: 0; padding: 0; margin: 0; min-width: 0; }
+.switch-note { margin: 0 0 16px; padding: 8px 12px; background: var(--warn-bg); border: 1px solid var(--line); border-left: 3px solid var(--warn); border-radius: var(--radius); }
+.switch-note:focus { outline: none; }
+.demo-hints { margin: 8px 0 0; padding-left: 0; list-style: none; font-size: 14px; }
+.demo-hints li { margin: 8px 0; display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
+.demo-hints span { flex: 1 1 260px; min-width: 0; }
+.inputrow { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.inputrow .pick-label { flex: 1 1 100%; margin-bottom: 0; }
+.inputrow input { flex: 1 1 280px; min-width: 0; }
+.pick-label.inline { display: inline-flex; margin: 0; }
+.objnote { margin: 8px 0 0; min-height: 1.4em; overflow-wrap: anywhere; }
+.objnote.bad { color: var(--risk); }
+.objnote.good { color: var(--good); }
+#paste { width: 100%; font: 13px/1.4 var(--mono); padding: 8px 12px; background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: var(--radius); resize: vertical; white-space: pre; overflow: auto; tab-size: 8; }
+.actions.tight { margin-top: 8px; }
+.or { color: var(--muted); }
+input[type="file"] { max-width: 100%; font: inherit; }
+.sub-h { font-size: 15px; margin: 16px 0 6px; }
+.tablewrap { overflow: auto; max-width: 100%; border: 1px solid var(--line); border-radius: var(--radius); }
+.tablewrap table { font-size: 13px; }
+.tablewrap th, .tablewrap td { padding: 4px 10px; max-width: 280px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tablewrap td.wrap { white-space: normal; overflow-wrap: anywhere; min-width: 200px; }
+.tablewrap td.num, .tablewrap th.num { text-align: right; color: var(--muted); }
+.progress-line { color: var(--muted); font-size: 14px; margin: 8px 0 0; min-height: 1.2em; }
+.statusline { font-weight: 600; margin: 8px 0; }
+.statusline:focus { outline: none; }
+
+.maplist { list-style: none; margin: 8px 0; padding: 0; border-top: 1px solid var(--line); }
+.maprow { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 4px 16px; padding: 10px 0; border-bottom: 1px solid var(--line); align-items: start; }
+.maprow .mcol { min-width: 0; overflow-wrap: anywhere; }
+.maprow .mcol .sample { display: block; color: var(--muted); font-size: 13px; font-family: var(--mono); }
+.maprow select { width: 100%; min-width: 0; }
+.maprow .mnote { grid-column: 1 / -1; margin: 0; font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
+.maprow .mnote.bad { color: var(--risk); }
+.alert-soft { color: var(--risk); background: var(--risk-bg); border: 1px solid var(--risk); border-radius: var(--radius); padding: 8px 12px; margin: 12px 0; }
+.alert-soft ul { margin: 4px 0 0; padding-left: 20px; }
+
+.note-soft { background: var(--panel); border: 1px solid var(--line); border-left: 3px solid var(--warn); border-radius: var(--radius); padding: 8px 12px; margin: 12px 0; }
+.note-soft p { margin: 0 0 8px; }
+.inputrow input[type="checkbox"] { flex: none; }
+#fixedText { flex: 1 1 200px; }
+#fixedField { max-width: 100%; }
+.fixedlist { list-style: none; margin: 8px 0; padding: 0; }
+.fixedlist li { margin: 6px 0; overflow-wrap: anywhere; }
+fieldset.choice { border: 1px solid var(--line); border-radius: var(--radius); padding: 8px 16px 12px; margin: 12px 0; min-width: 0; }
+fieldset.choice legend { font-weight: 600; padding: 0 4px; }
+fieldset.choice .check { display: flex; align-items: flex-start; margin: 4px 0; color: var(--text); }
+fieldset.choice .sample { color: var(--muted); font-size: 13px; margin-left: 4px; }
+fieldset.choice .examples { font: 13px var(--mono); margin: 6px 0 0; color: var(--muted); overflow-wrap: anywhere; }
+fieldset.choice select { max-width: 100%; }
+fieldset.choice.open { border-color: var(--warn); }
+.check.leave { display: flex; align-items: flex-start; margin: 12px 0 4px; color: var(--text); font-size: 15px; }
+.problem-why { white-space: normal; min-width: 260px; }
+
+.toolbar .statusbtns { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-left: auto; }
+.res-saved { color: var(--good); font-weight: 600; }
+.res-bad { color: var(--risk); font-weight: 600; }
+.res-other { color: var(--warn); font-weight: 600; }
+.more { color: var(--muted); font-size: 14px; padding: 8px 0; margin: 0; }
+details.notes summary { cursor: pointer; font-weight: 600; color: var(--muted); }
+details.notes ul { margin: 8px 0 0; padding-left: 20px; color: var(--muted); font-size: 14px; }
+
+@media (max-width: 640px) {
+  .maprow { grid-template-columns: minmax(0, 1fr); }
+  .toolbar .statusbtns { margin-left: 0; }
+  .tablewrap td, .tablewrap th { max-width: 200px; }
+}
+@media (max-width: 480px) {
+  /* a narrow screen stacks each row (one cell under the other, with its heading) so nothing hides to the right; the header row stays for screen readers (as in shared/change-panel.css) */
+  .tablewrap.stack { overflow-x: visible; border: 0; }
+  .tablewrap.stack table, .tablewrap.stack tbody, .tablewrap.stack tr, .tablewrap.stack td { display: block; min-width: 0; max-width: none; width: auto; }
+  .tablewrap.stack thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .tablewrap.stack tr { border: 1px solid var(--line); border-radius: var(--radius); margin: 0 0 8px; padding: 4px 8px; }
+  .tablewrap.stack td, .tablewrap.stack td.wrap, .tablewrap.stack td.num { border: 0; padding: 3px 0; white-space: normal; overflow: visible; overflow-wrap: anywhere; text-align: left; }
+  .tablewrap.stack td:empty { display: none; }
+  .tablewrap.stack td::before { content: attr(data-label); display: block; font-size: 12px; font-weight: 600; color: var(--muted); }
+  .panel { padding: 14px 12px; }
+  .actions { gap: 8px; }
+  .actions button, .toolbar button { flex: 1 1 100%; }
+}

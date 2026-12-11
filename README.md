@@ -37,6 +37,7 @@ They use the Salesforce login you already have. They are read-only unless you tu
 - **Who has this permission?**: list every active user who has one permission, and how each one gets it.
 - **Search the Setup Audit Trail**: find who changed what in Setup, without downloading a file.
 - **Run a query (SOQL)** (a developer tool, off until you turn on "Show developer tools in the menu"): write a query with suggestions, see the rows, and download them as CSV or copy them into Excel.
+- **Import or update records** (a developer tool, off until you turn on "Show developer tools in the menu"; saving also needs "Allow changes to Salesforce" in Settings): correct existing records from an Excel sheet or a CSV file. It matches columns to fields, checks every row, shows a preview, saves, and tells you what happened to each row. Rows from "Run a query (SOQL)" can be taken over. It cannot create records yet.
 - **Why does this case have this owner?**: start from a case and see its owner history, which active case assignment rule entry matches it today, which active escalation rule entry matches it today, the flows that may set the owner, and the Omni-Channel routing.
 
 More detail, and the access your Salesforce user needs, is in the [extension README](chrome-extension/README.md).

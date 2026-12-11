@@ -11,8 +11,9 @@ import {
   PAUSE_AT, MAX_ROWS, starterQuery, checkQuery, newResult, addRecords, addCountAnswer, columnsOf, cellText, recordLink, sortIndices, nextSort,
   filterIndices, columnWidths, progressText, statusLine, suggestionContext, filterSuggestions, fieldSuggestions, applySuggestion, nearMatches,
   explainError, didYouMean, fixName, exportRows, toTsv, rememberQuery, historyLabel, shortRead, suggestionIsTyped,
-  rowsText, isIncomplete, csvFileName, incompleteNote, historyRowsText, versionNote,
+  rowsText, isIncomplete, csvFileName, incompleteNote, historyRowsText, versionNote, handoverFacts, handoverRows,
 } from "./query-logic.js";
+import { handoverCheck, makePayload, startHandover } from "../../shared/records-handover.js";
 import { createReader, readObjects, readObjectFields, followPath, resolveChain } from "./query-read.js";
 import { demoApi, DEMO_ORG, DEMO_HINTS } from "./query-demo.js";
 
@@ -266,6 +267,7 @@ function renderStatus() {
   const nothingToExport = !res || !res.rows.length || n === 0; // never a header-only file, never the rows of an older query
   $("#csv").disabled = nothingToExport;
   $("#copyExcel").disabled = nothingToExport;
+  renderHandover();
   $("#exportNote").textContent = `Download and Copy use the rows shown now (after the filter and sort) and every column. ${res && res.rows.some((r) => Object.values(r).some((v) => v && v.child)) || (res && columnsOf(res).some((c) => c.kind === "child")) ? "A child list becomes one cell: one line per child record, written Field=value; Field=value, and a last line when the list was cut off. " : ""}Ids stay as text; a text value that starts with = + - or @ gets a ' in front so Excel does not run it.`;
 }
 
@@ -556,6 +558,7 @@ $("#readMore").addEventListener("click", async () => {
 });
 $("#csv").addEventListener("click", download);
 $("#copyExcel").addEventListener("click", copyForExcel);
+$("#changeRecords").addEventListener("click", changeRecords);
 $("#childClose").addEventListener("click", closeChild);
 let filterTimer = 0;
 $("#filter").addEventListener("input", () => {
@@ -563,6 +566,36 @@ $("#filter").addEventListener("input", () => {
   filterTimer = setTimeout(() => { state.filter = $("#filter").value; clearExportMessages(); state.dirty = true; $("#scroller").scrollTop = 0; draw(true); renderStatus(); }, 150);
 });
 for (const r of document.querySelectorAll('input[name="mode"]')) r.addEventListener("change", () => { closeSuggestions(); $("#sugNote").textContent = DEFAULT_NOTE; });
+
+// ---------- taking the rows to "Import or update records" ----------
+
+/** The button "Change these records": shown for a result of one plain object that has an Id column (see handoverCheck in shared/records-handover.js). */
+function renderHandover() {
+  const res = state.res, btn = $("#changeRecords");
+  const ok = !!res && !state.running && handoverCheck(handoverFacts({ soql: state.sql, tooling: state.tooling, res, cols: state.cols, shownRows: state.view.length })).ok;
+  btn.hidden = !ok;
+  if (!ok) $("#handoverNote").textContent = "";
+}
+
+function changeRecords() {
+  const res = state.res;
+  if (!res || state.running) return;
+  const facts = handoverFacts({ soql: state.sql, tooling: state.tooling, res, cols: state.cols, shownRows: state.view.length });
+  const can = handoverCheck(facts);
+  if (!can.ok) { $("#handoverNote").textContent = can.why; return; }
+  const { header, rows } = handoverRows(res, state.cols, state.view);
+  const payload = makePayload({ object: facts.object, header, rows }); // a copy made now: what is handed over is what is shown now
+  const keep = new URLSearchParams();
+  for (const k of ["demo", "dev", "host", "changes", "prod", "fast"]) if (params.has(k)) keep.set(k, params.get(k));
+  const url = new URL("../import-records/import-records.html", location.href);
+  url.search = keep.toString();
+  $("#changeRecords").disabled = true;
+  startHandover({
+    url: url.href, build: () => payload, open: (u) => window.open(u, "_blank"), origin: location.origin,
+    listen: (fn) => { addEventListener("message", fn); return () => removeEventListener("message", fn); },
+    onState: (text) => { $("#handoverNote").textContent = text; if (!/^Opening/.test(text)) $("#changeRecords").disabled = false; },
+  });
+}
 
 // ---------- connecting ----------
 
