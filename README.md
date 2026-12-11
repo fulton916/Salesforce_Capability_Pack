@@ -27,6 +27,7 @@ They use the Salesforce login you already have. They are read-only unless you tu
 - **What broke since yesterday?**: see in plain words what failed in this org since yesterday (flows, background jobs, data loads, deployments, failed sign-ins) and what needs attention now (approvals waiting on inactive people, limits, quiet integrations), with a summary to copy for the morning call.
 - **Einstein Activity Capture (email and calendar)**: see who is in each configuration (or in one configuration) and who is not connected, download the lists for Excel, and prepare adds, moves and removes as text for Salesforce Inspector.
 - **Territory & role hierarchy**: see the whole tree, narrow it to one branch, export it for Excel.
+- **Did everything reach production?**: after a go-live, compare two orgs open in your browser and list the flows, validation rules, scheduled jobs and custom fields that did not arrive or arrived switched off; hide what is expected to differ and download the rest for Excel.
 - **Why can a user see this record?**: explain who can see the record open in the tab, and why.
 - **All fields of this record**: see every field of the record open in the tab (or of a pasted record Id), including those not on the page layout, with readable values and API names; search, copy and download for Excel.
 - **Where is it used?**: find the flows, Apex, page layouts, validation rules and other places that use an object, a field or a record Id.

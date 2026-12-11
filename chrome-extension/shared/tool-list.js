@@ -34,6 +34,12 @@ export const TOOLS = [
     description: "See the whole territory or role tree; export it for Excel",
   },
   {
+    id: "go-live-check",
+    page: "tools/go-live-check/go-live-check.html",
+    title: "Did everything reach production?",
+    description: "After a go-live, compare two orgs and list the flows, validation rules, scheduled jobs and custom fields that did not arrive or arrived switched off",
+  },
+  {
     id: "record-access",
     page: "tools/record-access/record-access.html",
     title: "Why can a user see this record?",

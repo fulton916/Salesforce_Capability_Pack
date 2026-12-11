@@ -1,0 +1,97 @@
+<!doctype html>
+<!-- Copyright (c) 2026 Sean R Fulton. All rights reserved. No permission is granted to use, copy, modify,
+     or distribute this software without written permission. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Did everything reach production?</title>
+<link rel="stylesheet" href="../../shared/pack.css">
+<link rel="stylesheet" href="../../shared/user-picker.css">
+<link rel="stylesheet" href="go-live-check.css">
+</head>
+<body>
+<header class="top">
+  <h1>Did everything reach production?</h1>
+  <div class="org" id="org">Not connected</div>
+  <div class="feedback-links" id="feedback" aria-label="Feedback"></div>
+</header>
+
+<main>
+  <section class="panel org-only">
+    <h2 class="step">1. Pick the other org</h2>
+    <p class="hint">After a go-live, find what did not arrive or arrived switched off: flows, validation rules, scheduled jobs and custom fields. Open both orgs in this browser (each in its own tab, logged in), then pick the other one here. It is read live from its tab and nothing is saved. Things are matched by API name, not Id.</p>
+    <label class="pick-label" for="orgB"><span class="side b">B</span> The other org</label>
+    <div class="actions"><select id="orgB" aria-label="The other org"></select><button id="orgRefresh">Refresh</button><span id="orgStatus" role="status"></span></div>
+    <p class="help" id="orgMsg"></p>
+    <details class="tech" id="orgTech" hidden><summary>Technical details</summary><div id="orgTechText"></div></details>
+    <div id="error" class="error" hidden></div>
+  </section>
+
+  <section class="panel org-only" id="dirPanel" hidden>
+    <h2 class="step">2. Check the direction</h2>
+    <p class="hint">&ldquo;From&rdquo; is the org the work was built in. &ldquo;To&rdquo; is the org it should have reached. The page lists what is in &ldquo;From&rdquo; but missing or switched off in &ldquo;To&rdquo;.</p>
+    <div class="direction">
+      <div class="dirbox from" id="dirFrom"></div>
+      <button id="swap" aria-label="Swap From and To">Swap</button>
+      <div class="dirbox to" id="dirTo"></div>
+    </div>
+    <p class="dirnote" id="dirNote" role="status"></p>
+    <div class="actions">
+      <button id="run" class="primary big">Compare the two orgs</button>
+      <button id="stop" hidden>Stop</button>
+      <span id="runStatus" role="status"></span>
+    </div>
+    <div class="readgrid" id="readGrid" hidden></div>
+  </section>
+
+  <section id="results" hidden>
+    <div class="panel hero">
+      <p class="verdict" id="verdict" tabindex="-1" aria-live="polite"></p>
+      <ul class="verdict-lines" id="verdictLines"></ul>
+      <p class="help" id="verdictSub"></p>
+      <div class="actions center">
+        <details class="menu">
+          <summary class="button">Download ▾</summary>
+          <div class="menu-items">
+            <button id="csv">Every row that is not hidden (CSV for Excel)</button>
+          </div>
+        </details>
+        <span class="help" id="csvHint"></span>
+      </div>
+    </div>
+
+    <div class="cards" id="cards"></div>
+
+    <div class="panel searchbar">
+      <label for="search">Search the rows below</label>
+      <input type="search" id="search" placeholder="A name, an API name, an object or a package" autocomplete="off">
+      <p class="help">The search only changes what you see here (an object's custom fields are searched too). The download always has every row that is not hidden.</p>
+    </div>
+
+    <div id="kinds"></div>
+
+    <details class="panel notes" id="hiddenPanel" hidden>
+      <summary id="hiddenTitle">Hidden by you</summary>
+      <p class="help">Rows you hid because they are expected to differ. They are kept only while this page is open. They are not in the download.</p>
+      <div class="actions"><button id="unhideAll">Bring all back</button></div>
+      <div id="hiddenGroups"></div>
+      <div class="tablewrap" id="hiddenTable"></div>
+    </details>
+
+    <details class="panel notes" id="notComparedPanel" open>
+      <summary>What this page does not compare</summary>
+      <ul id="notCompared"></ul>
+    </details>
+
+    <details class="panel notes" id="notesPanel" hidden>
+      <summary id="notesTitle">Notes</summary>
+      <ul id="notes"></ul>
+    </details>
+  </section>
+
+  <p class="footer">Read-only: this page only reads from your orgs and never changes anything. Nothing is saved.</p>
+</main>
+<script type="module" src="go-live-check.js"></script>
+</body>
+</html>
