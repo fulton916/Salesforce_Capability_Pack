@@ -662,8 +662,7 @@ push it by policy.
 
 1. Open any page of the org in Chrome (Lightning, Setup or Classic) and log in as usual.
 2. Click the Salesforce Capability Pack button in Chrome's toolbar. On a Salesforce tab it shows "Connected to this org:"
-   and one button for each tool: **Compare permission set groups** ("Find out how two permission set groups
-   differ"), **User access summary and comparison** ("See what a user can access, compare two users or the same person in two orgs (also their email and calendar connection)"),
+   and one button for each tool: **Compare permission set groups** ("See what one permission set group gives, or how two differ"), **User access summary and comparison** ("See what a user can access, compare two users or the same person in two orgs (also their email and calendar connection)"),
    **Territory & role hierarchy** ("See the whole territory or role tree; export it for Excel"),
    **Why can a user see this record?** ("Explain who can see the record open in this tab, and why"),
    **All fields of this record** ("See every field of the record open in this tab, including those not on the page layout, with labels, values and API names"),
@@ -683,17 +682,43 @@ push it by policy.
 
 ### Compare permission set groups
 
-1. Pick group A and group B: type any part of the name or API name (words in any order), then press
-   Enter or click it. Or load a saved group file on either side.
-2. Click **Compare**. Each press reads the org again, so the result is current. While reading big
-   groups the page shows "Step n of 5".
+1. Pick a group: type any part of the name or API name (words in any order), then press
+   Enter or click it. Or load a saved group file. The second group is optional ("Second group
+   (optional, to compare)"); with one group the button reads **Show what it gives**, with two it reads **Compare**.
+2. Click the button. Each press reads the org again, so the result is current. While reading big
+   groups the page shows "Step n of 6".
+
+**One group on its own.** The page shows the group (name, description, status, active users, its
+permission sets), one sentence with the totals, "Powerful access this group gives", and "What this group
+gives": one box per area, and each count equals the rows the click shows. The lists have search,
+narrowing, Powerful only, Show API names, sorting and the same export (report, CSV for Excel, saved
+file). Tab settings set to Hidden are listed as Hidden and are not counted as given. "Compare with
+another group" puts the cursor in the second box. A saved file loads on its own in the same way.
+
+**Comes from.** Each line says which permission set inside the group gives it, for example
+"Sales Core (Read, Edit), Sales Manager (Delete)"; rights are shown per set only when the sets differ.
+If no readable set gives something the group has, it says "Could not tell which permission set gives
+this" (the group's combined set is the truth, so nothing is guessed). If that part cannot be read, the rest
+still works and one note says so. When more than three sets are listed, in a comparison and
+in the one-group list alike (also when the sets give different rights), the cell lists three and "and 4 more" is a small button that
+opens the whole list in that cell ("Show fewer" closes it). The "Could not tell which permission set gives ..." part is never
+folded away. The search box does not look at Comes from, so a permission set's name does not match rows it gives (a permission set is found by its own name on What's inside). On a phone-width
+screen (640 pixels or less) the one-group list shows Comes from under "what it allows" with its label, so no sideways scroll is needed. Saved files from earlier copies say once "Not recorded in this saved
+file". The CSV files have their own "Comes from" columns at the end. The printed report for a comparison
+leaves Comes from out; the report for one group includes it.
+
+**Custom permissions** are their own area (after System permissions), with the description the org gave
+them. A custom permission muted by the group is listed under What's inside as "Custom permission".
+"Einstein bot" items are named in Apps and other access. Checked read-only on 2026-12-11 in one
+sandbox: the Einstein bot name read and the permission-set read behind Comes from matched separate queries, with no mismatch.
+Not checked: a bot from a managed package (no namespace column is used), the real toolbar path and the real print window.
 
 The result starts with a sentence saying who has what, for example "Sales Rep has 3 things Sales
 Manager doesn't. Sales Manager has 21 things Sales Rep doesn't." or "Sales Manager has everything
 Sales Rep has, and 21 more." (or "Both groups have exactly the same access." when nothing differs at all; when neither group has extra but
 some things are set up differently, "Both groups give the same access, but 2 things are set up differently.",
 or, for a difference only in What's inside, "...but they are built from different permission sets or muting."). A muted line under it
-says what is counted: system permissions, objects, fields, apps and other access, and tabs, not
+says what is counted: system permissions, custom permissions, objects, fields, apps and other access, and tabs, not
 permission sets. Under that:
 
 - **What each group has extra:** a table with one row per area and one column per group. Each box

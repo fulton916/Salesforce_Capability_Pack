@@ -29,7 +29,7 @@ def comp(name, label, licence="Salesforce", muting=False):
 
 def snap(dev, label, desc, comps, muting, assigned, user, objs, fields, setup, tabs):
     return {
-        "schema": "sf-psg-snapshot/3",
+        "schema": "sf-psg-snapshot/4",
         "takenAt": "2026-11-18T15:00:00.000Z",
         "apiVersion": "67.0",
         "org": ORG,
@@ -41,7 +41,8 @@ def snap(dev, label, desc, comps, muting, assigned, user, objs, fields, setup, t
         "userPermissions": user,
         "objectPermissions": objs,
         "fieldPermissions": fields,
-        "setupAccess": {f"{t}|{n}": {"type": t, "typeLabel": tl, "name": n, "label": lab} for t, tl, n, lab in setup},
+        "setupAccess": {f"{t}|{n}": {"type": t, "typeLabel": tl, "name": n, "label": lab, **({"description": DESCRIPTIONS[n]} if n in DESCRIPTIONS else {})}
+                        for t, tl, n, lab in setup},
         "tabSettings": tabs,
         "objectLabels": {o: OBJECT_LABELS[o] for o in objs if o in OBJECT_LABELS},
         "fieldLabels": {f: FIELD_LABELS[f] for f in fields if f in FIELD_LABELS},
@@ -50,6 +51,53 @@ def snap(dev, label, desc, comps, muting, assigned, user, objs, fields, setup, t
 
 
 OBJECT_LABELS = {"Widget__c": "Widget", "Quota__c": "Sales Quota"}
+# The org's own text on a custom permission. Can_View_Margin has none on purpose (an entry without a description shows nothing extra).
+DESCRIPTIONS = {
+    "Can_Submit_Quote": "Lets a rep send a quote to the customer.",
+    "Approve_Discounts": "Lets a manager approve discounts over 10 percent.",
+    "Can_Approve_Refunds": "Lets a person approve a refund without a second check.",
+}
+
+
+def sources(sets, snapshot, default, explicit, unknown=()):
+    """Which permission set inside the group gives each thing, in the compact form takeSnapshot writes.
+
+    `sets` are the set API names (sorted); `explicit` says who gives the things that differ; every other thing the group has
+    comes from `default`; `unknown` lists things left without a source on purpose (to show "Could not tell").
+    """
+    idx = {n: str(i) for i, n in enumerate(sets)}
+
+    def pos(*names):
+        return ",".join(sorted((idx[n] for n in names), key=int))
+
+    out = {"sets": list(sets), "userPermissions": {}, "objectPermissions": {}, "fieldPermissions": {}, "setupAccess": {}, "tabSettings": {}}
+    for kind, key, sub, names in explicit:
+        if kind in ("userPermissions", "setupAccess"):
+            out[kind][key] = pos(*names)
+        else:
+            out[kind].setdefault(key, {})[sub] = pos(*names)
+    for k in list(snapshot["userPermissions"]):
+        out["userPermissions"].setdefault(k, pos(default))
+    for k, flags in snapshot["objectPermissions"].items():
+        for f, on in flags.items():
+            if on:
+                out["objectPermissions"].setdefault(k, {}).setdefault(f, pos(default))
+    for k, flags in snapshot["fieldPermissions"].items():
+        for f, on in flags.items():
+            if on:
+                out["fieldPermissions"].setdefault(k, {}).setdefault(f, pos(default))
+    for k in snapshot["setupAccess"]:
+        out["setupAccess"].setdefault(k, pos(default))
+    for k, v in snapshot["tabSettings"].items():
+        out["tabSettings"].setdefault(k, {}).setdefault(v, pos(default))
+    for kind, key, sub in unknown:
+        if sub is None:
+            out[kind].pop(key, None)
+        else:
+            out[kind][key].pop(sub, None)
+            if not out[kind][key]:
+                del out[kind][key]
+    return out
 FIELD_LABELS = {
     "Account.AnnualRevenue": "Annual Revenue", "Account.Rating": "Account Rating", "Account.Industry": "Industry",
     "Widget__c.Color__c": "Shade", "Widget__c.Size__c": "Dimensions", "Quota__c.Target__c": "Quota Target",
@@ -89,7 +137,10 @@ REP = snap(
                    "objectPermissions": {"Opportunity": obj("Delete")},
                    "fieldPermissions": {"Account.AnnualRevenue": {"Read": False, "Edit": True}},
                    "tabSettings": {"standard-Forecasting3": "DefaultOn"},
-                   "setupAccess": {}, "nothingToTake": 1}},
+                   "setupAccess": {"CustomPermission|Can_Approve_Refunds": {"type": "CustomPermission", "typeLabel": "Custom permission",
+                                                                            "name": "Can_Approve_Refunds", "label": "Approve Refunds",
+                                                                            "description": DESCRIPTIONS["Can_Approve_Refunds"]}},
+                   "nothingToTake": 1}},
     {"total": 412, "active": 398},
     dict(COMMON_USER),
     {"Account": obj("Read", "Create", "Edit"), "Contact": obj("Read", "Create", "Edit"),
@@ -98,9 +149,36 @@ REP = snap(
     {**COMMON_FIELDS, "Campaign.BudgetedCost": {"Read": True, "Edit": False}},
     [("ApexClass", "Apex class", "QuoteController", None), ("ApexPage", "Visualforce page", "QuotePdf", None),
      ("TabSet", "App", "standard__Sales", "Sales"),
-     ("CustomPermission", "Custom permission", "Can_Submit_Quote", "Can Submit Quote")],
+     ("CustomPermission", "Custom permission", "Can_Submit_Quote", "Can Submit Quote"),
+     ("CustomPermission", "Custom permission", "Can_View_Margin", "Can View Margin"),
+     ("BotDefinition", "Einstein bot", "Support_Helper", "Support Helper")],
     {"standard-Account": "DefaultOn", "standard-Contact": "DefaultOn", "standard-Opportunity": "DefaultOn",
-     "Widget__c": "DefaultOff", "standard-Campaign": "DefaultOff"},
+     "Widget__c": "DefaultOff", "standard-Campaign": "DefaultOff", "Quota__c": "Hidden"},
+)
+# Sales Core gives most things; Account is also given by Report Runner with other rights; two sets give Lightning Experience User
+# and Can Submit Quote; the muted items come from the sets named here; Campaign.BudgetedCost has no readable source on purpose.
+REP["sources"] = sources(
+    ["Report_Runner", "Sales_Core", "Widget_User"], REP, "Sales_Core",
+    [("userPermissions", "PermissionsRunReports", None, ["Report_Runner"]),
+     ("userPermissions", "PermissionsLightningExperienceUser", None, ["Sales_Core", "Widget_User"]),
+     ("userPermissions", "PermissionsExportReport", None, ["Report_Runner"]),
+     ("objectPermissions", "Account", "Read", ["Report_Runner", "Sales_Core"]),
+     ("objectPermissions", "Account", "Edit", ["Report_Runner"]),
+     ("objectPermissions", "Widget__c", "Read", ["Widget_User"]),
+     ("objectPermissions", "Widget__c", "Create", ["Widget_User"]),
+     ("objectPermissions", "Widget__c", "Edit", ["Widget_User"]),
+     ("objectPermissions", "Opportunity", "Delete", ["Sales_Core"]),
+     ("fieldPermissions", "Account.Industry", "Edit", ["Report_Runner", "Sales_Core"]),
+     ("fieldPermissions", "Widget__c.Color__c", "Read", ["Widget_User"]),
+     ("fieldPermissions", "Widget__c.Color__c", "Edit", ["Widget_User"]),
+     ("fieldPermissions", "Widget__c.Size__c", "Read", ["Widget_User"]),
+     ("fieldPermissions", "Account.AnnualRevenue", "Edit", ["Sales_Core"]),
+     ("setupAccess", "CustomPermission|Can_Submit_Quote", None, ["Sales_Core", "Widget_User"]),
+     ("setupAccess", "CustomPermission|Can_Approve_Refunds", None, ["Widget_User"]),
+     ("tabSettings", "Widget__c", "DefaultOff", ["Widget_User"]),
+     ("tabSettings", "Quota__c", "Hidden", ["Widget_User"]),
+     ("tabSettings", "standard-Forecasting3", "DefaultOn", ["Sales_Core"])],
+    unknown=[("fieldPermissions", "Campaign.BudgetedCost", "Read")],
 )
 
 MGR = snap(
@@ -126,9 +204,52 @@ MGR = snap(
      ("ApexPage", "Visualforce page", "QuotePdf", None), ("TabSet", "App", "standard__Sales", "Sales"),
      ("TabSet", "App", "Forecasting_Console", "Forecasting Console"),
      ("CustomPermission", "Custom permission", "Can_Submit_Quote", "Can Submit Quote"),
-     ("CustomPermission", "Custom permission", "Approve_Discounts", "Approve Discounts")],
+     ("CustomPermission", "Custom permission", "Approve_Discounts", "Approve Discounts"),
+     ("BotDefinition", "Einstein bot", "Support_Helper", "Support Helper")],
     {"standard-Account": "DefaultOn", "standard-Contact": "DefaultOn", "standard-Opportunity": "DefaultOn",
      "Widget__c": "DefaultOn", "standard-Forecasting3": "DefaultOn", "Quota__c": "DefaultOn"},
+)
+MGR["sources"] = sources(
+    ["Data_Steward", "Forecast_Manager", "Report_Runner", "Sales_Core", "Team_Oversight", "Widget_User"], MGR, "Sales_Core",
+    [("userPermissions", "PermissionsRunReports", None, ["Report_Runner"]),
+     ("userPermissions", "PermissionsExportReport", None, ["Report_Runner"]),
+     ("userPermissions", "PermissionsViewAllData", None, ["Data_Steward"]),
+     ("userPermissions", "PermissionsViewSetup", None, ["Data_Steward"]),
+     ("userPermissions", "PermissionsManageDashboards", None, ["Team_Oversight"]),
+     ("userPermissions", "PermissionsTransferAnyEntity", None, ["Team_Oversight"]),
+     ("userPermissions", "PermissionsLightningExperienceUser", None, ["Sales_Core", "Widget_User"]),
+     ("objectPermissions", "Account", "Read", ["Sales_Core", "Team_Oversight"]),
+     ("objectPermissions", "Account", "Delete", ["Team_Oversight"]),
+     ("objectPermissions", "Account", "ViewAllRecords", ["Team_Oversight"]),
+     ("objectPermissions", "Contact", "Delete", ["Data_Steward"]),
+     ("objectPermissions", "Opportunity", "Read", ["Sales_Core", "Team_Oversight"]),
+     ("objectPermissions", "Opportunity", "Delete", ["Team_Oversight"]),
+     ("objectPermissions", "Opportunity", "ViewAllRecords", ["Team_Oversight"]),
+     ("objectPermissions", "Opportunity", "ModifyAllRecords", ["Team_Oversight"]),
+     ("objectPermissions", "Widget__c", "Read", ["Widget_User"]),
+     ("objectPermissions", "Widget__c", "Create", ["Widget_User"]),
+     ("objectPermissions", "Widget__c", "Edit", ["Widget_User"]),
+     ("objectPermissions", "ForecastingItem", "Read", ["Forecast_Manager"]),
+     ("objectPermissions", "Quota__c", "Read", ["Forecast_Manager"]),
+     ("objectPermissions", "Quota__c", "Create", ["Forecast_Manager"]),
+     ("objectPermissions", "Quota__c", "Edit", ["Forecast_Manager"]),
+     ("objectPermissions", "Quota__c", "Delete", ["Forecast_Manager"]),
+     ("fieldPermissions", "Account.AnnualRevenue", "Edit", ["Team_Oversight"]),
+     ("fieldPermissions", "Opportunity.Probability", "Edit", ["Team_Oversight"]),
+     ("fieldPermissions", "Quota__c.Target__c", "Read", ["Forecast_Manager"]),
+     ("fieldPermissions", "Quota__c.Target__c", "Edit", ["Forecast_Manager"]),
+     ("fieldPermissions", "Quota__c.Period__c", "Read", ["Forecast_Manager"]),
+     ("fieldPermissions", "Quota__c.Period__c", "Edit", ["Forecast_Manager"]),
+     ("fieldPermissions", "Widget__c.Color__c", "Read", ["Widget_User"]),
+     ("fieldPermissions", "Widget__c.Color__c", "Edit", ["Widget_User"]),
+     ("fieldPermissions", "Widget__c.Size__c", "Read", ["Widget_User"]),
+     ("fieldPermissions", "Widget__c.Size__c", "Edit", ["Widget_User"]),
+     ("setupAccess", "ApexClass|TeamReassignService", None, ["Team_Oversight"]),
+     ("setupAccess", "TabSet|Forecasting_Console", None, ["Forecast_Manager"]),
+     ("setupAccess", "CustomPermission|Approve_Discounts", None, ["Team_Oversight"]),
+     ("tabSettings", "Widget__c", "DefaultOn", ["Widget_User"]),
+     ("tabSettings", "standard-Forecasting3", "DefaultOn", ["Forecast_Manager"]),
+     ("tabSettings", "Quota__c", "DefaultOn", ["Forecast_Manager"])],
 )
 
 
