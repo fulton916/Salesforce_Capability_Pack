@@ -1,5 +1,5 @@
 {
-  "schema": "sf-psg-snapshot/3",
+  "schema": "sf-psg-snapshot/4",
   "takenAt": "2026-11-18T15:00:00.000Z",
   "apiVersion": "67.0",
   "org": {
@@ -109,7 +109,15 @@
       "tabSettings": {
         "standard-Forecasting3": "DefaultOn"
       },
-      "setupAccess": {},
+      "setupAccess": {
+        "CustomPermission|Can_Approve_Refunds": {
+          "type": "CustomPermission",
+          "typeLabel": "Custom permission",
+          "name": "Can_Approve_Refunds",
+          "label": "Approve Refunds",
+          "description": "Lets a person approve a refund without a second check."
+        }
+      },
       "nothingToTake": 1
     }
   },
@@ -237,7 +245,20 @@
       "type": "CustomPermission",
       "typeLabel": "Custom permission",
       "name": "Can_Submit_Quote",
-      "label": "Can Submit Quote"
+      "label": "Can Submit Quote",
+      "description": "Lets a rep send a quote to the customer."
+    },
+    "CustomPermission|Can_View_Margin": {
+      "type": "CustomPermission",
+      "typeLabel": "Custom permission",
+      "name": "Can_View_Margin",
+      "label": "Can View Margin"
+    },
+    "BotDefinition|Support_Helper": {
+      "type": "BotDefinition",
+      "typeLabel": "Einstein bot",
+      "name": "Support_Helper",
+      "label": "Support Helper"
     }
   },
   "tabSettings": {
@@ -245,7 +266,8 @@
     "standard-Contact": "DefaultOn",
     "standard-Opportunity": "DefaultOn",
     "Widget__c": "DefaultOff",
-    "standard-Campaign": "DefaultOff"
+    "standard-Campaign": "DefaultOff",
+    "Quota__c": "Hidden"
   },
   "objectLabels": {
     "Widget__c": "Widget"
@@ -257,5 +279,115 @@
     "Widget__c.Color__c": "Shade",
     "Widget__c.Size__c": "Dimensions"
   },
-  "warnings": []
+  "warnings": [],
+  "sources": {
+    "sets": [
+      "Report_Runner",
+      "Sales_Core",
+      "Widget_User"
+    ],
+    "userPermissions": {
+      "PermissionsRunReports": "0",
+      "PermissionsLightningExperienceUser": "1,2",
+      "PermissionsExportReport": "0",
+      "PermissionsApiEnabled": "1",
+      "PermissionsEditTask": "1",
+      "PermissionsEditEvent": "1",
+      "PermissionsChatterInternalUser": "1"
+    },
+    "objectPermissions": {
+      "Account": {
+        "Read": "0,1",
+        "Edit": "0",
+        "Create": "1"
+      },
+      "Widget__c": {
+        "Read": "2",
+        "Create": "2",
+        "Edit": "2"
+      },
+      "Opportunity": {
+        "Delete": "1",
+        "Read": "1",
+        "Create": "1",
+        "Edit": "1"
+      },
+      "Contact": {
+        "Read": "1",
+        "Create": "1",
+        "Edit": "1"
+      },
+      "Campaign": {
+        "Read": "1"
+      }
+    },
+    "fieldPermissions": {
+      "Account.Industry": {
+        "Edit": "0,1",
+        "Read": "1"
+      },
+      "Widget__c.Color__c": {
+        "Read": "2",
+        "Edit": "2"
+      },
+      "Widget__c.Size__c": {
+        "Read": "2"
+      },
+      "Account.AnnualRevenue": {
+        "Edit": "1",
+        "Read": "1"
+      },
+      "Account.Rating": {
+        "Read": "1",
+        "Edit": "1"
+      },
+      "Contact.Email": {
+        "Read": "1",
+        "Edit": "1"
+      },
+      "Contact.Phone": {
+        "Read": "1",
+        "Edit": "1"
+      },
+      "Opportunity.Amount": {
+        "Read": "1",
+        "Edit": "1"
+      },
+      "Opportunity.Probability": {
+        "Read": "1"
+      }
+    },
+    "setupAccess": {
+      "CustomPermission|Can_Submit_Quote": "1,2",
+      "CustomPermission|Can_Approve_Refunds": "2",
+      "ApexClass|QuoteController": "1",
+      "ApexPage|QuotePdf": "1",
+      "TabSet|standard__Sales": "1",
+      "CustomPermission|Can_View_Margin": "1",
+      "BotDefinition|Support_Helper": "1"
+    },
+    "tabSettings": {
+      "Widget__c": {
+        "DefaultOff": "2"
+      },
+      "Quota__c": {
+        "Hidden": "2"
+      },
+      "standard-Forecasting3": {
+        "DefaultOn": "1"
+      },
+      "standard-Account": {
+        "DefaultOn": "1"
+      },
+      "standard-Contact": {
+        "DefaultOn": "1"
+      },
+      "standard-Opportunity": {
+        "DefaultOn": "1"
+      },
+      "standard-Campaign": {
+        "DefaultOff": "1"
+      }
+    }
+  }
 }

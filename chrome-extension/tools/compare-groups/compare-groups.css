@@ -89,3 +89,54 @@ tr.muted td:first-child { box-shadow: none; }
 summary.button.primary { background: var(--accent); color: var(--accent-text); border-color: var(--accent); font-weight: 600; padding: 10px 20px; }
 summary.button.primary:hover { background: var(--muted); border-color: var(--muted); color: var(--panel); }
 summary.button:focus-visible { outline: 2px solid var(--link); outline-offset: 2px; }
+
+/* ---- picking: the main button sits under the first group, so the second box is the next stop for Tab ---- */
+.pickcol { min-width: 0; }
+.pickcol .actions { margin-top: 12px; }
+
+/* ---- "Comes from": a quiet second line in a group's cell, or its own column for one group ---- */
+td .from { margin-top: 2px; font-size: 12px; font-weight: 400; color: var(--muted); overflow-wrap: anywhere; font-family: var(--sans); }
+td .from.unknown, td.from-cell.unknown { font-style: italic; }
+td .from .from-toggle { font: inherit; cursor: pointer; }
+td.from-cell { color: var(--muted); font-size: 14px; overflow-wrap: anywhere; min-width: 160px; max-width: 360px; }
+td .does { overflow-wrap: anywhere; }
+
+/* ---- one group on its own: no side colours (A and B mean a comparison only) ---- */
+.hero .who.one { text-align: left; border: 1px solid var(--line); background: var(--raised); }
+.who-desc { color: var(--text); font-size: 14px; margin: 4px 0; }
+.one-facts { display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; margin: 12px 0 0; font-size: 14px; }
+.one-facts dt { color: var(--muted); }
+.one-facts dd { margin: 0; overflow-wrap: anywhere; }
+.hero .one-only + .hero-actions, .hero-actions { gap: 12px; flex-wrap: wrap; }
+.extra-table.one td.extra { background: none; }
+.extra-table.one th.area { width: 28%; }
+.extra-table.one .extra-n { color: var(--text); }
+.extra-table.one td.none { padding: 12px; color: var(--muted); }
+.extra-table.one .extra-who { display: none; }
+
+@media (max-width: 640px) {
+  .one-facts { grid-template-columns: 1fr; gap: 0; }
+  .one-facts dd { margin-bottom: 8px; }
+
+}
+
+/* ---- "Comes from" in the one-group list: the label is only for the narrow layout, where the cell sits under "what it allows" ---- */
+td.from-cell .from-label { display: none; }
+td.from-cell .from-text { overflow-wrap: anywhere; }
+td.from-cell .from-picked { margin-top: 2px; color: var(--text); }
+td.from-cell .from-toggle { font: inherit; cursor: pointer; }
+
+@media (max-width: 640px) {
+  /* No sideways scroll: every row is a block, so Comes from is read under what the group gives. Roles are set in the page. */
+  table.one-from, table.one-from thead, table.one-from tbody, table.one-from tr, table.one-from th, table.one-from td { display: block; width: auto; max-width: 100%; box-sizing: border-box; }
+  table.one-from thead tr { display: flex; flex-wrap: wrap; gap: 4px 12px; }
+  table.one-from thead th { position: static; padding: 6px 4px; }
+  table.one-from tbody tr { border-bottom: 1px solid var(--line); padding: 6px 0; }
+  table.one-from tbody td { border: 0; padding: 2px 8px; }
+  table.one-from tr.objhead { padding: 0; }
+  table.one-from tr.objhead td { padding: 0; }
+  /* nothing scrolls sideways in this list, so the "scroll sideways" hint goes */
+  .scrollhint:has(+ .tablewrap table.one-from) { display: none; }
+  td.from-cell { min-width: 0; max-width: none; }
+  td.from-cell .from-label { display: inline; color: var(--text); font-weight: 600; }
+}

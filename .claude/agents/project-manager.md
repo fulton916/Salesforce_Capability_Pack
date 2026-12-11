@@ -130,7 +130,7 @@ The bar-and-pick loop is adapted from gauntlet-loop (github.com/robonuggets/gaun
 
 - Tools that touch an org stay read-only by default. Anything that writes needs a dry run, an
   explicit flag and a confirmation, as the existing packages do.
-- `chrome-extension`: read-only. Tools that offer a change can save it only while the person has turned on "Allow changes to Salesforce" in Settings (off by default). The only code that sends a change is `shared/org-write.js`: a preview and a typed confirmation first, two fixed requests, never a delete. Live tests of changes only in a throwaway Developer Edition org the user named. Org data never inserted as HTML; no remote code;
+- `chrome-extension`: read-only, except where a tool offers a change (the tools are listed in the repo `CLAUDE.md`). Tools that offer a change can save it only while the person has turned on "Allow changes to Salesforce" in Settings (off by default). The only code that sends a change is `shared/org-write.js`: a preview and a typed confirmation first, two fixed requests, never a delete. Users are never changed, except by the two named actions `unfreezeUser` and `unlockUser` (one user, true to false, on the login check page). People can be added to one Einstein Activity Capture configuration by the named action `addToEacConfiguration` (create only, up to 200, never a move or a remove; not tried in a real org yet). Live tests of changes only in a throwaway Developer Edition org the user named. Org data never inserted as HTML; no remote code;
   the session id is never stored; items matched across orgs by API name, not Id.
 - No real org data, credentials, tokens, user lists or snapshots in the repo. Examples and
   fixtures are synthetic.

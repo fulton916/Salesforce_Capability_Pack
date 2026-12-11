@@ -5,9 +5,11 @@ import { SfApi, findSession } from "../../shared/sfconn.js";
 import { readOrg } from "../../shared/sfread.js";
 import { listPsgs, takeSnapshot, validateSnapshot } from "./compare-groups-read.js";
 import { toCsv } from "../../shared/csv.js";
-import { compareSnapshots, toRows, shownRows, showCounts, narrowOptions, narrowKind, tabCount, showLabel, areaSummary, powerfulAccess, extraOf, cellInfo, mutedIntro, reportModel, summaryInfo, statusText, groupStatus, tabDiffText, changeClearsResults, sameGroupOnBothSides, SAME_GROUP_NOTE, connectFailureText, SECTION_TITLES, SECTION_HELP, FLAG_LABELS, HIGH_RISK_DOES, NARROW_WORDS, SHOW_MODES, PART_SETS, PART_SETS_HELP, PART_MUTED } from "./compare-groups-logic.js";
-import { buildReport, reportFileText, REPORT_CSS } from "./compare-groups-report.js";
-import { matchPsgs } from "../../shared/pick.js";
+import { compareSnapshots, toRows, shownRows, showCounts, narrowOptions, narrowKind, tabCount, showLabel, areaSummary, powerfulAccess, extraOf, cellInfo, mutedIntro, reportModel, summaryInfo, statusText, groupStatus, tabDiffText, changeClearsResults, pickChanged, sameGroupOnBothSides, SAME_GROUP_NOTE, connectFailureText, SECTION_TITLES, SECTION_HELP, FLAG_LABELS, HIGH_RISK_DOES, NARROW_WORDS, SHOW_MODES, PART_SETS, PART_SETS_HELP, PART_MUTED } from "./compare-groups-logic.js";
+import { oneGroup, oneSentence, oneAreaSummary, onePowerful, oneShownRows, oneNarrowOptions, oneFromOptions, oneFromName, oneTabCount, oneToRows, oneReportModel, oneUsers, oneSets, ONE_AREAS, ONE_TITLES, ONE_HELP, TABS_GIVEN, TABS_HIDDEN } from "./compare-groups-one-logic.js";
+import { sourcesState, sourcesGapLine } from "./compare-groups-sources.js";
+import { buildReport, buildOneReport, reportFileText, REPORT_CSS } from "./compare-groups-report.js";
+import { matchPsgs, searchWords } from "../../shared/pick.js";
 import { startLiveReload } from "../../shared/livereload.js";
 import { issueUrl, FEEDBACK_TOOLS, versionText } from "../../shared/feedback.js";
 
@@ -15,6 +17,7 @@ const params = new URLSearchParams(location.search);
 const DEMO = params.has("demo");
 const DEV = params.has("dev"); // served by dev/dev_server.py, which forwards API calls to the org
 const HOST = params.get("host");
+const DEMO_ONE = DEMO && params.has("one"); // demo: open on one group
 const MAX_ROWS = 2000; // rows drawn per list; downloads have everything
 const RISKS_SHOWN = 5; // powerful items shown per group before "Show more"
 const SEARCH_DELAY = 120; // ms to wait after typing before the lists redraw
@@ -43,9 +46,14 @@ const state = {
   org: null,
   psgs: [],
   sides: { a: { psgId: "", snapshot: null, fileName: null }, b: { psgId: "", snapshot: null, fileName: null } },
-  result: null,
+  run: 0, // number of the newest read; a read whose number is no longer this one was cancelled and is dropped
+  running: false, // a read is in flight (the button stays off)
+  result: null, // the comparison of two groups, or null
+  one: null, // one group on its own (oneGroup), or null; never both
+  oneSide: "a", // which box the one group came from
   tab: "overview",
   show: "diff", // which rows a list shows (kept when switching tabs); see filterRows in compare-groups-logic.js
+  from: "", // one group: API name of the permission set picked in "Comes from" (kept when switching tabs, like the search)
   narrow: "", // the list's own narrowing: object, type or right (reset when switching tabs)
   powerful: false, // "Powerful only" (reset when switching tabs)
   showApi: false,
@@ -61,6 +69,10 @@ const nameOf = (side) => {
   const s = state.result?.[side] || state.sides[side].snapshot;
   return s ? s.psg.label || s.psg.developerName : side.toUpperCase();
 };
+const isOne = () => !!state.one;
+const hasResult = () => !!(state.result || state.one);
+/** Rows of one list, for the comparison or for the one group on show. */
+const rowsOf = (k) => (isOne() ? state.one.sections[k] : state.result.sections[k]);
 
 /** Show a plain message in the error box. Raw text (from Salesforce, a file, the browser) goes in a folded "Technical details". */
 function showError(msg, raw) {
@@ -79,14 +91,18 @@ function showFailure(e) {
   else showError("Something went wrong while reading from the org. Try again. If it keeps happening, check that your user can see permission sets in Setup.", e?.message);
 }
 
-// compare-groups-read.js reports these texts before each step; the page turns them into "Step n of 5".
+// compare-groups-read.js reports these texts before each step; the page turns them into "Step n of 6".
 const STEPS = [
   ["Reading the group", "reading the group"],
   ["Reading component permission sets", "reading the permission sets inside it"],
   ["Reading permissions", "reading its permissions"],
   ["Checking what muting takes away", "checking what muting takes away"],
+  ["Finding which permission set gives each thing", "finding which permission set gives each thing"],
   ["Putting it together", "comparing the two groups"],
 ];
+/** What the last step is called: nothing is compared when there is one group. */
+const LAST_STEP_ONE = "putting the answer together";
+const stepWords = (i, one) => (i === STEPS.length - 1 && one ? LAST_STEP_ONE : STEPS[i][1]);
 
 /** Show or hide the progress area. `fraction` is 0..1 for the bar. */
 function setProgress(text, fraction = 0) {
@@ -161,7 +177,8 @@ async function loadDemo() {
   }
   // The demo list lets the search box be tried; every pick loads one of the two samples.
   state.psgs = [snaps.a, snaps.b].map((s) => ({ id: s.psg.id, developerName: s.psg.developerName, label: s.psg.label, status: s.psg.status, demo: s }));
-  for (const side of ["a", "b"]) pick(side, state.psgs[side === "a" ? 0 : 1], { quiet: true });
+  // ?demo=1 opens on the comparison; ?demo=1&one=1 opens on the first group alone (clear the second box to get there by hand).
+  for (const side of DEMO_ONE ? ["a"] : ["a", "b"]) pick(side, state.psgs[side === "a" ? 0 : 1], { quiet: true });
   await runCompare();
 }
 
@@ -211,7 +228,9 @@ function setupCombo(side) {
   input.addEventListener("input", c.open);
   input.addEventListener("blur", () => {
     c.close();
-    // Leaving the box without picking puts the chosen group's name back.
+    // Emptying the box and leaving it takes the pick away (so the second group can be left out again).
+    if (!input.value.trim() && state.sides[side].psgId) { clearSide(side); return; }
+    // Leaving the box with other text, without picking, puts the chosen group's name back.
     const chosen = state.psgs.find((p) => p.id === state.sides[side].psgId);
     input.value = chosen ? chosen.label : "";
   });
@@ -237,6 +256,8 @@ function highlight(side, i) {
 function clearResults() {
   clearTimeout(searchTimer);
   state.result = null;
+  state.one = null;
+  setView("compare");
   state.tab = "overview";
   state.allRisks = { a: false, b: false };
   state.toggled = new Set();
@@ -250,13 +271,24 @@ function clearResults() {
   $("#riskGroups").replaceChildren();
   $("#verdict").textContent = "";
   $("#verdictNote").textContent = "";
+  $("#oneHero").replaceChildren();
+  $("#onePowerList").replaceChildren();
+  $("#oneGivesTable").replaceChildren();
 }
 
 /** Run `change` on one side; clear the results if it really changed that side. */
 function changeSide(side, change) {
   const before = { ...state.sides[side] };
   change();
-  if (changeClearsResults(!!state.result, before, state.sides[side])) clearResults();
+  if (changeClearsResults(hasResult(), before, state.sides[side])) clearResults();
+  if (state.running && pickChanged(before, state.sides[side])) cancelRun();
+}
+
+/** Drop the read in flight: its answer or error is ignored, the progress goes away. The caller redraws the button. */
+function cancelRun() {
+  state.run++;
+  state.running = false;
+  setProgress("");
 }
 
 function pick(side, p, { quiet = false } = {}) {
@@ -266,7 +298,8 @@ function pick(side, p, { quiet = false } = {}) {
   s.groupName = p.developerName || p.label || "";
   s.snapshot = p.demo || null; // a new pick means a fresh read (demo: the sample)
   s.fileName = null;
-  if (changeClearsResults(!!state.result, before, s)) clearResults();
+  if (changeClearsResults(hasResult(), before, s)) clearResults();
+  if (state.running && pickChanged(before, s)) cancelRun();
   showError("");
   $(`.snap[data-side="${side}"]`).value = "";
   combos[side].input.value = p.label;
@@ -274,9 +307,8 @@ function pick(side, p, { quiet = false } = {}) {
   renderChosen(side);
   updateCompareButton();
   if (quiet) return;
-  // Move on to the next empty box, or to Compare.
-  if (side === "a" && !state.sides.b.psgId && !state.sides.b.fileName) combos.b.input.focus();
-  else if (!$("#compare").disabled) $("#compare").focus();
+  // One group is the short path: go to the main button. The second box is the next stop when Tab is pressed (it follows the button).
+  if (!$("#compare").disabled) $("#compare").focus();
 }
 
 function renderChosen(side) {
@@ -306,10 +338,18 @@ function clearSide(side) {
   updateCompareButton();
 }
 
+const filledSides = () => ["a", "b"].filter((k) => state.sides[k].snapshot || state.sides[k].psgId);
+
+/** The button, its hint and the heading follow what is filled in: one group shows what it gives, two groups compare. */
 function updateCompareButton() {
-  const ready = ["a", "b"].every((k) => state.sides[k].snapshot || state.sides[k].psgId);
-  $("#compare").disabled = !ready;
-  $("#compareHint").hidden = ready;
+  const n = filledSides().length;
+  $("#compare").disabled = n === 0 || state.running;
+  $("#compare").textContent = n === 2 ? "Compare" : "Show what it gives";
+  $("#compareHint").hidden = n > 0;
+  $("#stepHead").textContent = n === 2 ? "Compare two permission set groups" : "Choose a permission set group";
+  $("#pickHint").textContent = n === 2
+    ? "Two groups are chosen. Take one away to see what a single group gives."
+    : "Choose one group to see what it gives and which permission set gives each thing. Add a second group to compare the two.";
 }
 
 for (const side of ["a", "b"]) setupCombo(side);
@@ -346,31 +386,41 @@ function sameGroupPicked() {
   return sameGroupOnBothSides(sideIdentity("a"), sideIdentity("b"));
 }
 
+/** Compare two groups, or show what one group gives (whichever boxes are filled in). Both are read again every time, so the answer is the org's now. */
 async function runCompare() {
+  if (state.running) return; // one read at a time
+  const run = ++state.run;
+  const live = () => run === state.run; // false once a pick changed while this read was going
+  state.running = true;
   showError("");
   $("#compare").disabled = true;
   try {
-    if (sameGroupPicked()) {
+    const sides = filledSides();
+    if (!sides.length) throw Object.assign(new Error("Choose a group first."), { plain: true });
+    const one = sides.length === 1;
+    if (!one && sameGroupPicked()) {
       clearResults();
       setProgress("");
       showError(SAME_GROUP_NOTE);
       return;
     }
-    // Read both groups at the same time, again on every Compare, so the result reflects the org now.
-    const reading = ["a", "b"].filter((side) => !(state.sides[side].fileName || DEMO));
+    // Read the groups at the same time.
+    const reading = sides.filter((side) => !(state.sides[side].fileName || DEMO));
+    const snaps = Object.fromEntries(sides.map((side) => [side, state.sides[side].snapshot]));
     const at = Object.fromEntries(reading.map((side) => [side, 0])); // step each group is on (0 = not started)
     const show = () => {
-      const n = Math.max(1, Math.min(...Object.values(at)));
+      const n = Math.min(STEPS.length, Math.max(1, Math.min(...Object.values(at))));
       const done = Object.values(at).reduce((x, y) => x + Math.max(0, y - 1), 0) / (reading.length * STEPS.length);
-      setProgress(`Step ${Math.min(n, STEPS.length)} of ${STEPS.length}: ${STEPS[Math.min(n, STEPS.length) - 1][1]}…`, done);
+      setProgress(`Step ${n} of ${STEPS.length}: ${stepWords(n - 1, one)}…`, done);
     };
     if (reading.length) { setProgress("Starting…", 0); }
     await Promise.all(reading.map(async (side) => {
       const s = state.sides[side];
-      if (!s.psgId) throw Object.assign(new Error("Choose both groups first."), { plain: true });
-      s.snapshot = await takeSnapshot(state.api, s.psgId, {
+      // The answer goes in a local map: a run that was cancelled must not put its group on a side that now holds another pick.
+      snaps[side] = await takeSnapshot(state.api, s.psgId, {
         org: state.org,
         progress: (t) => {
+          if (!live()) return;
           const i = STEPS.findIndex(([text]) => text === t);
           if (i >= 0) at[side] = i + 1;
           show();
@@ -378,8 +428,16 @@ async function runCompare() {
       });
       at[side] = STEPS.length + 1;
     }));
-    state.result = compareSnapshots(state.sides.a.snapshot, state.sides.b.snapshot);
-    state.tab = "overview";
+    if (!live()) return;
+    for (const side of reading) state.sides[side].snapshot = snaps[side];
+    if (one) {
+      state.result = null;
+      state.one = oneGroup(snaps[sides[0]]);
+      state.oneSide = sides[0];
+    } else {
+      state.one = null;
+      state.result = compareSnapshots(snaps.a, snaps.b);
+    }
     resetFilters();
     state.allRisks = { a: false, b: false };
     state.fieldMode = "auto";
@@ -387,16 +445,19 @@ async function runCompare() {
     state.sort = {};
     if (reading.length) {
       // Show the last step with a full bar for a moment before the result replaces it.
-      setProgress(`Step ${STEPS.length} of ${STEPS.length}: ${STEPS[STEPS.length - 1][1]}…`, 1);
+      setProgress(`Step ${STEPS.length} of ${STEPS.length}: ${stepWords(STEPS.length - 1, one)}…`, 1);
       await new Promise((resolve) => setTimeout(resolve, 400));
+      if (!live()) return;
     }
+    state.running = false;
     setProgress("");
-    renderResult();
+    if (one) renderOne(); else { state.tab = "overview"; renderResult(); }
   } catch (e) {
+    if (!live()) return; // a late error of a cancelled read is dropped
     setProgress("");
     showFailure(e);
   } finally {
-    updateCompareButton();
+    if (live()) { state.running = false; state.run++; updateCompareButton(); } // run++: a read of the other side still going has no say any more
   }
 }
 
@@ -404,7 +465,7 @@ $("#compare").addEventListener("click", runCompare);
 
 // ---------- results ----------
 
-const TAB_ORDER = ["overview", "userPermissions", "objectPermissions", "fieldPermissions", "setupAccess", "tabs", "components"];
+const TAB_ORDER = ["overview", "userPermissions", "customPermissions", "objectPermissions", "fieldPermissions", "setupAccess", "tabs", "components"];
 
 const num = (n) => n.toLocaleString("en-US");
 
@@ -418,18 +479,32 @@ function who(side) {
 }
 
 /** The filters the lists and the CSV share. */
-const filters = () => ({ show: state.show, search: state.search, narrow: state.narrow, powerful: state.powerful });
+const filters = () => ({ show: state.show, search: state.search, narrow: state.narrow, powerful: state.powerful, from: isOne() ? state.from : "" });
+
+/** The narrowing a list starts with: the Tabs list of one group starts on the tabs people get (hidden ones are a choice away). */
+const startNarrow = (k) => (isOne() && k === "tabs" ? TABS_GIVEN : "");
+
+/** Show or hide the parts that belong to a comparison (`cmp-only`) or to one group (`one-only`). */
+function setView(kind) {
+  for (const n of $$(".cmp-only")) n.hidden = kind !== "compare";
+  for (const n of $$(".one-only")) n.hidden = kind !== "one";
+}
 
 function resetFilters() {
   state.show = "diff";
   state.search = "";
-  state.narrow = "";
+  state.from = "";
+  state.narrow = startNarrow(state.tab);
   state.powerful = false;
   $("#search").value = "";
 }
 
 function renderResult() {
   const r = state.result;
+  setView("compare");
+  $("#saveA").hidden = false;
+  $("#saveB").hidden = false;
+  $("#menuNote").textContent = "Covers all differences, whatever filters are on below.";
   $("#results").hidden = false;
   $("#whoA").replaceChildren(...who("a"));
   $("#whoB").replaceChildren(...who("b"));
@@ -527,9 +602,10 @@ function renderRisks() {
 /** Open a list from the panels above it: only the given rows, nothing else narrowed, and scroll to it. */
 function goTo(k, { show, narrow = "" }) {
   state.tab = k;
-  state.show = show;
+  state.show = show || "diff";
   state.search = "";
-  state.narrow = narrow;
+  state.from = ""; // the boxes count everything, so the list they open is not narrowed to one permission set
+  state.narrow = narrow || startNarrow(k);
   state.powerful = false;
   state.fieldMode = "auto";
   state.toggled = new Set();
@@ -542,7 +618,7 @@ function goTo(k, { show, narrow = "" }) {
 /** Switch tab by hand: the search and the Show choice stay, the narrowing and "Powerful only" start again. */
 function openTab(k) {
   state.tab = k;
-  state.narrow = "";
+  state.narrow = startNarrow(k);
   state.powerful = false;
   state.fieldMode = "auto";
   state.toggled = new Set();
@@ -551,40 +627,154 @@ function openTab(k) {
 }
 
 function renderTabs() {
-  const r = state.result;
   const searching = !!state.search.trim();
-  $("#tabs").replaceChildren(...TAB_ORDER.map((k) => {
-    const n = k === "overview" ? 0 : tabCount(r, k, { show: state.show, search: state.search });
-    const word = searching ? `${num(n)} ${n === 1 ? "match" : "matches"}` : `${num(n)} ${n === 1 ? "difference" : "differences"}`;
-    return el("button", { role: "tab", "aria-selected": String(state.tab === k), "aria-label": k === "overview" ? null : `${SECTION_TITLES[k]}, ${word}`, onclick: () => openTab(k) },
-      SECTION_TITLES[k], k === "overview" ? null : el("span", { class: `n${n ? "" : " zero"}`, title: word, text: String(n) }));
+  const order = isOne() ? ONE_AREAS : TAB_ORDER;
+  $("#tabs").replaceChildren(...order.map((k) => {
+    const n = k === "overview" ? 0 : isOne() ? oneTabCount(state.one, k, state.search, state.from) : tabCount(state.result, k, { show: state.show, search: state.search });
+    const word = searching ? `${num(n)} ${n === 1 ? "match" : "matches"}` : isOne() ? `${num(n)} ${n === 1 ? "item" : "items"}` : `${num(n)} ${n === 1 ? "difference" : "differences"}`;
+    const title = isOne() ? ONE_TITLES[k] : SECTION_TITLES[k];
+    return el("button", { role: "tab", "aria-selected": String(state.tab === k), "aria-label": k === "overview" ? null : `${title}, ${word}`, onclick: () => openTab(k) },
+      title, k === "overview" ? null : el("span", { class: `n${n ? "" : " zero"}`, title: word, text: String(n) }));
   }));
-  $("#help").textContent = SECTION_HELP[state.tab] || "";
+  $("#help").textContent = (isOne() ? ONE_HELP[state.tab] : SECTION_HELP[state.tab]) || "";
 }
 
 /** The Show choice, the narrow select and "Powerful only" for the open tab; Summary has the search only. */
 function renderControls() {
   const k = state.tab;
   const plain = k === "overview";
-  $("#showWrap").hidden = plain;
+  $("#showWrap").hidden = plain || isOne(); // one group: every row is something it gives, so there is nothing to choose
   $("#powerWrap").hidden = plain || !(k === "userPermissions" || k === "objectPermissions");
-  const kind = plain ? null : narrowKind(k);
-  const rows = state.result.sections[k];
-  if (!plain) {
+  const kind = plain ? null : isOne() && k === "tabs" ? "setting" : narrowKind(k);
+  const rows = rowsOf(k);
+  if (!plain && !isOne()) {
     const counts = showCounts(rows, k, { search: state.search, narrow: state.narrow, powerful: state.powerful });
     const modes = [...SHOW_MODES, ...(counts.neither || state.show === "neither" ? ["neither"] : [])];
     $("#showSel").replaceChildren(...modes.map((m) => el("option", { value: m, text: `${showLabel(m, k, nameOf("a"), nameOf("b"))} (${num(counts[m])})` })));
     $("#showSel").value = state.show;
   }
-  const opts = kind ? narrowOptions(rows, k, { show: state.show, search: state.search, powerful: state.powerful, narrow: state.narrow }) : [];
+  const f = { show: state.show, search: state.search, powerful: state.powerful, narrow: state.narrow, from: isOne() ? state.from : "" };
+  // One group with Comes from: pick one permission set inside it (each counted in this list, under the other filters).
+  const fromOpts = isOne() ? oneFromOptions(state.one, k, f) : [];
+  $("#fromWrap").hidden = !fromOpts.length;
+  if (fromOpts.length) {
+    $("#fromSel").replaceChildren(el("option", { value: "", text: "Any permission set" }), ...fromOpts.map((o) => el("option", { value: o.value, text: `${o.label} (${num(o.count)})` })));
+    $("#fromSel").value = state.from;
+  }
+  const opts = !kind ? [] : isOne() ? oneNarrowOptions(state.one, k, f) : narrowOptions(rows, k, f);
   $("#narrowWrap").hidden = !kind || (!opts.length && !state.narrow);
   if (kind) {
-    $("#narrowLabel").textContent = NARROW_WORDS[kind][0];
-    $("#narrowSel").replaceChildren(el("option", { value: "", text: NARROW_WORDS[kind][1] }), ...opts.map((o) => el("option", { value: o.value, text: `${o.label} (${num(o.count)})` })));
+    const words = kind === "setting" ? ["Setting", "All tabs"] : NARROW_WORDS[kind];
+    $("#narrowLabel").textContent = words[0];
+    $("#narrowSel").replaceChildren(el("option", { value: "", text: words[1] }), ...opts.map((o) => el("option", { value: o.value, text: `${o.label} (${num(o.count)})` })));
     $("#narrowSel").value = state.narrow;
   }
   $("#powerOnly").checked = state.powerful;
 }
+
+
+// ---------- one group on its own ----------
+
+/** The top of the one-group result: the group, then the sentence with the totals. */
+function renderOneHero() {
+  const o = state.one;
+  const s = o.snapshot;
+  const sets = oneSets(s);
+  const fact = (label, ...value) => [el("dt", { text: label }), el("dd", {}, ...value)];
+  $("#oneHero").replaceChildren(...[
+    el("div", { class: "who one" },
+      el("div", { class: "who-name", text: o.name }),
+      s.psg.description ? el("div", { class: "who-desc", text: s.psg.description }) : null,
+      el("div", { class: "who-sub", text: oneUsers(s) }),
+      el("dl", { class: "one-facts" },
+        ...fact("Status", groupStatus(s.psg.status, { saved: true })),
+        ...fact("Permission sets", sets.length ? sets.flatMap((x, i) => [i ? ", " : "", el("span", { text: x.label }), x.license ? el("span", { class: "sub", text: ` (needs ${x.license} license)` }) : null]) : "None"),
+        ...(o.mutingSet ? fact("Muting permission set", o.mutingSet) : []),
+        ...fact("API name", el("span", { class: "api", text: s.psg.developerName || "Not recorded" })))),
+    el("p", { class: "verdict", text: oneSentence(o) }),
+  ].filter(Boolean));
+}
+
+/** "What this group gives": one row per area; a click opens that list with exactly the rows counted. */
+function renderOneGives() {
+  const head = el("tr", {}, el("th", { scope: "col", text: "Area" }), el("th", { scope: "col", text: "What this group gives" }));
+  const areas = oneAreaSummary(state.one);
+  const rows = areas.map((area, index) => {
+    const label = `${area.title}: ${num(area.count)}${area.count === 1 ? " item" : " items"}. Show them`;
+    const first = area.key === "components" && area.part === "sets";
+    const cell = !area.count
+      ? el("td", { class: "extra none" }, el("span", { class: "quiet", text: "None" }))
+      : el("td", { class: "extra one" }, el("button", { class: "extra-btn", "aria-label": label, onclick: () => goTo(area.key, { narrow: area.narrow }) },
+        el("b", { class: "extra-n", text: num(area.count) }),
+        el("span", { class: "extra-list" }, area.items.map((i) => el("span", { class: `extra-item${i.powerful ? " power" : ""}`, text: i.text }))),
+        area.more ? el("span", { class: "extra-more", text: `and ${num(area.more)} more` }) : null));
+    return el("tr", { class: area.key === "components" ? `inside${first ? " first" : ""}` : "" }, el("th", { scope: "row", class: "area" }, el("div", { class: "area-name", text: area.title })), cell);
+  });
+  $("#oneGivesTable").replaceChildren(el("table", { class: "extra-table one" }, el("thead", {}, head), el("tbody", {}, rows)));
+}
+
+/** "Powerful access this group gives", or one quiet line. */
+function renderOnePower() {
+  const p = onePowerful(state.one);
+  if (!p.items.length) {
+    $("#onePowerList").replaceChildren(el("p", { class: "quiet-line", text: p.quiet }));
+    return;
+  }
+  const open = state.allRisks.a;
+  const shown = open ? p.items : p.items.slice(0, RISKS_SHOWN);
+  const hidden = p.items.length - RISKS_SHOWN;
+  const items = shown.map((i) => el("li", {},
+    el("b", { text: i.name }), " ", i.does,
+    i.link ? [" ", el("button", {
+      class: "link", text: "Show these objects", "aria-label": `Show the ${num(i.count)} ${i.count === 1 ? "object" : "objects"} in the Objects list`,
+      onclick: () => goTo("objectPermissions", i.link),
+    })] : null));
+  const more = hidden > 0 ? el("button", {
+    class: "link more-risks", "data-side": "a", text: open ? "Show fewer" : `Show ${num(hidden)} more`,
+    onclick: () => { state.allRisks.a = !open; renderOnePower(); $("button.more-risks")?.focus(); },
+  }) : null;
+  $("#onePowerList").replaceChildren(...[el("ul", { class: "risks" }, ...items), more].filter(Boolean));
+}
+
+/** Show one group: the top, the sentence, powerful access, what it gives, then the lists. */
+function renderOne() {
+  const o = state.one;
+  setView("one");
+  $("#results").hidden = false;
+  $("#saveA").hidden = false;
+  $("#saveB").hidden = true;
+  $("#saveA").textContent = `Save ${o.name} to a file`;
+  $("#menuNote").textContent = "Covers everything this group gives, whatever filters are on below.";
+  renderOneHero();
+  renderOnePower();
+  renderOneGives();
+  // Open on the first list that has something in it.
+  const counts = { userPermissions: o.counts.userPermissions, customPermissions: o.counts.customPermissions, objectPermissions: o.counts.objectPermissions, fieldPermissions: o.counts.fieldPermissions, setupAccess: o.counts.setupAccess, tabs: o.counts.tabs };
+  state.tab = ONE_AREAS.find((k) => counts[k]) || "components";
+  state.from = ""; // another group has other permission sets
+  state.narrow = startNarrow(state.tab);
+  const notes = o.notes;
+  $("#notesPanel").hidden = !notes.length;
+  $("#notesTitle").textContent = `Notes (${notes.length})`;
+  $("#warnAlert").hidden = !notes.some((n) => n.level === "warn");
+  $("#notes").replaceChildren(...notes.map((n) => el("li", { class: n.level, text: n.text })));
+  renderTabs();
+  renderTable();
+  $("#results").scrollIntoView({ behavior: "smooth", block: "start" });
+}
+
+/** "Compare with another group": focus goes to the box that is still empty (the second box), or to its saved file when there is no org. */
+function compareWithAnother() {
+  const side = state.oneSide === "a" ? "b" : "a";
+  $(".picker[data-side=\"" + side + "\"]").scrollIntoView({ behavior: "smooth", block: "center" });
+  if ($$(".org-only")[0]?.hidden) {
+    $(".files").open = true;
+    $(`.snap[data-side="${side}"]`).focus();
+  } else {
+    combos[side].input.focus();
+  }
+}
+$("#compareMore").addEventListener("click", compareWithAnother);
 
 // ---------- the list ----------
 
@@ -608,6 +798,7 @@ function itemCell(r) {
     el("span", { text: r.label }),
     r.highRisk ? el("span", { class: "risk-tag", text: "Powerful" }) : null,
     r.highRisk && HIGH_RISK_DOES[r.key] ? el("div", { class: "does", text: HIGH_RISK_DOES[r.key] }) : null,
+    r.description ? el("div", { class: "does", text: r.description }) : null, // a custom permission's own description from the org
     state.showApi && r.key ? el("div", { class: "api", text: r.key }) : null);
 }
 
@@ -624,23 +815,54 @@ function summaryItemCell(r) {
  * "No access" where rights or settings are shown. `mark` ({ side, tint, extra, bold }) tints the cell of the group that has extra
  * (never the only sign: the Difference column says it too) and, for Objects and Fields, prints the extra rights in bold.
  */
-function access(v, sub = "", none = NO, mark = null) {
+function access(v, sub = "", none = NO, mark = null, from = null) {
   const extra = sub ? el("span", { class: "sub", text: ` · ${sub}` }) : null;
+  const src = fromLine(from);
   const tint = mark?.tint ? ` x-${mark.side}` : "";
   const bold = (text) => (mark?.tint && mark.bold ? el("span", { class: `xr xr-${mark.side}`, text }) : text);
   if (v === null || v === false || v === undefined || (Array.isArray(v) && !v.length) || v === "No access") {
     return el("td", { class: `no${tint}`, text: none });
   }
-  if (v === true) return el("td", { class: `yes${tint}`, text: YES });
+  if (v === true) return el("td", { class: `yes${tint}` }, YES, src);
   if (Array.isArray(v)) {
     const parts = v.flatMap((f, i) => {
       const word = FLAG_LABELS[f] || f;
       const isExtra = mark?.tint && (mark.extra || []).includes(f);
       return [i ? ", " : null, isExtra ? el("span", { class: `xr xr-${mark.side}`, text: word }) : word];
     });
-    return el("td", { class: tint.trim() }, ...parts);
+    return el("td", { class: tint.trim() }, ...parts, src);
   }
-  return el("td", { class: `${/^Removed|removed$/.test(v) ? "removed" : ""}${tint}`.trim() }, bold(String(v)), extra);
+  return el("td", { class: `${/^Removed|removed$/.test(v) ? "removed" : ""}${tint}`.trim() }, bold(String(v)), extra, src);
+}
+
+/**
+ * The text of "Comes from" with the long list folded: three permission sets, then "and N more" as a small button that
+ * opens the whole list in this cell only ("Show fewer" closes it). The part saying which set could not be told is
+ * never folded away.
+ */
+function foldBox(f, cls, prefix = "") {
+  const box = el("div", { class: cls });
+  const tail = f.unknown ? `. ${f.unknown}` : "";
+  const draw = (open, refocus) => {
+    const btn = el("button", {
+      type: "button", class: "link from-toggle", "aria-expanded": String(open),
+      "aria-label": open ? "Show fewer permission sets" : `${num(f.more)} more permission sets: show the full list`,
+      text: open ? "Show fewer" : `${num(f.more)} more`,
+      onclick: () => draw(!open, true),
+    });
+    box.replaceChildren(...(open ? [`${prefix}${f.all}${tail} `, btn] : [`${prefix}${f.head} and `, btn, tail]).filter((x) => x !== ""));
+    if (refocus) btn.focus({ preventScroll: true });
+  };
+  draw(false, false);
+  return box;
+}
+
+/** The quiet second line of a group's cell: which permission set inside the group gives it ({ text, short, found, unknown, fold } from compare-groups-sources.js). */
+function fromLine(from) {
+  if (!from || !(from.text || from.short)) return null;
+  const cls = `from${from.unknown ? " unknown" : ""}`;
+  if (!from.fold || !from.found) return el("div", { class: cls, title: from.text, text: from.found ? `From ${from.short}` : from.short });
+  return foldBox(from.fold, cls, "From ");
 }
 
 /** The `mark` for one side of a row: tinted when `extraOf` says that group has extra. */
@@ -675,11 +897,11 @@ function columns(part) {
     case "overview":
       return { head: [h(null, ""), h(null, dotA()), h(null, dotB())], row: (r) => [summaryItemCell(r), el("td", { text: blank(r.a) }), el("td", { text: blank(r.b) })] };
     case "objectPermissions":
-      return { head: [h("item", "Object"), headA, headB, diff], row: (r) => [itemCell(r), access(r.a, "", NONE, markOf(r, "a")), access(r.b, "", NONE, markOf(r, "b")), diffCell(r)] };
+      return { head: [h("item", "Object"), headA, headB, diff], row: (r) => [itemCell(r), access(r.a, "", NONE, markOf(r, "a"), r.aFrom), access(r.b, "", NONE, markOf(r, "b"), r.bFrom), diffCell(r)] };
     case "fieldPermissions": // grouped under object headers, so no Object column
-      return { head: [h("item", "Field"), headA, headB, diff], row: (r) => [itemCell(r), access(r.a, "", NONE, markOf(r, "a", true)), access(r.b, "", NONE, markOf(r, "b", true)), diffTd(r)] };
+      return { head: [h("item", "Field"), headA, headB, diff], row: (r) => [itemCell(r), access(r.a, "", NONE, markOf(r, "a", true), r.aFrom), access(r.b, "", NONE, markOf(r, "b", true), r.bFrom), diffTd(r)] };
     case "setupAccess":
-      return { head: [h("type", "Type"), h("item", "Name"), headA, headB, diff], row: (r) => [el("td", { class: "grp", text: r.group }), itemCell(r), access(r.a, "", NO, markOf(r, "a")), access(r.b, "", NO, markOf(r, "b")), diffTd(r)] };
+      return { head: [h("type", "Type"), h("item", "Name"), headA, headB, diff], row: (r) => [el("td", { class: "grp", text: r.group }), itemCell(r), access(r.a, "", NO, markOf(r, "a"), r.aFrom), access(r.b, "", NO, markOf(r, "b"), r.bFrom), diffTd(r)] };
     case "components":
       if (part === "muted") {
         const may = (side) => (legacy[side] ? "not confirmed, older saved file" : "");
@@ -688,8 +910,43 @@ function columns(part) {
       return { part, head: [h("type", "Type"), h("item", "Permission set"), headA, headB, diff], row: (r) => [el("td", { class: "grp", text: r.group }), itemCell(r), access(r.a, r.aSub, NO, markOf(r, "a")), access(r.b, r.bSub, NO, markOf(r, "b")), diffTd(r)] };
     default:
       return state.tab === "tabs"
-        ? { head: [h("item", "Tab"), headA, headB, diff], row: (r) => [itemCell(r), access(r.a, "", NONE, markOf(r, "a")), access(r.b, "", NONE, markOf(r, "b")), diffTd(r)] }
-        : { head: [h("item", "Permission"), headA, headB, diff], row: (r) => [itemCell(r), access(r.a, "", NO, markOf(r, "a")), access(r.b, "", NO, markOf(r, "b")), diffTd(r)] };
+        ? { head: [h("item", "Tab"), headA, headB, diff], row: (r) => [itemCell(r), access(r.a, "", NONE, markOf(r, "a"), r.aFrom), access(r.b, "", NONE, markOf(r, "b"), r.bFrom), diffTd(r)] }
+        : { head: [h("item", state.tab === "customPermissions" ? "Custom permission" : "Permission"), headA, headB, diff], row: (r) => [itemCell(r), access(r.a, "", NO, markOf(r, "a"), r.aFrom), access(r.b, "", NO, markOf(r, "b"), r.bFrom), diffTd(r)] };
+  }
+}
+
+
+/** Columns and row builder of the open list for one group: item, what it allows, Comes from. */
+function oneColumns(part) {
+  const h = (id, node) => ({ id, node });
+  const showFrom = state.one.sourcesState === "ok";
+  const from = showFrom ? [h("from", "Comes from")] : [];
+  // The "Comes from" label is only shown on a narrow screen, where the cell sits under "what it allows" (see the CSS).
+  const fromTd = (r) => el("td", { class: `from-cell${r.fromUnknown ? " unknown" : ""}` },
+    el("span", { class: "from-label", text: "Comes from: " }),
+    r.fromFold && r.fromText ? foldBox({ ...r.fromFold, unknown: r.fromFold.unknown || "" }, "from-text") : el("span", { class: "from-text", text: r.fromText || "—" }),
+    // Objects and fields with a permission set picked: the rights that set gives (the group may have more from others).
+    state.from && (state.tab === "objectPermissions" || state.tab === "fieldPermissions") && r.fromRights?.[state.from]?.length
+      ? el("div", { class: "from-picked", text: `${oneFromName(state.one, state.from)} gives: ${r.fromRights[state.from].join(", ")}` }) : null);
+  const tail = (r) => (showFrom ? [fromTd(r)] : []);
+  const tick = (r) => access(r.a, "", NO);
+  switch (state.tab) {
+    case "objectPermissions":
+      return { head: [h("item", "Object"), h("a", "What it allows"), ...from], row: (r) => [itemCell(r), access(r.a, "", NONE), ...tail(r)] };
+    case "fieldPermissions": // grouped under object headers, so no Object column
+      return { head: [h("item", "Field"), h("a", "What it allows"), ...from], row: (r) => [itemCell(r), access(r.a, "", NONE), ...tail(r)] };
+    case "setupAccess":
+      return { head: [h("type", "Type"), h("item", "Name"), h("a", "Given"), ...from], row: (r) => [el("td", { class: "grp", text: r.group }), itemCell(r), tick(r), ...tail(r)] };
+    case "tabs":
+      return { head: [h("item", "Tab"), h("a", "Setting"), ...from], row: (r) => [itemCell(r), access(r.a, "", NONE), ...tail(r)] };
+    case "components":
+      if (part === "muted") {
+        const old = (r) => (r.legacy ? "not confirmed, older saved file" : "");
+        return { part, head: [h("type", "Type"), h("item", "Name"), h("a", "What muting takes away"), ...from], row: (r) => [el("td", { class: "grp", text: r.kind }), itemCell(r), access(r.a, old(r), NO), ...tail(r)] };
+      }
+      return { part, head: [h("item", "Permission set"), h("lic", "License")], row: (r) => [itemCell(r), el("td", { class: "sub", text: r.sub || "—" })] };
+    default:
+      return { head: [h("item", state.tab === "customPermissions" ? "Custom permission" : "Permission"), h("a", "Given"), ...from], row: (r) => [itemCell(r), tick(r), ...tail(r)] };
   }
 }
 
@@ -719,11 +976,13 @@ function headRow(spec) {
 
 /** Rows of the open list as shown: the filters and the sort applied (the same rows the "This list" CSV holds). */
 function visibleRows() {
+  if (isOne()) return oneShownRows(state.one, state.tab, filters(), state.sort[state.tab]);
   return shownRows(state.result.sections[state.tab], state.tab, filters(), state.sort[state.tab], nameOf("a"), nameOf("b"));
 }
 
 /** Is any filter on that changes what the list shows, other than the default "All differences"? */
 function filtersOn() {
+  if (isOne()) return !!(state.search.trim() || state.powerful || state.from || (state.narrow && state.narrow !== startNarrow(state.tab)));
   return !!(state.search.trim() || state.narrow || state.powerful || (state.tab !== "overview" && state.show !== "diff" && state.show !== "all"));
 }
 
@@ -736,28 +995,47 @@ function clearFilters() {
 /** Which filters are on, in words, for an empty list. */
 function filterWords() {
   const bits = [];
-  if (state.tab !== "overview") bits.push(`Show: ${showLabel(state.show, state.tab, nameOf("a"), nameOf("b"))}`);
+  if (state.tab !== "overview" && !isOne()) bits.push(`Show: ${showLabel(state.show, state.tab, nameOf("a"), nameOf("b"))}`);
   if (state.search.trim()) bits.push(`search “${state.search.trim()}”`);
-  const kind = narrowKind(state.tab);
+  const kind = isOne() && state.tab === "tabs" ? "setting" : narrowKind(state.tab);
   if (state.narrow && kind) {
-    const o = narrowOptions(state.result.sections[state.tab], state.tab, filters()).find((x) => x.value === state.narrow);
-    bits.push(`${NARROW_WORDS[kind][0]}: ${o ? o.label : state.narrow}`);
+    const o = (isOne() ? oneNarrowOptions(state.one, state.tab, filters()) : narrowOptions(state.result.sections[state.tab], state.tab, filters())).find((x) => x.value === state.narrow);
+    bits.push(`${kind === "setting" ? "Setting" : NARROW_WORDS[kind][0]}: ${o ? o.label : state.narrow}`);
   }
+  if (isOne() && state.from) bits.push(`Comes from: ${oneFromName(state.one, state.from)}`);
   if (state.powerful) bits.push("Powerful only");
   return bits;
 }
 
 /** What to say when a list is empty: which filters are on, and a way to clear them. */
 function emptyNode(total) {
+  if (isOne()) {
+    if (!total) return el("div", { class: "empty", text: "This group gives nothing in this list." });
+    return el("div", { class: "empty" }, `Nothing to show with these filters (${filterWords().join("; ")}). `, el("button", { class: "link", text: "Clear filters", onclick: clearFilters }));
+  }
   const only = state.tab !== "overview" && state.show === "diff" && !state.search.trim() && !state.narrow && !state.powerful;
   if (only && total) return el("div", { class: "empty" }, `No differences: all ${num(total)} items are the same in both groups. Choose “Everything” under Show to see them.`);
   if (!total) return el("div", { class: "empty", text: "Nothing here." });
   return el("div", { class: "empty" }, `Nothing to show with these filters (${filterWords().join("; ")}). `, el("button", { class: "link", text: "Clear filters", onclick: clearFilters }));
 }
 
+/**
+ * The one-group list with a Comes from column is drawn as stacked blocks on a narrow screen (CSS). A table drawn as
+ * blocks can lose its table meaning for a screen reader, so the table says what each part is.
+ */
+function oneFromTable(table, spec) {
+  if (!isOne() || !spec.head.some((c) => c.id === "from")) return table;
+  table.classList.add("one-from");
+  table.setAttribute("role", "table");
+  for (const [sel, role] of [["thead, tbody", "rowgroup"], ["tr", "row"], ["th", "columnheader"], ["td", "cell"]]) {
+    for (const n of table.querySelectorAll(sel)) n.setAttribute("role", role);
+  }
+  return table;
+}
+
 function plainTable(spec, rows) {
   const body = rows.slice(0, MAX_ROWS).map((r) => el("tr", { class: r.part === "muted" ? `${r.status} muted` : r.status }, spec.row(r)));
-  const parts = [el("table", {}, el("thead", {}, headRow(spec)), el("tbody", {}, body))];
+  const parts = [oneFromTable(el("table", {}, el("thead", {}, headRow(spec)), el("tbody", {}, body)), spec)];
   if (rows.length > MAX_ROWS) {
     parts.push(el("div", { class: "more", text: `Showing the first ${MAX_ROWS.toLocaleString("en-US")} of ${rows.length.toLocaleString("en-US")}. Search to narrow the list, or download it to see everything.` }));
   }
@@ -781,7 +1059,8 @@ function groupedTable(spec, rows) {
     const open = base !== state.toggled.has(g.name);
     const diffs = g.rows.filter((x) => x.status !== "same").length;
     const d = `${num(diffs)} ${diffs === 1 ? "difference" : "differences"}`;
-    const text = !diffs ? `${g.name} — ${num(g.rows.length)} ${g.rows.length === 1 ? "field" : "fields"}, all the same`
+    const text = isOne() ? `${g.name} — ${num(g.rows.length)} ${g.rows.length === 1 ? "field" : "fields"}`
+      : !diffs ? `${g.name} — ${num(g.rows.length)} ${g.rows.length === 1 ? "field" : "fields"}, all the same`
       : state.show === "diff" ? `${g.name} — ${d}` : `${g.name} — ${d} (of ${num(g.rows.length)} ${g.rows.length === 1 ? "field" : "fields"})`;
     const head = el("tr", { class: "objhead" }, el("td", { colspan: spec.head.length },
       el("button", {
@@ -793,20 +1072,26 @@ function groupedTable(spec, rows) {
     if (open && shown.length < g.rows.length) cut = true;
     return el("tbody", {}, head, shown.map((r) => el("tr", { class: r.status }, spec.row(r))));
   });
-  const parts = [el("table", { class: "grouped" }, el("thead", {}, headRow(spec)), bodies)];
+  const parts = [oneFromTable(el("table", { class: "grouped" }, el("thead", {}, headRow(spec)), bodies), spec)];
   if (cut) parts.push(el("div", { class: "more", text: `Showing the first ${num(MAX_ROWS)} rows. Collapse some objects, search, or download the list to see everything.` }));
   return parts;
 }
 
 function renderTable() {
   const wrap = $("#table");
-  const all = state.result.sections[state.tab];
+  const all = rowsOf(state.tab);
+  const cols = (part) => (isOne() ? oneColumns(part) : columns(part));
   $("#listTools").hidden = true;
   renderControls();
   const shown = visibleRows();
-  $("#showing").textContent = `Showing ${num(shown.length)} of ${num(all.length)}`;
+  $("#showing").textContent = `Showing ${num(shown.length)} of ${num(all.length)}${isOne() && state.from ? ` · Comes from: ${oneFromName(state.one, state.from)}` : ""}`;
   $("#clearFilters").hidden = !filtersOn();
   $("#filterLine").hidden = state.tab === "overview" && !state.search.trim();
+  // A group saved before "Comes from" existed has none: say so once, so the missing column is not read as "nothing comes from anywhere".
+  // In a comparison the same is said for the group(s) that lack it, on the lists where Comes from would be (not Summary, not What's inside).
+  const gap = isOne() ? null : state.tab === "overview" || state.tab === "components" ? null : sourcesGapLine([[state.result.a, nameOf("a")], [state.result.b, nameOf("b")]]);
+  $("#fromNote").hidden = isOne() ? !(state.one.sourcesState !== "ok") || !state.one.notes.some((n) => /Comes from/.test(n.text)) : !gap;
+  if (!$("#fromNote").hidden) $("#fromNote").textContent = isOne() ? state.one.notes.find((n) => /Comes from/.test(n.text)).text : gap;
   if (state.tab === "components") {
     const sets = all.filter((r) => r.part === "sets");
     const muted = all.filter((r) => r.part === "muted");
@@ -815,11 +1100,14 @@ function renderTable() {
       return [
         el("h3", { class: "parttitle", text: title }),
         intro ? el("p", { class: "hint", text: intro }) : null,
-        ...(rows.length ? plainTable(columns(which), rows) : [el("div", { class: "empty small" }, list.length ? "Nothing here with the filters on." : "Nothing here.")]),
+        ...(rows.length ? plainTable(cols(which), rows) : [el("div", { class: "empty small" }, list.length ? "Nothing here with the filters on." : "Nothing here.")]),
       ].filter(Boolean);
     };
-    const intro = mutedIntro(state.result, nameOf("a"), nameOf("b"));
-    wrap.replaceChildren(...part(PART_SETS, PART_SETS_HELP, sets, "sets"), ...(muted.length ? part(PART_MUTED, intro, muted, "muted") : []));
+    const intro = isOne()
+      ? `People in this group do not have these, even though a permission set in the group allows them.${state.one.mutingSet ? ` The muting permission set is ${state.one.mutingSet}.` : ""}`
+      : mutedIntro(state.result, nameOf("a"), nameOf("b"));
+    const setsHelp = isOne() ? "Anyone in the group has everything these allow, minus what the muting permission set removes." : PART_SETS_HELP;
+    wrap.replaceChildren(...part(isOne() ? "Permission sets in the group" : PART_SETS, setsHelp, sets, "sets"), ...(muted.length ? part(PART_MUTED, intro, muted, "muted") : []));
     return;
   }
   const rows = shown;
@@ -829,9 +1117,9 @@ function renderTable() {
   }
   if (state.tab === "fieldPermissions") {
     $("#listTools").hidden = false;
-    wrap.replaceChildren(...groupedTable(columns(), rows));
+    wrap.replaceChildren(...groupedTable(cols(), rows));
   } else {
-    wrap.replaceChildren(...plainTable(columns(), rows));
+    wrap.replaceChildren(...plainTable(cols(), rows));
   }
 }
 
@@ -840,11 +1128,12 @@ $("#collapseAll").addEventListener("click", () => { state.fieldMode = "none"; st
 $("#search").addEventListener("input", (e) => {
   state.search = e.target.value;
   clearTimeout(searchTimer);
-  searchTimer = setTimeout(() => { if (state.result) { renderTabs(); renderTable(); } }, SEARCH_DELAY); // wait for a pause in typing
+  searchTimer = setTimeout(() => { if (hasResult()) { renderTabs(); renderTable(); } }, SEARCH_DELAY); // wait for a pause in typing
 });
 $("#showApi").addEventListener("change", (e) => { state.showApi = e.target.checked; renderTable(); });
 $("#showSel").addEventListener("change", (e) => { state.show = e.target.value; renderTabs(); renderTable(); });
 $("#narrowSel").addEventListener("change", (e) => { state.narrow = e.target.value; renderTable(); });
+$("#fromSel").addEventListener("change", (e) => { state.from = e.target.value; renderTabs(); renderTable(); });
 $("#powerOnly").addEventListener("change", (e) => { state.powerful = e.target.checked; renderTable(); });
 $("#clearFilters").addEventListener("click", clearFilters);
 
@@ -884,18 +1173,19 @@ const safe = (s) => String(s || "").replace(/[^\w.-]+/g, "_").slice(0, 60);
 const stamp = () => new Date().toISOString().slice(0, 16).replace(/[-:T]/g, "");
 
 function baseName() {
+  if (isOne()) return `group_${safe(state.one.snapshot.psg.developerName)}_${stamp()}`;
   const { a, b } = state.result;
   return `compare_${safe(a.psg.developerName)}_vs_${safe(b.psg.developerName)}_${stamp()}`;
 }
 
 // "This list" is exactly what is on screen (the Show choice, search, narrowing and sort applied; collapsed objects included).
-$("#csvTab").addEventListener("click", () => download(`${baseName()}_${safe(SECTION_TITLES[state.tab])}.csv`,
-  toCsv(toRows(state.result, state.tab, { ...filters(), sort: state.sort[state.tab] })), "text/csv"));
+$("#csvTab").addEventListener("click", () => download(`${baseName()}_${safe(isOne() ? ONE_TITLES[state.tab] : SECTION_TITLES[state.tab])}.csv`,
+  toCsv(isOne() ? oneToRows(state.one, state.tab, { ...filters(), sort: state.sort[state.tab] }) : toRows(state.result, state.tab, { ...filters(), sort: state.sort[state.tab] })), "text/csv"));
 $("#csvDiff").addEventListener("click", () => download(`${baseName()}_differences.csv`, toCsv(toRows(state.result, null, { show: "diff", summary: false })), "text/csv"));
-$("#csvAll").addEventListener("click", () => download(`${baseName()}_everything.csv`, toCsv(toRows(state.result)), "text/csv"));
+$("#csvAll").addEventListener("click", () => download(`${baseName()}_everything.csv`, toCsv(isOne() ? oneToRows(state.one) : toRows(state.result)), "text/csv"));
 for (const side of ["a", "b"]) {
   $(`#save${side.toUpperCase()}`).addEventListener("click", () => {
-    const s = state.result[side];
+    const s = isOne() ? state.one.snapshot : state.result[side];
     download(`psg_${safe(s.psg.developerName)}_${safe(s.org?.name)}_${stamp()}.json`, JSON.stringify(s, null, 2), "application/json");
   });
 }
@@ -906,6 +1196,7 @@ for (const side of ["a", "b"]) {
 function currentReportModel() {
   let timeZone = "UTC";
   try { timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC"; } catch { /* keep UTC */ }
+  if (isOne()) return oneReportModel(state.one, { now: new Date(), timeZone, fromFile: !!state.sides[state.oneSide].fileName });
   return reportModel(state.result, { now: new Date(), timeZone, fromFile: { a: !!state.sides.a.fileName, b: !!state.sides.b.fileName } });
 }
 
@@ -916,15 +1207,18 @@ async function printReport() {
   const note = $("#reportNote");
   const title = document.title;
   const model = currentReportModel();
-  if (model.differences > REPORT_BIG) {
+  const big = model.kind === "one" ? model.total : model.differences;
+  if (big > REPORT_BIG) {
     // A made-up pair with 4,200 differences took about 5 seconds to turn into a PDF, so say so before starting.
-    note.textContent = `This report has ${num(model.differences)} differences, so the print view can take several seconds to appear.`;
+    note.textContent = model.kind === "one"
+      ? `This report has ${num(big)} items, so the print view can take several seconds to appear.`
+      : `This report has ${num(big)} differences, so the print view can take several seconds to appear.`;
     note.hidden = false;
     await new Promise((resolve) => setTimeout(resolve, 60)); // let the line show first
   }
   let style = $("#reportStyle");
   if (!style) { style = el("style", { id: "reportStyle" }); style.textContent = REPORT_CSS; document.head.append(style); }
-  host.replaceChildren(buildReport(document, model));
+  host.replaceChildren(model.kind === "one" ? buildOneReport(document, model) : buildReport(document, model));
   const done = () => {
     window.removeEventListener("afterprint", done);
     host.replaceChildren();
@@ -948,6 +1242,8 @@ function saveReportFile() {
 $("#reportPrint").addEventListener("click", printReport);
 $("#reportHtml").addEventListener("click", saveReportFile);
 
+setView("compare");
+updateCompareButton();
 connect();
 startLiveReload();
 
