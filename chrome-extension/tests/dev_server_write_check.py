@@ -210,7 +210,7 @@ check(st in (411, 400, 403), "flag: chunked refused")
 check(len(seen) == 0, "flag: none of the refused requests reached the org")
 
 # the one named exception: a UserLogin may be unfrozen or unlocked (one record, one of two fields, only false) and nothing else
-UL = "0Ywaj00000KBvVhCAL"
+UL = "0Yw000000000001AAA"
 def ul(**kw):
     return {"allOrNone": False, "records": [{"attributes": {"type": "UserLogin"}, "id": UL, **kw}]}
 seen.clear()
@@ -226,7 +226,7 @@ ul_bad = [
     ("UserLogin number zero", "PATCH", ul(IsFrozen=0)),
     ("UserLogin null", "PATCH", ul(IsFrozen=None)),
     ("UserLogin both fields", "PATCH", ul(IsFrozen=False, IsPasswordLocked=False)),
-    ("UserLogin other field", "PATCH", ul(UserId="005aj00000iJAITAA4")),
+    ("UserLogin other field", "PATCH", ul(UserId="005000000000001AAA")),
     ("UserLogin no field", "PATCH", ul()),
     ("UserLogin create", "POST", {"allOrNone": False, "records": [{"attributes": {"type": "UserLogin"}, "IsFrozen": False}]}),
     ("UserLogin create with id", "POST", ul(IsFrozen=False)),
@@ -234,7 +234,7 @@ ul_bad = [
     ("UserLogin and an account", "PATCH", {"allOrNone": False, "records": ul(IsFrozen=False)["records"] + upd["records"]}),
     ("UserLogin other id prefix", "PATCH", {"allOrNone": False, "records": [{"attributes": {"type": "UserLogin"}, "id": "001000000000001AAA", "IsFrozen": False}]}),
     ("UserLogin id with a long tail", "PATCH", {"allOrNone": False, "records": [{"attributes": {"type": "UserLogin"}, "id": UL + "AAA", "IsFrozen": False}]}),
-    ("a user", "PATCH", {"allOrNone": False, "records": [{"attributes": {"type": "User"}, "id": "005aj00000iJAITAA4", "IsActive": False}]}),
+    ("a user", "PATCH", {"allOrNone": False, "records": [{"attributes": {"type": "User"}, "id": "005000000000001AAA", "IsActive": False}]}),
     ("UserLogin lower case type", "PATCH", {"allOrNone": False, "records": [{"attributes": {"type": "userlogin"}, "id": UL, "IsFrozen": False}]}),
 ]
 for name, m, b in ul_bad:
