@@ -37,6 +37,23 @@ export function sourcesNote(s, name = "") {
   return name ? `${name}: ${body}` : body;
 }
 
+/**
+ * One line, shown by the lists of a comparison, for the groups that have no "Comes from": `list` is [[snapshot, name], ...].
+ * Null when every group has it. Names the group and says why (an older saved file, or the read failed).
+ */
+export function sourcesGapLine(list) {
+  const missing = list.filter(([s]) => sourcesState(s) !== "ok");
+  if (!missing.length) return null;
+  const names = (state) => missing.filter(([s]) => sourcesState(s) === state).map(([, n]) => n || "this group");
+  const both = (a) => (a.length === 2 ? `${a[0]} and ${a[1]}` : a.join(", "));
+  const none = names("none");
+  const failed = names("failed");
+  const parts = [];
+  if (none.length) parts.push(`is not recorded in the saved ${none.length === 1 ? "file" : "files"} of ${both(none)}`);
+  if (failed.length) parts.push(`could not be read for ${both(failed)}`);
+  return `Which permission set gives each item ${parts.join(", and ")}.`;
+}
+
 const isObj = (v) => !!v && typeof v === "object" && !Array.isArray(v);
 
 /** Positions in a text such as "0,2" (anything else gives none). */
@@ -53,18 +70,35 @@ function setLabels(s) {
 }
 
 /**
- * Plain words for who gives what. `bySet` is a Map of set label to the rights that set gives (an array, or null when the
- * thing has no rights). When every set gives the same, only the names are listed; when they differ, each name carries its rights.
+ * The permission sets of the group as [{ api, name }], sorted by name. `name` is the label; a label that two or more sets
+ * share is written with the API name too ("Sales (Sales_Core)"), so they stay apart. Empty when the file has no sources.
  */
-function words(bySet, unknownRights, rightsWanted) {
-  const entries = [...bySet.entries()].sort((x, y) => x[0].localeCompare(y[0], "en", { sensitivity: "base", numeric: true }));
+export function setChoices(s) {
+  if (sourcesState(s) !== "ok") return [];
+  const labelOf = setLabels(s);
+  const list = [...new Set(s.sources.sets.map(String))].map((api) => ({ api, label: labelOf.get(api) || api }));
+  const seen = new Map();
+  for (const x of list) seen.set(x.label.toLowerCase(), (seen.get(x.label.toLowerCase()) || 0) + 1);
+  return list
+    .map((x) => ({ api: x.api, name: seen.get(x.label.toLowerCase()) > 1 && x.label !== x.api ? `${x.label} (${x.api})` : x.label }))
+    .sort((x, y) => x.name.localeCompare(y.name, "en", { sensitivity: "base", numeric: true }));
+}
+
+/**
+ * Plain words for who gives what. `bySet` is a Map of set API name to the rights that set gives (an array, empty when the
+ * thing has no rights); `display` maps an API name to the name shown. When every set gives the same, only the names are
+ * listed; when they differ, each name carries its rights.
+ */
+function words(bySet, unknownRights, rightsWanted, display) {
+  const entries = [...bySet.entries()].map(([api, r]) => [display(api), r, api])
+    .sort((x, y) => x[0].localeCompare(y[0], "en", { sensitivity: "base", numeric: true }) || (x[2] < y[2] ? -1 : 1));
   const names = entries.map(([n]) => n);
   let text = "";
   let short = "";
   let fold = null; // set when more than three sets give it: the page shows three and offers the whole list
   if (entries.length) {
     const same = !rightsWanted || entries.every(([, r]) => r.join("|") === entries[0][1].join("|"));
-    // One piece per set: its name, with its rights when the sets differ.
+    // One piece per set: its name, with its rights when the sets differ. Sets are told apart by API name, never merged by label.
     const pieces = same ? names : entries.map(([n, r]) => `${n} (${r.join(", ")})`);
     text = pieces.join(", ");
     if (pieces.length > 3) {
@@ -76,7 +110,10 @@ function words(bySet, unknownRights, rightsWanted) {
   if (unknownRights === true || (rightsWanted && unknownRights.length === rightsWanted)) unknown = NO_SOURCE;
   else if (Array.isArray(unknownRights) && unknownRights.length) unknown = `Could not tell which permission set gives ${unknownRights.join(", ")}`;
   const join = (a, b) => [a, b].filter(Boolean).join(". ");
-  return { names, text: join(text, unknown), short: join(short, unknown), unknown: !!unknown, found: entries.length > 0, fold: fold && { ...fold, unknown } };
+  return {
+    names, text: join(text, unknown), short: join(short, unknown), unknown: !!unknown, found: entries.length > 0, fold: fold && { ...fold, unknown },
+    sets: entries.map(([, rights, api]) => ({ api, rights })), // the sets that give it, by API name, each with the rights it gives
+  };
 }
 
 /**
@@ -84,17 +121,15 @@ function words(bySet, unknownRights, rightsWanted) {
  *   area    userPermissions | customPermissions | setupAccess | objectPermissions | fieldPermissions | tabs
  *   key     the thing's key (setup items and custom permissions: "Type|name")
  *   rights  objects and fields: the rights the group has (for example ["Read", "Edit"]); tabs: the setting (for example ["DefaultOn"])
- * Returns { text, short, names, unknown, found }: `text` is the whole answer, `short` the same cut to three sets (with `fold` = { head, more, all, rest, unknown } when it was cut; `unknown` is never folded away).
+ * Returns { text, short, names, unknown, found, sets }: `sets` is [{ api, rights }], the permission sets (by API name) that give it; `text` is the whole answer, `short` the same cut to three sets (with `fold` = { head, more, all, rest, unknown } when it was cut; `unknown` is never folded away).
  */
 export function comesFrom(s, area, key, rights = null) {
   if (sourcesState(s) !== "ok") return null;
   const src = s.sources;
   const count = src.sets.length;
-  const labelOf = setLabels(s);
-  const nameAt = (i) => {
-    const n = String(src.sets[i]);
-    return labelOf.get(n) || n;
-  };
+  const shown = new Map(setChoices(s).map((x) => [x.api, x.name]));
+  const display = (api) => shown.get(api) || api;
+  const nameAt = (i) => String(src.sets[i]);
   const bySet = new Map();
   const give = (i, right) => {
     const n = nameAt(i);
@@ -105,7 +140,7 @@ export function comesFrom(s, area, key, rights = null) {
   if (area === "userPermissions" || area === "customPermissions" || area === "setupAccess") {
     const part = area === "userPermissions" ? src.userPermissions : src.setupAccess;
     for (const i of positions(isObj(part) ? part[key] : null, count)) give(i);
-    return words(bySet, !bySet.size, 0);
+    return words(bySet, !bySet.size, 0, display);
   }
 
   const part = isObj(src[area === "tabs" ? "tabSettings" : area]) ? src[area === "tabs" ? "tabSettings" : area][key] : null;
@@ -113,7 +148,7 @@ export function comesFrom(s, area, key, rights = null) {
   if (area === "tabs") {
     // A tab is one setting (Shown, Available, Hidden); the sets that give that setting are the answer.
     for (const setting of list) for (const i of positions(isObj(part) ? part[setting] : null, count)) give(i);
-    return words(bySet, !bySet.size, 0);
+    return words(bySet, !bySet.size, 0, display);
   }
   const unknown = [];
   for (const right of list) {
@@ -124,5 +159,5 @@ export function comesFrom(s, area, key, rights = null) {
   // Rights come out of Map in the order the group lists them, so sets with the same rights compare equal.
   const order = list.map((r) => FLAG_WORDS[r] || r);
   for (const rs of bySet.values()) rs.sort((x, y) => order.indexOf(x) - order.indexOf(y));
-  return words(bySet, unknown, list.length);
+  return words(bySet, unknown, list.length, display);
 }

@@ -707,6 +707,21 @@ screen (640 pixels or less) the one-group list shows Comes from under "what it a
 file". The CSV files have their own "Comes from" columns at the end. The printed report for a comparison
 leaves Comes from out; the report for one group includes it.
 
+Two permission sets in one group with the same name are kept apart by their API names: only the repeated
+name is written with it, for example "Sales (Sales_Core)" and "Sales (Sales_Extra)", in the lists, the "and N
+more" count, the CSV files and the report. In a comparison, when a group has no Comes from (an older saved
+file, or the read failed), a quiet line above the lists says which group and why, for example "Which
+permission set gives each item is not recorded in the saved file of Sales Rep." (not on Summary or What's
+inside); the Notes entry stays. In the one-group view a "Comes from" choice in the list's toolbar ("Any
+permission set" and one entry per permission set, each with its number of rows in the open list) shows only
+what that set gives, in every list (system and custom permissions, objects, fields, apps and other access,
+tabs, and what muting removes; in What's inside also that set's own row). The choice stays when you switch
+lists, "Clear filters" clears it, and "Showing n of m" and an empty list name it. The numbers on the tabs
+and the "This list, as shown" file follow it. For objects and fields a row is kept when that set gives any of
+the group's rights on it, and the row says which ones ("Sales Core gives: Read, Edit"; the file has a "Given
+by ..." column). Items nobody could be named for are never matched. The choice is not offered when the group
+has no Comes from.
+
 **Custom permissions** are their own area (after System permissions), with the description the org gave
 them. A custom permission muted by the group is listed under What's inside as "Custom permission".
 "Einstein bot" items are named in Apps and other access. Checked read-only on 2026-12-11 in one
