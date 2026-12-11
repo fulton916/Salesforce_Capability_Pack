@@ -61,6 +61,7 @@ await (await import("./query_tests.mjs")).run(test);
 await (await import("./login_check_change_tests.mjs")).run(test);
 await (await import("./eac_add_tests.mjs")).run(test);
 await (await import("./eac_add_followup_tests.mjs")).run(test);
+await (await import("./eac_complete_lists_tests.mjs")).run(test);
 await (await import("./import_records_tests.mjs")).run(test);
 await (await import("./import_records_create_tests.mjs")).run(test);
 await (await import("./import_records_ids_tests.mjs")).run(test);

@@ -36,7 +36,9 @@ function featureOff(e) {
 
 const NEXT_PAGE = /^\/services\/data\/v\d{2}\.\d\/query\/[A-Za-z0-9-]+$/;
 const MAX_PAGES = 500; // 2,000 rows a page: a million rows; more than this is an error in the strict form
-const INCOMPLETE = () => new Error("The answer from Salesforce was incomplete.");
+const INCOMPLETE = () => Object.assign(new Error("The answer from Salesforce was incomplete."), { incomplete: true });
+/** A failure that says a field does not exist in this org (so the other permission field may still work), not a short or broken answer. */
+export const fieldMissing = (e) => e?.errorCode === "INVALID_FIELD" || /No such column/i.test(e?.message || "");
 /** One page as the strict form wants it: an object with a list of records (each an object) and `done` exactly true or false. */
 function wholePage(p) {
   if (!p || typeof p !== "object" || Array.isArray(p) || !Array.isArray(p.records) || (p.done !== true && p.done !== false)) throw INCOMPLETE();
@@ -54,7 +56,9 @@ export async function queryPaged(api, soql, onCount = () => {}, { strict = false
   const records = [...(page.records || [])];
   onCount(records.length);
   if (!strict) {
-    while (!page.done && page.nextRecordsUrl) {
+    const seen = new Set(); // the same next address again would never end
+    while (!page.done && page.nextRecordsUrl && !seen.has(page.nextRecordsUrl)) {
+      seen.add(page.nextRecordsUrl);
       page = await api.get(page.nextRecordsUrl);
       records.push(...(page.records || []));
       onCount(records.length);
@@ -76,10 +80,10 @@ export async function queryPaged(api, soql, onCount = () => {}, { strict = false
   return records;
 }
 
-async function readInChunks(api, ids, build, onCount = () => {}) {
+async function readInChunks(api, ids, build, onCount = () => {}, strict = false) {
   const out = [];
   for (const part of chunk(ids, ID_CHUNK)) {
-    out.push(...(await queryPaged(api, build(part.map(soqlString).join(", ")))));
+    out.push(...(await queryPaged(api, build(part.map(soqlString).join(", ")), () => {}, { strict })));
     onCount(out.length);
   }
   return out;
@@ -124,7 +128,10 @@ export async function readEacAccessUserIds(api, { onCount = () => {}, strict = f
   const got = [];
   let worked = false;
   for (const s of attempts.slice(1)) {
-    try { got.push(...(await queryPaged(api, s, onCount, { strict })).map((r) => r.AssigneeId)); worked = true; } catch { /* the other field may still work */ }
+    try { got.push(...(await queryPaged(api, s, onCount, { strict })).map((r) => r.AssigneeId)); worked = true; } catch (e) {
+      // strict: only "this field does not exist" lets the other field's answer stand alone; a short or broken answer for one of them is not a list
+      if (strict && !fieldMissing(e)) { worked = false; first = first || e; break; }
+    }
   }
   if (worked) return { ids: safeIds(got), note: "", error: first };
   return { ids: null, note: "Who has Einstein Activity Capture access could not be read, so the list of users in no configuration is not shown.", error: first };
@@ -168,43 +175,62 @@ export async function readEacRaw(api, { forUser = null, progress = () => {}, str
   const profileMembers = {};
   let accessUserIds = null;
   let accessNote = "";
+  const gaps = []; // strict only: what a read of people could not give, in a sentence for the page
+  let unread = false;
   if (!forUser) {
     progress("Reading… the users' names");
     const userIds = safeIds([...(statuses || []).map((s) => s.UserId), ...assignments.map((a) => a.AssignedId).filter((i) => String(i).startsWith("005"))]);
     try {
-      addUsers(await readInChunks(api, userIds, (list) => `SELECT ${USER_FIELDS} FROM User WHERE Id IN (${list})`, (n) => progress(`Reading… ${fmt(n)} users`)));
-    } catch (e) { warnings.push(`Could not read the user names (${e.message}).`); }
+      addUsers(await readInChunks(api, userIds, (list) => `SELECT ${USER_FIELDS} FROM User WHERE Id IN (${list})`, (n) => progress(`Reading… ${fmt(n)} users`), strict));
+    } catch (e) {
+      warnings.push(`Could not read the user names (${e.message}).`);
+      if (strict) gaps.push("The names of some users could not be read, so some people show without a name and inactive users may not be marked as inactive.");
+    }
 
     // Everyone on an assigned profile is a member, so read each profile's users (active and inactive).
     const profileIds = safeIds(assignments.map((a) => a.AssignedId).filter((i) => String(i).startsWith("00e")));
     try {
-      profiles = Object.fromEntries((await readInChunks(api, profileIds, (list) => `SELECT Id, Name FROM Profile WHERE Id IN (${list})`)).map((p) => [p.Id, p.Name]));
-    } catch (e) { warnings.push(`Could not read the profile names (${e.message}).`); }
+      profiles = Object.fromEntries((await readInChunks(api, profileIds, (list) => `SELECT Id, Name FROM Profile WHERE Id IN (${list})`, () => {}, strict)).map((p) => [p.Id, p.Name]));
+    } catch (e) {
+      warnings.push(`Could not read the profile names (${e.message}).`);
+      if (strict) gaps.push("The names of the profiles could not be read, so they show as \"A profile\".");
+    }
     let readSoFar = users.size;
     for (const pid of profileIds) {
       try {
-        const list = await queryPaged(api, `SELECT ${USER_FIELDS} FROM User WHERE ProfileId = ${soqlString(pid)}`, (n) => progress(`Reading… ${fmt(readSoFar + n)} users`));
+        const list = await queryPaged(api, `SELECT ${USER_FIELDS} FROM User WHERE ProfileId = ${soqlString(pid)}`, (n) => progress(`Reading… ${fmt(readSoFar + n)} users`), { strict });
         readSoFar += list.length;
         addUsers(list);
         profileMembers[pid] = list.map((u) => u.Id);
-      } catch (e) { warnings.push(`Could not read the users of the profile ${profiles[pid] || pid} (${e.message}).`); }
+      } catch (e) {
+        warnings.push(`Could not read the users of the profile ${profiles[pid] || pid} (${e.message}).`);
+        if (strict) gaps.push(`The users of the profile ${profiles[pid] || "with the Id " + pid} could not be read completely, so people who are in a configuration only through this profile are missing from the lists and the counts.`);
+      }
     }
 
     // Who has EAC access, so the ones who are in no configuration can be listed.
     progress("Reading… who has Einstein Activity Capture access");
     const access = await readEacAccessUserIds(api, { onCount: (n) => progress(`Reading… ${fmt(n)} users with access`), strict });
     accessNote = access.note;
+    if (!access.ids && strict) unread = true;
     if (access.ids) {
       accessUserIds = access.ids;
       const inConfig = new Set([...(statuses || []).map((s) => id15(s.UserId)), ...userIds.map(id15), ...Object.values(profileMembers).flat().map(id15)]);
       const need = access.ids.filter((i) => !inConfig.has(id15(i)) && !users.has(id15(i)));
       try {
-        addUsers(await readInChunks(api, need, (list) => `SELECT ${USER_FIELDS} FROM User WHERE Id IN (${list})`));
-      } catch (e) { warnings.push(`Could not read the names of users with access (${e.message}).`); }
+        addUsers(await readInChunks(api, need, (list) => `SELECT ${USER_FIELDS} FROM User WHERE Id IN (${list})`, () => {}, strict));
+      } catch (e) {
+        warnings.push(`Could not read the names of users with access (${e.message}).`);
+        if (strict) { // a list of users in no configuration that lacks some of them must not be drawn
+          accessUserIds = null; unread = true;
+          accessNote = "The names of the users with Einstein Activity Capture access could not be read, so the list of users in no configuration is not shown.";
+        }
+      }
     }
   }
-  const partial = failures.length ? "Part of the Einstein Activity Capture data could not be read, so the list may be incomplete." : "";
-  return { statuses: statuses || [], assignments, configs, users: [...users.values()], profiles, profileMembers, accessUserIds, accessNote, warnings, partial };
+  const main = failures.length ? "Part of the Einstein Activity Capture data could not be read, so the list may be incomplete." : "";
+  const partial = [main, ...gaps].filter(Boolean).join(" ");
+  return { statuses: statuses || [], assignments, configs, users: [...users.values()], profiles, profileMembers, accessUserIds, accessNote, warnings, partial, unread: unread || !!partial };
 }
 
 /** One user's EAC list items for the summary (matched later by configuration name). */

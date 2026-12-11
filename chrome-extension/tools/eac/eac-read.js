@@ -6,8 +6,10 @@
 // The main reads (readEacRaw, readUserEac) are in shared/eac-read.js.
 
 import { chunk } from "../../shared/sfconn.js";
-import { queryPaged, safeIds, EAC_PERMISSION_FIELDS } from "../../shared/eac-read.js";
+import { queryPaged, safeIds, fieldMissing, EAC_PERMISSION_FIELDS } from "../../shared/eac-read.js";
 import { userLookupQueries, permissionQuery, permissionRowFrom, PERMISSION_BATCH, PERMISSION_READ_FAILED } from "./eac-changes.js";
+
+export const PERMISSION_INCOMPLETE = "The permission assignments of these users could not be read completely, so no preview was made: it could leave out permissions that must be removed. Try again.";
 
 /**
  * Look up pasted usernames or emails (issue #42): SELECT only, on User (a WHERE on User is fine; never on the two EAC
@@ -16,7 +18,7 @@ import { userLookupQueries, permissionQuery, permissionRowFrom, PERMISSION_BATCH
 export async function readPastedUsers(api, tokens, { onCount = () => {} } = {}) {
   const out = [];
   for (const soql of userLookupQueries(tokens)) {
-    out.push(...(await queryPaged(api, soql)));
+    out.push(...(await queryPaged(api, soql, () => {}, { strict: true }))); // whole or an error: a short list would call people "not found"
     onCount(out.length);
   }
   return out;
@@ -30,6 +32,7 @@ export async function readPastedUsers(api, tokens, { onCount = () => {} } = {}) 
  */
 export async function readEacPermissionAssignments(api, userIds, { onCount = () => {} } = {}) {
   const [a, b] = EAC_PERMISSION_FIELDS;
+  const tooShort = (e) => Object.assign(new Error(PERMISSION_INCOMPLETE), { cause: e, raw: e?.message || "", incomplete: true });
   const both = `PermissionSet.${a} = true OR PermissionSet.${b} = true`;
   const alone = [`PermissionSet.${a} = true`, `PermissionSet.${b} = true`];
   const byId = new Map();
@@ -40,25 +43,29 @@ export async function readEacPermissionAssignments(api, userIds, { onCount = () 
   let extra = true; // the session and license fields; dropped for good if this org's API version lacks one
   const ask = async (part, cond) => {
     if (extra) {
-      try { return await queryPaged(api, permissionQuery(part, cond, { extra: true })); } catch (e) { first = first || e; extra = false; }
+      try { return await queryPaged(api, permissionQuery(part, cond, { extra: true }), () => {}, { strict: true }); } catch (e) { if (e?.incomplete) throw tooShort(e); first = first || e; extra = false; }
     }
     try {
-      const plain = await queryPaged(api, permissionQuery(part, cond, { extra: false }));
+      const plain = await queryPaged(api, permissionQuery(part, cond, { extra: false }), () => {}, { strict: true });
       unread = true;
       return plain;
     } catch (e) {
+      if (e?.incomplete) throw tooShort(e);
       extra = true; // the plain query fails too, so the extra fields were not the problem (a permission field may be missing)
       throw e;
     }
   };
   for (const part of chunk(safeIds(userIds), PERMISSION_BATCH)) {
     if (!separate) {
-      try { add(await ask(part, both)); continue; } catch (e) { first = e; separate = true; }
+      try { add(await ask(part, both)); continue; } catch (e) { if (e?.incomplete) throw e; first = e; separate = true; }
     }
     // One of the two fields may not exist in this org: ask each alone and use every answer that works.
     let worked = false;
     for (const cond of alone) {
-      try { add(await ask(part, cond)); worked = true; } catch { /* the other field may still work */ }
+      try { add(await ask(part, cond)); worked = true; } catch (e) {
+        if (e?.incomplete) throw e;
+        if (!fieldMissing(e)) { const err = new Error(PERMISSION_READ_FAILED); err.cause = e; err.raw = e?.message || ""; throw err; } // a broken answer is not a field that does not exist
+      }
     }
     if (!worked) {
       const err = new Error(PERMISSION_READ_FAILED);

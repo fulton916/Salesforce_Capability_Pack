@@ -478,9 +478,13 @@ export async function run(test) {
     assert.equal(kindOfRow(rowOf("unknown"), inIt, CONF), "unknownIn");
     assert.equal(kindOfRow(rowOf("unknown"), notIn, CONF), "unknownOut");
     assert.equal(kindOfRow(rowOf("unknown"), null, CONF), "unknownUnchecked");
-    assert.equal(kindOfRow(rowOf("failed"), inIt, CONF), "refused", "a refusal is a refusal whatever is read afterwards");
-    assert.equal(kindOfRow(rowOf("changed"), inIt, CONF), "changed");
-    assert.equal(kindOfRow(rowOf("notsent"), inIt, CONF), "notSent");
+    assert.equal(kindOfRow(rowOf("failed"), inIt, CONF), "refusedIn", "a refusal is never counted as added; if the person is in the configuration now, that is said (not 'refused')");
+    assert.equal(kindOfRow(rowOf("failed"), notIn, CONF), "refused");
+    assert.equal(kindOfRow(rowOf("failed"), null, CONF), "refusedUnchecked");
+    assert.equal(kindOfRow(rowOf("changed"), inIt, CONF), "changedIn");
+    assert.equal(kindOfRow(rowOf("changed"), notIn, CONF), "changed");
+    assert.equal(kindOfRow(rowOf("notsent"), inIt, CONF), "notSentIn");
+    assert.equal(kindOfRow(rowOf("notsent"), notIn, CONF), "notSent");
     assert.equal(kindOfRow(rowOf("skipped", { code: "already" }), inIt, CONF), "already");
     assert.equal(kindOfRow(rowOf("skipped", { code: "otherConfig" }), inIt, CONF), "otherConfig");
     assert.equal(kindOfRow(rowOf("skipped", { code: "inactive" }), inIt, CONF), "inactive");

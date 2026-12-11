@@ -197,14 +197,15 @@ export function createAdder({ el, $, getApi, describeObject, refresh, lockPage, 
     lockPage(false);
     if (current === c) { clearButton(c); c.body.replaceChildren(el("p", { class: "hint", text: "This preview was used. Make a new preview to add more people." })); }
     const head = doneBox.querySelector("h3");
-    if (lostFocus) focusIf(head); else speak(summaryAdd(rows, { stopped: result.stopped, configName: c.plan.targetName }));
+    // The summary is heard once: with the focus on the heading it comes with it (aria-describedby); only when the focus stays where it was, the live region says it.
+    if (!(lostFocus && focusIf(head))) speak(summaryAdd(rows, { stopped: result.stopped, configName: c.plan.targetName }));
     previewAgain(); // the Add list is made again from the lists that were just read: it shows who is still to add, never the old one
   }
 
   function drawResult(rows, { stopped, configName, read, more, part, everyone, last }) {
     const summary = summaryAdd(rows, { stopped, configName });
     const look = needsLook(rows).length;
-    const head = el("h3", { tabindex: "-1", text: `${part}${look ? "Done: some people need a look" : "Done"}` });
+    const head = el("h3", { tabindex: "-1", "aria-describedby": "eacAddSummary", text: `${part}${look ? "Done: some people need a look" : "Done"}` });
     const file = everyone || rows; // with parts the file has every part so far, each person once, with the part number
     const dl = el("button", { type: "button", class: "primary", text: everyone ? (last ? "Download the results of all parts (.csv)" : "Download the results of the parts so far (.csv)") : "Download the results (.csv)", onclick: () => download(`eac_add_results_${new Date().toISOString().slice(0, 16).replace(/[-:T]/g, "")}.csv`, addResultsCsv(file), "text/csv") });
     // a list, not a table: each person is one block that reads the same at 375 px and at 1280 px
@@ -212,7 +213,7 @@ export function createAdder({ el, $, getApi, describeObject, refresh, lockPage, 
       el("strong", { text: r.name }), " ", el("span", { class: r.kind === "added" ? "eac-ok" : "eac-result", text: `${r.result}.` }),
       el("div", { class: "how", text: r.words }),
       r.says ? el("div", { class: "how", text: `Salesforce says: ${r.says}` }) : null)));
-    doneBox.replaceChildren(...[head, el("p", { class: "eac-summary", text: summary }),
+    doneBox.replaceChildren(...[head, el("p", { class: "eac-summary", id: "eacAddSummary", text: summary }),
       last ? el("p", { class: "hint", text: `All parts together: ${summaryAdd(everyone, { stopped, configName })}` }) : null,
       el("p", { class: "hint", text: read ? AFTER_ADD_DONE : "The lists on this page could not be read again. Click Pull data again before you do anything else here." }),
       more ? el("p", { class: "hint", text: "More people are still to be added: a new preview for the next part is below." }) : null,

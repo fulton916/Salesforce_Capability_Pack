@@ -48,7 +48,7 @@ function el(tag, attrs = {}, ...children) {
 
 const state = {
   api: null, demoOrg: null,
-  eac: { rows: [], profileAssignments: [], profileRows: [], noConfig: null, sel: new Map(), plan: null, notFound: [], demoUsers: [], demoPermissions: [], accessNote: "", note: "", config: ALL_CONFIGS, show: "all", search: "", showApi: false, loaded: false, limits: new Map() },
+  eac: { rows: [], profileAssignments: [], profileRows: [], noConfig: null, sel: new Map(), plan: null, notFound: [], demoUsers: [], demoPermissions: [], accessNote: "", note: "", unread: false, config: ALL_CONFIGS, show: "all", search: "", showApi: false, loaded: false, limits: new Map() },
 };
 
 /** Plain wording for a failure. A 401 already has plain wording from sfconn.js. */
@@ -114,6 +114,11 @@ const eac = state.eac;
 const EAC_PAGE = 200; // members drawn per configuration at first; "Show more" adds this many; downloads have everything
 const NO_CONFIG_KEY = "\u0000noConfig";
 
+/** Shown when the lists of who is in which configuration could not be read whole: nothing is drawn rather than a list that might be short. */
+const UNREAD_LISTS_TEXT = "Who is in which configuration could not be read completely (Salesforce's answer was short or broken), so nothing is shown: a list that might be missing people would look complete. Click Pull data to try again.";
+/** In the preview of a change, when part of the page's data could not be read (the note under the counts says which). */
+const UNREAD_PREVIEW_TEXT = "Part of the data on this page could not be read (see the note under the counts), so this list may include people who are in a configuration already, and may leave others out. Check it before you load or save anything.";
+
 async function loadEacRaw() {
   if (DEMO) {
     let raw = await (await fetch("../../samples/eac_all_demo.json")).json();
@@ -140,7 +145,7 @@ async function showEveryone() {
     eac.config = keepConfig(built.rows, eac.config); // Pull data again keeps the chosen configuration if it is still there
     Object.assign(eac, {
       rows: built.rows, profileAssignments: built.profileAssignments, profileRows: built.profileRows, noConfig: built.noConfig,
-      accessNote: raw.accessNote || "", loaded: true, note: raw.partial || "", limits: new Map(),
+      accessNote: raw.accessNote || "", loaded: true, note: raw.partial || "", unread: raw.unread === true, limits: new Map(),
     });
     // A fresh read: the old picks may no longer be true, so start the change again.
     eac.sel = new Map(); eac.notFound = []; eac.plan = null;
@@ -151,7 +156,7 @@ async function showEveryone() {
   } catch (e) {
     $("#eacResult").hidden = true;
     const box = $("#eacError");
-    box.replaceChildren(e?.featureOff ? EAC_OFF_TEXT : plainError(e, "Einstein Activity Capture could not be read. Your user may not have permission to see it. Ask an admin to check."));
+    box.replaceChildren(e?.featureOff ? EAC_OFF_TEXT : e?.incomplete ? UNREAD_LISTS_TEXT : plainError(e, "Einstein Activity Capture could not be read. Your user may not have permission to see it. Ask an admin to check."));
     if (!e?.featureOff && rawOf(e)) box.append(el("details", { class: "tech" }, el("summary", { text: "Technical details" }), el("div", { text: rawOf(e) })));
     box.hidden = false;
   } finally {
@@ -194,6 +199,7 @@ function renderEacSummary() {
   );
   const note = [profileNote(eac.profileAssignments), eac.accessNote, eac.note].filter(Boolean).join(" ");
   $("#eacNote").hidden = !note;
+  $("#eacNote").className = eac.unread ? "eac-warn" : "help"; // a part that could not be read is a warning, not a hint
   $("#eacNote").textContent = note;
   $("#eacCsvNoConfig").hidden = !eac.noConfig?.length; // always everyone with access in no configuration, whatever configuration is chosen
 }
@@ -357,7 +363,7 @@ async function refreshAfterAdd() {
     const raw = await loadEacRaw();
     const built = buildEacRows(raw);
     eac.config = keepConfig(built.rows, eac.config);
-    Object.assign(eac, { rows: built.rows, profileAssignments: built.profileAssignments, profileRows: built.profileRows, noConfig: built.noConfig, accessNote: raw.accessNote || "", loaded: true, note: raw.partial || "", limits: new Map() });
+    Object.assign(eac, { rows: built.rows, profileAssignments: built.profileAssignments, profileRows: built.profileRows, noConfig: built.noConfig, accessNote: raw.accessNote || "", loaded: true, note: raw.partial || "", unread: raw.unread === true, limits: new Map() });
     renderEacSummary();
     drawTargetChoices();
     renderEacGroups();
@@ -468,7 +474,7 @@ async function findPasted() {
     ].filter(Boolean));
   } catch (e) {
     status.textContent = "";
-    out.append(el("p", { class: "eac-bad-text", text: plainError(e, "The names could not be looked up. Your user may not have permission to read users.") }));
+    out.append(el("p", { class: "eac-bad-text", text: e?.incomplete ? "The names could not be looked up completely, so nobody was picked and nobody is said to be missing. Try again." : plainError(e, "The names could not be looked up. Your user may not have permission to read users.") }));
   } finally {
     $("#eacPasteGo").disabled = false;
   }
@@ -538,6 +544,7 @@ function renderPreviewBox(plan) {
   box.className = "eac-preview";
   if (plan.error) { box.append(el("p", { class: "eac-bad-text", text: plan.error })); return; }
   const parts = [el("h4", { text: "Preview" }), el("p", { class: "eac-summary", text: previewSummary(plan) })];
+  if (eac.unread) parts.push(el("div", { class: "eac-warn", text: UNREAD_PREVIEW_TEXT }));
   if (plan.action !== "add") parts.push(el("div", { class: "eac-warn", text: CHANGE_WARNING }), el("p", { class: "help", text: NOT_VERIFIED_NOTE }));
   const users = [...plan.items].sort((x, y) => x.name.localeCompare(y.name));
   if (users.length) {

@@ -86,7 +86,7 @@ export const addRecords = (items, configId) => items.map((i) => ({ AssignedId: i
 /** True when the user is directly in this configuration in these assignment rows. */
 export const inConfiguration = (assignments, userId, configId) => (assignments || []).some((a) => id15(a?.AssignedId) === id15(userId) && id15(a?.ConfigurationId) === id15(configId));
 
-export const RESULT_ORDER = ["added", "acceptedNotShown", "acceptedUnchecked", "unknownIn", "unknownOut", "unknownUnchecked", "expired", "refused", "changed", "notSent", "already", "otherConfig", "inactive"];
+export const RESULT_ORDER = ["added", "acceptedNotShown", "acceptedUnchecked", "unknownIn", "unknownOut", "unknownUnchecked", "expired", "expiredIn", "refused", "refusedIn", "refusedUnchecked", "changed", "changedIn", "notSent", "notSentIn", "already", "otherConfig", "inactive"];
 export const RESULT_WORDS = {
   added: ["Added", "Reading the configuration again shows this person in it."],
   acceptedNotShown: ["Accepted, but not in the configuration", "Salesforce accepted it, but the person does not show up in the configuration yet. Check in Setup, and read again in a minute."],
@@ -95,9 +95,15 @@ export const RESULT_WORDS = {
   unknownOut: ["Answer lost, not in the configuration", "The answer from Salesforce was lost, and the person is not in the configuration (yet). Nothing was sent again. Check in Setup, and read again in a minute, before you try again."],
   unknownUnchecked: ["Answer lost, not checked", "The answer from Salesforce was lost and the configuration could not be read again. Nothing was sent again. Check in Setup before you try again."],
   expired: ["Not added: your login had ended", "Your Salesforce login had ended, so Salesforce did not take this request. Nothing was added. Reload the Salesforce tab, pull the data again and make a new preview."],
+  // These "...In" kinds: the answer to the request says it was not done, but the configuration read afterwards has the person. Only what is known is said.
+  expiredIn: ["Login had ended, but in the configuration now", "Your Salesforce login had ended, so Salesforce did not take this request. The person is in the configuration now, but not because of this request; we cannot say how they got there. Not counted as added."],
   refused: ["Refused by Salesforce", "Salesforce did not add this person."],
+  refusedIn: ["Refused, but in the configuration now", "Salesforce answered that it refused this, but the person is in the configuration now; we cannot say whether this save did it. Not counted as added."],
+  refusedUnchecked: ["Refused, not checked", "Salesforce answered that it refused this, but the configuration could not be read again, so we cannot say whether the person is in it. Check in Setup."],
   changed: ["Not sent: changed since the preview", "This person changed after the preview (someone else, or your org's automation), so they were not sent."],
+  changedIn: ["Not sent, but in the configuration now", "This person changed after the preview, so they were not sent. They are in the configuration now, but not because of this save; we cannot say how they got there. Not counted as added."],
   notSent: ["Not sent", "This person was not sent."],
+  notSentIn: ["Not sent, but in the configuration now", "This person was not sent. They are in the configuration now, but not because of this save; we cannot say how they got there. Not counted as added."],
   already: ["Already in it", "Already in this configuration: nothing to do."],
   otherConfig: ["In another configuration", "In another configuration, so not added here. Use Move to change that."],
   inactive: ["Inactive", "Inactive user: not added."],
@@ -113,9 +119,13 @@ const refusal = (r) => (r.errors?.length ? r.errors.map((e) => e.message).filter
 export function kindOfRow(row, after, configId) {
   switch (row.status) {
     case "skipped": return ROW_KIND[row.code] || "notSent";
-    case "changed": return "changed";
-    case "failed": return row.expired === true ? "expired" : "refused";
-    case "notsent": return "notSent";
+    case "changed": return after !== null && inConfiguration(after, row.userId, configId) ? "changedIn" : "changed";
+    case "failed": {
+      const here = after !== null && inConfiguration(after, row.userId, configId);
+      if (row.expired === true) return here ? "expiredIn" : "expired";
+      return after === null ? "refusedUnchecked" : here ? "refusedIn" : "refused";
+    }
+    case "notsent": return after !== null && inConfiguration(after, row.userId, configId) ? "notSentIn" : "notSent";
     case "saved": return after === null ? "acceptedUnchecked" : inConfiguration(after, row.userId, configId) ? "added" : "acceptedNotShown";
     case "unknown": return after === null ? "unknownUnchecked" : inConfiguration(after, row.userId, configId) ? "unknownIn" : "unknownOut";
     default: return "notSent";
@@ -126,8 +136,8 @@ export function kindOfRow(row, after, configId) {
 export function judgeAdd({ result, configId, after, skipped = [], part = null }) {
   const rows = result.rows.map((r) => {
     const kind = kindOfRow(r, after, configId), [result_, words] = RESULT_WORDS[kind];
-    const extra = kind === "changed" || kind === "notSent" ? (r.reason || "").replace(/^Changed since the preview, not added\.\s*/, "") : "";
-    return { name: r.name, userId: r.userId, kind, result: result_, words: extra && kind === "changed" ? `${words} ${extra}` : extra && kind === "notSent" ? `${words} ${extra}` : words, says: kind === "refused" ? refusal(r) : "", ...(part ? { part } : {}) };
+    const extra = kind === "changed" || kind === "notSent" || kind === "notSentIn" ? (r.reason || "").replace(/^Changed since the preview, not added\.\s*/, "") : "";
+    return { name: r.name, userId: r.userId, kind, result: result_, words: extra && kind === "changed" ? `${words} ${extra}` : extra && (kind === "notSent" || kind === "notSentIn") ? `${words} ${extra}` : words, says: kind === "refused" || kind === "refusedIn" || kind === "refusedUnchecked" ? refusal(r) : "", ...(part ? { part } : {}) };
   });
   const seen = new Set(rows.map((r) => id15(r.userId)));
   for (const s of skipped) {
@@ -156,9 +166,14 @@ export function summaryAdd(rows, { stopped = null, configName = "" } = {}) {
   more("unknownOut", "with a lost answer, not in the configuration");
   more("unknownUnchecked", "with a lost answer, not checked");
   more("expired", "not added because your login had ended");
+  more("expiredIn", "not taken by Salesforce because your login had ended, but in the configuration now");
+  more("refusedIn", "refused by Salesforce but in the configuration now");
+  more("refusedUnchecked", "refused by Salesforce, not checked");
   more("refused", "refused by Salesforce");
   more("changed", "not sent because they changed since the preview");
+  more("changedIn", "not sent because they changed since the preview, but in the configuration now");
   more("notSent", "not sent");
+  more("notSentIn", "not sent, but in the configuration now");
   more("already", "already in it");
   more("otherConfig", "in another configuration");
   more("inactive", "inactive");
