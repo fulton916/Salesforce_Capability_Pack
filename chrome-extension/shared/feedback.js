@@ -29,6 +29,7 @@ export const FEEDBACK_TOOLS = {
   cases: "Why does this case have this owner? (extension)",
   query: "Run a query (SOQL) (extension)",
   import: "Import or update records (extension)",
+  recent: "What changed recently, with package.xml (extension)",
   menu: "Extension menu / other",
 };
 

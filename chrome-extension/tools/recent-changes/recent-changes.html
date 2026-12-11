@@ -1,0 +1,122 @@
+<!doctype html>
+<!-- Copyright (c) 2026 Sean R Fulton. All rights reserved. No permission is granted to use, copy, modify,
+     or distribute this software without written permission. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>What changed recently, with package.xml</title>
+<link rel="stylesheet" href="../../shared/pack.css">
+<link rel="stylesheet" href="../../shared/user-picker.css">
+<link rel="stylesheet" href="recent-changes.css">
+</head>
+<body>
+<header class="top">
+  <h1>What changed recently, with package.xml</h1>
+  <div class="org" id="org">Not connected</div>
+  <div class="feedback-links" id="feedback" aria-label="Feedback"></div>
+</header>
+
+<main>
+  <section class="panel" id="demoHints" hidden>
+    <h2 class="step">Things to try in this demo</h2>
+    <ul class="demo-hints" id="demoHintList"></ul>
+  </section>
+
+  <section class="panel" id="readPanel">
+    <h2 class="step">What changed, and when?</h2>
+    <div class="readrow">
+      <div class="field">
+        <label class="pick-label" for="period">When</label>
+        <select id="period" disabled></select>
+      </div>
+      <div class="field" id="datesBox" hidden>
+        <label class="pick-label" for="dateFrom">From</label>
+        <input type="date" id="dateFrom">
+      </div>
+      <div class="field" id="datesBox2" hidden>
+        <label class="pick-label" for="dateTo">To (this day is included)</label>
+        <input type="date" id="dateTo">
+      </div>
+      <div class="field person">
+        <label class="pick-label" for="personInput">Changed last by <span class="optional">(optional, empty means everyone)</span></label>
+        <div class="combo">
+          <input type="text" id="personInput" class="psg-input" role="combobox" aria-expanded="false" aria-autocomplete="list" aria-controls="personList" autocomplete="off" placeholder="Name, username or email">
+          <ul class="psg-list" id="personList" role="listbox" hidden></ul>
+        </div>
+        <div id="personError" class="error" role="alert" hidden></div>
+      </div>
+      <div class="actions">
+        <button id="read" class="primary" disabled>Find what changed</button>
+        <button id="stop" hidden>Stop</button>
+      </div>
+    </div>
+    <p class="hint" id="periodNote"></p>
+    <p id="progress" role="status"></p>
+    <div id="error" class="error" role="alert" hidden></div>
+    <details class="how" open>
+      <summary>What to know before you trust the list</summary>
+      <ul id="limitList"></ul>
+    </details>
+  </section>
+
+  <section id="results" hidden>
+    <div class="panel">
+      <div class="alert partial" id="problemBox" role="alert" hidden>
+        <p id="problemLine"></p>
+        <ul id="problemList"></ul>
+      </div>
+
+      <div class="filters">
+        <div class="field">
+          <label class="pick-label" for="typeFilter">Kind of component</label>
+          <select id="typeFilter"></select>
+        </div>
+        <div class="field grow">
+          <label class="pick-label" for="textFilter">Words to look for</label>
+          <input type="search" id="textFilter" autocomplete="off" placeholder="Part of a label, API name, object or person">
+        </div>
+      </div>
+      <div class="ticks">
+        <label class="check" id="installedRow"><input type="checkbox" id="showInstalled"> <span id="installedText">Show components from installed packages</span></label>
+      </div>
+
+      <p class="statusline" id="status" role="status"></p>
+      <p id="canLine" role="status"></p>
+      <p class="hint" id="coverageLine"></p>
+
+      <div class="actionrow">
+        <button id="tickShown">Tick everything shown</button>
+        <button id="untickAll">Untick everything</button>
+        <span class="sep"></span>
+        <button id="copyXml" class="primary">Copy package.xml</button>
+        <button id="downloadXml">Download package.xml</button>
+        <button id="csv">Download the list (CSV for Excel)</button>
+        <button id="copyList">Copy the list shown</button>
+        <span id="copied" role="status"></span>
+      </div>
+      <p class="hint" id="tickLine" role="status"></p>
+      <div id="copyFallback" hidden>
+        <p class="hint">Your browser did not allow copying. Select all and copy it yourself.</p>
+        <textarea id="copyText" rows="8" readonly spellcheck="false" aria-label="Text to copy"></textarea>
+      </div>
+      <details class="how" id="xmlPreview">
+        <summary id="xmlSummary">The package.xml (nothing ticked yet)</summary>
+        <textarea id="xmlText" rows="12" readonly spellcheck="false" aria-label="The package.xml"></textarea>
+      </details>
+
+      <p id="empty" class="empty" hidden></p>
+      <div id="groups"></div>
+
+      <details class="how" id="notCovered">
+        <summary>Kinds of component this page does not cover</summary>
+        <ul id="notCoveredList"></ul>
+      </details>
+    </div>
+  </section>
+
+  <p class="footer">This page only reads your org (it never changes anything and saves nothing). The package.xml is text this page builds from the names you ticked; to use it, retrieve or deploy with Salesforce CLI, Workbench or your IDE.</p>
+</main>
+<script type="module" src="recent-changes.js"></script>
+</body>
+</html>

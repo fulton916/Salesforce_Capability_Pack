@@ -32,6 +32,7 @@ body:
         - Why can't this user log in? (extension)
         - Run a query (SOQL) (extension)
         - Import or update records (extension)
+        - What changed recently, with package.xml (extension)
         - Extension menu / other
         - sf-country-state-codes
         - sf-safe-translation-push

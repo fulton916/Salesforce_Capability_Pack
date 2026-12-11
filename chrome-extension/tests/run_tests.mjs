@@ -60,6 +60,7 @@ await (await import("./query_tests.mjs")).run(test);
 await (await import("./import_records_tests.mjs")).run(test);
 await (await import("./import_records_create_tests.mjs")).run(test);
 await (await import("./import_records_ids_tests.mjs")).run(test);
+await (await import("./recent_changes_tests.mjs")).run(test);
 await (await import("./settings_tests.mjs")).run(test);
 await (await import("./dev_server_tests.mjs")).run(test);
 await (await import("./release_tests.mjs")).run(test);
