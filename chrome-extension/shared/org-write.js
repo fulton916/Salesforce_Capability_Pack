@@ -313,15 +313,30 @@ function connect(api) {
     if (!ok) { const err = Array.isArray(body) ? body[0] : body; throw new SalesforceError(status === 401 ? "Your Salesforce session has expired. Reload the Salesforce tab, then try again." : err?.message || text || `HTTP ${status}`, { status, errorCode: err?.errorCode }); }
     return body;
   };
+  // A read is the whole answer or an error. Every page must be an object with a list of records (each an object) and `done` exactly true or false;
+  // not done needs a next address of the usual shape that was not used before; a total that is a number must equal the rows read; no more than
+  // MAX_PAGES pages. Anything else is "could not be read": a partial answer must never look like a short but complete one.
+  const unfinished = () => new Error("The answer from Salesforce was not complete.");
+  const checkPage = (p) => {
+    if (!p || typeof p !== "object" || Array.isArray(p) || !Array.isArray(p.records) || (p.done !== true && p.done !== false)) throw unfinished();
+    if (p.totalSize !== undefined && p.totalSize !== null && (!Number.isInteger(p.totalSize) || p.totalSize < 0)) throw unfinished();
+    for (const r of p.records) if (!r || typeof r !== "object" || Array.isArray(r)) throw unfinished();
+  };
   const query = async (soql) => {
     let page = await get(`/services/data/v${apiVersion}/query/?q=${encodeURIComponent(soql)}`);
-    const records = [...(page?.records || [])];
-    for (let pages = 1; page?.nextRecordsUrl && !page.done; pages++) {
+    checkPage(page);
+    const total = page.totalSize ?? null, records = [...page.records], used = new Set();
+    for (let pages = 1; !page.done; pages++) {
       if (pages >= MAX_PAGES) throw new Error("Too many pages");
-      if (typeof page.nextRecordsUrl !== "string" || !NEXT_PAGE.test(page.nextRecordsUrl)) throw new Error("Unexpected next page address");
-      page = await get(page.nextRecordsUrl);
-      records.push(...(page?.records || []));
+      const next = page.nextRecordsUrl;
+      if (typeof next !== "string" || !NEXT_PAGE.test(next) || used.has(next)) throw unfinished();
+      used.add(next);
+      page = await get(next);
+      checkPage(page);
+      if ((page.totalSize ?? null) !== total) throw unfinished();
+      records.push(...page.records);
     }
+    if (total !== null && records.length !== total) throw unfinished();
     return { records };
   };
   return Object.freeze({ base, sessionId, apiVersion, send, get, query, describe: (object) => get(`/services/data/v${apiVersion}/sobjects/${object}/describe/`) });
@@ -335,7 +350,8 @@ const SOQL_FIELD = (n) => NAME.test(n);
 async function readRecords(conn, object, ids, fields) {
   const out = new Map();
   for (const part of chunk(ids, 100)) {
-    const { records } = await conn.query(`SELECT ${fields.join(", ")} FROM ${object} WHERE Id IN (${part.map(soqlString).join(", ")})`);
+    let records;
+    try { ({ records } = await conn.query(`SELECT ${fields.join(", ")} FROM ${object} WHERE Id IN (${part.map(soqlString).join(", ")})`)); } catch { throw new WriteError("NO_READ", "The records could not be read completely, so nothing can be shown for confirmation or saved."); }
     for (const r of records) out.set(key15(r.Id), r);
   }
   return out;
@@ -569,8 +585,11 @@ async function readAddState(conn, spec, userIds) {
       for (const u of records) people.set(key15(u.Id), u);
     }
     const { records: assignments } = await conn.query(`SELECT Id, AssignedId, ConfigurationId FROM ${spec.object}`);
+    // A row that names no user or no configuration belongs to nobody known, so whether someone is "in no configuration" cannot be told from this
+    // read (that row might be theirs). Fail closed: no preview and no save from such a read.
+    if (assignments.some((a) => typeof a.AssignedId !== "string" || !a.AssignedId || typeof a.ConfigurationId !== "string" || !a.ConfigurationId)) throw new Error("an assignment that belongs to nobody known");
     return { people, assignments };
-  } catch { throw new WriteError("NO_READ", "Who these people are, or who is in the configurations now, could not be read, so nothing can be shown for confirmation or saved."); }
+  } catch { throw new WriteError("NO_READ", "Who these people are, or who is in the configurations now, could not be read completely, so nothing can be shown for confirmation or saved."); }
 }
 
 /** What to do with one user right now: { status: "change" | "unchanged" | "blocked", code, reason, who }. `who` is null when the user cannot be read. */
@@ -830,7 +849,7 @@ async function run(st, { onProgress, shouldStop, timeoutMs }) {
         const { reason, ...rest } = keepErrors(verdict.errors);
         setRows(send, "failed", `Salesforce refused the whole request, nothing in this group was saved. ${reason}`, rest);
       } else if (verdict.kind === "expired") {
-        setRows(send, "failed", "Your Salesforce login has expired, nothing in this group was saved. Reload the Salesforce tab and make a new preview.");
+        setRows(send, "failed", "Your Salesforce login has expired, nothing in this group was saved. Reload the Salesforce tab and make a new preview.", { expired: true }); // the flag lets a page say what it was; the words are what the other tools show
         stop("your Salesforce login expired", gi + 1); settled += idxs.length; say(); break;
       } else {
         await settleUnknown(st, out, send, types);

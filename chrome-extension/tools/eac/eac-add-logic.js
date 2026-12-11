@@ -24,6 +24,12 @@ export const BUTTON_TEXT = "Add these people from here";
 export const FOOTER_READ_ONLY = "Read-only: this page only reads from your org and never changes anything. Changes are prepared as text for you to load yourself. Nothing about the users is saved.";
 export const FOOTER_CHANGES = "This page reads from your org. Because \"Allow changes to Salesforce\" is on in Settings, it can also add the people on the Add list to one configuration, but only after a preview and your confirmation. Move and Remove are only prepared as text for you to load yourself. Nothing about the users is saved here.";
 export const AFTER_ADD_DONE = "The lists on this page were read again, so they show who is in the configuration now.";
+export const AGAIN_TEXT = "Yes, add these people again: they may be added twice";
+export const COMPARED_TEXT = "I compared this Id with the one in Setup";
+export const COMPARE_FIRST_TEXT = "Tick the box that says you compared the configuration Id with Setup first. Nothing was prepared.";
+/** The line about people sent earlier in this visit who are not in the configuration (yet): not offered again, so nobody is added twice. */
+export const HELD_TEXT = (n, pulled) => `${num(n)} ${n === 1 ? "person was" : "people were"} sent earlier in this visit and ${n === 1 ? "is" : "are"} still not shown in the configuration (or the answer was lost), so ${n === 1 ? "this person is" : "they are"} not offered again here: ${n === 1 ? "they" : "they"} may be in the configuration already, and sending again could add ${n === 1 ? "them" : "them"} twice. ${pulled ? "The lists were pulled again since. If you checked in Setup that they are not in it, tick the box to offer them again." : "Click Pull data again to read the org first; after that you can choose to offer them again."}`;
+export const OFFERED_TEXT = (n) => `${num(n)} ${n === 1 ? "person was" : "people were"} sent earlier in this visit and ${n === 1 ? "is" : "are"} offered again because you ticked the box below: ${n === 1 ? "they" : "they"} may be added twice.`;
 export const NEXT_PART_TEXT = (done, total) => `Part ${done} of ${total} is done. The next part is below, with a new preview.`;
 
 /** Why the button is not offered, or null. `access`: null (not asked yet), { state: "checking" } or { state: "read", can: {ok, why} } or { state: "unreadable" }. */
@@ -49,13 +55,38 @@ export function partLine({ done = 0, left }) {
   return { text: `${left > MAX_PART || done > 0 ? `More than ${MAX_PART} people go in parts of ${MAX_PART}, one part per save.` : ""} This is part ${done + 1} of ${total}: ${people(size)}.`.trim(), part: done + 1, total, size };
 }
 
+/** Takes out of an Add plan the people a save was already sent for in this visit (`isHeld(configId, userId)`), unless `again` (only offered after the page
+ *  was pulled again, and ticked). `plan.held` lists them either way (so the tick can be undone); `plan.heldBack` says they were left out. Changes the plan. */
+export function holdBack(plan, isHeld, { again = false } = {}) {
+  plan.held = []; plan.heldBack = false;
+  if (!plan || plan.action !== "add" || !plan.targetId || !Array.isArray(plan.items)) return plan;
+  const kept = [];
+  for (const i of plan.items) (isHeld(plan.targetId, i.userId) ? plan.held : kept).push(i);
+  if (plan.held.length && again !== true) { plan.items = kept; plan.heldBack = true; }
+  return plan;
+}
+
+/** An Id in groups of five characters, to compare by eye ("063A1 b2C3d 4E5f6 AAA"). Spaces are for reading only. */
+export const groupedId = (id) => String(id ?? "").replace(/(.{5})(?=.)/g, "$1 ");
+
+/** What the Add part and the preview say about the configuration. `needsTick`: a typed Id nobody is in cannot be checked by this page, so a tick that it was compared is needed. */
+export function targetNote(plan) {
+  if (!plan || plan.action !== "add" || plan.typedTarget !== true) return { text: "", needsTick: false, tick: "" };
+  const n = Number(plan.targetUsers) || 0;
+  if (plan.targetKnown) return { text: n > 0 ? `${num(n)} ${n === 1 ? "user is" : "users are"} in a configuration with this Id now: ${plan.targetName}.` : `A configuration with this Id is on this page now (a profile is assigned to it): ${plan.targetName}.`, needsTick: false, tick: "" };
+  return {
+    text: `Nobody is in a configuration with this Id now, and this page cannot check that the configuration exists. Compare the Id with Setup (Einstein Activity Capture, Configurations; open the configuration and read its Id). The Id in groups of five, for comparing by eye: ${groupedId(plan.targetId)}`,
+    needsTick: true, tick: COMPARED_TEXT,
+  };
+}
+
 /** The records the action takes for these items (`items`: { userId } from planChange) and one configuration. */
 export const addRecords = (items, configId) => items.map((i) => ({ AssignedId: i.userId, ConfigurationId: configId }));
 
 /** True when the user is directly in this configuration in these assignment rows. */
 export const inConfiguration = (assignments, userId, configId) => (assignments || []).some((a) => id15(a?.AssignedId) === id15(userId) && id15(a?.ConfigurationId) === id15(configId));
 
-export const RESULT_ORDER = ["added", "acceptedNotShown", "acceptedUnchecked", "unknownIn", "unknownOut", "unknownUnchecked", "refused", "changed", "notSent", "already", "otherConfig", "inactive"];
+export const RESULT_ORDER = ["added", "acceptedNotShown", "acceptedUnchecked", "unknownIn", "unknownOut", "unknownUnchecked", "expired", "refused", "changed", "notSent", "already", "otherConfig", "inactive"];
 export const RESULT_WORDS = {
   added: ["Added", "Reading the configuration again shows this person in it."],
   acceptedNotShown: ["Accepted, but not in the configuration", "Salesforce accepted it, but the person does not show up in the configuration yet. Check in Setup, and read again in a minute."],
@@ -63,6 +94,7 @@ export const RESULT_WORDS = {
   unknownIn: ["Answer lost, in the configuration now", "The answer from Salesforce was lost. The person is in the configuration now, but we cannot say whether this save did it. Nothing was sent again."],
   unknownOut: ["Answer lost, not in the configuration", "The answer from Salesforce was lost, and the person is not in the configuration (yet). Nothing was sent again. Check in Setup, and read again in a minute, before you try again."],
   unknownUnchecked: ["Answer lost, not checked", "The answer from Salesforce was lost and the configuration could not be read again. Nothing was sent again. Check in Setup before you try again."],
+  expired: ["Not added: your login had ended", "Your Salesforce login had ended, so Salesforce did not take this request. Nothing was added. Reload the Salesforce tab, pull the data again and make a new preview."],
   refused: ["Refused by Salesforce", "Salesforce did not add this person."],
   changed: ["Not sent: changed since the preview", "This person changed after the preview (someone else, or your org's automation), so they were not sent."],
   notSent: ["Not sent", "This person was not sent."],
@@ -82,7 +114,7 @@ export function kindOfRow(row, after, configId) {
   switch (row.status) {
     case "skipped": return ROW_KIND[row.code] || "notSent";
     case "changed": return "changed";
-    case "failed": return "refused";
+    case "failed": return row.expired === true ? "expired" : "refused";
     case "notsent": return "notSent";
     case "saved": return after === null ? "acceptedUnchecked" : inConfiguration(after, row.userId, configId) ? "added" : "acceptedNotShown";
     case "unknown": return after === null ? "unknownUnchecked" : inConfiguration(after, row.userId, configId) ? "unknownIn" : "unknownOut";
@@ -91,17 +123,17 @@ export function kindOfRow(row, after, configId) {
 }
 
 /** Every person of a run, one line each: [{ name, userId, kind, result, words, says }]. `skipped`: the page's own plan.skipped ({name, code, detail}), listed after the people that were sent. */
-export function judgeAdd({ result, configId, after, skipped = [] }) {
+export function judgeAdd({ result, configId, after, skipped = [], part = null }) {
   const rows = result.rows.map((r) => {
     const kind = kindOfRow(r, after, configId), [result_, words] = RESULT_WORDS[kind];
     const extra = kind === "changed" || kind === "notSent" ? (r.reason || "").replace(/^Changed since the preview, not added\.\s*/, "") : "";
-    return { name: r.name, userId: r.userId, kind, result: result_, words: extra && kind === "changed" ? `${words} ${extra}` : extra && kind === "notSent" ? `${words} ${extra}` : words, says: kind === "refused" ? refusal(r) : "" };
+    return { name: r.name, userId: r.userId, kind, result: result_, words: extra && kind === "changed" ? `${words} ${extra}` : extra && kind === "notSent" ? `${words} ${extra}` : words, says: kind === "refused" ? refusal(r) : "", ...(part ? { part } : {}) };
   });
   const seen = new Set(rows.map((r) => id15(r.userId)));
   for (const s of skipped) {
     const kind = SKIP_KIND[s.code] || "notSent", [result_, words] = RESULT_WORDS[kind];
     if (s.userId && seen.has(id15(s.userId))) continue;
-    rows.push({ name: s.name, userId: s.userId || "", kind, result: result_, words: s.detail ? `${words} (${s.detail})` : words, says: "" });
+    rows.push({ name: s.name, userId: s.userId || "", kind, result: result_, words: s.detail ? `${words} (${s.detail})` : words, says: "", ...(part ? { part } : {}) });
   }
   return rows;
 }
@@ -123,6 +155,7 @@ export function summaryAdd(rows, { stopped = null, configName = "" } = {}) {
   more("unknownIn", "with a lost answer, in the configuration now");
   more("unknownOut", "with a lost answer, not in the configuration");
   more("unknownUnchecked", "with a lost answer, not checked");
+  more("expired", "not added because your login had ended");
   more("refused", "refused by Salesforce");
   more("changed", "not sent because they changed since the preview");
   more("notSent", "not sent");
@@ -132,9 +165,20 @@ export function summaryAdd(rows, { stopped = null, configName = "" } = {}) {
   return `${parts.join(". ")}.${stopped ? ` The save stopped because ${stopped}.` : ""}`;
 }
 
-/** The results as a CSV (text): one line per person. */
+/** The rows of the parts so far plus a new part's: each person once (a newer line replaces an older one for the same person, in the older place). */
+export function collectParts(before, rows) {
+  const out = [...before], at = new Map(out.map((r, i) => [r.userId ? id15(r.userId) : `name:${r.name}`, i]));
+  for (const r of rows) {
+    const k = r.userId ? id15(r.userId) : `name:${r.name}`;
+    if (at.has(k)) out[at.get(k)] = r; else { at.set(k, out.length); out.push(r); }
+  }
+  return out;
+}
+
+/** The results as a CSV (text): one line per person, with a Part column when the people were added in parts. */
 export function addResultsCsv(rows) {
-  return toCsv([["Person", "User Id", "Result", "What it means", "Salesforce says"], ...rows.map((r) => [r.name, r.userId, r.result, r.words, r.says])]);
+  const parts = rows.some((r) => r.part);
+  return toCsv([[...(parts ? ["Part"] : []), "Person", "User Id", "Result", "What it means", "Salesforce says"], ...rows.map((r) => [...(parts ? [r.part ?? ""] : []), r.name, r.userId, r.result, r.words, r.says])]);
 }
 
 /** Which people still need a look (anything but added and the three "nothing to do" kinds). */

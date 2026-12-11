@@ -55,7 +55,8 @@ export function createEacOrg(opts = {}) {
       reads.users++;
       const ids = [...where.matchAll(/'([^']*)'/g)].map((x) => x[1]);
       opts.beforeRead?.(reads.users, "users", ids);
-      return json(200, { totalSize: 0, done: true, records: pick(ids.map((id) => users.find((u) => key15(u.Id) === key15(id))).filter(Boolean)) });
+      const found = pick(ids.map((id) => users.find((u) => key15(u.Id) === key15(id))).filter(Boolean));
+      return json(200, { totalSize: found.length, done: true, records: found });
     }
     if (from === "UserEmailCalendarSync") {
       if (where || /COUNT\(/i.test(sel)) return json(where ? 500 : 200, where ? [{ message: "An unexpected error occurred (made up: a WHERE on this object)", errorCode: "UNKNOWN_EXCEPTION" }] : { totalSize: 0, done: true, records: [] }); // the real object answers these wrongly

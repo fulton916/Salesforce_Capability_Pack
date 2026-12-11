@@ -8,7 +8,7 @@ import { readPastedUsers, readEacPermissionAssignments } from "./eac-read.js";
 import {
   ACTION_LIST, ACTIONS, CONFIG_ID_HELP, CONFIG_ID_BAD, CHANGE_WARNING, NO_UNDO_ADD, AFTER_STEP, INSPECTOR_UNVERIFIED, READ_ONLY_NOTE,
   NOT_VERIFIED_NOTE, MOVE_ORDER_NOTE, MOVE_UNDO_NOTE, PROFILE_ASSIGNMENT_NOTE, GIVE_BACK_NOTE,
-  validConfigId, inspectorSteps, parsePasted, matchPasted, knownConfigs, entryFromRow, entryFromUser, entryFromRecord, entryKey,
+  validConfigId, configIdFault, inspectorSteps, parsePasted, matchPasted, knownConfigs, entryFromRow, entryFromUser, entryFromRecord, entryKey,
   FLAGS_UNREAD_NOTE, planChange, planUserCount, planRemovalCount, involvedPermissions, permissionWarning, permissionRowFrom, skipGroups, skipHelp, previewSummary,
   outputFor, changeFileName, copyWithFallback, duplicatesText,
 } from "./eac-changes.js";
@@ -19,6 +19,7 @@ import {
 } from "../../shared/eac-logic.js";
 import { startLiveReload } from "../../shared/livereload.js";
 import { createAdder } from "./eac-add.js";
+import { holdBack, HELD_TEXT, OFFERED_TEXT, AGAIN_TEXT } from "./eac-add-logic.js";
 import { createDemoEacOrg, demoRawFrom, DEMO_HINTS } from "./eac-demo-org.js";
 import { issueUrl, FEEDBACK_TOOLS, versionText } from "../../shared/feedback.js";
 
@@ -125,11 +126,12 @@ async function loadEacRaw() {
     eac.demoPermissions = raw.permissionAssignments || [];
     return raw;
   }
-  return readEacRaw(state.api, { progress: (t) => { $("#eacProgress").textContent = t; } });
+  return readEacRaw(state.api, { strict: true, progress: (t) => { $("#eacProgress").textContent = t; } }); // strict: a partial answer is an error here, never a shorter list
 }
 
 async function showEveryone() {
   $("#eacError").hidden = true;
+  const hadFocus = document.activeElement === $("#eacLoad"); // a button that is switched off while it reads drops the focus: it goes back to it afterwards
   $("#eacLoad").disabled = true;
   $("#eacProgress").textContent = "Reading…";
   try {
@@ -142,7 +144,8 @@ async function showEveryone() {
     });
     // A fresh read: the old picks may no longer be true, so start the change again.
     eac.sel = new Map(); eac.notFound = []; eac.plan = null;
-    adder.drop({ forget: true }); // an old preview is never saved after new data was read; people sent earlier are read, not remembered
+    adder.drop(); // an old preview is never saved after new data was read
+    adder.pulledAgain(); // people sent earlier stay held back; they can be offered again now, but only on a tick (see the preview)
     $("#eacPreviewBox").hidden = true; $("#eacPasteResult").replaceChildren(); $("#eacPasteStatus").textContent = "";
     renderEac();
   } catch (e) {
@@ -155,6 +158,7 @@ async function showEveryone() {
     $("#eacLoad").disabled = false;
     $("#eacLoad").textContent = eac.loaded ? "Pull data again" : "Pull data";
     $("#eacProgress").textContent = "";
+    if (hadFocus && (!document.activeElement || document.activeElement === document.body)) $("#eacLoad").focus();
   }
 }
 
@@ -211,20 +215,21 @@ const addSel = (entry) => { eac.sel.set(entryKey(entry), entry); selectionChange
 
 function memberTable(rows, limit) {
   const head = ["", "Name", "Username", "Email", "Active", "How assigned", "Connection status", "Contacts synced", "Events synced"];
+  // each cell carries its column's name (data-label): on a narrow screen a row is one block and the name is drawn in front of each value
   const body = rows.slice(0, limit).map((r) => el("tr", {},
     el("td", { class: "eac-pick" }, pickBox(entryFromRow(r))),
-    el("td", { class: "item", text: r.name }),
-    el("td", { class: "how", text: r.username }),
-    el("td", { class: "how", text: r.email }),
-    el("td", {}, r.isActive ? "Yes" : el("span", { class: "eac-bad", text: INACTIVE_TEXT })),
-    el("td", { text: assignedText(r) }),
-    el("td", {},
+    el("td", { class: "item", "data-label": head[1], text: r.name }),
+    el("td", { class: "how", "data-label": head[2], text: r.username }),
+    el("td", { class: "how", "data-label": head[3], text: r.email }),
+    el("td", { "data-label": head[4] }, r.isActive ? "Yes" : el("span", { class: "eac-bad", text: INACTIVE_TEXT })),
+    el("td", { "data-label": head[5], text: assignedText(r) }),
+    el("td", { "data-label": head[6] },
       el("span", { class: r.connected ? "eac-ok" : "eac-bad", text: r.statusText }),
       r.nothingSynced ? el("div", { class: "eac-flag", text: flagText({ isActive: true, nothingSynced: true }) }) : null,
       r.recommendedTitle ? el("div", { class: "how", text: r.recommendedTitle }) : null,
       eac.showApi && r.hasRow ? el("div", { class: "api", text: r.status || "(blank)" }) : null),
-    el("td", { text: syncCell(r, r.contactsSynced) }),
-    el("td", { text: syncCell(r, r.eventsSynced) })));
+    el("td", { "data-label": head[7], text: syncCell(r, r.contactsSynced) }),
+    el("td", { "data-label": head[8], text: syncCell(r, r.eventsSynced) })));
   return el("div", { class: "tablewrap" }, el("table", {}, el("thead", {}, el("tr", {}, head.map((h) => el("th", {}, h)))), el("tbody", {}, body)));
 }
 
@@ -252,7 +257,7 @@ function configSection(group, total) {
 function noConfigSection(list) {
   const limit = eac.limits.get(NO_CONFIG_KEY) || EAC_PAGE;
   const head = ["", "Name", "Username", "Email", "Active"];
-  const body = list.slice(0, limit).map((u) => el("tr", {}, el("td", { class: "eac-pick" }, pickBox(entryFromUser(u))), el("td", { class: "item", text: u.name }), el("td", { class: "how", text: u.username }), el("td", { class: "how", text: u.email }), el("td", { text: u.isActive ? "Yes" : "No" })));
+  const body = list.slice(0, limit).map((u) => el("tr", {}, el("td", { class: "eac-pick" }, pickBox(entryFromUser(u))), el("td", { class: "item", "data-label": head[1], text: u.name }), el("td", { class: "how", "data-label": head[2], text: u.username }), el("td", { class: "how", "data-label": head[3], text: u.email }), el("td", { "data-label": head[4], text: u.isActive ? "Yes" : "No" })));
   const total = eac.noConfig.length;
   return el("div", { class: "eac-group" },
     el("div", { class: "eac-group-head" },
@@ -371,6 +376,7 @@ const adder = createAdder({
 function selectionChanged() {
   eac.plan = null;
   adder.drop(); // another list, configuration or kind of change: an old preview can no longer be saved
+  adder.setOfferAgain(false); // the tick "add these people again" is for one preview, not for the next pick
   $("#eacPreviewBox").hidden = true;
   const n = eac.sel.size;
   $("#eacSelCount").textContent = `${num(n)} ${n === 1 ? "row" : "rows"} picked`;
@@ -388,7 +394,7 @@ function renderTargetHelp() {
   if (typed) {
     box.append(CONFIG_ID_HELP);
     const t = $("#eacTargetId").value.trim();
-    if (t && !validConfigId(t)) box.append(el("div", { class: "eac-bad-text", text: CONFIG_ID_BAD }));
+    if (t && configIdFault(t)) box.append(el("div", { class: "eac-bad-text", text: configIdFault(t) }));
   } else {
     box.append("Configurations with no users are not in this list. To use one, choose “A configuration Id I type” and paste its Id.");
   }
@@ -555,6 +561,15 @@ function renderPreviewBox(plan) {
     parts.push(el("div", { class: "eac-warn", text: FLAGS_UNREAD_NOTE }));
     if (plan.flagsRaw) parts.push(el("details", { class: "tech" }, el("summary", { text: "Technical details" }), el("div", { text: plan.flagsRaw })));
   }
+  if (plan.held?.length) {
+    parts.push(el("p", { class: "eac-warn", text: plan.heldBack ? HELD_TEXT(plan.held.length, adder.canOfferAgain()) : OFFERED_TEXT(plan.held.length) }), nameList(plan.held.map((h) => h.name)));
+    if (adder.canOfferAgain()) {
+      const tick = el("input", { type: "checkbox", id: "eacHeldAgain" });
+      tick.checked = adder.offeredAgain();
+      tick.addEventListener("change", async () => { adder.setOfferAgain(tick.checked); await runPreview(); $("#eacHeldAgain")?.focus(); });
+      parts.push(el("label", { class: "check eac-held-again", for: "eacHeldAgain" }, tick, ` ${AGAIN_TEXT}`));
+    }
+  }
   if (plan.action === "move" && users.length) parts.push(el("p", { class: "help", text: MOVE_ORDER_NOTE }));
   for (const g of skipGroups(plan)) {
     parts.push(el("div", { class: "eac-skip" }, el("h4", { text: `${g.title} (${num(g.entries.length)})` }), el("p", { class: "help", text: skipHelp(plan.action, g.code) }),
@@ -567,7 +582,7 @@ function renderPreviewBox(plan) {
   plan.previewed = true; // only now may any text be built
   let out = null;
   try { out = outputFor(plan); } catch (e) { box.append(el("p", { class: "eac-bad-text", text: e.message })); return; }
-  if (!out) { box.append(el("p", { text: "Nothing to load: every pick was skipped." })); return; }
+  if (!out) { box.append(el("p", { text: plan.heldBack && !plan.items.length ? "Nothing to load: everyone who is left was sent earlier in this visit (see above)." : "Nothing to load: every pick was skipped." })); return; }
   box.append(el("h4", { text: "Load it" }),
     el("p", { class: "help", text: `Steps in Salesforce Inspector. ${INSPECTOR_UNVERIFIED}` }),
     ...renderSteps(plan, out.steps, ""),
@@ -614,8 +629,10 @@ async function runPreview() {
       $("#eacPreview").disabled = false;
     }
   }
-  const plan = planChange({ action, targetId: chosenTarget(), entries, rows: eac.rows, notFound: eac.notFound, permissions: permissions || (ACTIONS[action]?.needsPermissions ? [] : null) });
+  const plan = planChange({ action, targetId: chosenTarget(), typedTarget: $("#eacTarget").value === TYPED, entries, rows: eac.rows, notFound: eac.notFound, permissions: permissions || (ACTIONS[action]?.needsPermissions ? [] : null) });
   if (!plan.error && !eac.sel.size) plan.error = "Pick at least one user first.";
+  // people a save was already sent for in this visit are not offered again (they may be in the configuration already), unless pulled again and ticked
+  if (action === "add" && !plan.error) holdBack(plan, adder.isHeld, { again: adder.offeredAgain() });
   eac.plan = plan;
   renderPreview(plan);
 }

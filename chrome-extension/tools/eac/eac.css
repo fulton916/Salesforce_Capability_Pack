@@ -54,3 +54,27 @@
 .eac-results .how { white-space: normal; }
 @media (max-width: 480px) { .eac-out button, .eac-add-button { width: 100%; } }
 
+/* Typed configuration Id and the tick boxes of "Add these people from here" */
+.eac-add-target, .eac-held-again, .eac-add-compared { overflow-wrap: anywhere; }
+.eac-add-compared, .eac-held-again { display: flex; gap: 8px; align-items: flex-start; margin: 8px 0; font-weight: 600; }
+.eac-add-compared input, .eac-held-again input { margin-top: 3px; flex: none; }
+
+/* A phone is 375 px wide: nothing makes the page wider than the screen, and the lists of people are one block per person instead of a table that scrolls sideways. */
+.eac-what, .eac-what > * { min-width: 0; }
+#eacTargetWrap { display: flex; flex-wrap: wrap; gap: 8px; max-width: 100%; }
+#eacTarget, #eacTargetId, #eacAction { max-width: 100%; }
+.eac-names, .eac-summary, .eac-warn { overflow-wrap: anywhere; }
+@media (max-width: 480px) {
+  .eac-what, #eacTargetWrap { width: 100%; }
+  #eacTarget, #eacTargetId, #eacAction { width: 100%; box-sizing: border-box; }
+  .eac-group { padding: 12px; }
+  .eac-group .tablewrap { overflow-x: visible; box-shadow: none; }
+  .eac-group table, .eac-group tbody, .eac-group tr, .eac-group td { display: block; width: auto; }
+  .eac-group thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); } /* the labels are in each block now */
+  .eac-group tr { border-top: 1px solid var(--line); padding: 8px 0; }
+  .eac-group td { display: flex; gap: 8px; border: 0; padding: 2px 0; overflow-wrap: anywhere; }
+  .eac-group td::before { content: attr(data-label); flex: 0 0 8em; font-weight: 600; color: var(--muted); }
+  .eac-group td.eac-pick::before { content: none; }
+  .eac-group td > div, .eac-group td > span { min-width: 0; }
+  .eac-group-head > button { flex: 1 1 100%; }
+}

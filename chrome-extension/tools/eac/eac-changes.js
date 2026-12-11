@@ -49,6 +49,7 @@ export const LOADS = {
 
 export const CONFIG_ID_HELP = "To use a configuration that has no users yet, copy its Id from Setup > Einstein Activity Capture > Configurations. It starts with 063 and is 15 or 18 characters long.";
 export const CONFIG_ID_BAD = "That does not look like a configuration Id. It starts with 063 and has 15 or 18 letters and digits in all.";
+export const CONFIG_ID_SUFFIX = "The last three characters of that Id do not fit the first fifteen, so it was probably mistyped (or a spreadsheet changed its upper and lower case letters). Copy it again from Setup.";
 export const CHANGE_WARNING = "This changes who captures email and calendar activity. Check the preview first.";
 export const NOT_VERIFIED_NOTE = "We have not verified this load in a real org. Try it on one user first.";
 export const NO_UNDO_ADD = "To undo an add, read again and use Remove.";
@@ -107,6 +108,25 @@ export const permissionWarning = (kind) =>
 export function validConfigId(text) {
   const t = String(text ?? "").trim();
   return CONFIG_ID.test(t) ? t : null;
+}
+
+const B32 = "ABCDEFGHIJKLMNOPQRSTUVWXYZ012345";
+/** The 18 character form of a 15 character Id (the same rule as in the import tool; written again here because tools never import each other). */
+export function id18(id) {
+  const s = String(id).slice(0, 15);
+  let suffix = "";
+  for (let b = 0; b < 3; b++) {
+    let n = 0;
+    for (let i = 0; i < 5; i++) { const c = s[b * 5 + i]; if (c >= "A" && c <= "Z") n |= 1 << i; }
+    suffix += B32[n];
+  }
+  return s + suffix;
+}
+/** What is wrong with a TYPED configuration Id: "" when nothing is, else the sentence. An 18 character Id must end in the three characters its first fifteen give. */
+export function configIdFault(text) {
+  const t = validConfigId(text);
+  if (!t) return CONFIG_ID_BAD;
+  return t.length === 18 && id18(t) !== t ? CONFIG_ID_SUFFIX : "";
 }
 
 /** The on-page steps for loading one table. `load` is a load (op, object), or "add" / "remove" / "move" for the first table of that change. */
@@ -259,18 +279,22 @@ const names = (list) => [...new Set(list)].join(", ");
  * An item of Move or Remove is one user: `removals` lists the assignments to delete (`kind` "set" or "group"), `configs` the
  * configurations they are in directly (for the Add-back text).
  */
-export function planChange({ action, targetId = "", entries = [], rows = [], notFound = [], configs = null, permissions = null } = {}) {
+export function planChange({ action, targetId = "", typedTarget = false, entries = [], rows = [], notFound = [], configs = null, permissions = null } = {}) {
   const unread = !!permissions?.flagsUnread && action !== "add";
   const a = ACTIONS[action];
-  const plan = { action, targetId: null, targetName: "", items: [], skipped: [], notFound: [...notFound], duplicates: 0, error: "", previewed: false, flagsUnread: unread, flagsRaw: unread ? String(permissions.flagsRaw || "") : "" };
+  const plan = { action, targetId: null, targetName: "", typedTarget: typedTarget === true, targetKnown: false, targetUsers: 0, items: [], skipped: [], notFound: [...notFound], duplicates: 0, error: "", previewed: false, flagsUnread: unread, flagsRaw: unread ? String(permissions.flagsRaw || "") : "" };
   if (!a) { plan.error = "Pick what to do: Add, Move or Remove."; return plan; }
   const known = configs || knownConfigs(rows);
   const nameOfConfig = (id) => known.find((c) => id15(c.id) === id15(id))?.name || (id ? unnamedConfig(id) : UNNAMED_CONFIG);
   if (a.needsTarget) {
     const tid = validConfigId(targetId);
     if (!tid) { plan.error = String(targetId ?? "").trim() ? CONFIG_ID_BAD : "Pick the configuration, or type its Id."; return plan; }
+    if (typedTarget === true) { const fault = configIdFault(tid); if (fault) { plan.error = fault; return plan; } }
     plan.targetId = tid;
     plan.targetName = nameOfConfig(tid);
+    const entryOf = known.find((c) => id15(c.id) === id15(tid));
+    plan.targetKnown = !!entryOf; // someone is in a configuration with this Id on this page's data
+    plan.targetUsers = entryOf ? Number(entryOf.count) || 0 : 0;
   }
   if (a.needsPermissions && !Array.isArray(permissions)) { plan.error = "The permission assignments were not read, so nothing can be prepared."; return plan; }
   const t15 = id15(plan.targetId);

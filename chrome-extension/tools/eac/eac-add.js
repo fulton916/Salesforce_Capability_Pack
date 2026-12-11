@@ -12,7 +12,7 @@ import { planCreate, canUseAction, WriteError } from "../../shared/org-write.js"
 import { mountChangePanel } from "../../shared/change-panel.js";
 import {
   ADD_ACTION, ADD_OBJECT, MAX_PART, BUTTON_TEXT, NOT_TRIED_TEXT, MEANING_TEXT, UNSEEN_TEXT, PREVIEW_TEXT, READING_AGAIN_TEXT, AFTER_ADD_DONE,
-  FOOTER_READ_ONLY, FOOTER_CHANGES, addView, partLine, addRecords, judgeAdd, summaryAdd, addResultsCsv, needsLook,
+  FOOTER_READ_ONLY, FOOTER_CHANGES, COMPARE_FIRST_TEXT, addView, partLine, addRecords, judgeAdd, summaryAdd, addResultsCsv, needsLook, targetNote, collectParts, groupedId,
 } from "./eac-add-logic.js";
 
 const SETTINGS_MARK = "the extension's Settings";
@@ -24,7 +24,11 @@ const num = (n) => Number(n).toLocaleString("en-US");
  *            previewAgain() (the page makes the Add list again, for the people still to add), download(name, text, type) }. */
 export function createAdder({ el, $, getApi, describeObject, refresh, lockPage, previewAgain, download }) {
   let epoch = 0, current = null, panel = null, saving = false, previewing = false, watcher = null, allowed = false, spoken = 0, partsDone = 0, keepParts = false;
-  const sent = new Set(); // `${configuration}|${user}` of people a save was sent for in this reading of the org: not offered again until the page is pulled again
+  let said = "", pulled = false, again = false, all = []; // the last text sent to the live region; pulled/again: see isHeld; all: the results of the parts so far
+  // `${configuration}|${user}` of people a save was sent for (accepted, or the answer was lost) in this visit. They are not offered again, whatever a reading
+  // of the org shows: "accepted" does not mean "in it" (the read after the save may be short, or Salesforce may add them a moment later), and sending again
+  // could add them twice. After the person pulled the data again (`pulled`) the page can offer them again, but only when they tick the box (`again`).
+  const sent = new Set();
   const doneBox = $("#eacAddDone"), speaker = $("#eacAddSay"), footer = $(".footer"), footerRead = FOOTER_READ_ONLY;
 
   const usable = (n) => !!n && n.isConnected && !n.disabled && !n.hidden && !n.closest("[hidden]") && !n.inert && !n.closest("[inert]") && n.checkVisibility?.() !== false;
@@ -32,7 +36,9 @@ export function createAdder({ el, $, getApi, describeObject, refresh, lockPage, 
   const focusIf = (n) => { if (!usable(n)) return false; n.focus(); return document.activeElement === n; };
   // One live region (#eacAddSay, always on the page) says each message once; the visible lines are not live themselves. The text goes in a moment
   // after the region was emptied, so the same sentence can be said again.
-  const speak = (t) => { const mine = ++spoken; speaker.textContent = ""; if (t) setTimeout(() => { if (mine === spoken) speaker.textContent = t; }, 60); };
+  const speak = (t) => { const mine = ++spoken; said = t || ""; speaker.textContent = ""; if (t) setTimeout(() => { if (mine === spoken) speaker.textContent = t; }, 60); };
+  /** A preview that was dropped (another list, another configuration, the switch) must not leave "Preparing the preview…" in the live region. */
+  const clearPreparing = () => { if (said === PREVIEW_TEXT) speak(""); if (current && current.status.textContent === PREVIEW_TEXT) { current.status.textContent = ""; current.status.hidden = true; } };
 
   function settingsNote() {
     const at = SETTINGS_LINE_TEXT().indexOf(SETTINGS_MARK);
@@ -45,7 +51,7 @@ export function createAdder({ el, $, getApi, describeObject, refresh, lockPage, 
   function destroyPanel() {
     if (panel) { try { panel.handle?.destroy(); } catch { /* gone */ } }
     panel = null;
-    if (current) { current.panelHost.replaceChildren(); current.panelHost.classList.remove("change-panel"); }
+    if (current) { current.panelHost.replaceChildren(); current.panelHost.classList.remove("change-panel"); current.targetHost.replaceChildren(); }
   }
   const setFooter = (on) => { if (footer) footer.textContent = on ? FOOTER_CHANGES : footerRead; };
 
@@ -54,24 +60,26 @@ export function createAdder({ el, $, getApi, describeObject, refresh, lockPage, 
     epoch++;
     if (saving) { host.replaceChildren(el("p", { class: "help", text: "A save is still running. Wait for it to finish." })); return; }
     destroyPanel();
-    if (!keepParts) partsDone = 0;
+    if (!keepParts) { partsDone = 0; all = []; }
     keepParts = false;
-    const held = plan.items.filter((i) => sent.has(`${id15(plan.targetId)}|${id15(i.userId)}`)).length;
-    const items = plan.items.filter((i) => !sent.has(`${id15(plan.targetId)}|${id15(i.userId)}`));
     const status = el("p", { class: "hint eac-add-status", tabindex: "-1", hidden: true });
+    const targetHost = el("div", { class: "eac-add-target-preview" });
     const panelHost = el("div", { class: "eac-add-panel" });
     const body = el("div", { class: "eac-add-body" });
-    host.replaceChildren(el("div", { class: "eac-add" }, body, status, panelHost));
-    current = { plan, items, held, host, slot, body, status, panelHost, button: null };
+    host.replaceChildren(el("div", { class: "eac-add" }, body, status, targetHost, panelHost));
+    // `plan.items` is already without the people sent earlier in this visit (the page does that, see isHeld)
+    current = { plan, items: plan.items, host, slot, body, status, targetHost, panelHost, button: null, compared: false };
     draw();
   }
   /** The page left the Add list (another kind of change, a new selection, new data): nothing is kept of it. */
-  function drop({ forget = false } = {}) {
+  function drop() {
     epoch++;
-    partsDone = 0; keepParts = false;
-    if (forget) sent.clear();
+    partsDone = 0; keepParts = false; all = [];
+    clearPreparing(); // a preview that was still being made is dropped with it: it must not stay in the live region
     if (!saving) { destroyPanel(); current = null; }
   }
+  /** Was a save sent for this person in this configuration earlier in this visit? Such people are not offered again unless `again()`. */
+  const isHeld = (configId, userId) => sent.has(`${id15(configId)}|${id15(userId)}`);
 
   function clearButton(c) { c.button?.remove(); c.button = null; }
   const say = (t) => { if (!current) return; current.status.textContent = t; current.status.hidden = !t; speak(t); };
@@ -95,10 +103,14 @@ export function createAdder({ el, $, getApi, describeObject, refresh, lockPage, 
         const btn = el("button", { type: "button", class: "primary eac-add-button", text: BUTTON_TEXT, onclick: () => preview() });
         c.button = btn;
         // Element.append prints a null argument as the word "null", so only real nodes go in.
+        const note = targetNote(c.plan);
+        const tick = note.needsTick ? el("input", { type: "checkbox", id: "eacAddCompared", onchange: (e) => { c.compared = e.target.checked; } }) : null;
+        if (tick && c.compared) tick.checked = true;
         c.body.append(...[
           el("p", { class: "help eac-add-meaning", text: MEANING_TEXT }),
           el("p", { class: "help eac-add-unseen", text: UNSEEN_TEXT }),
-          c.held ? el("p", { class: "help", text: `${num(c.held)} ${c.held === 1 ? "person was" : "people were"} sent in this session and ${c.held === 1 ? "is" : "are"} not offered again here. Pull data again to see who is really in the configuration.` }) : null,
+          note.text ? el("p", { class: note.needsTick ? "eac-warn eac-add-target" : "help eac-add-target", text: note.text }) : null,
+          tick ? el("label", { class: "check eac-add-compared", for: "eacAddCompared" }, tick, ` ${note.tick}`) : null,
           part.text ? el("p", { class: "help eac-add-part", text: part.text }) : null,
           el("p", { class: "eac-warn eac-add-nottried", text: NOT_TRIED_TEXT })].filter(Boolean));
         c.slot.append(btn); // beside the copy and download buttons
@@ -119,9 +131,12 @@ export function createAdder({ el, $, getApi, describeObject, refresh, lockPage, 
     const c = current, start = epoch;
     if (!c || saving || previewing || !c.button) return;
     const late = () => start !== epoch || current !== c;
+    const note = targetNote(c.plan);
+    // a typed Id nobody is in cannot be checked by this page: the person says they compared it before any preview is made
+    if (note.needsTick && !c.compared) { say(COMPARE_FIRST_TEXT); focusIf($("#eacAddCompared")); return; }
     let on = false;
     try { on = (await readAllowChanges()) === true; } catch { /* off */ }
-    if (late()) return;
+    if (late()) { clearPreparing(); return; }
     if (!on) { draw(); return; }
     previewing = true;
     destroyPanel();
@@ -134,20 +149,23 @@ export function createAdder({ el, $, getApi, describeObject, refresh, lockPage, 
       plan = await planCreate(getApi(), { object: ADD_OBJECT, action: ADD_ACTION, records: addRecords(items, c.plan.targetId) });
     } catch (e) { problem = e instanceof WriteError ? e.plain : "The preview could not be made. If you have been away a while, reload the Salesforce tab and try again."; }
     previewing = false;
-    if (late()) { if (current === c && c.status.textContent === PREVIEW_TEXT) say(""); return; } // dropped: the list, the configuration or the switch changed meanwhile
+    if (late()) { clearPreparing(); return; } // dropped: the list, the configuration or the switch changed meanwhile; what was said while it was made is taken back
     c.button.disabled = false;
     if (!problem && (plan.action !== ADD_ACTION || id15(plan.target?.configId) !== id15(c.plan.targetId))) problem = "The preview is not about the configuration on this page, so nothing was added.";
     if (!problem && plan.counts.toSave === 0) problem = `Nobody can be added now. ${plan.rows.slice(0, 5).map((r) => `${r.name}: ${r.reason}`).join(" ")}`;
     if (problem) { say(problem); focusIf(c.status); return; }
     say("");
+    // the configuration, said again in the preview: who is in it now, or that nobody is and the Id was compared by the person
+    c.targetHost.replaceChildren(...[note.text ? el("p", { class: "help eac-add-target", text: note.needsTick ? `Typed Id ${groupedId(c.plan.targetId)}: nobody is in a configuration with this Id now, and this page cannot check that it exists. You said you compared it with Setup.` : note.text } ) : null].filter(Boolean));
     c.panelHost.classList.add("change-panel");
     const mineP = { handle: null, started: false };
     panel = mineP;
+    const noName = c.plan.typedTarget === true && c.plan.targetKnown !== true; // a typed Id nobody is in has no name: "Unnamed configuration" would look like a name
     const handle = await mountChangePanel(c.panelHost, plan, {
       onPress: () => { mineP.started = true; saving = true; lockPage(true); },
       onAbort: () => { mineP.started = false; saving = false; lockPage(false); },
       onDone: (result) => finished(c, plan, items, result),
-      describeValue: (f, side) => (side === "new" && f.field === "ConfigurationId" && c.plan.targetName ? c.plan.targetName : undefined),
+      describeValue: (f, side) => (side === "new" && f.field === "ConfigurationId" && c.plan.targetName ? (noName ? "Typed Id, no name known" : c.plan.targetName) : undefined),
     });
     if (panel !== mineP || late()) { handle.destroy(); if (panel === mineP) destroyPanel(); return; } // the person moved on while the panel was being drawn
     mineP.handle = handle;
@@ -155,18 +173,25 @@ export function createAdder({ el, $, getApi, describeObject, refresh, lockPage, 
 
   async function finished(c, plan, items, result) {
     // The panel with Salesforce's answer stays until the configuration was read again (or that failed).
-    for (const r of result.rows) if (r.status === "saved" || r.status === "unknown") sent.add(`${id15(plan.target.configId)}|${id15(r.userId)}`);
+    let anySent = false;
+    for (const r of result.rows) if (r.status === "saved" || r.status === "unknown") { sent.add(`${id15(plan.target.configId)}|${id15(r.userId)}`); anySent = true; }
+    if (anySent) { pulled = false; again = false; } // whoever was just sent is held until the person pulls the data again, and then only on a tick
     const note = el("p", { class: "hint", role: "status", tabindex: "-1", text: READING_AGAIN_TEXT });
     c.panelHost.append(note);
     let after = null;
     try { after = await refresh(); } catch { after = null; }
     note.remove();
-    const rows = judgeAdd({ result, configId: plan.target.configId, after: Array.isArray(after) ? after : null, skipped: c.plan.skipped });
-    const lostFocus = lost() || c.panelHost.contains(document.activeElement);
     // a part is done when anything was sent in it; the next preview (made by the page) is for the people still to add
     const left = c.items.length - items.length, pl = partLine({ done: partsDone, left: c.items.length });
-    if (left > 0 && result.rows.some((r) => r.status === "saved" || r.status === "unknown" || r.status === "failed")) { partsDone++; keepParts = true; } else partsDone = 0;
-    drawResult(rows, { stopped: result.stopped, configName: c.plan.targetName, read: Array.isArray(after), more: left > 0, part: pl.total > 1 ? `Part ${pl.part} of ${pl.total}: ` : "" });
+    const first = pl.part === 1, parted = pl.total > 1;
+    // each part lists only its own people: the page's skipped people (already in it, inactive, ...) belong to the first part, because from the second on
+    // the people of the parts before are "already in it" in the lists that were read again
+    const rows = judgeAdd({ result, configId: plan.target.configId, after: Array.isArray(after) ? after : null, skipped: first ? c.plan.skipped : [], part: parted ? pl.part : null });
+    const lostFocus = lost() || c.panelHost.contains(document.activeElement);
+    all = collectParts(all, rows);
+    const everyone = all.slice(); // what the download holds: every part so far, each person once, with the part number
+    if (left > 0 && result.rows.some((r) => r.status === "saved" || r.status === "unknown" || r.status === "failed")) { partsDone++; keepParts = true; } else { partsDone = 0; all = []; }
+    drawResult(rows, { stopped: result.stopped, configName: c.plan.targetName, read: Array.isArray(after), more: left > 0, part: parted ? `Part ${pl.part} of ${pl.total}: ` : "", everyone: parted ? everyone : null, last: parted && left === 0 });
     destroyPanel();
     saving = false;
     lockPage(false);
@@ -176,17 +201,19 @@ export function createAdder({ el, $, getApi, describeObject, refresh, lockPage, 
     previewAgain(); // the Add list is made again from the lists that were just read: it shows who is still to add, never the old one
   }
 
-  function drawResult(rows, { stopped, configName, read, more, part }) {
+  function drawResult(rows, { stopped, configName, read, more, part, everyone, last }) {
     const summary = summaryAdd(rows, { stopped, configName });
     const look = needsLook(rows).length;
     const head = el("h3", { tabindex: "-1", text: `${part}${look ? "Done: some people need a look" : "Done"}` });
-    const dl = el("button", { type: "button", class: "primary", text: "Download the results (.csv)", onclick: () => download(`eac_add_results_${new Date().toISOString().slice(0, 16).replace(/[-:T]/g, "")}.csv`, addResultsCsv(rows), "text/csv") });
+    const file = everyone || rows; // with parts the file has every part so far, each person once, with the part number
+    const dl = el("button", { type: "button", class: "primary", text: everyone ? (last ? "Download the results of all parts (.csv)" : "Download the results of the parts so far (.csv)") : "Download the results (.csv)", onclick: () => download(`eac_add_results_${new Date().toISOString().slice(0, 16).replace(/[-:T]/g, "")}.csv`, addResultsCsv(file), "text/csv") });
     // a list, not a table: each person is one block that reads the same at 375 px and at 1280 px
     const table = el("ul", { class: "eac-results", "aria-label": "Result for each person" }, rows.map((r) => el("li", {},
       el("strong", { text: r.name }), " ", el("span", { class: r.kind === "added" ? "eac-ok" : "eac-result", text: `${r.result}.` }),
       el("div", { class: "how", text: r.words }),
       r.says ? el("div", { class: "how", text: `Salesforce says: ${r.says}` }) : null)));
     doneBox.replaceChildren(...[head, el("p", { class: "eac-summary", text: summary }),
+      last ? el("p", { class: "hint", text: `All parts together: ${summaryAdd(everyone, { stopped, configName })}` }) : null,
       el("p", { class: "hint", text: read ? AFTER_ADD_DONE : "The lists on this page could not be read again. Click Pull data again before you do anything else here." }),
       more ? el("p", { class: "hint", text: "More people are still to be added: a new preview for the next part is below." }) : null,
       table, el("div", { class: "actions" }, dl)].filter(Boolean));
@@ -213,5 +240,12 @@ export function createAdder({ el, $, getApi, describeObject, refresh, lockPage, 
     return watcher;
   }
 
-  return { mount, drop, init, isSaving: () => saving };
+  return {
+    mount, drop, init, isSaving: () => saving, isHeld,
+    /** The page was pulled again: the people held back can now be offered again, but only when the person ticks the box. */
+    pulledAgain: () => { pulled = true; again = false; },
+    canOfferAgain: () => pulled,
+    offeredAgain: () => pulled && again,
+    setOfferAgain: (on) => { again = pulled && on === true; },
+  };
 }
