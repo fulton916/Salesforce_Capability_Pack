@@ -20,7 +20,7 @@ To update: download the zip again, unzip it over the same folder, then click the
 
 ### The tools
 
-They use the Salesforce login you already have. They are read-only unless you turn on "Allow changes to Salesforce" in Settings (off by default). Three tools can use it, each after a preview and your confirmation: **All fields of this record** (change a value that is not on the page layout), **Import or update records** (a developer tool: correct many records from a file) and **Why can't this user log in?** (unfreeze or unlock the user you looked up, one user at a time).
+They use the Salesforce login you already have. They are read-only unless you turn on "Allow changes to Salesforce" in Settings (off by default). Three tools can use it, each after a preview and your confirmation: **All fields of this record** (change a value that is not on the page layout), **Import or update records** (a developer tool: correct many records, or create new ones, from a file) and **Why can't this user log in?** (unfreeze or unlock the user you looked up, one user at a time).
 
 - **Compare permission set groups**: find out how two groups differ.
 - **User access summary and comparison**: see what a user can access, compare two users (or the same person in two orgs).
@@ -37,7 +37,7 @@ They use the Salesforce login you already have. They are read-only unless you tu
 - **Who has this permission?**: list every active user who has one permission, and how each one gets it.
 - **Search the Setup Audit Trail**: find who changed what in Setup, without downloading a file.
 - **Run a query (SOQL)** (a developer tool, off until you turn on "Show developer tools in the menu"): write a query with suggestions, see the rows, and download them as CSV or copy them into Excel.
-- **Import or update records** (a developer tool, off until you turn on "Show developer tools in the menu"; saving also needs "Allow changes to Salesforce" in Settings): correct existing records from an Excel sheet or a CSV file. It matches columns to fields, checks every row, shows a preview, saves, and tells you what happened to each row. Rows from "Run a query (SOQL)" can be taken over. It cannot create records yet.
+- **Import or update records** (a developer tool, off until you turn on "Show developer tools in the menu"; saving also needs "Allow changes to Salesforce" in Settings): correct existing records or create new ones from an Excel sheet or a CSV file. It matches columns to fields, checks every row, shows a preview, saves, and tells you what happened to each row (with the new Id of every record it created). Rows from "Run a query (SOQL)" can be taken over, for updating only.
 - **Why does this case have this owner?**: start from a case and see its owner history, which active case assignment rule entry matches it today, which active escalation rule entry matches it today, the flows that may set the owner, and the Omni-Channel routing.
 
 More detail, and the access your Salesforce user needs, is in the [extension README](chrome-extension/README.md).

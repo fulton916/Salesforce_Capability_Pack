@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Sean R Fulton. All rights reserved. No permission is granted to use, copy, modify,
 // or distribute this software without written permission.
 
-// Import or update records: the made-up org behind `?demo=1` (add `&changes=1` to turn the changes switch on in the dev server, `&prod=1` to make the
+// Import or update records: the made-up org behind `?demo=1` (it takes updates and new records) (add `&changes=1` to turn the changes switch on in the dev server, `&prod=1` to make the
 // org a production org, `&fast=1` for no wait on a save, `&slow=1500` to make every read take that many milliseconds longer, `&slowsave=2500` to make the save
 // take that many milliseconds instead of the usual 1800: for trying what happens when something is changed during a check, a preview or a save). A fake REST client in memory that answers the requests the page and shared/org-write.js make
 // (object list, describe, queries, who is signed in, the save of up to 200 records). All data is invented; nothing leaves the page.
@@ -16,7 +16,7 @@ export const ACCOUNTS = 2100;
 const CONTACTS = 40, OPPS = 40;
 export const SPECIAL = { locked: demoId("001", 1), validation: demoId("001", 2), changesLater: demoId("001", 3), noEdit: demoId("001", 4), missing: demoId("001", 9404), contact: demoId("003", 1) };
 
-const F = (name, label, type, extra = {}) => ({ name, label, type, updateable: true, createable: true, nillable: true, queryable: true, nameField: false, length: 0, precision: 0, scale: 0, digits: 0, referenceTo: [], picklistValues: [], calculated: false, autoNumber: false, ...extra });
+const F = (name, label, type, extra = {}) => ({ name, label, type, updateable: true, createable: extra.updateable !== false, nillable: true, queryable: true, nameField: false, length: 0, precision: 0, scale: 0, digits: 0, referenceTo: [], picklistValues: [], calculated: false, autoNumber: false, ...extra });
 const PL = (...rows) => rows.map(([value, label, active = true]) => ({ value, label, active }));
 const STAMPS = [F("CreatedDate", "Created Date", "datetime", { updateable: false }), F("LastModifiedDate", "Last Modified Date", "datetime", { updateable: false }), F("SystemModstamp", "System Modstamp", "datetime", { updateable: false })];
 const ID = (label) => F("Id", label, "id", { updateable: false, nillable: false });
@@ -33,7 +33,7 @@ const DESCRIBES = {
       F("Renewal__c", "Renewal Date", "date"), F("Last_Call__c", "Last Call", "datetime"), F("Opening__c", "Opening Time", "time"),
       F("Partner__c", "Partner", "boolean", { nillable: false }), F("Description", "Account Description", "textarea", { length: 2000 }),
       F("Notes__c", "Handbook", "textarea", { length: 2000, htmlFormatted: true, extraTypeInfo: "richtextarea" }), F("Vault_Key__c", "Vault Key", "encryptedstring", { length: 40 }),
-      F("OwnerId", "Owner ID", "reference", { referenceTo: ["User"], nillable: false }), F("Margin__c", "Margin", "double", { calculated: true, updateable: false, precision: 5, scale: 2 }),
+      F("OwnerId", "Owner ID", "reference", { referenceTo: ["User"], nillable: false, defaultedOnCreate: true }), F("Margin__c", "Margin", "double", { calculated: true, updateable: false, precision: 5, scale: 2 }),
       F("AccountNumber", "Account Number", "string", { autoNumber: true, updateable: false }), F("Logo__c", "Logo", "base64"), ...STAMPS],
   },
   Contact: {
@@ -48,8 +48,8 @@ const DESCRIBES = {
   },
   User: { name: "User", label: "User", keyPrefix: "005", custom: false, customSetting: false, layoutable: true, queryable: true, updateable: true, createable: true, fields: [ID("User ID"), F("Name", "Full Name", "string", { nameField: true })] },
 };
-const GLOBAL = ["Account", "Contact", "Opportunity", "User"].map((n) => ({ name: n, label: DESCRIBES[n].label, custom: false, updateable: true, queryable: true, keyPrefix: DESCRIBES[n].keyPrefix }))
-  .concat([{ name: "Profile", label: "Profile", custom: false, updateable: true, queryable: true, keyPrefix: "00e" }, { name: "AccountHistory", label: "Account History", custom: false, updateable: false, queryable: true, keyPrefix: "017" }]);
+const GLOBAL = ["Account", "Contact", "Opportunity", "User"].map((n) => ({ name: n, label: DESCRIBES[n].label, custom: false, updateable: true, createable: true, queryable: true, keyPrefix: DESCRIBES[n].keyPrefix }))
+  .concat([{ name: "Profile", label: "Profile", custom: false, updateable: true, createable: true, queryable: true, keyPrefix: "00e" }, { name: "AccountHistory", label: "Account History", custom: false, updateable: false, createable: false, queryable: true, keyPrefix: "017" }]);
 
 const stamp = (n) => new Date(Date.UTC(2026, 0, 1, 10, 0, 0) + n * 1000).toISOString().replace("Z", "+0000");
 
@@ -59,6 +59,7 @@ function seed() {
   const add = (obj, id, values) => records.set(id, { __obj: obj, Id: id, CreatedDate: stamp(0), LastModifiedDate: stamp(clock), SystemModstamp: stamp(clock++), ...values });
   for (let i = 1; i <= ACCOUNTS; i++) add("Account", demoId("001", i), { Name: `Demo Account ${i}`, Phone: `+1 555 ${pad(i, 4)}`, Industry: "Technology", Rating: "C", Services__c: "SUP", Region__c: null, Sales_Region__c: null, AnnualRevenue: 1000 + i, NumberOfEmployees: i, Renewal__c: "2026-01-31", Last_Call__c: "2026-02-03T09:00:00.000+0000", Opening__c: "08:00:00.000Z", Partner__c: false, Description: null, OwnerId: demoId("005", 1) });
   for (let i = 1; i <= CONTACTS; i++) add("Contact", demoId("003", i), { Name: `Demo Contact ${i}`, LastName: `Contact ${i}`, Email: `contact${i}@example.test`, Phone: null, Birthdate: null, AccountId: demoId("001", i) });
+  for (let i = 1; i <= 3; i++) add("User", demoId("005", i), { Name: `Demo User ${i}` });
   for (let i = 1; i <= OPPS; i++) add("Opportunity", demoId("006", i), { Name: `Demo Deal ${i}`, StageName: "Prospecting", Amount: 5000, CloseDate: "2026-12-31" });
   return { records, tick: () => clock++ };
 }
@@ -71,7 +72,19 @@ export const DEMO_HINTS = [
   ["2,000 accounts in one go (the most one run takes). The save takes a few seconds.", "big"],
   ["2,100 accounts: more than one run takes, so the page refuses and says how many.", "toomany"],
   ["Contacts with a last name that is blank in some rows: leave the blanks alone, or empty the field and see what is refused.", "contacts"],
+  ["CREATE: five new accounts, all fine (choose \"Create new records\" in step 1; dates, a checkbox, a picklist, a long text).", "new-ok"],
+  ["CREATE: a required field with an empty cell: contacts where one last name is blank.", "new-required"],
+  ["CREATE: a required field with no column at all: opportunities without a Close Date column (named before the check).", "new-nocolumn"],
+  ["CREATE: a lookup that does not exist: contacts pointing at an account that is not there, and at an Id that is not an account.", "new-lookup"],
+  ["CREATE: a refusal by a validation rule, and a refusal by a duplicate rule (Salesforce's own message is shown).", "new-refused"],
+  ["CREATE: an answer that gets lost: the record may or may not have been created (the result says unknown).", "new-lost"],
+  ["CREATE: rows that hold the Ids of accounts that exist (they would be created a second time).", "new-ids"],
+  ["CREATE: two rows that are completely equal.", "new-equal"],
 ];
+/** Which way of working a demo sample is for: "create" or "update". */
+export const demoMode = (kind) => (String(kind).startsWith("new-") ? "create" : "update");
+/** Which object a demo sample is for. */
+export const demoObject = (kind) => (kind === "contacts" || kind === "new-lookup" ? "Contact" : kind === "new-required" ? "Contact" : kind === "new-nocolumn" ? "Opportunity" : "Account");
 
 const csvQuote = (s) => (/[\t"\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s);
 const tsv = (rows) => rows.map((r) => r.map(csvQuote).join("\t")).join("\n");
@@ -92,6 +105,16 @@ export function sampleText(kind) {
       return tsv([["Id", "Account Phone", "Industry"], ...Array.from({ length: n }, (_, i) => [a(i + 1), `+1 555 9${pad(i + 1, 4)}`, i % 3 ? "Finance" : "Retail"])]);
     }
     case "contacts": return tsv([["Id", "Last Name", "Email", "Birthdate"], [demoId("003", 1), "Newname", "", "1990-12-31"], [demoId("003", 2), "", "two@example.test", ""], [demoId("003", 3), "Third", "", "03/04/1985"]]);
+    case "new-ok": return tsv([["Account Name", "Phone", "Industry", "Renewal Date", "Partner", "Account Description", "Annual Revenue"],
+      ["ZZ New Alpha", "+1 555 0101", "Technology", "2026-09-12", "yes", "First line\nSecond line", "1200.50"], ["ZZ New Beta", "+1 555 0102", "Finance", "2026-10-01", "", "", "99"], ["ZZ New Gamma", "", "Retail", "", "no", "Plain note", ""],
+      ["ZZ New Delta", "+1 555 0104", "", "2027-01-31", "true", "", "5000"], ["ZZ New Epsilon", "+1 555 0105", "Finance", "2026-12-24", "", "Last one", "1.5"]]);
+    case "new-required": return tsv([["Last Name", "Email", "Birthdate"], ["Newname One", "one@example.test", "1990-01-31"], ["", "two@example.test", ""], ["Newname Three", "", "1985-04-03"]]);
+    case "new-nocolumn": return tsv([["Name", "Stage", "Amount"], ["ZZ New Deal One", "Prospecting", "5000"], ["ZZ New Deal Two", "Closed Won", "7000.25"]]);
+    case "new-lookup": return tsv([["Last Name", "Account ID"], ["Has account", a(5)], ["Missing account", SPECIAL.missing], ["Wrong kind of Id", SPECIAL.contact], ["No account", ""]]);
+    case "new-refused": return tsv([["Account Name", "Phone"], ["ZZ New Fine", "+1 555 0201"], ["ZZ New Validation", "BAD 555"], ["Demo Account 7", "+1 555 0203"], ["ZZ New Also Fine", "+1 555 0204"]]);
+    case "new-lost": return tsv([["Account Name", "Phone"], ["Lost Answer Co", "+1 555 0301"], ["ZZ New Other", "+1 555 0302"]]);
+    case "new-ids": return tsv([["Id", "Account Name", "Phone"], [a(40), "Demo Account 40", "+1 555 0040"], [a(41), "Demo Account 41", "+1 555 0041"], ["", "ZZ New Without Id", "+1 555 0042"]]);
+    case "new-equal": return tsv([["Account Name", "Phone"], ["ZZ New Twin", "+1 555 0401"], ["ZZ New Single", "+1 555 0402"], ["ZZ New Twin", "+1 555 0401"]]);
     default: return "";
   }
 }
@@ -130,11 +153,35 @@ export function demoApi({ prod = false, fast = false, slow = 0, slowsave = 0, or
     return json(200, { totalSize: rows.length, done: true, records: rows });
   }
 
+  let made = 0, lostAnswer = false;
+  const REQUIRED = { Account: ["Name"], Contact: ["LastName"], Opportunity: ["Name", "StageName", "CloseDate"] };
+  const createOne = (rec) => { // a new record: Salesforce decides the Id; its own rules refuse some
+    const { attributes, ...values } = rec;
+    const d = DESCRIBES[attributes.type];
+    if (!d) return { id: null, success: false, errors: [{ statusCode: "INVALID_TYPE", message: "unknown kind of record", fields: [] }] };
+    const miss = (REQUIRED[attributes.type] || []).filter((n) => values[n] === undefined || values[n] === null || values[n] === "");
+    if (miss.length) return { id: null, success: false, errors: [{ statusCode: "REQUIRED_FIELD_MISSING", message: `Required fields are missing: [${miss.join(", ")}]`, fields: miss }] };
+    if (typeof values.Phone === "string" && values.Phone.startsWith("BAD")) return { id: null, success: false, errors: [{ statusCode: "FIELD_CUSTOM_VALIDATION_EXCEPTION", message: "Phone must be a real number, such as +1 555 0100.", fields: ["Phone"] }] };
+    if (typeof values.AccountId === "string" && !records.has(values.AccountId.length === 15 ? values.AccountId + "AAA" : values.AccountId)) return { id: null, success: false, errors: [{ statusCode: "INVALID_CROSS_REFERENCE_KEY", message: "invalid cross reference id", fields: ["AccountId"] }] };
+    if (attributes.type === "Account" && [...records.values()].some((r) => r.__obj === "Account" && r.Name === values.Name)) return { id: null, success: false, errors: [{ statusCode: "DUPLICATES_DETECTED", message: "Use one of these records?", fields: [] }] };
+    if (values.Name === "Lost Answer Co") lostAnswer = true; // saved, but the answer never arrives
+    const id = demoId(d.keyPrefix, 50000 + ++made);
+    records.set(id, { __obj: attributes.type, Id: id, CreatedDate: stamp(tick()), LastModifiedDate: stamp(tick()), SystemModstamp: stamp(tick()), OwnerId: demoId("005", 1), ...values });
+    return { id, success: true, errors: [] };
+  };
+
   async function save(body) {
     sends++;
     if (slowsave > 0) await new Promise((r) => setTimeout(r, slowsave));
     else if (!fast) await new Promise((r) => setTimeout(r, 1800));
-    const results = JSON.parse(body).records.map((rec) => {
+    const list = JSON.parse(body).records;
+    if (list.every((rec) => rec.id === undefined)) { // no Id in any record: these are new records
+      lostAnswer = false;
+      const out = list.map(createOne);
+      if (lostAnswer) throw new TypeError("Failed to fetch");
+      return json(200, out);
+    }
+    const results = list.map((rec) => {
       const { attributes, id, ...values } = rec;
       const r = records.get(id);
       if (!r || r.__obj !== attributes.type) return { id, success: false, errors: [{ statusCode: "ENTITY_IS_DELETED", message: "entity is deleted", fields: [] }] };
@@ -157,7 +204,7 @@ export function demoApi({ prod = false, fast = false, slow = 0, slowsave = 0, or
     const d = /^\/sobjects\/(\w+)\/describe\/?$/.exec(p);
     if (d) return DESCRIBES[d[1]] ? json(200, DESCRIBES[d[1]]) : err(404, "The requested resource does not exist", "NOT_FOUND");
     if (p === "/query/" || p === "/query") return query(u.searchParams.get("q"));
-    if (p === "/chatter/users/me") return json(200, { id: demoId("005", 1), username: "demo@example.test" });
+    if (p === "/chatter/users/me") return json(200, { id: demoId("005", 1), username: "demo@example.test", name: "Demo User 1" });
     return err(404, `no such path ${p}`, "NOT_FOUND");
   }
   const api = new SfApi({ apiHost: DEMO_ORG.host, sessionId: "demo", base, fetchImpl });
