@@ -32,7 +32,9 @@ the result.
    - Open `http://127.0.0.1:<port>/tools/compare-groups/compare-groups.html?demo=1` (or `?dev=1` for the live org) in the
      browser pane. Use the page as a non-technical admin would: pick two groups with the search
      box, compare, open each tab, search, switch "Only differences / Everything", download.
-   - Check the console for errors, phone width (375px), and light and dark mode.
+   - Check the console for errors, light and dark mode, and two desktop window sizes: a wide window
+     (about 1280px) and a smaller laptop window (about 1024px). The extension is used on desktop Chrome
+     only, so phone widths are not checked.
    - Pages reload by themselves after file changes; no Chrome extension reload is needed.
 4. **Guardrails.** Org calls are reads only. Org data is never inserted as HTML. No real org
    data, tokens or user lists were added to the repo.

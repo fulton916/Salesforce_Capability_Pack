@@ -12,7 +12,7 @@ import {
   compareSnapshots, filterRows, shownRows, narrowOptions, HIGH_RISK_DOES, FLAG_LABELS, SECTION_TITLES, nameList, VIEW_ONLY,
   NARROW_SETS, NARROW_MUTED, MUTED_GROUP, MUTED_LEGACY, versionNumber,
 } from "./compare-groups-logic.js";
-import { comesFrom, sourcesState, sourcesNote } from "./compare-groups-sources.js";
+import { comesFrom, sourcesState, sourcesNote, setChoices } from "./compare-groups-sources.js";
 import { searchWords } from "../../shared/pick.js";
 
 /** The lists of one group, in the order the page shows them. */
@@ -38,6 +38,12 @@ export const ONE_HELP = {
   components: "The permission sets this group is built from, and anything its muting permission set removes.",
 };
 
+/** The permission sets (API names) that give a row, and the rights each gives: what the "Comes from" filter matches. */
+function fromSets(from) {
+  const sets = from?.sets || [];
+  return { fromSets: sets.map((x) => x.api), fromRights: Object.fromEntries(sets.map((x) => [x.api, x.rights])) };
+}
+
 /** Rewrite one row of the shared row builders as a row of one group. */
 function oneRow(r, s, section) {
   const out = {
@@ -51,6 +57,7 @@ function oneRow(r, s, section) {
     fromShort: r.aFrom?.short || "",
     fromUnknown: !!r.aFrom?.unknown,
     fromFold: r.aFrom?.fold || null,
+    ...fromSets(r.aFrom),
   };
   if (r.highRisk) out.highRisk = true;
   if (r.description) out.description = r.description;
@@ -61,9 +68,9 @@ function oneRow(r, s, section) {
     out.legacy = !!r.legacy;
     // What muting takes away is given by a permission set in the group: say which one.
     const from = r.area ? comesFrom(s, r.area, r.sKey || r.key, r.rights) : null;
-    if (from) Object.assign(out, { fromText: from.text, fromShort: from.short, fromUnknown: from.unknown, fromFold: from.fold || null });
+    if (from) Object.assign(out, { fromText: from.text, fromShort: from.short, fromUnknown: from.unknown, fromFold: from.fold || null, ...fromSets(from) });
   }
-  if (section === "tabs" && !out.given) Object.assign(out, { fromText: "", fromShort: "", fromUnknown: false, fromFold: null }); // nothing is given, so nothing comes from anywhere
+  if (section === "tabs" && !out.given) Object.assign(out, { fromText: "", fromShort: "", fromUnknown: false, fromFold: null, fromSets: [], fromRights: {} }); // nothing is given, so nothing comes from anywhere
   return out;
 }
 
@@ -187,29 +194,67 @@ export function onePowerful(one) {
 
 // ---------- the lists ----------
 
-/** The rows of one list as it shows them (search, narrowing, Powerful only, sort). There is no Show choice: every row is something the group gives. */
+/** Does a row belong to the permission set `api`? A row whose source could not be told never does. A permission set's own row is that set. */
+const givenBy = (r, api) => (r.part === "sets" ? r.key === api : (r.fromSets || []).includes(api));
+
+/** The permission sets one can pick in the "Comes from" filter, [{ api, name }] (empty when the group has no Comes from). */
+export function oneFromSets(one) {
+  return one.sourcesState === "ok" ? setChoices(one.snapshot) : [];
+}
+
+/** The rows of one list under the search, narrowing and Powerful only, before the Comes from filter and the sort. */
+function baseRows(one, section, f) {
+  let rows = one.sections[section];
+  if (section === "tabs" && f.narrow) rows = rows.filter((r) => (f.narrow === TABS_HIDDEN ? !r.given : r.given));
+  return shownRows(rows, section, { show: "all", search: f.search || "", narrow: section === "tabs" ? "" : f.narrow || "", powerful: !!f.powerful }, null);
+}
+
+/**
+ * The rows of one list as it shows them (search, narrowing, Powerful only, Comes from, sort). There is no Show choice: every row is something the group gives.
+ * `f.from` is the API name of one permission set inside the group: only what that set gives. It is ignored when the group has no Comes from.
+ */
 export function oneShownRows(one, section, f = {}, sort = null) {
   let rows = one.sections[section];
+  const from = one.sourcesState === "ok" ? f.from || "" : "";
+  if (from) rows = rows.filter((r) => givenBy(r, from));
   if (section === "tabs" && f.narrow) rows = rows.filter((r) => (f.narrow === TABS_HIDDEN ? !r.given : r.given));
   return shownRows(rows, section, { show: "all", search: f.search || "", narrow: section === "tabs" ? "" : f.narrow || "", powerful: !!f.powerful }, sort);
 }
 
-/** The choices of a list's narrow select, counted under the search and Powerful only: [{ value, label, count }]. */
+/** The choices of a list's narrow select, counted under the search, Powerful only and Comes from: [{ value, label, count }]. */
 export function oneNarrowOptions(one, section, f = {}) {
+  const from = one.sourcesState === "ok" ? f.from || "" : "";
+  const rowsIn = from ? one.sections[section].filter((r) => givenBy(r, from)) : one.sections[section];
   if (section === "tabs") {
     const words = searchWords(f.search);
-    const rows = words.length ? filterRows(one.sections.tabs, { section, show: "all", search: f.search }) : one.sections.tabs;
+    const rows = words.length ? filterRows(rowsIn, { section, show: "all", search: f.search }) : rowsIn;
     return [
       { value: TABS_GIVEN, label: "Shown or available", count: rows.filter((r) => r.given).length },
       { value: TABS_HIDDEN, label: "Hidden", count: rows.filter((r) => !r.given).length },
     ].filter((o) => o.count || o.value === f.narrow);
   }
-  return narrowOptions(one.sections[section], section, { show: "all", search: f.search || "", powerful: !!f.powerful, narrow: f.narrow || "" });
+  return narrowOptions(rowsIn, section, { show: "all", search: f.search || "", powerful: !!f.powerful, narrow: f.narrow || "" });
 }
 
-/** The number on a list's tab: the rows it shows when it is opened (Tabs: the ones people get). With a search, the matches. */
-export function oneTabCount(one, key, search = "") {
-  return oneShownRows(one, key, { search, narrow: key === "tabs" ? TABS_GIVEN : "" }).length;
+/**
+ * The choices of the Comes from select for the open list: [{ value, label, count }], one per permission set inside the group,
+ * each counted among the rows the list shows under the search, narrowing and Powerful only (the rows it would show if picked).
+ */
+export function oneFromOptions(one, section, f = {}) {
+  const sets = oneFromSets(one);
+  if (!sets.length) return [];
+  const rows = baseRows(one, section, f);
+  return sets.map((x) => ({ value: x.api, label: x.name, count: rows.filter((r) => givenBy(r, x.api)).length }));
+}
+
+/** The name shown for one permission set of the group (its API name when it is not one of them). */
+export function oneFromName(one, api) {
+  return oneFromSets(one).find((x) => x.api === api)?.name || api;
+}
+
+/** The number on a list's tab: the rows it shows when it is opened (Tabs: the ones people get). With a search, the matches; with a Comes from choice, only what that set gives. */
+export function oneTabCount(one, key, search = "", from = "") {
+  return oneShownRows(one, key, { search, from, narrow: key === "tabs" ? TABS_GIVEN : "" }).length;
 }
 
 // ---------- files ----------
@@ -231,7 +276,10 @@ export function oneToRows(one, onlySection = null, opts = {}) {
   }
   const withFrom = one.sourcesState === "ok";
   const withDesc = shown.some(([, r]) => r.description);
-  const rows = [["Area", "Type or object", "Item", "API name", "What it allows", ...(withFrom ? ["Comes from"] : []), ...(withDesc ? ["Description"] : [])]];
+  // A list narrowed to one permission set says, for objects and fields, which rights that set gives.
+  const pick = withFrom && onlySection && f.from ? f.from : "";
+  const withPick = !!pick && (onlySection === "objectPermissions" || onlySection === "fieldPermissions");
+  const rows = [["Area", "Type or object", "Item", "API name", "What it allows", ...(withFrom ? ["Comes from"] : []), ...(withPick ? [`Given by ${oneFromName(one, pick)}`] : []), ...(withDesc ? ["Description"] : [])]];
   for (const [k, r] of shown) {
     const muted = r.part === "muted";
     rows.push([
@@ -241,6 +289,7 @@ export function oneToRows(one, onlySection = null, opts = {}) {
       r.key,
       k === "components" && !muted ? allows("In this group", r.sub) : allows(r.a, muted && r.legacy ? "not confirmed, older saved file" : r.sub),
       ...(withFrom ? [r.fromText || ""] : []),
+      ...(withPick ? [(r.fromRights?.[pick] || []).join(", ")] : []),
       ...(withDesc ? [r.description || ""] : []),
     ]);
   }

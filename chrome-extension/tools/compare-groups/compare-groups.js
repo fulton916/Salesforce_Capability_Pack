@@ -6,8 +6,8 @@ import { readOrg } from "../../shared/sfread.js";
 import { listPsgs, takeSnapshot, validateSnapshot } from "./compare-groups-read.js";
 import { toCsv } from "../../shared/csv.js";
 import { compareSnapshots, toRows, shownRows, showCounts, narrowOptions, narrowKind, tabCount, showLabel, areaSummary, powerfulAccess, extraOf, cellInfo, mutedIntro, reportModel, summaryInfo, statusText, groupStatus, tabDiffText, changeClearsResults, pickChanged, sameGroupOnBothSides, SAME_GROUP_NOTE, connectFailureText, SECTION_TITLES, SECTION_HELP, FLAG_LABELS, HIGH_RISK_DOES, NARROW_WORDS, SHOW_MODES, PART_SETS, PART_SETS_HELP, PART_MUTED } from "./compare-groups-logic.js";
-import { oneGroup, oneSentence, oneAreaSummary, onePowerful, oneShownRows, oneNarrowOptions, oneTabCount, oneToRows, oneReportModel, oneUsers, oneSets, ONE_AREAS, ONE_TITLES, ONE_HELP, TABS_GIVEN, TABS_HIDDEN } from "./compare-groups-one-logic.js";
-import { sourcesState } from "./compare-groups-sources.js";
+import { oneGroup, oneSentence, oneAreaSummary, onePowerful, oneShownRows, oneNarrowOptions, oneFromOptions, oneFromName, oneTabCount, oneToRows, oneReportModel, oneUsers, oneSets, ONE_AREAS, ONE_TITLES, ONE_HELP, TABS_GIVEN, TABS_HIDDEN } from "./compare-groups-one-logic.js";
+import { sourcesState, sourcesGapLine } from "./compare-groups-sources.js";
 import { buildReport, buildOneReport, reportFileText, REPORT_CSS } from "./compare-groups-report.js";
 import { matchPsgs, searchWords } from "../../shared/pick.js";
 import { startLiveReload } from "../../shared/livereload.js";
@@ -53,6 +53,7 @@ const state = {
   oneSide: "a", // which box the one group came from
   tab: "overview",
   show: "diff", // which rows a list shows (kept when switching tabs); see filterRows in compare-groups-logic.js
+  from: "", // one group: API name of the permission set picked in "Comes from" (kept when switching tabs, like the search)
   narrow: "", // the list's own narrowing: object, type or right (reset when switching tabs)
   powerful: false, // "Powerful only" (reset when switching tabs)
   showApi: false,
@@ -478,7 +479,7 @@ function who(side) {
 }
 
 /** The filters the lists and the CSV share. */
-const filters = () => ({ show: state.show, search: state.search, narrow: state.narrow, powerful: state.powerful });
+const filters = () => ({ show: state.show, search: state.search, narrow: state.narrow, powerful: state.powerful, from: isOne() ? state.from : "" });
 
 /** The narrowing a list starts with: the Tabs list of one group starts on the tabs people get (hidden ones are a choice away). */
 const startNarrow = (k) => (isOne() && k === "tabs" ? TABS_GIVEN : "");
@@ -492,6 +493,7 @@ function setView(kind) {
 function resetFilters() {
   state.show = "diff";
   state.search = "";
+  state.from = "";
   state.narrow = startNarrow(state.tab);
   state.powerful = false;
   $("#search").value = "";
@@ -602,6 +604,7 @@ function goTo(k, { show, narrow = "" }) {
   state.tab = k;
   state.show = show || "diff";
   state.search = "";
+  state.from = ""; // the boxes count everything, so the list they open is not narrowed to one permission set
   state.narrow = narrow || startNarrow(k);
   state.powerful = false;
   state.fieldMode = "auto";
@@ -627,7 +630,7 @@ function renderTabs() {
   const searching = !!state.search.trim();
   const order = isOne() ? ONE_AREAS : TAB_ORDER;
   $("#tabs").replaceChildren(...order.map((k) => {
-    const n = k === "overview" ? 0 : isOne() ? oneTabCount(state.one, k, state.search) : tabCount(state.result, k, { show: state.show, search: state.search });
+    const n = k === "overview" ? 0 : isOne() ? oneTabCount(state.one, k, state.search, state.from) : tabCount(state.result, k, { show: state.show, search: state.search });
     const word = searching ? `${num(n)} ${n === 1 ? "match" : "matches"}` : isOne() ? `${num(n)} ${n === 1 ? "item" : "items"}` : `${num(n)} ${n === 1 ? "difference" : "differences"}`;
     const title = isOne() ? ONE_TITLES[k] : SECTION_TITLES[k];
     return el("button", { role: "tab", "aria-selected": String(state.tab === k), "aria-label": k === "overview" ? null : `${title}, ${word}`, onclick: () => openTab(k) },
@@ -650,7 +653,14 @@ function renderControls() {
     $("#showSel").replaceChildren(...modes.map((m) => el("option", { value: m, text: `${showLabel(m, k, nameOf("a"), nameOf("b"))} (${num(counts[m])})` })));
     $("#showSel").value = state.show;
   }
-  const f = { show: state.show, search: state.search, powerful: state.powerful, narrow: state.narrow };
+  const f = { show: state.show, search: state.search, powerful: state.powerful, narrow: state.narrow, from: isOne() ? state.from : "" };
+  // One group with Comes from: pick one permission set inside it (each counted in this list, under the other filters).
+  const fromOpts = isOne() ? oneFromOptions(state.one, k, f) : [];
+  $("#fromWrap").hidden = !fromOpts.length;
+  if (fromOpts.length) {
+    $("#fromSel").replaceChildren(el("option", { value: "", text: "Any permission set" }), ...fromOpts.map((o) => el("option", { value: o.value, text: `${o.label} (${num(o.count)})` })));
+    $("#fromSel").value = state.from;
+  }
   const opts = !kind ? [] : isOne() ? oneNarrowOptions(state.one, k, f) : narrowOptions(rows, k, f);
   $("#narrowWrap").hidden = !kind || (!opts.length && !state.narrow);
   if (kind) {
@@ -741,6 +751,7 @@ function renderOne() {
   // Open on the first list that has something in it.
   const counts = { userPermissions: o.counts.userPermissions, customPermissions: o.counts.customPermissions, objectPermissions: o.counts.objectPermissions, fieldPermissions: o.counts.fieldPermissions, setupAccess: o.counts.setupAccess, tabs: o.counts.tabs };
   state.tab = ONE_AREAS.find((k) => counts[k]) || "components";
+  state.from = ""; // another group has other permission sets
   state.narrow = startNarrow(state.tab);
   const notes = o.notes;
   $("#notesPanel").hidden = !notes.length;
@@ -913,7 +924,10 @@ function oneColumns(part) {
   // The "Comes from" label is only shown on a narrow screen, where the cell sits under "what it allows" (see the CSS).
   const fromTd = (r) => el("td", { class: `from-cell${r.fromUnknown ? " unknown" : ""}` },
     el("span", { class: "from-label", text: "Comes from: " }),
-    r.fromFold && r.fromText ? foldBox({ ...r.fromFold, unknown: r.fromFold.unknown || "" }, "from-text") : el("span", { class: "from-text", text: r.fromText || "—" }));
+    r.fromFold && r.fromText ? foldBox({ ...r.fromFold, unknown: r.fromFold.unknown || "" }, "from-text") : el("span", { class: "from-text", text: r.fromText || "—" }),
+    // Objects and fields with a permission set picked: the rights that set gives (the group may have more from others).
+    state.from && (state.tab === "objectPermissions" || state.tab === "fieldPermissions") && r.fromRights?.[state.from]?.length
+      ? el("div", { class: "from-picked", text: `${oneFromName(state.one, state.from)} gives: ${r.fromRights[state.from].join(", ")}` }) : null);
   const tail = (r) => (showFrom ? [fromTd(r)] : []);
   const tick = (r) => access(r.a, "", NO);
   switch (state.tab) {
@@ -968,7 +982,7 @@ function visibleRows() {
 
 /** Is any filter on that changes what the list shows, other than the default "All differences"? */
 function filtersOn() {
-  if (isOne()) return !!(state.search.trim() || state.powerful || (state.narrow && state.narrow !== startNarrow(state.tab)));
+  if (isOne()) return !!(state.search.trim() || state.powerful || state.from || (state.narrow && state.narrow !== startNarrow(state.tab)));
   return !!(state.search.trim() || state.narrow || state.powerful || (state.tab !== "overview" && state.show !== "diff" && state.show !== "all"));
 }
 
@@ -988,6 +1002,7 @@ function filterWords() {
     const o = (isOne() ? oneNarrowOptions(state.one, state.tab, filters()) : narrowOptions(state.result.sections[state.tab], state.tab, filters())).find((x) => x.value === state.narrow);
     bits.push(`${kind === "setting" ? "Setting" : NARROW_WORDS[kind][0]}: ${o ? o.label : state.narrow}`);
   }
+  if (isOne() && state.from) bits.push(`Comes from: ${oneFromName(state.one, state.from)}`);
   if (state.powerful) bits.push("Powerful only");
   return bits;
 }
@@ -1069,12 +1084,14 @@ function renderTable() {
   $("#listTools").hidden = true;
   renderControls();
   const shown = visibleRows();
-  $("#showing").textContent = `Showing ${num(shown.length)} of ${num(all.length)}`;
+  $("#showing").textContent = `Showing ${num(shown.length)} of ${num(all.length)}${isOne() && state.from ? ` · Comes from: ${oneFromName(state.one, state.from)}` : ""}`;
   $("#clearFilters").hidden = !filtersOn();
   $("#filterLine").hidden = state.tab === "overview" && !state.search.trim();
   // A group saved before "Comes from" existed has none: say so once, so the missing column is not read as "nothing comes from anywhere".
-  $("#fromNote").hidden = !(isOne() && state.one.sourcesState !== "ok") || !state.one.notes.some((n) => /Comes from/.test(n.text));
-  if (!$("#fromNote").hidden) $("#fromNote").textContent = state.one.notes.find((n) => /Comes from/.test(n.text)).text;
+  // In a comparison the same is said for the group(s) that lack it, on the lists where Comes from would be (not Summary, not What's inside).
+  const gap = isOne() ? null : state.tab === "overview" || state.tab === "components" ? null : sourcesGapLine([[state.result.a, nameOf("a")], [state.result.b, nameOf("b")]]);
+  $("#fromNote").hidden = isOne() ? !(state.one.sourcesState !== "ok") || !state.one.notes.some((n) => /Comes from/.test(n.text)) : !gap;
+  if (!$("#fromNote").hidden) $("#fromNote").textContent = isOne() ? state.one.notes.find((n) => /Comes from/.test(n.text)).text : gap;
   if (state.tab === "components") {
     const sets = all.filter((r) => r.part === "sets");
     const muted = all.filter((r) => r.part === "muted");
@@ -1116,6 +1133,7 @@ $("#search").addEventListener("input", (e) => {
 $("#showApi").addEventListener("change", (e) => { state.showApi = e.target.checked; renderTable(); });
 $("#showSel").addEventListener("change", (e) => { state.show = e.target.value; renderTabs(); renderTable(); });
 $("#narrowSel").addEventListener("change", (e) => { state.narrow = e.target.value; renderTable(); });
+$("#fromSel").addEventListener("change", (e) => { state.from = e.target.value; renderTabs(); renderTable(); });
 $("#powerOnly").addEventListener("change", (e) => { state.powerful = e.target.checked; renderTable(); });
 $("#clearFilters").addEventListener("click", clearFilters);
 

@@ -35,6 +35,7 @@ async function test(name, fn) {
 await (await import("./user_access_tests.mjs")).run(test);
 await (await import("./compare_groups_tests.mjs")).run(test);
 await (await import("./compare_groups_one_tests.mjs")).run(test);
+await (await import("./compare_groups_followup_tests.mjs")).run(test);
 await (await import("./eac_tests.mjs")).run(test);
 await (await import("./user_access_cross_org_tests.mjs")).run(test);
 await (await import("./feedback_tests.mjs")).run(test);

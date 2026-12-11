@@ -123,6 +123,7 @@ td .does { overflow-wrap: anywhere; }
 /* ---- "Comes from" in the one-group list: the label is only for the narrow layout, where the cell sits under "what it allows" ---- */
 td.from-cell .from-label { display: none; }
 td.from-cell .from-text { overflow-wrap: anywhere; }
+td.from-cell .from-picked { margin-top: 2px; color: var(--text); }
 td.from-cell .from-toggle { font: inherit; cursor: pointer; }
 
 @media (max-width: 640px) {
