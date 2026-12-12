@@ -1720,7 +1720,7 @@ ${x.meta.hay}`;
     for (const f of ["bug.yml", "enhancement.yml"]) {
       const y = read(path.join(here, "../..", ".github/ISSUE_TEMPLATE", f)).replace(/\r\n/g, "\n");
       assert.ok(y.includes("- Search the Setup Audit Trail (extension)\n"), f);
-      assert.ok(y.includes("Extension 0.11.0, Chrome 131"), f);
+      assert.ok(y.includes("Extension x.y.z, Chrome 131"), f);
     }
     const manifest = JSON.parse(read(ext("manifest.json")));
     assert.equal(manifest.version, "0.16.0");
