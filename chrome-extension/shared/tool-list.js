@@ -65,6 +65,13 @@ export const TOOLS = [
     context: true, // the page can start from the object or field of the Salesforce page that is open
   },
   {
+    id: "field-list",
+    page: "tools/field-list/field-list.html",
+    title: "Field list for Excel",
+    description: "Pick one or more objects and get every field with its type, description, help text, required setting, picklist values and last change; search, filter and download for Excel",
+    context: true, // the page can start from the object of the Salesforce page that is open
+  },
+  {
     id: "who-grants",
     page: "tools/who-grants/who-grants.html",
     title: "Where does a user get this permission?",

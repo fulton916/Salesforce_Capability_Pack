@@ -1,0 +1,461 @@
+// Copyright (c) 2026 Sean R Fulton. All rights reserved. No permission is granted to use, copy, modify,
+// or distribute this software without written permission.
+
+import { SfApi, findSession } from "../../shared/sfconn.js";
+import { readOrg } from "../../shared/sfread.js";
+import { contextFromParams } from "../../shared/urlcontext.js";
+import { startLiveReload } from "../../shared/livereload.js";
+import { issueUrl, FEEDBACK_TOOLS, versionText } from "../../shared/feedback.js";
+import { readObjectList, readFields, plainProblem } from "./field-list-read.js";
+import {
+  FAMILIES, REQUIRED_NOTE, PICKLIST_NOTE, DEFINITION_NOTE, TIME_NOTE, searchTerms, filterRows, facetCounts, countLine, noDescriptionNote,
+  summaryLine, problemList, matchObjects, pickContextObject, descriptionCell, descriptionNote, STANDARD_NOTE, objectCellParts, helpCell, lastChangedTitle, requiredWords, lastChangedCell, controllerText,
+  fieldsCsv, fieldsTsv, fieldTable, splitNote, csvFileName,
+} from "./field-list-logic.js";
+import { demoFetch, DEMO_ORG } from "./field-list-demo.js";
+
+const params = new URLSearchParams(location.search);
+const DEMO = params.has("demo");
+const DEV = params.has("dev"); // served by dev/dev_server.py, which forwards API calls to the org
+const HOST = params.get("host");
+const PAGE_ROWS = 100;
+const OBJECT_ROWS = 100;
+const CLIP = 300; // a long text is drawn this long, with a button for the rest (the file always has all of it)
+const PICKS_SHOWN = 6; // picklist values drawn before "Show all"
+let TZ = "";
+try { TZ = Intl.DateTimeFormat().resolvedOptions().timeZone || ""; } catch { TZ = ""; }
+
+const $ = (sel, root = document) => root.querySelector(sel);
+const nf = (n) => Number(n).toLocaleString("en-US");
+
+/** Build an element. Text is always set with textContent (org data is never parsed as HTML). */
+function el(tag, attrs = {}, ...children) {
+  const n = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (v === undefined || v === null || v === false) continue;
+    if (k === "class") n.className = v;
+    else if (k === "text") n.textContent = v;
+    else if (k.startsWith("on")) n.addEventListener(k.slice(2), v);
+    else n.setAttribute(k, v === true ? "" : v);
+  }
+  for (const c of children.flat()) if (c !== null && c !== undefined && c !== false) n.append(c instanceof Node ? c : document.createTextNode(String(c)));
+  return n;
+}
+
+let manifestVersion = "";
+try { manifestVersion = chrome.runtime.getManifest().version; } catch { /* dev server */ }
+
+// Kept in memory for this page only. Nothing is stored.
+const state = {
+  api: null, run: 0, reading: false, control: null,
+  objects: [], // every object of the org: { api, label, custom }
+  objectsRead: false,
+  chosen: [], // API names, in the order picked
+  objLimit: OBJECT_ROWS,
+  result: null, // { objects, rows, ... } of the last read
+  allTable: null, // the file for all rows (its split cells are told before anyone downloads)
+  filter: { words: [], text: "", object: "", type: "", custom: false, noDescription: false, required: false },
+  shown: [],
+  drawn: 0,
+};
+
+function showError(msg, raw) {
+  const box = $("#error");
+  box.hidden = !msg;
+  box.replaceChildren();
+  if (!msg) return;
+  box.append(msg);
+  if (raw) box.append(el("details", { class: "tech" }, el("summary", { text: "Technical details" }), el("div", { text: raw })));
+}
+
+const NOT_CONNECTED = "No org connected. Open this page from the Salesforce Capability Pack button on a Salesforce tab.";
+
+// ---------- picking objects ----------
+
+const labelOf = (api) => state.objects.find((o) => o.api === api)?.label || api;
+
+function drawObjectList() {
+  const { items, total } = matchObjects(state.objects, $("#objSearch").value, state.objLimit);
+  const chosen = new Set(state.chosen);
+  $("#objList").replaceChildren(...items.map((o) => {
+    const id = `obj_${o.api}`;
+    return el("li", {},
+      el("label", { class: "objrow", for: id },
+        el("input", { type: "checkbox", id, checked: chosen.has(o.api), onchange: (e) => choose(o.api, e.target.checked) }),
+        el("span", { class: "nm", text: o.label }),
+        el("span", { class: "api", text: o.api }),
+        o.custom ? el("span", { class: "tag", text: "Custom" }) : null));
+  }));
+  if (!items.length) $("#objList").replaceChildren(el("li", { class: "none", text: state.objects.length ? "No object matches. Try a different part of the name." : "" }));
+  $("#objCount").textContent = state.objectsRead
+    ? `${nf(total)} of ${nf(state.objects.length)} objects${$("#objSearch").value.trim() ? " match" : ""}${items.length < total ? `, ${nf(items.length)} listed` : ""}.`
+    : "";
+  $("#objMore").hidden = items.length >= total;
+  if (items.length < total) $("#objMoreBtn").textContent = `Show ${nf(Math.min(OBJECT_ROWS, total - items.length))} more objects`;
+}
+
+function drawChosen() {
+  $("#chosen").replaceChildren(...(state.chosen.length
+    ? state.chosen.map((api) => el("span", { class: "chip chosen" }, labelOf(api), " ", el("button", { type: "button", class: "chipx", "aria-label": `Remove ${labelOf(api)}`, text: "×", onclick: () => choose(api, false) })))
+    : [el("span", { class: "quiet", text: "No object chosen yet." })]));
+  $("#read").disabled = state.reading || !state.chosen.length || (!state.api && !DEMO);
+  $("#clearChosen").hidden = state.chosen.length < 2;
+}
+
+function choose(api, on) {
+  const had = state.chosen.includes(api);
+  if (on && !had) state.chosen.push(api);
+  if (!on && had) state.chosen = state.chosen.filter((a) => a !== api);
+  drawChosen();
+  drawObjectList();
+}
+
+$("#objSearch").addEventListener("input", () => { state.objLimit = OBJECT_ROWS; drawObjectList(); });
+$("#objSearch").addEventListener("keydown", (e) => {
+  if (e.key !== "Enter") return;
+  e.preventDefault();
+  const first = matchObjects(state.objects, $("#objSearch").value, 1).items[0];
+  if (first && $("#objSearch").value.trim() && !state.chosen.includes(first.api)) choose(first.api, true); // Enter picks the first match
+  else if (state.chosen.length) runRead();
+});
+$("#objMoreBtn").addEventListener("click", () => { state.objLimit += OBJECT_ROWS; drawObjectList(); });
+$("#clearChosen").addEventListener("click", () => { state.chosen = []; drawChosen(); drawObjectList(); });
+
+// ---------- reading ----------
+
+function setBusy(on) {
+  state.reading = on;
+  $("#stop").hidden = !on;
+  $("#stop").disabled = false;
+  $("#objSearch").disabled = on;
+  drawChosen();
+}
+
+async function runRead() {
+  if (state.reading || !state.chosen.length || (!state.api && !DEMO)) return;
+  showError("");
+  const run = ++state.run;
+  const control = { cancel: false };
+  state.control = control;
+  $("#results").hidden = true;
+  setBusy(true);
+  const objects = state.chosen.map((api) => ({ api, label: labelOf(api) }));
+  $("#progress").textContent = `Reading ${nf(objects.length)} object${objects.length === 1 ? "" : "s"}...`;
+  try {
+    const result = await readFields(state.api, objects, {
+      control,
+      onProgress: (p) => { if (run === state.run) $("#progress").textContent = `Read ${nf(p.done)} of ${nf(p.total)} objects (${p.label})...`; },
+    });
+    if (run !== state.run) return;
+    // an object that was never started (Stop) is told, not dropped
+    const read = new Set(result.objects.map((o) => o.api));
+    result.notRead = objects.filter((o) => !read.has(o.api));
+    showResult(result);
+    $("#progress").textContent = result.cancelled ? `Stopped. ${nf(result.objects.length)} of ${nf(objects.length)} objects were read.` : "";
+  } catch (e) {
+    if (run !== state.run) return;
+    const p = plainProblem(e, "the fields");
+    $("#progress").textContent = "";
+    showError(p.message, p.raw);
+  } finally {
+    if (run === state.run) setBusy(false);
+  }
+}
+
+$("#read").addEventListener("click", runRead);
+$("#stop").addEventListener("click", () => { if (state.control) state.control.cancel = true; $("#stop").disabled = true; $("#progress").textContent = "Stopping after the objects being read..."; });
+
+// ---------- the result ----------
+
+function resetFilter() {
+  state.filter = { words: [], text: "", object: "", type: "", custom: false, noDescription: false, required: false };
+  $("#textFilter").value = "";
+  $("#customOnly").checked = false;
+  $("#noDesc").checked = false;
+  $("#requiredOnly").checked = false;
+}
+
+function showResult(result) {
+  state.result = result;
+  resetFilter();
+  $("#copyFallback").hidden = true;
+  $("#copied").textContent = "";
+  $("#fileNote").textContent = "";
+  const problems = problemList(result);
+  const lines = problems.map((p) => el("li", {}, p.text, p.raw ? el("details", { class: "tech" }, el("summary", { text: "Technical details" }), el("div", { text: p.raw })) : null));
+  if (result.notRead.length) lines.push(el("li", { text: `Not read because you pressed Stop: ${result.notRead.map((o) => o.label).join(", ")}. Choose them again and press Get the fields.` }));
+  if (result.versionListFailed) lines.push(el("li", { text: "This page could not ask Salesforce which versions it offers, so it read at its standard version. A field that only the newest version has may be missing. Reload the page and read again." }));
+  $("#problemBox").hidden = !lines.length;
+  $("#problemLine").textContent = lines.length ? "Some things could not be read, and the list below says so where it matters." : "";
+  $("#problemList").replaceChildren(...lines);
+  $("#summary").textContent = summaryLine(result);
+  $("#results").hidden = false;
+  // the file with every field: told now if a cell is longer than Excel allows, before anyone downloads
+  state.allTable = fieldTable(result.rows, { tz: TZ });
+  $("#splitNote").textContent = splitNote(state.allTable.splits) ? `In the file with all fields: ${splitNote(state.allTable.splits)}` : "";
+  const multi = result.objects.filter((o) => o.state === "ok").length > 1;
+  $("#objectBox").hidden = !multi;
+  refresh();
+}
+
+function currentFilter() {
+  const f = state.filter;
+  return { words: f.words, object: f.object, type: f.type, custom: f.custom, noDescription: f.noDescription, required: f.required };
+}
+
+function refresh() {
+  const rows = state.result.rows;
+  const f = currentFilter();
+  state.shown = filterRows(rows, f);
+  state.drawn = 0;
+  const c = facetCounts(rows, f);
+  $("#customText").textContent = `Custom fields only (${nf(c.custom)})`;
+  $("#noDescText").textContent = `Custom fields with no description (${nf(c.noDescription)})`;
+  $("#requiredText").textContent = `Required fields only (${nf(c.required)})`;
+  // the type and object choices keep the picked value even if its count is 0
+  $("#typeFilter").replaceChildren(el("option", { value: "", text: "All types" }),
+    ...FAMILIES.filter((t) => c.types.get(t) || state.filter.type === t).map((t) => el("option", { value: t, text: `${t} (${nf(c.types.get(t) || 0)})`, selected: state.filter.type === t })));
+  const okObjects = state.result.objects.filter((o) => o.state === "ok");
+  $("#objectFilter").replaceChildren(el("option", { value: "", text: "All objects" }),
+    ...okObjects.map((o) => el("option", { value: o.api, text: `${o.label} (${nf(c.objects.get(o.api) || 0)})`, selected: state.filter.object === o.api })));
+  $("#countLine").textContent = countLine(state.shown.length, rows.length);
+  $("#gapNote").textContent = state.filter.noDescription ? noDescriptionNote(rows, f) : "";
+  drawButtons();
+  drawTable();
+}
+
+function drawButtons() {
+  const total = state.result.rows.length;
+  const k = state.shown.length;
+  $("#csvAll").textContent = `Download all ${nf(total)} field${total === 1 ? "" : "s"} (CSV for Excel)`;
+  $("#csvAll").disabled = !total;
+  $("#csvShown").hidden = k === total;
+  $("#csvShown").textContent = `Download only the ${nf(k)} field${k === 1 ? "" : "s"} shown (CSV for Excel)`;
+  $("#csvShown").disabled = !k;
+  $("#copyShown").textContent = k === total ? `Copy all ${nf(total)} field${total === 1 ? "" : "s"} for Excel` : `Copy the ${nf(k)} field${k === 1 ? "" : "s"} shown for Excel`;
+  $("#copyShown").disabled = !k;
+}
+
+// ---------- the table ----------
+
+function headRow() {
+  const multi = !$("#objectBox").hidden;
+  const cols = [multi ? ["Object", "object"] : null, ["Field", "field"], ["Type", "type"], ["Required", "required"], ["Description", "description"],
+    ["Help text", "helptext"], ["Picklist values", "picklistvalues"], [lastChangedTitle(TZ), "lastchanged"]].filter(Boolean);
+  $("#headRow").replaceChildren(...cols.map(([c, id]) => {
+    const th = el("th", { class: `c-${id}` });
+    const m = id === "lastchanged" ? /^(.*?) (\(.*\))$/.exec(c) : null;
+    if (!m) { th.textContent = c; return th; }
+    // The time zone goes on its own line and may break only after a "/" or "_", never inside a word.
+    th.append(m[1]);
+    const zone = el("span", { class: "zone" });
+    m[2].split(/(?<=[\/_])/).forEach((piece, i) => { if (i) zone.append(document.createElement("wbr")); zone.append(piece); });
+    th.append(zone);
+    return th;
+  }));
+}
+
+/** A text drawn in full, or the first CLIP characters with a button for the rest. */
+function clipped(text, kind) {
+  const wrap = el("div", { class: `cell ${kind}` });
+  if (text.length <= CLIP) { wrap.textContent = text; return wrap; }
+  const body = el("span", { text: `${text.slice(0, CLIP)}...` });
+  let open = false;
+  const btn = el("button", { type: "button", class: "link", text: `Show all (${nf(text.length)} characters)` });
+  btn.addEventListener("click", () => {
+    open = !open;
+    body.textContent = open ? text : `${text.slice(0, CLIP)}...`;
+    btn.textContent = open ? "Show less" : `Show all (${nf(text.length)} characters)`;
+  });
+  wrap.append(body, " ", btn);
+  return wrap;
+}
+
+function picklistCell(row) {
+  const p = row.picklist;
+  const td = el("td", { class: "c-picklistvalues" });
+  if (!p) return td;
+  if (p.controller) td.append(el("div", { class: "quiet small", text: controllerText(p.controller) }));
+  if (!p.count) { td.append(el("span", { class: "quiet", text: "No values" })); return td; }
+  const words = p.values.map(p.word);
+  const body = el("span", { text: words.slice(0, PICKS_SHOWN).join("; ") + (p.count > PICKS_SHOWN ? "; ..." : "") });
+  td.append(body);
+  if (p.count > PICKS_SHOWN) {
+    let open = false;
+    const btn = el("button", { type: "button", class: "link", text: `Show all ${nf(p.count)} values` });
+    btn.addEventListener("click", () => {
+      open = !open;
+      body.textContent = open ? words.join("; ") : words.slice(0, PICKS_SHOWN).join("; ") + "; ...";
+      btn.textContent = open ? "Show fewer" : `Show all ${nf(p.count)} values`;
+    });
+    td.append(" ", btn);
+  } else td.append(el("span", { class: "quiet small", text: ` (${nf(p.count)} value${p.count === 1 ? "" : "s"})` }));
+  return td;
+}
+
+/** On the page the note sits in the Description cell, shorter than in the CSV (the "What to know" fold has the full wording). */
+function pageNote(dn) {
+  return dn.text === STANDARD_NOTE ? "Standard field: no description in Salesforce" : dn.text;
+}
+
+function rowEl(row, multi) {
+  const d = descriptionCell(row);
+  const dn = descriptionNote(row);
+  const h = helpCell(row);
+  const lc = lastChangedCell(row, TZ);
+  const required = requiredWords(row);
+  return el("tr", { class: row.custom ? "custom" : "" },
+    multi ? el("td", { class: "c-object" }, objectCellParts(row).map((t, i) => (i === 0 ? t : el("span", { class: "api", text: t })))) : null,
+    el("td", { class: "c-field" },
+      el("strong", { text: row.label }),
+      el("span", { class: "api", text: row.api }),
+      row.custom ? el("span", { class: "tag", text: "Custom" }) : null,
+      row.partOf ? el("span", { class: "quiet small", text: ` Part of ${row.partOf}` }) : null,
+      row.definitionOnly ? el("span", { class: "quiet small", text: " Only in Salesforce's field definition list, not in the object description" }) : null),
+    el("td", { class: "c-type", text: row.typeText }),
+    el("td", { class: required === "Yes" ? "c-required yes" : "c-required", text: required }),
+    el("td", { class: "c-description" }, d.text ? clipped(d.text, d.kind) : el("div", { class: `cell descnote ${dn.kind}`, text: pageNote(dn) })),
+    el("td", { class: "c-helptext" }, clipped(h.text, h.kind)),
+    picklistCell(row),
+    el("td", { class: `c-lastchanged ${lc.kind}` }, lc.kind === "value" ? [el("span", { text: lc.when }), el("span", { class: "quiet small", text: `by ${lc.by}` })] : (lc.kind === "quiet" && row.lastChanged.state === "part" ? "\u2014" : lc.when)));
+}
+
+function drawTable() {
+  const multi = !$("#objectBox").hidden;
+  const body = $("#rows");
+  if (state.drawn === 0) body.replaceChildren();
+  const next = state.shown.slice(state.drawn, state.drawn + PAGE_ROWS);
+  headRow();
+  body.append(...next.map((r) => rowEl(r, multi)));
+  state.drawn += next.length;
+  $("#table").hidden = !state.shown.length;
+  const empty = $("#empty");
+  empty.hidden = !!state.shown.length;
+  empty.textContent = state.shown.length ? "" : (state.result.rows.length ? "No field matches these choices. Clear the search or untick a choice." : "There are no fields to show.");
+  const left = state.shown.length - state.drawn;
+  $("#moreRow").hidden = left <= 0;
+  if (left > 0) $("#moreBtn").textContent = `Show ${nf(Math.min(PAGE_ROWS, left))} more fields (${nf(left)} not drawn yet; the download has them all)`;
+}
+
+$("#moreBtn").addEventListener("click", drawTable);
+
+// ---------- filters ----------
+
+let filterTimer = 0;
+$("#textFilter").addEventListener("input", () => {
+  clearTimeout(filterTimer);
+  filterTimer = setTimeout(() => { state.filter.words = searchTerms($("#textFilter").value); refresh(); }, 120);
+});
+$("#typeFilter").addEventListener("change", () => { state.filter.type = $("#typeFilter").value; refresh(); });
+$("#objectFilter").addEventListener("change", () => { state.filter.object = $("#objectFilter").value; refresh(); });
+$("#customOnly").addEventListener("change", () => { state.filter.custom = $("#customOnly").checked; refresh(); });
+$("#noDesc").addEventListener("change", () => { state.filter.noDescription = $("#noDesc").checked; refresh(); });
+$("#requiredOnly").addEventListener("change", () => { state.filter.required = $("#requiredOnly").checked; refresh(); });
+
+// ---------- copy and download ----------
+
+async function copyText(text, okMessage) {
+  let copied = false;
+  try { await navigator.clipboard.writeText(text); copied = true; } catch { copied = false; }
+  $("#copyFallback").hidden = copied;
+  if (copied) { $("#copied").textContent = okMessage; setTimeout(() => { $("#copied").textContent = ""; }, 2500); }
+  else { $("#copyText").value = text; $("#copyText").select(); $("#copied").textContent = ""; }
+}
+
+function download(name, text, type) {
+  const blob = new Blob([text], { type });
+  const url = URL.createObjectURL(blob);
+  const a = el("a", { href: url, download: name });
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function downloadRows(rows, partial) {
+  const apis = [...new Set(rows.map((r) => r.object))];
+  const f = fieldsCsv(rows, { tz: TZ });
+  download(csvFileName(apis, new Date(), { partial }), f.text, "text/csv;charset=utf-8");
+  $("#fileNote").textContent = `Downloaded ${nf(rows.length)} field${rows.length === 1 ? "" : "s"}. ${splitNote(f.splits)}`.trim();
+}
+
+$("#csvAll").addEventListener("click", () => downloadRows(state.result.rows, false));
+$("#csvShown").addEventListener("click", () => downloadRows(state.shown, true));
+$("#copyShown").addEventListener("click", () => {
+  const f = fieldsTsv(state.shown, { tz: TZ });
+  $("#fileNote").textContent = splitNote(f.splits);
+  return copyText(f.text, `${nf(state.shown.length)} field${state.shown.length === 1 ? "" : "s"} copied. Paste into Excel.`);
+});
+
+// ---------- connecting ----------
+
+const DEMO_HINTS = [
+  "Pick Account and Case, then press Get the fields: Account has a picklist with 130 values, one with 700 long values (more than Excel holds in one cell, so the file continues it in a second column), a formula, a master-detail and a lookup to three objects, an address with its parts, a required field, custom fields with no description and one with a long description.",
+  "Tick \"Custom fields with no description\": that is the list of fields to document (only custom fields can be given a description in Setup). The numbers in the boxes say how many each choice would show.",
+  "Search for \"finance\" or \"Code\": the search looks in labels, API names, descriptions, help text and picklist values.",
+  "Also pick \"Support Ticket\": its descriptions could not be read in this demo, so those cells say \"Could not be read\" and the fields are not counted as having no description. \"Archive Entry\" cannot be read at all and is listed as failed while the others still show. \"Big Demo Object\" has 522 fields.",
+  "Help text with commas, quotes and line breaks, and a note that starts with an equals sign, come out right in the CSV and in the Excel text.",
+];
+
+async function start() {
+  $("#knowList").replaceChildren(...[REQUIRED_NOTE, PICKLIST_NOTE, DEFINITION_NOTE, TIME_NOTE(TZ)].map((t) => el("li", { text: t })));
+  drawChosen();
+  let session;
+  if (DEMO) {
+    state.api = new SfApi({ apiHost: DEMO_ORG.host, sessionId: "demo", fetchImpl: demoFetch });
+    $("#org").replaceChildren(el("span", { class: "badge demo", text: "DEMO" }), " Made-up org, no org connected");
+    $("#demoHints").hidden = false;
+    $("#demoHintList").replaceChildren(...DEMO_HINTS.map((h) => el("li", { text: h })));
+  } else {
+    try {
+      if (DEV) {
+        session = { apiHost: location.host, sessionId: "dev", base: `${location.origin}/sf` };
+      } else if (HOST && typeof chrome !== "undefined" && chrome.cookies) {
+        $("#org").textContent = `Connecting to ${HOST}...`;
+        session = await findSession(HOST, chrome.cookies);
+      } else {
+        $("#org").textContent = NOT_CONNECTED;
+        $("#read").disabled = true;
+        return;
+      }
+    } catch (e) {
+      $("#org").textContent = `Could not connect${HOST ? " to " + HOST : ""}.`;
+      $("#read").disabled = true;
+      showError(e?.status === 401 || /session/i.test(e?.message || "") ? e.message : "Could not connect to the org. If you have been away a while, reload the Salesforce tab and try again.", e?.message);
+      return;
+    }
+    state.api = new SfApi(session);
+    const host = DEV ? (HOST || "") : (HOST || session.apiHost);
+    $("#org").textContent = DEV ? "Local dev server" : host;
+    readOrg(state.api, host).then((org) => {
+      $("#org").replaceChildren(el("strong", { text: org.name || host }), " ", el("span", { class: `badge ${org.isSandbox ? "sbx" : "prod"}`, text: org.isSandbox ? "Sandbox" : "Production" }));
+    }).catch(() => { /* the header keeps the host */ });
+  }
+  $("#objCount").textContent = "Reading the list of objects...";
+  try {
+    state.objects = await readObjectList(state.api);
+    state.objectsRead = true;
+    $("#objSearch").disabled = false;
+    const ctx = pickContextObject(state.objects, contextFromParams(params));
+    if (ctx) { state.chosen = [ctx]; $("#objSearch").value = ""; }
+    drawChosen();
+    drawObjectList();
+    if (ctx) $("#progress").textContent = `${labelOf(ctx)} is chosen because you came from its page in Salesforce. Add more objects, or press Get the fields.`;
+  } catch (e) {
+    $("#objCount").textContent = "";
+    const p = plainProblem(e, "the list of objects");
+    showError(p.message, p.raw);
+  }
+}
+
+start().catch((e) => showError("Something went wrong while starting.", e?.message || String(e)));
+startLiveReload();
+
+// Header links to GitHub's new-issue form. Only tool, extension version and browser go in the link.
+{
+  const version = versionText(manifestVersion, navigator);
+  const link = (text, kind) => el("a", {
+    href: issueUrl({ kind, tool: FEEDBACK_TOOLS.fieldlist, version }), target: "_blank", rel: "noopener noreferrer", text,
+  });
+  $("#feedback").replaceChildren(link("Report a bug", "bug"), " · ", link("Suggest an improvement", "enhancement"));
+}
