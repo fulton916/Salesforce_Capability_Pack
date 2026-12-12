@@ -601,6 +601,7 @@ record with its Login History list.
   "Restricted Time", "Restricted IP", "Failed: Computer activation required", "Failed: API security token required" and
   "Failed: SOAP Login Disabled" (the comment above `statusInfo` lists which were seen), and the lock state after 10 wrong
   passwords. Not verified: the Setup links; the other status texts (lockout, SSO, inactive, frozen, no access) are matched loosely.
+- Passkey (issue 154): when `signInRule` is "yes" and the headline key is `nothing` (also the "nothing found in what we could read" variants; not `recovered`, the last sign-in worked), `analyze` appends `PASSKEY_POINTER` (one hedged sentence naming the panel "What this user must do at sign-in") to the headline text and one line to `todo`; never when another reason is the main answer, nor for rule state "no" or "unsure". The page and `copyText` both use the headline text, so they agree; the copy labels the rule line "What this user must do at sign-in:" so the pointer names a heading that exists there. `statusInfo` gives a status that names a passkey its own kind `passkey` ("Passkey needed", advice in `KIND_TODO`; the old-failure path reuses it with the "try now" step first); other verification texts stay `verification`. **The status text "Failed: Passkey required" is made up, not seen in a real org.** Not tested: that the extension connects in an org that enforces passkeys or API Access Control.
 
 ## What broke since yesterday? (morning page)
 

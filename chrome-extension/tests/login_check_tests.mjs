@@ -10,7 +10,7 @@ import path from "node:path";
 import { TOOLS } from "../shared/tool-list.js";
 import { FEEDBACK_TOOLS } from "../shared/feedback.js";
 import {
-  RECENT_DAYS, agoWords, annotateLogins, hoursOf, dayWords, insideHours, ipInRanges, signInRule, analyze, copyText, copyWithFallback, demoModel,
+  RECENT_DAYS, agoWords, annotateLogins, hoursOf, dayWords, insideHours, ipInRanges, signInRule, PASSKEY_POINTER, analyze, copyText, copyWithFallback, demoModel,
   setupUrl, whenStamp, isSystemUserType, clock, zoneParts, errorWords, PlainError, connectErrorWords, SessionLookupError, FACTS_SCHEMA,
 } from "../tools/login-check/login-check-logic.js";
 import { statusInfo, howInfo } from "../shared/login-words.js";
@@ -1195,5 +1195,69 @@ export async function run(test) {
     assert.ok(quoted.has("Find out why"), "the advice names a button");
     for (const q of quoted) assert.ok(buttons.includes(q), `no button "${q}" on the page`);
     assert.ok(!/press Refresh/i.test(src), "no Refresh button on this page");
+  });
+  await test("login-check: a privileged user with nothing else found is pointed to the passkey rule, hedged, on the page text and in the copy", () => {
+    const f = byName("Paul");
+    const r = analyze(f, { now: NOW, timeZone: TZ });
+    assert.equal(r.headline.key, "nothing");
+    assert.ok(r.headline.text.startsWith("We found nothing that explains why this user cannot sign in. This user counts as privileged, so Salesforce asks them to create a passkey when they sign in directly. That may be what they are stuck on: see \"What this user must do at sign-in\" below."), r.headline.text);
+    assert.ok(!/this is why/i.test(r.headline.text));
+    assert.ok(r.todo.some((t) => /asked for a passkey/.test(t)));
+    const copy = copyText(f, r, { now: NOW, timeZone: TZ });
+    assert.ok(copy.includes(PASSKEY_POINTER));
+    assert.ok(copy.indexOf("What this user must do at sign-in:") > copy.indexOf(PASSKEY_POINTER), "the copy has the named heading after the pointer");
+    assert.ok(!copy.includes("Sign-in rule:"));
+    assert.match(read(ext("tools", "login-check", "login-check.html")), /<h2>What this user must do at sign-in<\/h2>/, "the panel the sentence names exists");
+    assert.match(read(ext("tools", "login-check", "login-check.js")), /h\.textContent = r\.headline\.text/, "the page shows the headline text as it is");
+    // also when one part could not be read; not after a recovered sign-in (below)
+    const unreadLock = { ...f, userLogin: { state: "unreadable", raw: "x" } };
+    const u = analyze(unreadLock, { now: NOW, timeZone: TZ });
+    assert.equal(u.headline.key, "nothing");
+    assert.ok(u.headline.text.includes(PASSKEY_POINTER));
+    const rec = { ...f, logins: { state: "read", limit: 50, rows: [mkRow(60), mkRow(2880, { statusText: "Invalid Password" })] } };
+    const rr = analyze(rec, { now: NOW, timeZone: TZ });
+    assert.equal(rr.headline.key, "recovered");
+    assert.equal(signInRule(rec).state, "yes");
+    assert.ok(!rr.headline.text.includes("passkey"), "no pointer after a recovered sign-in");
+    assert.ok(!rr.todo.some((t) => /passkey/.test(t)), "no passkey todo after a recovered sign-in");
+    assert.ok(!copyText(rec, rr, { now: NOW, timeZone: TZ }).includes(PASSKEY_POINTER));
+  });
+  await test("login-check: no passkey pointer when another reason is the answer, or the rule says no or unsure", () => {
+    const f = byName("Paul");
+    const frozen = analyze({ ...f, userLogin: { state: "read", isFrozen: true, isPasswordLocked: false } }, { now: NOW, timeZone: TZ });
+    assert.equal(frozen.headline.key, "frozen");
+    assert.ok(!frozen.headline.text.includes("passkey"));
+    assert.ok(!frozen.todo.some((t) => /passkey/.test(t)));
+    for (const n of ["Nora", "Una", "Walt"]) {
+      const r = A(n);
+      assert.ok(!r.headline.text.includes("passkey"), n);
+      assert.ok(!r.todo.some((t) => /passkey/.test(t)), n);
+    }
+    assert.equal(signInRule(byName("Nora")).state, "no");
+    const unsure = { ...f, grants: { state: "unreadable", sysAdminProfile: false, items: [] } };
+    assert.equal(signInRule(unsure).state, "unsure");
+    const ru = analyze(unsure, { now: NOW, timeZone: TZ });
+    assert.ok(!ru.headline.text.includes("passkey") && !ru.todo.some((t) => /passkey/.test(t)));
+  });
+  await test("login-check: a passkey failure has its own kind and advice; computer activation stays a verification", () => {
+    const p = statusInfo("Failed: Passkey required");
+    assert.equal(p.kind, "passkey");
+    assert.equal(p.words, "Passkey needed");
+    assert.equal(p.own, "Failed: Passkey required");
+    assert.equal(statusInfo("Failed: Computer activation required").kind, "verification");
+    assert.equal(statusInfo("Failed: Computer activation required").words, "Verification not finished");
+    const f = byName("Nora");
+    const withRow = { ...f, logins: { state: "read", limit: 50, rows: [mkRow(30, { statusText: "Failed: Passkey required" }), mkRow(3000)] } };
+    const r = analyze(withRow, { now: NOW, timeZone: TZ });
+    assert.equal(r.headline.key, "last-passkey");
+    assert.match(r.headline.text, /passkey needed/);
+    assert.ok(!/verification not finished/i.test(r.headline.text));
+    assert.match(r.todo.join(" "), /create a passkey/);
+    assert.match(r.todo.join(" "), /verification methods/);
+    const old = analyze({ ...f, logins: { state: "read", limit: 50, rows: [mkRow(20 * 1440, { statusText: "Failed: Passkey required" }), mkRow(21 * 1440)] } }, { now: NOW, timeZone: TZ });
+    assert.match(old.todo[0], /^Ask them to try to sign in now\./);
+    assert.match(old.todo.join(" "), /create a passkey/);
+    const src = read(ext("shared", "login-words.js"));
+    assert.match(src, /NOT seen in a real org/);
   });
 }
