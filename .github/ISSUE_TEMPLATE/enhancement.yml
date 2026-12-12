@@ -23,6 +23,7 @@ body:
         - Why can a user see this record? (extension)
         - All fields of this record (extension)
         - Where is it used? (extension)
+        - Field list for Excel (extension)
         - Page details for a ticket (extension)
         - Error Tracer: read a debug log (extension)
         - Where does a user get this permission? (extension)

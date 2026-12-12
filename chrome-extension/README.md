@@ -3,7 +3,7 @@
 (Formerly the `sf-psg-compare` folder. Saved group files still use the schema ids `sf-psg-snapshot/1`, `/2` and `/3`.)
 
 A Chrome extension with tools that only read your org by default: **Compare permission set groups**, **User access summary and
-comparison**, **What broke since yesterday?**, **Einstein Activity Capture (email and calendar)**, **Territory & role hierarchy**, **Why can a user see this record?**, **All fields of this record**, **Where is it used?**,
+comparison**, **What broke since yesterday?**, **Einstein Activity Capture (email and calendar)**, **Territory & role hierarchy**, **Why can a user see this record?**, **All fields of this record**, **Where is it used?**, **Field list for Excel**,
 **Page details for a ticket**, **Error Tracer: read a debug log**, **Where does a user get this permission?**, **Who has this permission?**, **Why can't this user log in?**, **Will this email be delivered?** and
 **Search the Setup Audit Trail**, **Why does this case have this owner?** and **Did everything reach production?**. Three developer tools, **Run a query (SOQL)**, **Import or update records** and **What changed recently, with package.xml**, are off until you turn on "Show developer tools in the menu" in Settings.
 
@@ -36,6 +36,10 @@ Why can a user see this record?:
 All fields of this record:
 - What is the value of a field that is not on the page layout of the record I have open, and can I copy it?
 - What are the label, the API name and the type of every field, and which fields are empty?
+
+Field list for Excel:
+- Document Account and Case for a colleague: every field with its type, description, help text, whether it is required, its picklist values and when it last changed, in one Excel file.
+- Which custom fields still have no description?
 
 Where is it used?:
 - I am about to change how Account records work. Which flows run when one is created, updated or deleted, in what order, and which other flows change or read Account records?
@@ -404,6 +408,33 @@ A developer tool (turn on "Show developer tools in the menu" in Settings), for t
 
 Try it without an org: <http://127.0.0.1:8765/tools/recent-changes/recent-changes.html?demo=1> (a made-up org with every name trap, a kind that cannot be read and one read in part).
 
+## Field list for Excel
+
+Setup's Object Manager lists an object's fields (label, API name, type) but has no export, and a field's description, help text and picklist values are only on that field's own page. This page puts them all in one list, for one or more objects, and downloads it for Excel. Read-only; it needs no new permission.
+
+1. **Choose the objects.** Type part of a name, tick one or more objects (Enter picks the first match). Opened from a Salesforce page of an object (a record, a list view or Setup's Object Manager), the page starts with that object chosen.
+2. **Get the fields.** The page reads each object (a few at a time, with a Stop button). Every field of every chosen object is listed, however many there are; the page draws 100 rows at a time ("Show more") but the counts and the file always have all of them.
+3. **Look, search and filter.** One search box looks in the label, API name, description, help text and picklist values. "Custom fields only", "Custom fields with no description" and "Required fields only" each say how many fields they would show; there is also a choice of type and, with several objects, of object. The line above the list says "Showing X of Y fields". "Custom fields with no description" is the list of fields still to document (Setup gives standard fields no description, so they are never in it).
+4. **Download.** "Download all N fields (CSV for Excel)" and, when a filter narrows the list, "Download only the K fields shown (CSV for Excel)". "Copy ... for Excel" copies the fields shown as tab-separated text to paste into a sheet. One row per field: Object, Object API name, Field label, API name, Type (in words such as "Text (255)", "Picklist", "Lookup (Account)", "Formula (Number)"), Required, Description (only a real description; empty otherwise), Description note (why it is empty: "No description" for a custom field, "Standard field", "Part of Billing Address", "Not available from Salesforce" or "Could not be read"), Help text (only real help text), Help text note ("Not available from Salesforce" for a field only the definition list has), Picklist values, Depends on (controlling field), Last changed (only a date and time such as 2026-11-12 16:48 that Excel reads as a date; the heading names the time zone, for example "Last changed (America/New_York)"), Last changed by (only a name), Last changed note (why the date or name is empty: "Not recorded by Salesforce", "Could not be read", "Part of Billing Address", "Name not recorded by Salesforce"; a failed read is always named here), Custom field, Unique, External Id, Default value, Formula, Part of and Data sensitivity. The CSV has the byte order mark Excel needs for accents, and a value that starts with = + - or @ gets an apostrophe in front so Excel does not run it.
+
+**Where each fact comes from.** The object's own description (describe) gives the list of fields, label, type, size, required setting, help text, default, formula and picklist values. Salesforce's field definition list (`FieldDefinition`, one query per object) gives the description, the last change (date and person) and the data sensitivity. Checked read-only in a developer org: it has a description and a change date for custom fields and none for standard fields; it has no entry for the parts of an address (BillingStreet and so on) or for many system fields (the User object has 192 described fields and 76 definitions); it has a few the description lacks (UserRecordAccessId), which the page lists as well and marks. It does not give a second batch, so the page asks for one object at a time.
+
+**What the cells say when they cannot say the fact.**
+- "No description" (in the Description note) is shown only for a custom field when Salesforce answered and the description is empty. That is all the "Custom fields with no description" filter counts. A standard field's note says "Standard field".
+- On the page the Description note is not a column of its own: when a field has no description the Description cell shows the short note in quiet text ("Standard field: no description in Salesforce", "No description", "Part of Billing Address"). In the file the two stay separate columns.
+- "Could not be read" (in the Description note, in red in the Description cell on the page) means the read of that object's descriptions failed; those fields are not counted as having no description, and the box above the list says what failed (the raw text is folded under "Technical details"). The help text, type and required setting still show, because they come from the other read.
+- "Not available from Salesforce" means the field has no entry in the definition list; "Part of Billing Address" marks a part of an address or location. Neither is counted as having no description.
+- "Not recorded by Salesforce" is a field with an entry but no change date (all standard fields).
+- An object that cannot be read at all is listed as failed with its reason, and the others still show.
+
+**Required** means the field's own setting: it cannot be left empty when a record is saved, whichever way it comes in (page, import or API). The page layout and validation rules can make more fields required; the page does not look at them. A checkbox is never counted as required, and a field Salesforce fills in itself is not either (a created date, or the owner, which becomes the person creating the record).
+
+**Picklist values** are the values Salesforce's description lists, for all record types together; values that only some record types offer are not told apart. Salesforce leaves inactive values out (a value made inactive in the test org was not in the description), so inactive values are not shown. A value whose stored value differs from its label is written "Label (stored as value)", the default value "(default)". A dependent picklist says which field controls it, not which value goes with which controlling value.
+
+**Excel's limit.** A cell in Excel holds at most 32,767 characters. A text longer than that (a picklist with hundreds of long values can be) is not cut: it continues in the next column, named "Picklist values (part 1 of 2)", "Picklist values (part 2 of 2)", and the page says so before you download. The file and the Excel text keep the whole text.
+
+Try it without an org: <http://127.0.0.1:8765/tools/field-list/field-list.html?demo=1> (made-up objects: a 130-value picklist, one whose values pass Excel's cell limit, a formula, a master-detail, an address with its parts, an object with 522 fields, an object whose descriptions cannot be read and one that cannot be read at all).
+
 ## Where does a user get this permission?
 
 Use it when you need to know **where one user gets one permission**: which profile, permission set or permission
@@ -746,6 +777,7 @@ push it by policy.
    **Why can a user see this record?** ("Explain who can see the record open in this tab, and why"),
    **All fields of this record** ("See every field of the record open in this tab, including those not on the page layout, with labels, values and API names"),
    **Where is it used?** ("Find the flows, Apex, page layouts, validation rules and other places that use an object, a field or a record Id"),
+   **Field list for Excel** ("Pick one or more objects and get every field with its type, description, help text, required setting, picklist values and last change; search, filter and download for Excel"),
    **What broke since yesterday?** ("See in plain words what failed in this org and what needs attention now: flows, background jobs, data loads, deployments, failed sign-ins, approvals waiting on inactive people, limits and quiet integrations"),
    **Einstein Activity Capture (email and calendar)** ("See who is in each configuration and who is not connected; prepare adds, moves and removes for Salesforce Inspector"),
    **Page details for a ticket** ("Copy who you are, which org and which page, to paste into a
@@ -1243,7 +1275,7 @@ one again, or press **Show all tools**, to bring it back. Each change saves at o
 **Change the order.** The menu lists the tools in the order Settings shows them. Moves stay inside a group: a developer tool moves only among developer tools, and the first and last tool of each group have that arrow switched off. Press the up or down arrow beside a tool to move it
 one place (the arrow stays under your keyboard focus, so you can press it again), or drag a row to a new place. The default order is:
 Compare permission set groups, User access summary and comparison, What broke since yesterday?, Territory & role hierarchy, Did everything reach production?, Why can a user see this record?, All fields of this record,
-Where is it used?, Where does a user get this permission?, Who has this permission?, Why can't this user log in?, Will this email be delivered?, Search the Setup Audit Trail, Why does this case have this owner?,
+Where is it used?, Field list for Excel, Where does a user get this permission?, Who has this permission?, Why can't this user log in?, Will this email be delivered?, Search the Setup Audit Trail, Why does this case have this owner?,
 Einstein Activity Capture (email and calendar), Page details for a ticket, Error Tracer: read a debug log. The developer group has three tools so far: Run a query (SOQL), Import or update records and What changed recently, with package.xml. **Put tools back in the default order** returns both groups to it and does not change which tools are on
 or off. Tools you have turned off still show in Settings, so you can move them and turn them back on.
 
@@ -1371,6 +1403,10 @@ Each tool has its own folder under `tools/`: `<tool>.html/.js/.css` is the page,
 | `tools/flow-usage/flow-usage.*` | The Where is it used? page (html, js, and extra css on top of `shared/pack.css`) |
 | `tools/flow-usage/flow-usage-scan.js` | Looks inside one flow version for a field, text or an Id; also lists each record element's object and operation (get, create, update, delete), the trigger and how the flow starts (`startInfo`). Pure, no browser APIs |
 | `tools/flow-usage/flow-usage-object.js` | The object view: groups, run order, entry conditions in words, changes and reads, CSV. Pure, no browser APIs |
+| `tools/field-list/field-list.*` | The Field list for Excel page (html, js, and extra css on top of `shared/pack.css` and `shared/user-picker.css`) |
+| `tools/field-list/field-list-logic.js` | The type in words, the required rule, picklist text, rows with the states of description and last change, search, filters and counts, the CSV and Excel text with the 32,767 rule. Pure |
+| `tools/field-list/field-list-read.js` | Reads the list of objects, each object's describe and its `FieldDefinition` rows (GET only, through `SfApi`, at the org's newest API version) |
+| `tools/field-list/field-list-demo.js` | The made-up org behind `?demo=1` |
 | `tools/flow-usage/flow-usage-read.js` | Reads the flow list (`FlowDefinitionView`) and one flow version at a time (Tooling `Flow.Metadata`), `SELECT` only |
 | `tools/flow-usage/flow-usage-places.js` | The other places that use a custom field or object: kind words, grouping, the standard-field line, the 2,000 note, ticket text and CSV rows. Pure, no browser APIs |
 | `tools/flow-usage/flow-usage-places-read.js` | Reads those places from Salesforce's dependency list (Tooling `MetadataComponentDependency`, `SELECT` only) |

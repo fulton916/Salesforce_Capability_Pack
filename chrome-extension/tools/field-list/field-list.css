@@ -1,0 +1,69 @@
+/* Copyright (c) 2026 Sean R Fulton. All rights reserved. No permission is granted to use, copy, modify,
+   or distribute this software without written permission. */
+/* Additions for the Field list for Excel page. pack.css and user-picker.css (shared) are loaded first. */
+main { max-width: 1480px; }
+.demo-hints { margin: 0; padding-left: 20px; font-size: 14px; }
+.demo-hints li { margin: 4px 0; }
+#objSearch { width: 100%; max-width: 520px; padding: 8px 12px; font-size: 15px; }
+.objlist { list-style: none; margin: 0; padding: 4px 0; max-height: 280px; overflow-y: auto; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); }
+.objlist li { margin: 0; }
+.objlist li.none { padding: 8px 12px; color: var(--muted); }
+.objrow { display: flex; align-items: baseline; gap: 8px; padding: 4px 12px; cursor: pointer; }
+.objrow:hover { background: var(--raised); }
+.objrow .nm { font-weight: 500; }
+.api { font: 12px var(--mono); color: var(--muted); font-weight: 400; overflow-wrap: anywhere; }
+.tag { display: inline-block; font-size: 12px; line-height: 18px; color: var(--muted); border: 1px solid var(--line); border-radius: var(--radius); padding: 0 6px; margin-left: 8px; }
+.chosenrow { margin: 12px 0 0; display: flex; gap: 8px; flex-wrap: wrap; align-items: baseline; }
+.chosenlabel { font-weight: 600; }
+.quiet { color: var(--muted); }
+.small { font-size: 13px; }
+.chip.chosen { background: var(--raised); border: 1px solid var(--line); margin-right: 6px; padding: 2px 4px 2px 8px; }
+button.chipx { border: 0; background: none; padding: 0 6px; font-size: 16px; line-height: 1; }
+#progress { color: var(--muted); font-size: 14px; margin: 8px 0 0; min-height: 1.2em; }
+.how { margin-top: 12px; font-size: 14px; }
+.how summary { cursor: pointer; color: var(--muted); }
+.how ul { margin: 8px 0 0; padding-left: 20px; }
+.how li { margin: 4px 0; }
+.alert.partial { margin: 0 0 16px; background: var(--warn-bg); color: var(--text); border-color: var(--warn); border-left-color: var(--warn); }
+.alert.partial p { margin: 0 0 8px; font-weight: 600; }
+.alert.partial ul { margin: 0; padding-left: 20px; font-size: 14px; font-weight: 400; }
+.alert.partial details.tech { margin-top: 4px; font-size: 12px; }
+.alert.partial details.tech div { font-family: var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+.filters { display: flex; gap: 16px; flex-wrap: wrap; align-items: flex-start; margin-top: 8px; }
+.filters .field { margin: 0; min-width: 0; }
+.filters .field.grow { flex: 1 1 320px; max-width: 560px; }
+.filters input[type="search"] { width: 100%; padding: 8px 12px; font-size: 15px; }
+.filters select { padding: 8px 12px; font-size: 15px; max-width: 100%; }
+.ticks { display: flex; flex-wrap: wrap; gap: 4px 24px; margin: 12px 0 8px; }
+.statusline { font-weight: 600; margin: 8px 0 0; }
+.actionrow { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 12px 0 4px; }
+#copied { color: var(--good); font-size: 14px; }
+#copyFallback textarea { width: 100%; font: 13px var(--mono); }
+.empty { color: var(--muted); padding: 24px 0; text-align: left; font-size: 15px; }
+.more { text-align: center; margin: 12px 0; }
+.tablewrap { overflow-x: auto; margin-top: 12px; }
+table.fields { table-layout: fixed; width: 100%; }
+table.fields th { white-space: normal; overflow-wrap: normal; word-break: normal; padding: 8px; }
+table.fields th .zone { display: block; font-weight: 400; }
+table.fields td { padding: 8px; }
+table.fields th.c-object { width: 9%; }
+table.fields th.c-field { width: 16%; }
+table.fields th.c-type { width: 13%; }
+table.fields th.c-required { width: 9%; }
+table.fields th.c-description { width: 17%; }
+.cell.descnote { font-size: 13px; }
+.cell.descnote.quiet { color: var(--muted); }
+.cell.descnote.warn { color: var(--warn); font-weight: 600; }
+table.fields th.c-helptext { width: 12%; }
+table.fields th.c-picklistvalues { width: 13%; }
+table.fields th.c-lastchanged { width: 11%; }
+table.fields td { overflow-wrap: anywhere; vertical-align: top; }
+table.fields td .api { display: block; }
+table.fields td.c-lastchanged span { display: block; }
+table.fields td.c-lastchanged { font-size: 13px; }
+table.fields td.c-lastchanged.warn, .cell.warn { color: var(--warn); font-weight: 600; }
+.cell.quiet { color: var(--muted); }
+.cell { white-space: pre-line; }
+td.c-required.yes { font-weight: 600; }
+tr:not(.custom) td.c-field strong { font-weight: 500; }
+button.link { font-size: inherit; }

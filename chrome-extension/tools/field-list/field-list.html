@@ -1,0 +1,111 @@
+<!doctype html>
+<!-- Copyright (c) 2026 Sean R Fulton. All rights reserved. No permission is granted to use, copy, modify,
+     or distribute this software without written permission. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Field list for Excel</title>
+<link rel="stylesheet" href="../../shared/pack.css">
+<link rel="stylesheet" href="../../shared/user-picker.css">
+<link rel="stylesheet" href="field-list.css">
+</head>
+<body>
+<header class="top">
+  <h1>Field list for Excel</h1>
+  <div class="org" id="org">Not connected</div>
+  <div class="feedback-links" id="feedback" aria-label="Feedback"></div>
+</header>
+
+<main>
+  <section class="panel" id="demoHints" hidden>
+    <h2 class="step">Things to try in this demo</h2>
+    <ul class="demo-hints" id="demoHintList"></ul>
+  </section>
+
+  <section class="panel" id="pickPanel">
+    <h2 class="step">Which objects?</h2>
+    <p class="hint">Pick one or more objects. You get every field of each, with its type, description, help text, whether it is required, its picklist values and when it last changed.</p>
+    <div class="field">
+      <label class="pick-label" for="objSearch">Find an object</label>
+      <input type="search" id="objSearch" autocomplete="off" placeholder="Part of the name, for example account or invoice" disabled>
+    </div>
+    <p class="hint" id="objCount" role="status"></p>
+    <ul class="objlist" id="objList" aria-label="Objects"></ul>
+    <p class="more" id="objMore" hidden><button id="objMoreBtn" type="button"></button></p>
+    <div class="chosenrow" id="chosenRow">
+      <span class="chosenlabel">Chosen:</span>
+      <span id="chosen" role="status"></span>
+    </div>
+    <div class="actions">
+      <button id="read" class="primary" disabled>Get the fields</button>
+      <button id="stop" hidden>Stop</button>
+      <button id="clearChosen" type="button" hidden>Clear the choice</button>
+    </div>
+    <p id="progress" role="status"></p>
+    <div id="error" class="error" role="alert" hidden></div>
+    <details class="how">
+      <summary>What to know before you trust the list</summary>
+      <ul id="knowList"></ul>
+    </details>
+  </section>
+
+  <section id="results" hidden>
+    <div class="panel">
+      <div class="alert partial" id="problemBox" role="alert" hidden>
+        <p id="problemLine"></p>
+        <ul id="problemList"></ul>
+      </div>
+      <p class="statusline" id="summary" role="status"></p>
+
+      <div class="filters">
+        <div class="field grow">
+          <label class="pick-label" for="textFilter">Search the fields</label>
+          <input type="search" id="textFilter" autocomplete="off" placeholder="Part of a label, API name, description, help text or picklist value">
+        </div>
+        <div class="field" id="objectBox" hidden>
+          <label class="pick-label" for="objectFilter">Object</label>
+          <select id="objectFilter"></select>
+        </div>
+        <div class="field">
+          <label class="pick-label" for="typeFilter">Type</label>
+          <select id="typeFilter"></select>
+        </div>
+      </div>
+      <div class="ticks">
+        <label class="check"><input type="checkbox" id="customOnly"> <span id="customText">Custom fields only</span></label>
+        <label class="check"><input type="checkbox" id="noDesc"> <span id="noDescText">No description</span></label>
+        <label class="check"><input type="checkbox" id="requiredOnly"> <span id="requiredText">Required fields only</span></label>
+      </div>
+      <p class="statusline" id="countLine" role="status"></p>
+      <p class="hint" id="gapNote" role="status"></p>
+
+      <div class="actionrow">
+        <button id="csvAll" class="primary"></button>
+        <button id="csvShown" hidden></button>
+        <button id="copyShown"></button>
+        <span id="copied" role="status"></span>
+      </div>
+      <p class="hint" id="splitNote" role="status"></p>
+      <p class="hint" id="fileNote" role="status"></p>
+      <div id="copyFallback" hidden>
+        <p class="hint">Your browser did not allow copying. Select all and copy it yourself.</p>
+        <textarea id="copyText" rows="8" readonly spellcheck="false" aria-label="Text to copy"></textarea>
+      </div>
+
+      <p id="empty" class="empty" hidden></p>
+      <div class="tablewrap" id="tableWrap">
+        <table class="fields" id="table" hidden>
+          <thead><tr id="headRow"></tr></thead>
+          <tbody id="rows"></tbody>
+        </table>
+      </div>
+      <p class="more" id="moreRow" hidden><button id="moreBtn" type="button"></button></p>
+    </div>
+  </section>
+
+  <p class="footer">This page only reads your org (it never changes anything and saves nothing). The file it makes is plain text you download or copy yourself.</p>
+</main>
+<script type="module" src="field-list.js"></script>
+</body>
+</html>
