@@ -233,6 +233,10 @@ export function signInRule(facts) {
 
 // ---------- the answer ----------
 
+/** One hedged sentence for a privileged user when nothing else was found; it names the panel that holds the rule (login-check.html). */
+export const PASSKEY_POINTER = "This user counts as privileged, so Salesforce asks them to create a passkey when they sign in directly. That may be what they are stuck on: see \"What this user must do at sign-in\" below.";
+const PASSKEY_TODO = "If they say they are asked for a passkey, ask them to create one when Salesforce asks. The rule is explained under \"What this user must do at sign-in\".";
+
 const KIND_TODO = {
   wrongPassword: ["Ask them to try their password again. If they have forgotten it, send a password reset (Setup > Users > the user > Reset Password).",
     "Several wrong passwords in a row can lock the account."],
@@ -240,6 +244,9 @@ const KIND_TODO = {
   hours: ["Ask them to sign in during the profile's login hours, or change the hours on the profile (Setup > Profiles > Login Hours)."],
   ip: ["Ask them to sign in from an allowed network, or add their address to the profile's login IP ranges or the org's trusted IP ranges."],
   verification: ["Ask them to try again and finish the verification step (the code Salesforce sends or asks for). A new sign-in starts a new verification."],
+  // The status text for a passkey is made up, not seen in a real org (see shared/login-words.js).
+  passkey: ["Ask them to sign in and create a passkey (or use the one they have) when Salesforce asks.",
+    "If they cannot, an admin can check their verification methods in Setup (Users > the user)."],
   sso: ["Ask whoever runs your identity provider (the single sign-on service) to check this user.",
     "In Setup, the SAML Assertion Validator can show why Salesforce refused a sign-in assertion."],
   inactive: ["Activate the user if they should have access (Setup > Users > the user > Edit > Active)."],
@@ -481,7 +488,7 @@ export function analyze(facts, ctx = {}) {
   let verificationNote = null;
   if (facts.verifications.state === "read") {
     const bad = verifications.filter((v) => String(v.status || "").toLowerCase() !== "succeeded");
-    if (bad.length && newest && newest.status.kind === "verification") {
+    if (bad.length && newest && (newest.status.kind === "verification" || newest.status.kind === "passkey")) {
       verificationNote = `Verification history: the latest entry is "${verifications[0].status}" (${verifications[0].means || "unknown method"}, ${stamp(verifications[0].time, tz)}).`;
     }
     checked.push(`Verification History: ${verifications.length} recent entr${verifications.length === 1 ? "y" : "ies"}.`);
@@ -538,9 +545,14 @@ export function analyze(facts, ctx = {}) {
       text: "We found nothing that explains why this user cannot sign in.",
     };
   }
+  // A privileged user with nothing else found: point to the passkey rule without saying it is the cause.
   if (!todo) todo = primary ? primary.todo
     : ["Ask the user exactly what they see (the message and the time). Then look for that time in Login History and in Setup's Identity Verification History.",
       "If they sign in with single sign-on, ask whoever runs your identity provider: some failures there never reach Salesforce."];
+  if (rule.state === "yes" && headline.key === "nothing") {
+    headline = { ...headline, text: `${headline.text} ${PASSKEY_POINTER}` };
+    todo = [...todo, PASSKEY_TODO];
+  }
   const link = primary && !(headline.key === "recovered" && unreadCount) ? primary.link : "user";
   const alsoFound = reasons.filter((r) => r !== primary && !(r.tone === "ok")).map((r) => r.text);
 
@@ -598,7 +610,7 @@ export function copyText(facts, result, ctx = {}) {
     L.push(result.hours.text);
     for (const r of result.hours.rows) L.push(`  ${r.day}: ${r.text}`);
   } else if (result.hours.state === "unreadable") L.push(result.hours.text);
-  if (result.rule.state !== "no") L.push(`Sign-in rule: ${result.rule.headline}`);
+  if (result.rule.state !== "no") L.push(`What this user must do at sign-in: ${result.rule.headline}`);
   L.push("");
   L.push("Checked:");
   for (const c of result.checked) L.push(`- ${c}`);

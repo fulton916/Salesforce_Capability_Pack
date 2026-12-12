@@ -35,7 +35,10 @@ export function statusInfo(status) {
   if (/restricted time|login hour|outside.*hour|time restrict|hours/.test(l)) return { kind: "hours", ok: false, words: "Refused: outside the profile's login hours", own };
   if (/restricted ip|\bip\b|trusted|network|restricted domain|address/.test(l)) return { kind: "ip", ok: false, words: "Refused: the IP address is not allowed", own };
   if (/sso|saml|federat|assertion|identity provider|idp/.test(l)) return { kind: "sso", ok: false, words: "Single sign-on problem", own };
-  if (/computer activation|verification|activation|mfa|two.?factor|passkey/.test(l)) return { kind: "verification", ok: false, words: "Verification not finished", own };
+  // NOT seen in a real org: the text "Failed: Passkey required" is made up. We do not know what Salesforce writes when a passkey stops a sign-in.
+  // Any status that names a passkey is told apart from the code-based verification, so it is not explained as an unfinished code.
+  if (/passkey/.test(l)) return { kind: "passkey", ok: false, words: "Passkey needed", own };
+  if (/computer activation|verification|activation|mfa|two.?factor/.test(l)) return { kind: "verification", ok: false, words: "Verification not finished", own };
   if (/inactive/.test(l)) return { kind: "inactive", ok: false, words: "Refused: the user was inactive", own };
   if (/frozen/.test(l)) return { kind: "frozen", ok: false, words: "Refused: the user was frozen", own };
   if (/no salesforce\.?com access|no access/.test(l)) return { kind: "noAccess", ok: false, words: "Refused: no Salesforce access", own };
