@@ -3,10 +3,11 @@
 
 import { SfApi, findSession } from "../../shared/sfconn.js";
 import { readOrg } from "../../shared/sfread.js";
-import { listPsgs, takeSnapshot, validateSnapshot } from "./compare-groups-read.js";
+import { listKind, takeSnapshot, takeKindSnapshot, validateSnapshot } from "./compare-groups-read.js";
+import { kindOf, kindWords, isGroupKind, pageTexts, decorateList } from "./compare-groups-kinds.js";
 import { toCsv } from "../../shared/csv.js";
-import { compareSnapshots, toRows, shownRows, showCounts, narrowOptions, narrowKind, tabCount, showLabel, areaSummary, powerfulAccess, extraOf, cellInfo, mutedIntro, reportModel, summaryInfo, statusText, groupStatus, tabDiffText, changeClearsResults, pickChanged, sameGroupOnBothSides, SAME_GROUP_NOTE, connectFailureText, SECTION_TITLES, SECTION_HELP, FLAG_LABELS, HIGH_RISK_DOES, NARROW_WORDS, SHOW_MODES, PART_SETS, PART_SETS_HELP, PART_MUTED } from "./compare-groups-logic.js";
-import { oneGroup, oneSentence, oneAreaSummary, onePowerful, oneShownRows, oneNarrowOptions, oneFromOptions, oneFromName, oneTabCount, oneToRows, oneReportModel, oneUsers, oneSets, ONE_AREAS, ONE_TITLES, ONE_HELP, TABS_GIVEN, TABS_HIDDEN } from "./compare-groups-one-logic.js";
+import { compareSnapshots, toRows, shownRows, showCounts, narrowOptions, narrowKind, tabCount, showLabel, areaSummary, powerfulAccess, extraOf, cellInfo, mutedIntro, reportModel, summaryInfo, statusText, groupStatus, tabDiffText, changeClearsResults, pickChanged, sameGroupOnBothSides, isHiddenPick, sideNames, connectFailureText, SECTION_TITLES, sectionHelp, areasOf, FLAG_LABELS, HIGH_RISK_DOES, NARROW_WORDS, SHOW_MODES, PART_SETS, PART_SETS_HELP, PART_MUTED } from "./compare-groups-logic.js";
+import { oneGroup, oneSentence, oneAreaSummary, onePowerful, oneShownRows, oneNarrowOptions, oneFromOptions, oneFromName, oneTabCount, oneToRows, oneReportModel, oneUsers, oneSets, oneAreasOf, ONE_TITLES, ONE_HELP, TABS_GIVEN, TABS_HIDDEN } from "./compare-groups-one-logic.js";
 import { sourcesState, sourcesGapLine } from "./compare-groups-sources.js";
 import { buildReport, buildOneReport, reportFileText, REPORT_CSS } from "./compare-groups-report.js";
 import { matchPsgs, searchWords } from "../../shared/pick.js";
@@ -18,6 +19,9 @@ const DEMO = params.has("demo");
 const DEV = params.has("dev"); // served by dev/dev_server.py, which forwards API calls to the org
 const HOST = params.get("host");
 const DEMO_ONE = DEMO && params.has("one"); // demo: open on one group
+// ?kind=permset or ?kind=profile opens on that kind (the demo files and the first list follow it); anything else is groups.
+const START_KIND = { permset: "permissionSet", permissionset: "permissionSet", profile: "profile" }[String(params.get("kind") || "").toLowerCase()] || "group";
+const DEMO_FILES = { group: ["sample_a.json", "sample_b.json"], permissionSet: ["permset_a.json", "permset_b.json"], profile: ["profile_a.json", "profile_b.json"] };
 const MAX_ROWS = 2000; // rows drawn per list; downloads have everything
 const RISKS_SHOWN = 5; // powerful items shown per group before "Show more"
 const SEARCH_DELAY = 120; // ms to wait after typing before the lists redraw
@@ -44,6 +48,10 @@ function el(tag, attrs = {}, ...children) {
 const state = {
   api: null,
   org: null,
+  kind: START_KIND, // what is being looked at: "group" | "permissionSet" | "profile" (both sides are always the same kind)
+  lists: {}, // picker list per kind, kept for the page session (memory only)
+  listRun: 0, // number of the newest list read; an older answer is dropped
+  loading: false, // the picker list is being read
   psgs: [],
   sides: { a: { psgId: "", snapshot: null, fileName: null }, b: { psgId: "", snapshot: null, fileName: null } },
   run: 0, // number of the newest read; a read whose number is no longer this one was cancelled and is dropped
@@ -65,8 +73,13 @@ const state = {
 };
 let searchTimer = 0; // the pending redraw after typing in the search box (cancelled when the results go away)
 
+const T = () => pageTexts(state.kind);
+const W = () => kindWords(state.kind);
+
 const nameOf = (side) => {
-  const s = state.result?.[side] || state.sides[side].snapshot;
+  const r = state.result;
+  if (r) return sideNames(r.a, r.b, r.kind)[side === "a" ? 0 : 1]; // told apart when both have one name
+  const s = state.sides[side].snapshot;
   return s ? s.psg.label || s.psg.developerName : side.toUpperCase();
 };
 const isOne = () => !!state.one;
@@ -92,7 +105,7 @@ function showFailure(e) {
 }
 
 // compare-groups-read.js reports these texts before each step; the page turns them into "Step n of 6".
-const STEPS = [
+const GROUP_STEPS = [
   ["Reading the group", "reading the group"],
   ["Reading component permission sets", "reading the permission sets inside it"],
   ["Reading permissions", "reading its permissions"],
@@ -100,9 +113,11 @@ const STEPS = [
   ["Finding which permission set gives each thing", "finding which permission set gives each thing"],
   ["Putting it together", "comparing the two groups"],
 ];
+/** The steps of the read for the kind on show (a group has six; a permission set or a profile has three). */
+const stepsOf = () => T().steps || GROUP_STEPS;
 /** What the last step is called: nothing is compared when there is one group. */
 const LAST_STEP_ONE = "putting the answer together";
-const stepWords = (i, one) => (i === STEPS.length - 1 && one ? LAST_STEP_ONE : STEPS[i][1]);
+const stepWords = (i, one) => (i === stepsOf().length - 1 && one ? LAST_STEP_ONE : stepsOf()[i][1]);
 
 /** Show or hide the progress area. `fraction` is 0..1 for the bar. */
 function setProgress(text, fraction = 0) {
@@ -127,13 +142,13 @@ function showOrg(o, host, via) {
     via ? el("span", { class: "badge demo", text: via }) : null,
     host ? el("span", { class: "host", text: host }) : null
   ].filter(Boolean));
-  document.title = `Compare permission set groups – ${o.name || host}`;
+  document.title = `Compare profiles, permission sets or groups – ${o.name || host}`;
 }
 
 async function connect() {
   if (DEMO) {
-    $("#org").replaceChildren(el("span", { class: "badge demo", text: "Demo" }), " Made-up sample groups, no org connected");
-    await loadDemo();
+    $("#org").replaceChildren(el("span", { class: "badge demo", text: "Demo" }), ` ${T().demoOrg}`);
+    await loadDemo({ auto: true });
     return;
   }
   let session = null;
@@ -145,7 +160,7 @@ async function connect() {
       $("#org").textContent = `Connecting to ${HOST}…`;
       session = await findSession(HOST, chrome.cookies);
     } else {
-      $("#org").textContent = "No org connected. Open this page from the Salesforce Capability Pack button on a Salesforce tab, or compare two saved group files.";
+      $("#org").textContent = T().noOrg;
       $$(".org-only").forEach((n) => (n.hidden = true));
       $(".files").open = true;
       return;
@@ -158,26 +173,50 @@ async function connect() {
     showError(connectFailureText("connect", e), e.message);
     return;
   }
+  await loadList({ focus: true });
+}
+
+/** The picker list for the kind on show: read once per kind, then kept for the page session. A late answer for another kind is dropped. */
+async function loadList({ focus = false } = {}) {
+  const kind = state.kind;
+  const run = ++state.listRun;
+  if (!state.api) return;
   try {
-    state.psgs = await listPsgs(state.api);
-    if (!state.psgs.length) showError("This org has no permission set groups, or your user cannot see them.");
-    combos.a.skipOpen = true;
-    $("#input-a").focus();
+    if (!state.lists[kind]) {
+      state.psgs = [];
+      state.loading = true;
+      state.lists[kind] = decorateList(await listKind(state.api, kind), kind);
+    }
+    if (run !== state.listRun) return;
+    state.loading = false;
+    state.psgs = state.lists[kind];
+    for (const side of ["a", "b"]) if (!combos[side].list.hidden) combos[side].open(); // a list that is open shows the names now
+    if (!state.psgs.length) showError(T().noneInOrg);
+    if (focus) { combos.a.skipOpen = true; $("#input-a").focus(); }
   } catch (e) {
+    if (run !== state.listRun) return;
+    state.loading = false;
     if (e?.status === 401) $("#org").textContent = "Not connected";
-    showError(connectFailureText("list", e), e.message);
+    showError(connectFailureText("list", e, kind), e.message);
   }
 }
 
-async function loadDemo() {
-  const snaps = {};
-  for (const side of ["a", "b"]) {
-    const res = await fetch(`../../samples/sample_${side}.json`);
-    snaps[side] = validateSnapshot(await res.json());
+async function loadDemo({ auto = false } = {}) {
+  const kind = state.kind;
+  const run = ++state.listRun;
+  if (!state.lists[kind]) {
+    const snaps = [];
+    for (const file of DEMO_FILES[kind]) {
+      const res = await fetch(`../../samples/${file}`);
+      snaps.push(validateSnapshot(await res.json()));
+    }
+    // The demo list lets the search box be tried; every pick loads one of the two samples.
+    state.lists[kind] = decorateList(snaps.map((s) => ({ id: s.psg.id, kind, developerName: s.psg.developerName, label: s.psg.label, status: s.psg.status, sub: s.psg.userLicense || s.psg.license || "", demo: s })), kind);
   }
-  // The demo list lets the search box be tried; every pick loads one of the two samples.
-  state.psgs = [snaps.a, snaps.b].map((s) => ({ id: s.psg.id, developerName: s.psg.developerName, label: s.psg.label, status: s.psg.status, demo: s }));
-  // ?demo=1 opens on the comparison; ?demo=1&one=1 opens on the first group alone (clear the second box to get there by hand).
+  if (run !== state.listRun) return;
+  state.psgs = state.lists[kind];
+  if (!auto) return;
+  // ?demo=1 opens on the comparison; ?demo=1&one=1 opens on the first one alone (clear the second box to get there by hand).
   for (const side of DEMO_ONE ? ["a"] : ["a", "b"]) pick(side, state.psgs[side === "a" ? 0 : 1], { quiet: true });
   await runCompare();
 }
@@ -204,9 +243,9 @@ function setupCombo(side) {
       onmousedown: (e) => { e.preventDefault(); pick(side, p); },
       onmousemove: () => highlight(side, i),
     }, el("span", { class: "nm", text: p.label }),
-       p.status !== "Updated" ? el("span", { class: "st", text: "Not up to date" }) : null,
-       el("span", { class: "dev", text: p.developerName })));
-    if (!items.length) lis.push(el("li", { class: "none", text: state.psgs.length ? "No group matches that name." : "No groups loaded yet." }));
+       isGroupKind(state.kind) && p.status !== "Updated" ? el("span", { class: "st", text: "Not up to date" }) : null,
+       el("span", { class: "dev", text: p.extra ?? p.developerName })));
+    if (!items.length) lis.push(el("li", { class: "none", text: state.psgs.length ? T().noMatch : state.loading ? T().loading : T().noneLoaded }));
     if (total > items.length) lis.push(el("li", { class: "none", text: `${total - items.length} more. Keep typing to narrow the list.` }));
     list.replaceChildren(...lis);
     list.hidden = false;
@@ -317,13 +356,13 @@ function renderChosen(side) {
   if (s.fileName && s.snapshot) {
     const o = s.snapshot.org;
     box.replaceChildren(
-      "From saved group file: ", el("strong", { text: s.snapshot.psg.label }),
+      `From saved ${W().file} file: `, el("strong", { text: s.snapshot.psg.label }),
       el("div", { class: "sub", text: `${o ? o.name || o.id : "unknown org"} · saved ${s.snapshot.takenAt?.slice(0, 10) || "?"}` }),
-      el("button", { class: "link", text: "Remove saved group file", onclick: () => clearSide(side) })
+      el("button", { class: "link", text: `Remove saved ${W().file} file`, onclick: () => clearSide(side) })
     );
   } else if (s.psgId) {
     const p = state.psgs.find((x) => x.id === s.psgId);
-    box.replaceChildren(p && p.status !== "Updated" ? el("span", { class: "warn-text", text: groupStatus(p.status) }) : "");
+    box.replaceChildren(p && isGroupKind(state.kind) && p.status !== "Updated" ? el("span", { class: "warn-text", text: groupStatus(p.status) }) : "");
   } else {
     box.replaceChildren();
   }
@@ -338,6 +377,14 @@ function clearSide(side) {
   updateCompareButton();
 }
 
+/** A pick whose box was emptied is gone (the same as leaving the emptied box): only what a side visibly holds counts. */
+function dropHiddenPicks() {
+  for (const side of ["a", "b"]) {
+    const s = state.sides[side];
+    if (isHiddenPick(s, combos[side].input.value)) clearSide(side);
+  }
+}
+
 const filledSides = () => ["a", "b"].filter((k) => state.sides[k].snapshot || state.sides[k].psgId);
 
 /** The button, its hint and the heading follow what is filled in: one group shows what it gives, two groups compare. */
@@ -346,10 +393,57 @@ function updateCompareButton() {
   $("#compare").disabled = n === 0 || state.running;
   $("#compare").textContent = n === 2 ? "Compare" : "Show what it gives";
   $("#compareHint").hidden = n > 0;
-  $("#stepHead").textContent = n === 2 ? "Compare two permission set groups" : "Choose a permission set group";
-  $("#pickHint").textContent = n === 2
-    ? "Two groups are chosen. Take one away to see what a single group gives."
-    : "Choose one group to see what it gives and which permission set gives each thing. Add a second group to compare the two.";
+  $("#stepHead").textContent = n === 2 ? T().stepTwo : T().stepOne;
+  $("#pickHint").textContent = n === 2 ? T().hintTwo : T().hintOne;
+  $("#compareHint").textContent = T().chooseFirst;
+}
+
+/** Put the kind's own words on every static label of the page (the page file holds the group wording). */
+function applyKindTexts() {
+  const t = T();
+  $("#labelA").textContent = t.labelA;
+  $("#labelB").textContent = t.labelB;
+  $("#input-a").placeholder = t.placeholderA;
+  $("#input-b").placeholder = t.placeholderB;
+  $("#filesSummary").textContent = t.filesSummary;
+  $(".snap[data-side=\"a\"]").setAttribute("aria-label", t.fileA);
+  $(".snap[data-side=\"b\"]").setAttribute("aria-label", t.fileB);
+  $("#bigHint").textContent = t.big;
+  $("#extraTitle").textContent = t.extraTitle;
+  $("#extraHint").textContent = t.extraHint;
+  $("#riskTitle").textContent = t.riskTitle;
+  $("#riskHint").textContent = t.riskHint;
+  $("#onePowerTitle").textContent = t.onePowerTitle;
+  $("#onePowerHint").textContent = t.onePowerHint;
+  $("#oneGivesTitle").textContent = t.oneGivesTitle;
+  $("#compareMore").textContent = t.compareMore;
+  $("#saveA").textContent = t.saveA;
+  $("#saveB").textContent = t.saveB;
+  $("#menuNote").textContent = "Covers all differences, whatever filters are on below.";
+  for (const r of $$("input[name=kind]")) r.checked = r.value === state.kind;
+}
+
+/**
+ * Look at another kind: both picks, the files and the results go (the same as a changed pick: `resetFilters` and `cancelRun`),
+ * and the list of the new kind is read. Both sides are always the same kind.
+ */
+function setKind(kind) {
+  if (kind === state.kind) return;
+  state.kind = kind;
+  cancelRun();
+  for (const side of ["a", "b"]) {
+    Object.assign(state.sides[side], { psgId: "", snapshot: null, fileName: null, groupName: "" });
+    $(`.snap[data-side="${side}"]`).value = "";
+    combos[side].input.value = "";
+    renderChosen(side);
+  }
+  clearResults();
+  state.psgs = [];
+  state.loading = !DEMO && !!state.api && !state.lists[kind];
+  showError("");
+  applyKindTexts();
+  updateCompareButton();
+  if (DEMO) loadDemo(); else loadList();
 }
 
 for (const side of ["a", "b"]) setupCombo(side);
@@ -361,11 +455,23 @@ for (const input of $$(".snap")) {
     if (!file) return;
     try {
       const snap = validateSnapshot(JSON.parse(await file.text()));
+      const fileKind = kindOf(snap);
+      dropHiddenPicks();
+      if (fileKind !== state.kind) {
+        // A file of another kind: if the other side holds something, it is two different kinds and nothing changes; if it is empty, look at the file's kind.
+        const other = side === "a" ? "b" : "a";
+        if (state.sides[other].snapshot || state.sides[other].psgId) {
+          showError(pageTexts(fileKind).kindClash(fileKind, state.kind));
+          input.value = "";
+          return;
+        }
+        setKind(fileKind);
+      }
       changeSide(side, () => Object.assign(state.sides[side], { snapshot: snap, fileName: file.name, psgId: "", groupName: "" }));
       combos[side].input.value = "";
       showError("");
     } catch (err) {
-      showError(`${file.name} is not a group file saved by this tool. Pick a file made with Download → Save … to a file.`, err.message);
+      showError(T().notAFile(file.name), err.message);
       input.value = "";
     }
     renderChosen(side);
@@ -378,8 +484,8 @@ for (const input of $$(".snap")) {
 /** The org and group API name each side points at, before anything is read. */
 function sideIdentity(side) {
   const s = state.sides[side];
-  if (s.fileName && s.snapshot) return { org: s.snapshot.org, developerName: s.snapshot.psg.developerName, live: false };
-  return { org: state.org, developerName: s.groupName, live: true };
+  if (s.fileName && s.snapshot) return { org: s.snapshot.org, developerName: s.snapshot.psg.developerName, live: false, kind: kindOf(s.snapshot), id: s.snapshot.psg.id };
+  return { org: state.org, developerName: s.groupName, live: true, kind: state.kind, id: s.psgId };
 }
 
 function sameGroupPicked() {
@@ -389,6 +495,7 @@ function sameGroupPicked() {
 /** Compare two groups, or show what one group gives (whichever boxes are filled in). Both are read again every time, so the answer is the org's now. */
 async function runCompare() {
   if (state.running) return; // one read at a time
+  dropHiddenPicks();
   const run = ++state.run;
   const live = () => run === state.run; // false once a pick changed while this read was going
   state.running = true;
@@ -396,37 +503,40 @@ async function runCompare() {
   $("#compare").disabled = true;
   try {
     const sides = filledSides();
-    if (!sides.length) throw Object.assign(new Error("Choose a group first."), { plain: true });
+    if (!sides.length) throw Object.assign(new Error(T().chooseFirst), { plain: true });
     const one = sides.length === 1;
     if (!one && sameGroupPicked()) {
       clearResults();
       setProgress("");
-      showError(SAME_GROUP_NOTE);
+      showError(T().sameNote);
       return;
     }
     // Read the groups at the same time.
+    const steps = stepsOf();
+    const kind = state.kind;
     const reading = sides.filter((side) => !(state.sides[side].fileName || DEMO));
     const snaps = Object.fromEntries(sides.map((side) => [side, state.sides[side].snapshot]));
     const at = Object.fromEntries(reading.map((side) => [side, 0])); // step each group is on (0 = not started)
     const show = () => {
-      const n = Math.min(STEPS.length, Math.max(1, Math.min(...Object.values(at))));
-      const done = Object.values(at).reduce((x, y) => x + Math.max(0, y - 1), 0) / (reading.length * STEPS.length);
-      setProgress(`Step ${n} of ${STEPS.length}: ${stepWords(n - 1, one)}…`, done);
+      const n = Math.min(steps.length, Math.max(1, Math.min(...Object.values(at))));
+      const done = Object.values(at).reduce((x, y) => x + Math.max(0, y - 1), 0) / (reading.length * steps.length);
+      setProgress(`Step ${n} of ${steps.length}: ${stepWords(n - 1, one)}…`, done);
     };
     if (reading.length) { setProgress("Starting…", 0); }
     await Promise.all(reading.map(async (side) => {
       const s = state.sides[side];
       // The answer goes in a local map: a run that was cancelled must not put its group on a side that now holds another pick.
-      snaps[side] = await takeSnapshot(state.api, s.psgId, {
+      const options = {
         org: state.org,
         progress: (t) => {
           if (!live()) return;
-          const i = STEPS.findIndex(([text]) => text === t);
+          const i = steps.findIndex(([text]) => text === t);
           if (i >= 0) at[side] = i + 1;
           show();
         },
-      });
-      at[side] = STEPS.length + 1;
+      };
+      snaps[side] = await (kind === "group" ? takeSnapshot(state.api, s.psgId, options) : takeKindSnapshot(state.api, kind, s.psgId, options));
+      at[side] = steps.length + 1;
     }));
     if (!live()) return;
     for (const side of reading) state.sides[side].snapshot = snaps[side];
@@ -445,7 +555,7 @@ async function runCompare() {
     state.sort = {};
     if (reading.length) {
       // Show the last step with a full bar for a moment before the result replaces it.
-      setProgress(`Step ${STEPS.length} of ${STEPS.length}: ${stepWords(STEPS.length - 1, one)}…`, 1);
+      setProgress(`Step ${steps.length} of ${steps.length}: ${stepWords(steps.length - 1, one)}…`, 1);
       await new Promise((resolve) => setTimeout(resolve, 400));
       if (!live()) return;
     }
@@ -466,6 +576,8 @@ $("#compare").addEventListener("click", runCompare);
 // ---------- results ----------
 
 const TAB_ORDER = ["overview", "userPermissions", "customPermissions", "objectPermissions", "fieldPermissions", "setupAccess", "tabs", "components"];
+/** The tabs of the kind on show: What's inside is only for groups. */
+const tabOrder = () => (isOne() ? oneAreasOf(state.kind) : isGroupKind(state.kind) ? TAB_ORDER : TAB_ORDER.filter((k) => k !== "components"));
 
 const num = (n) => n.toLocaleString("en-US");
 
@@ -473,7 +585,7 @@ function who(side) {
   const s = state.result[side];
   const a = s.assignments;
   return [
-    el("div", { class: "who-name", text: s.psg.label || s.psg.developerName }),
+    el("div", { class: "who-name", text: nameOf(side) }),
     el("div", { class: "who-sub", text: a ? `${a.active} active user${a.active === 1 ? "" : "s"} assigned` : "" }),
   ];
 }
@@ -512,8 +624,8 @@ function renderResult() {
   $("#verdict").textContent = verdict?.text || "";
   $("#verdict").className = `verdict ${verdict?.level || ""}`;
   $("#verdictNote").textContent = verdict?.detail || "";
-  $("#saveA").textContent = `Save ${r.a.psg.label || "first group"} to a file`;
-  $("#saveB").textContent = `Save ${r.b.psg.label || "second group"} to a file`;
+  $("#saveA").textContent = r.a.psg.label ? T().saveNamed(nameOf("a")) : T().saveA;
+  $("#saveB").textContent = r.b.psg.label ? T().saveNamed(nameOf("b")) : T().saveB;
 
   renderExtra();
   renderRisks();
@@ -628,7 +740,7 @@ function openTab(k) {
 
 function renderTabs() {
   const searching = !!state.search.trim();
-  const order = isOne() ? ONE_AREAS : TAB_ORDER;
+  const order = tabOrder();
   $("#tabs").replaceChildren(...order.map((k) => {
     const n = k === "overview" ? 0 : isOne() ? oneTabCount(state.one, k, state.search, state.from) : tabCount(state.result, k, { show: state.show, search: state.search });
     const word = searching ? `${num(n)} ${n === 1 ? "match" : "matches"}` : isOne() ? `${num(n)} ${n === 1 ? "item" : "items"}` : `${num(n)} ${n === 1 ? "difference" : "differences"}`;
@@ -636,7 +748,7 @@ function renderTabs() {
     return el("button", { role: "tab", "aria-selected": String(state.tab === k), "aria-label": k === "overview" ? null : `${title}, ${word}`, onclick: () => openTab(k) },
       title, k === "overview" ? null : el("span", { class: `n${n ? "" : " zero"}`, title: word, text: String(n) }));
   }));
-  $("#help").textContent = (isOne() ? ONE_HELP[state.tab] : SECTION_HELP[state.tab]) || "";
+  $("#help").textContent = (isOne() ? (state.tab === "components" ? ONE_HELP.components : ONE_HELP[state.tab]) : sectionHelp(state.tab, state.kind)) || "";
 }
 
 /** The Show choice, the narrow select and "Powerful only" for the open tab; Summary has the search only. */
@@ -687,8 +799,12 @@ function renderOneHero() {
       s.psg.description ? el("div", { class: "who-desc", text: s.psg.description }) : null,
       el("div", { class: "who-sub", text: oneUsers(s) }),
       el("dl", { class: "one-facts" },
-        ...fact("Status", groupStatus(s.psg.status, { saved: true })),
-        ...fact("Permission sets", sets.length ? sets.flatMap((x, i) => [i ? ", " : "", el("span", { text: x.label }), x.license ? el("span", { class: "sub", text: ` (needs ${x.license} license)` }) : null]) : "None"),
+        ...(isGroupKind(o.kind) ? [
+          ...fact("Status", groupStatus(s.psg.status, { saved: true })),
+          ...fact("Permission sets", sets.length ? sets.flatMap((x, i) => [i ? ", " : "", el("span", { text: x.label }), x.license ? el("span", { class: "sub", text: ` (needs ${x.license} license)` }) : null]) : "None"),
+        ] : o.kind === "profile"
+          ? [...fact("User license", s.psg.userLicense || "Not recorded"), ...fact("User type", s.psg.userType || "Not recorded")]
+          : fact("License", s.psg.license || "None")),
         ...(o.mutingSet ? fact("Muting permission set", o.mutingSet) : []),
         ...fact("API name", el("span", { class: "api", text: s.psg.developerName || "Not recorded" })))),
     el("p", { class: "verdict", text: oneSentence(o) }),
@@ -697,7 +813,7 @@ function renderOneHero() {
 
 /** "What this group gives": one row per area; a click opens that list with exactly the rows counted. */
 function renderOneGives() {
-  const head = el("tr", {}, el("th", { scope: "col", text: "Area" }), el("th", { scope: "col", text: "What this group gives" }));
+  const head = el("tr", {}, el("th", { scope: "col", text: "Area" }), el("th", { scope: "col", text: T().oneGivesCol }));
   const areas = oneAreaSummary(state.one);
   const rows = areas.map((area, index) => {
     const label = `${area.title}: ${num(area.count)}${area.count === 1 ? " item" : " items"}. Show them`;
@@ -743,14 +859,14 @@ function renderOne() {
   $("#results").hidden = false;
   $("#saveA").hidden = false;
   $("#saveB").hidden = true;
-  $("#saveA").textContent = `Save ${o.name} to a file`;
-  $("#menuNote").textContent = "Covers everything this group gives, whatever filters are on below.";
+  $("#saveA").textContent = T().saveNamed(o.name);
+  $("#menuNote").textContent = T().menuNoteOne;
   renderOneHero();
   renderOnePower();
   renderOneGives();
   // Open on the first list that has something in it.
   const counts = { userPermissions: o.counts.userPermissions, customPermissions: o.counts.customPermissions, objectPermissions: o.counts.objectPermissions, fieldPermissions: o.counts.fieldPermissions, setupAccess: o.counts.setupAccess, tabs: o.counts.tabs };
-  state.tab = ONE_AREAS.find((k) => counts[k]) || "components";
+  state.tab = oneAreasOf(o.kind).find((k) => counts[k]) || (isGroupKind(o.kind) ? "components" : "userPermissions");
   state.from = ""; // another group has other permission sets
   state.narrow = startNarrow(state.tab);
   const notes = o.notes;
@@ -1010,11 +1126,11 @@ function filterWords() {
 /** What to say when a list is empty: which filters are on, and a way to clear them. */
 function emptyNode(total) {
   if (isOne()) {
-    if (!total) return el("div", { class: "empty", text: "This group gives nothing in this list." });
+    if (!total) return el("div", { class: "empty", text: T().emptyOne });
     return el("div", { class: "empty" }, `Nothing to show with these filters (${filterWords().join("; ")}). `, el("button", { class: "link", text: "Clear filters", onclick: clearFilters }));
   }
   const only = state.tab !== "overview" && state.show === "diff" && !state.search.trim() && !state.narrow && !state.powerful;
-  if (only && total) return el("div", { class: "empty" }, `No differences: all ${num(total)} items are the same in both groups. Choose “Everything” under Show to see them.`);
+  if (only && total) return el("div", { class: "empty" }, T().emptyCmp(num(total)));
   if (!total) return el("div", { class: "empty", text: "Nothing here." });
   return el("div", { class: "empty" }, `Nothing to show with these filters (${filterWords().join("; ")}). `, el("button", { class: "link", text: "Clear filters", onclick: clearFilters }));
 }
@@ -1173,9 +1289,11 @@ const safe = (s) => String(s || "").replace(/[^\w.-]+/g, "_").slice(0, 60);
 const stamp = () => new Date().toISOString().slice(0, 16).replace(/[-:T]/g, "");
 
 function baseName() {
-  if (isOne()) return `group_${safe(state.one.snapshot.psg.developerName)}_${stamp()}`;
+  if (isOne()) return `${kindWords(state.kind).file.replace(/ /g, "-")}_${safe(state.one.snapshot.psg.developerName)}_${stamp()}`;
   const { a, b } = state.result;
-  return `compare_${safe(a.psg.developerName)}_vs_${safe(b.psg.developerName)}_${stamp()}`;
+  const [na, nb] = sideNames(a, b, state.result.kind);
+  const same = (a.psg.label || a.psg.developerName) === (b.psg.label || b.psg.developerName); // one name on both sides: the told-apart names make the file name
+  return `compare_${safe(same ? na : a.psg.developerName)}_vs_${safe(same ? nb : b.psg.developerName)}_${stamp()}`;
 }
 
 // "This list" is exactly what is on screen (the Show choice, search, narrowing and sort applied; collapsed objects included).
@@ -1186,7 +1304,9 @@ $("#csvAll").addEventListener("click", () => download(`${baseName()}_everything.
 for (const side of ["a", "b"]) {
   $(`#save${side.toUpperCase()}`).addEventListener("click", () => {
     const s = isOne() ? state.one.snapshot : state.result[side];
-    download(`psg_${safe(s.psg.developerName)}_${safe(s.org?.name)}_${stamp()}.json`, JSON.stringify(s, null, 2), "application/json");
+    const r = state.result;
+    const tell = r && (r.a.psg.label || r.a.psg.developerName) === (r.b.psg.label || r.b.psg.developerName); // one name on both sides: file names say which
+    download(`${kindWords(state.kind).filePrefix}_${safe(tell ? nameOf(side) : s.psg.developerName)}_${safe(s.org?.name)}_${stamp()}.json`, JSON.stringify(s, null, 2), "application/json");
   });
 }
 
@@ -1243,7 +1363,9 @@ $("#reportPrint").addEventListener("click", printReport);
 $("#reportHtml").addEventListener("click", saveReportFile);
 
 setView("compare");
+applyKindTexts();
 updateCompareButton();
+for (const r of $$("input[name=kind]")) r.addEventListener("change", (e) => { if (e.target.checked) setKind(e.target.value); });
 connect();
 startLiveReload();
 

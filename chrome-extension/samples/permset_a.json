@@ -1,0 +1,98 @@
+{
+  "schema": "sf-psg-snapshot/5",
+  "takenAt": "2026-11-18T15:00:00.000Z",
+  "apiVersion": "67.0",
+  "org": {
+    "id": "00D000000000001EAA",
+    "name": "Example Corp (sample)",
+    "isSandbox": true,
+    "instance": "CS0",
+    "edition": "Enterprise Edition",
+    "host": "example--dev.sandbox.my.salesforce.com"
+  },
+  "psg": {
+    "id": "0PS00000000ITOR",
+    "developerName": "Quote_Editor",
+    "label": "Quote Editor",
+    "description": "Lets people build and edit quotes.",
+    "status": null,
+    "aggregatePermissionSetId": "0PS00000000XTOR",
+    "license": null
+  },
+  "components": [],
+  "muting": null,
+  "assignments": {
+    "total": 54,
+    "active": 51
+  },
+  "userPermissions": {
+    "PermissionsApiEnabled": "API Enabled",
+    "PermissionsRunReports": "Run Reports"
+  },
+  "objectPermissions": {
+    "Account": {
+      "Read": true,
+      "Create": false,
+      "Edit": false,
+      "Delete": false,
+      "ViewAllFields": false,
+      "ViewAllRecords": false,
+      "ModifyAllRecords": false
+    },
+    "Opportunity": {
+      "Read": true,
+      "Create": true,
+      "Edit": true,
+      "Delete": false,
+      "ViewAllFields": false,
+      "ViewAllRecords": false,
+      "ModifyAllRecords": false
+    },
+    "Widget__c": {
+      "Read": true,
+      "Create": true,
+      "Edit": false,
+      "Delete": false,
+      "ViewAllFields": false,
+      "ViewAllRecords": false,
+      "ModifyAllRecords": false
+    }
+  },
+  "fieldPermissions": {
+    "Opportunity.Amount": {
+      "Read": true,
+      "Edit": true
+    },
+    "Widget__c.Color__c": {
+      "Read": true,
+      "Edit": false
+    }
+  },
+  "setupAccess": {
+    "ApexClass|QuoteController": {
+      "type": "ApexClass",
+      "typeLabel": "Apex class",
+      "name": "QuoteController",
+      "label": null
+    },
+    "CustomPermission|Can_Submit_Quote": {
+      "type": "CustomPermission",
+      "typeLabel": "Custom permission",
+      "name": "Can_Submit_Quote",
+      "label": "Can Submit Quote",
+      "description": "Lets a rep send a quote to the customer."
+    }
+  },
+  "tabSettings": {
+    "standard-Opportunity": "DefaultOn",
+    "Widget__c": "DefaultOff"
+  },
+  "objectLabels": {
+    "Widget__c": "Widget"
+  },
+  "fieldLabels": {
+    "Widget__c.Color__c": "Shade"
+  },
+  "warnings": [],
+  "kind": "permissionSet"
+}

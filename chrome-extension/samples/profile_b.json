@@ -1,0 +1,112 @@
+{
+  "schema": "sf-psg-snapshot/5",
+  "takenAt": "2026-11-18T15:00:00.000Z",
+  "apiVersion": "67.0",
+  "org": {
+    "id": "00D000000000001EAA",
+    "name": "Example Corp (sample)",
+    "isSandbox": true,
+    "instance": "CS0",
+    "edition": "Enterprise Edition",
+    "host": "example--dev.sandbox.my.salesforce.com"
+  },
+  "psg": {
+    "id": "00e00000000LEAD",
+    "developerName": "Sample Sales Lead",
+    "label": "Sample Sales Lead",
+    "description": "Sales leads: reports, exports and every account.",
+    "status": null,
+    "aggregatePermissionSetId": "0PS00000000XEAD",
+    "userLicense": "Salesforce",
+    "userType": "Standard"
+  },
+  "components": [],
+  "muting": null,
+  "assignments": {
+    "total": 14,
+    "active": 14
+  },
+  "userPermissions": {
+    "PermissionsApiEnabled": "API Enabled",
+    "PermissionsRunReports": "Run Reports",
+    "PermissionsEditTask": "Edit Tasks",
+    "PermissionsExportReport": "Export Reports",
+    "PermissionsViewAllData": "View All Data",
+    "PermissionsManageUsers": "Manage Users"
+  },
+  "objectPermissions": {
+    "Account": {
+      "Read": true,
+      "Create": true,
+      "Edit": true,
+      "Delete": true,
+      "ViewAllFields": false,
+      "ViewAllRecords": true,
+      "ModifyAllRecords": false
+    },
+    "Contact": {
+      "Read": true,
+      "Create": true,
+      "Edit": true,
+      "Delete": false,
+      "ViewAllFields": false,
+      "ViewAllRecords": false,
+      "ModifyAllRecords": false
+    },
+    "Opportunity": {
+      "Read": true,
+      "Create": true,
+      "Edit": true,
+      "Delete": true,
+      "ViewAllFields": false,
+      "ViewAllRecords": true,
+      "ModifyAllRecords": true
+    }
+  },
+  "fieldPermissions": {
+    "Account.Industry": {
+      "Read": true,
+      "Edit": false
+    },
+    "Opportunity.Amount": {
+      "Read": true,
+      "Edit": true
+    },
+    "Account.Rating": {
+      "Read": true,
+      "Edit": true
+    }
+  },
+  "setupAccess": {
+    "TabSet|standard__Sales": {
+      "type": "TabSet",
+      "typeLabel": "App",
+      "name": "standard__Sales",
+      "label": "Sales"
+    },
+    "TabSet|Forecasting_Console": {
+      "type": "TabSet",
+      "typeLabel": "App",
+      "name": "Forecasting_Console",
+      "label": "Forecasting Console"
+    },
+    "ApexPage|QuotePdf": {
+      "type": "ApexPage",
+      "typeLabel": "Visualforce page",
+      "name": "QuotePdf",
+      "label": null
+    }
+  },
+  "tabSettings": {
+    "standard-Account": "DefaultOn",
+    "standard-Contact": "DefaultOff",
+    "standard-Opportunity": "DefaultOn"
+  },
+  "objectLabels": {},
+  "fieldLabels": {
+    "Account.Industry": "Industry",
+    "Account.Rating": "Account Rating"
+  },
+  "warnings": [],
+  "kind": "profile"
+}

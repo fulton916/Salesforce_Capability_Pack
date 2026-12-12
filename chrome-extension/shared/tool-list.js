@@ -12,8 +12,8 @@ export const TOOLS = [
   {
     id: "compare-groups",
     page: "tools/compare-groups/compare-groups.html",
-    title: "Compare permission set groups",
-    description: "See what one permission set group gives, or how two differ",
+    title: "Compare profiles, permission sets or groups",
+    description: "See what one permission set group, permission set or profile gives, or how two of the same kind differ",
   },
   {
     id: "user-access",

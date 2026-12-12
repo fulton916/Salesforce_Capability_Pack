@@ -15,7 +15,7 @@ body:
     attributes:
       label: Which tool?
       options:
-        - Compare permission set groups (extension)
+        - Compare profiles, permission sets or groups (extension)
         - User access summary and comparison (extension)
         - Einstein Activity Capture (email and calendar) (extension)
         - What broke since yesterday? (extension)

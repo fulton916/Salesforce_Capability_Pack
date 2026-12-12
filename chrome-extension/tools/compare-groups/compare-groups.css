@@ -140,3 +140,9 @@ td.from-cell .from-toggle { font: inherit; cursor: pointer; }
   td.from-cell { min-width: 0; max-width: none; }
   td.from-cell .from-label { display: inline; color: var(--text); font-weight: 600; }
 }
+
+/* ---- what to look at: groups, permission sets or profiles ---- */
+.kind { border: 0; margin: 0 0 12px; padding: 0; }
+.kind legend { font-weight: 600; padding: 0; margin-bottom: 6px; }
+.kind label { display: inline-flex; align-items: center; gap: 6px; margin-right: 20px; cursor: pointer; }
+.kind input { margin: 0; }

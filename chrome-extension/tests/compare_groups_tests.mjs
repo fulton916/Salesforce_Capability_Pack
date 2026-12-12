@@ -298,7 +298,7 @@ export async function run(test) {
     assert.equal(none.quiet, "Neither group has powerful access the other lacks.");
     const x = structuredClone(SA);
     x.userPermissions.PermissionsManageUsers = "Manage Users";
-    assert.equal(powerfulAccess(compareSnapshots(SA, x)).quiet, "Sales Rep has no powerful access that Sales Rep lacks.");
+    assert.equal(powerfulAccess(compareSnapshots(SA, x)).quiet, "Sales Rep (first group) has no powerful access that Sales Rep (second group) lacks.");
   });
 
   await test("every powerful permission has a plain sentence, and the page shows it under the name", () => {

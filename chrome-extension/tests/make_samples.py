@@ -253,6 +253,52 @@ MGR["sources"] = sources(
 )
 
 
+def kind_snap(kind, key, label, desc, extra, assigned, user, objs, fields, setup, tabs):
+    """A saved permission set or profile (schema /5): the same parts as a group file, with no components, muting or sources."""
+    psg = {"id": ("0PS" if kind == "permissionSet" else "00e") + "00000000" + key[-4:].upper().ljust(4, "0"), "developerName": key, "label": label,
+           "description": desc, "status": None, "aggregatePermissionSetId": "0PS00000000X" + key[-3:].upper().ljust(3, "0"), **extra}
+    base = snap(key, label, desc, [], None, assigned, user, objs, fields, setup, tabs)
+    base.update({"schema": "sf-psg-snapshot/5", "kind": kind, "psg": psg})
+    return base
+
+
+PS_SET_USER = {"PermissionsApiEnabled": "API Enabled", "PermissionsRunReports": "Run Reports"}
+PERMSET_A = kind_snap(
+    "permissionSet", "Quote_Editor", "Quote Editor", "Lets people build and edit quotes.", {"license": None},
+    {"total": 54, "active": 51}, dict(PS_SET_USER),
+    {"Account": obj("Read"), "Opportunity": obj("Read", "Create", "Edit"), "Widget__c": obj("Read", "Create")},
+    {"Opportunity.Amount": {"Read": True, "Edit": True}, "Widget__c.Color__c": {"Read": True, "Edit": False}},
+    [("ApexClass", "Apex class", "QuoteController", None), ("CustomPermission", "Custom permission", "Can_Submit_Quote", "Can Submit Quote")],
+    {"standard-Opportunity": "DefaultOn", "Widget__c": "DefaultOff"},
+)
+PERMSET_B = kind_snap(
+    "permissionSet", "Quote_Approver", "Quote Approver", "Lets managers approve quotes and see every opportunity.", {"license": "Salesforce"},
+    {"total": 9, "active": 9}, {**PS_SET_USER, "PermissionsViewAllData": "View All Data", "PermissionsExportReport": "Export Reports"},
+    {"Account": obj("Read", "Edit"), "Opportunity": obj("Read", "Create", "Edit", "Delete", "ViewAllRecords"), "Quota__c": obj("Read")},
+    {"Opportunity.Amount": {"Read": True, "Edit": False}, "Quota__c.Target__c": {"Read": True, "Edit": False}},
+    [("ApexClass", "Apex class", "QuoteController", None), ("CustomPermission", "Custom permission", "Approve_Discounts", "Approve Discounts")],
+    {"standard-Opportunity": "DefaultOn", "Quota__c": "DefaultOn"},
+)
+PROFILE_A = kind_snap(
+    "profile", "Sample Standard User", "Sample Standard User", None, {"userLicense": "Salesforce", "userType": "Standard"},
+    {"total": 120, "active": 112}, {**PS_SET_USER, "PermissionsEditTask": "Edit Tasks"},
+    {"Account": obj("Read", "Create", "Edit"), "Contact": obj("Read", "Create", "Edit"), "Opportunity": obj("Read", "Create", "Edit")},
+    {"Account.Industry": {"Read": True, "Edit": True}, "Opportunity.Amount": {"Read": True, "Edit": True}},
+    [("TabSet", "App", "standard__Sales", "Sales"), ("ApexPage", "Visualforce page", "QuotePdf", None)],
+    {"standard-Account": "DefaultOn", "standard-Contact": "DefaultOn", "standard-Opportunity": "DefaultOff"},
+)
+PROFILE_B = kind_snap(
+    "profile", "Sample Sales Lead", "Sample Sales Lead", "Sales leads: reports, exports and every account.", {"userLicense": "Salesforce", "userType": "Standard"},
+    {"total": 14, "active": 14},
+    {**PS_SET_USER, "PermissionsEditTask": "Edit Tasks", "PermissionsExportReport": "Export Reports", "PermissionsViewAllData": "View All Data", "PermissionsManageUsers": "Manage Users"},
+    {"Account": obj("Read", "Create", "Edit", "Delete", "ViewAllRecords"), "Contact": obj("Read", "Create", "Edit"),
+     "Opportunity": obj("Read", "Create", "Edit", "Delete", "ViewAllRecords", "ModifyAllRecords")},
+    {"Account.Industry": {"Read": True, "Edit": False}, "Opportunity.Amount": {"Read": True, "Edit": True}, "Account.Rating": {"Read": True, "Edit": True}},
+    [("TabSet", "App", "standard__Sales", "Sales"), ("TabSet", "App", "Forecasting_Console", "Forecasting Console"), ("ApexPage", "Visualforce page", "QuotePdf", None)],
+    {"standard-Account": "DefaultOn", "standard-Contact": "DefaultOff", "standard-Opportunity": "DefaultOn"},
+)
+
+
 def png(size):
     """Two overlapping squares: A blue, B orange."""
     a, b, both, bg = (31, 111, 235, 255), (230, 126, 34, 255), (20, 40, 80, 255), (0, 0, 0, 0)
@@ -275,6 +321,8 @@ if __name__ == "__main__":
     (EXT / "samples").mkdir(exist_ok=True)
     (EXT / "samples/sample_a.json").write_text(json.dumps(REP, indent=2) + "\n", encoding="utf-8")
     (EXT / "samples/sample_b.json").write_text(json.dumps(MGR, indent=2) + "\n", encoding="utf-8")
+    for name, data in (("permset_a", PERMSET_A), ("permset_b", PERMSET_B), ("profile_a", PROFILE_A), ("profile_b", PROFILE_B)):
+        (EXT / f"samples/{name}.json").write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
     (EXT / "icons").mkdir(exist_ok=True)
     for n in (16, 48, 128):
         (EXT / f"icons/icon{n}.png").write_bytes(png(n))
