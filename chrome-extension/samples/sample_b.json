@@ -1,5 +1,5 @@
 {
-  "schema": "sf-psg-snapshot/3",
+  "schema": "sf-psg-snapshot/4",
   "takenAt": "2026-11-18T15:00:00.000Z",
   "apiVersion": "67.0",
   "org": {
@@ -229,13 +229,21 @@
       "type": "CustomPermission",
       "typeLabel": "Custom permission",
       "name": "Can_Submit_Quote",
-      "label": "Can Submit Quote"
+      "label": "Can Submit Quote",
+      "description": "Lets a rep send a quote to the customer."
     },
     "CustomPermission|Approve_Discounts": {
       "type": "CustomPermission",
       "typeLabel": "Custom permission",
       "name": "Approve_Discounts",
-      "label": "Approve Discounts"
+      "label": "Approve Discounts",
+      "description": "Lets a manager approve discounts over 10 percent."
+    },
+    "BotDefinition|Support_Helper": {
+      "type": "BotDefinition",
+      "typeLabel": "Einstein bot",
+      "name": "Support_Helper",
+      "label": "Support Helper"
     }
   },
   "tabSettings": {
@@ -258,5 +266,141 @@
     "Widget__c.Size__c": "Dimensions",
     "Quota__c.Target__c": "Quota Target"
   },
-  "warnings": []
+  "warnings": [],
+  "sources": {
+    "sets": [
+      "Data_Steward",
+      "Forecast_Manager",
+      "Report_Runner",
+      "Sales_Core",
+      "Team_Oversight",
+      "Widget_User"
+    ],
+    "userPermissions": {
+      "PermissionsRunReports": "2",
+      "PermissionsExportReport": "2",
+      "PermissionsViewAllData": "0",
+      "PermissionsViewSetup": "0",
+      "PermissionsManageDashboards": "4",
+      "PermissionsTransferAnyEntity": "4",
+      "PermissionsLightningExperienceUser": "3,5",
+      "PermissionsApiEnabled": "3",
+      "PermissionsEditTask": "3",
+      "PermissionsEditEvent": "3",
+      "PermissionsChatterInternalUser": "3"
+    },
+    "objectPermissions": {
+      "Account": {
+        "Read": "3,4",
+        "Delete": "4",
+        "ViewAllRecords": "4",
+        "Create": "3",
+        "Edit": "3"
+      },
+      "Contact": {
+        "Delete": "0",
+        "Read": "3",
+        "Create": "3",
+        "Edit": "3"
+      },
+      "Opportunity": {
+        "Read": "3,4",
+        "Delete": "4",
+        "ViewAllRecords": "4",
+        "ModifyAllRecords": "4",
+        "Create": "3",
+        "Edit": "3"
+      },
+      "Widget__c": {
+        "Read": "5",
+        "Create": "5",
+        "Edit": "5"
+      },
+      "ForecastingItem": {
+        "Read": "1"
+      },
+      "Quota__c": {
+        "Read": "1",
+        "Create": "1",
+        "Edit": "1",
+        "Delete": "1"
+      }
+    },
+    "fieldPermissions": {
+      "Account.AnnualRevenue": {
+        "Edit": "4",
+        "Read": "3"
+      },
+      "Opportunity.Probability": {
+        "Edit": "4",
+        "Read": "3"
+      },
+      "Quota__c.Target__c": {
+        "Read": "1",
+        "Edit": "1"
+      },
+      "Quota__c.Period__c": {
+        "Read": "1",
+        "Edit": "1"
+      },
+      "Widget__c.Color__c": {
+        "Read": "5",
+        "Edit": "5"
+      },
+      "Widget__c.Size__c": {
+        "Read": "5",
+        "Edit": "5"
+      },
+      "Account.Industry": {
+        "Read": "3",
+        "Edit": "3"
+      },
+      "Account.Rating": {
+        "Read": "3",
+        "Edit": "3"
+      },
+      "Contact.Email": {
+        "Read": "3",
+        "Edit": "3"
+      },
+      "Contact.Phone": {
+        "Read": "3",
+        "Edit": "3"
+      },
+      "Opportunity.Amount": {
+        "Read": "3",
+        "Edit": "3"
+      }
+    },
+    "setupAccess": {
+      "ApexClass|TeamReassignService": "4",
+      "TabSet|Forecasting_Console": "1",
+      "CustomPermission|Approve_Discounts": "4",
+      "ApexClass|QuoteController": "3",
+      "ApexPage|QuotePdf": "3",
+      "TabSet|standard__Sales": "3",
+      "CustomPermission|Can_Submit_Quote": "3",
+      "BotDefinition|Support_Helper": "3"
+    },
+    "tabSettings": {
+      "Widget__c": {
+        "DefaultOn": "5"
+      },
+      "standard-Forecasting3": {
+        "DefaultOn": "1"
+      },
+      "Quota__c": {
+        "DefaultOn": "1"
+      },
+      "standard-Account": {
+        "DefaultOn": "3"
+      },
+      "standard-Contact": {
+        "DefaultOn": "3"
+      },
+      "standard-Opportunity": {
+        "DefaultOn": "3"
+      }
+    }
+  }
 }

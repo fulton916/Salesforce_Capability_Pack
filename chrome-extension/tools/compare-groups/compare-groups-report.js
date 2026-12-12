@@ -51,6 +51,11 @@ export const REPORT_CSS = `
 .report .r-w-name { width: 30%; }
 .report .r-w-side { width: 17%; }
 .report .r-w-diff { width: 22%; }
+.report table.r-one .r-w-name { width: 34%; }
+.report table.r-one .r-w-side { width: 33%; }
+.report table.r-one .r-w-type { width: 18%; }
+.report table.r-sum.r-one .r-w-name { width: 26%; }
+.report table.r-sum.r-one .r-w-side { width: 74%; }
 .report table.r-notype .r-w-name { width: 36%; }
 .report table.r-notype .r-w-diff { width: 30%; }
 .report table.r-sum .r-w-name { width: 22%; }
@@ -195,6 +200,86 @@ export function buildReport(doc, model) {
     h("ul", { class: "plain" }, model.howTo.map((t) => h("li", {}, t))));
 }
 
+/**
+ * The report of one group as one element (an `article`), built from `oneReportModel` data. It never says "difference", "extra",
+ * "A" or "B": there is nothing to compare. Same safety as `buildReport`: text nodes only, no links, no org host, no Ids.
+ */
+export function buildOneReport(doc, model) {
+  const h = maker(doc);
+  const g = model.group;
+  const warn = model.warnings.length
+    ? h("div", { class: "warnbox", role: "alert" }, h("h2", {}, "These results may be incomplete"), h("ul", {}, model.warnings.map((w) => h("li", {}, w))))
+    : null;
+  const card = h("div", { class: "side" },
+    h("h2", {}, g.name),
+    g.description ? h("p", {}, g.description) : null,
+    h("dl", {},
+      h("dt", {}, "API name"), h("dd", {}, g.apiName || "Not recorded"),
+      h("dt", {}, "Org"), h("dd", {}, g.org, g.orgKind ? ` (${g.orgKind.toLowerCase()})` : ""),
+      h("dt", {}, "Read on"), h("dd", {}, g.readAt, g.fromFile ? ". Loaded from a saved file." : ""),
+      h("dt", {}, "Users"), h("dd", {}, g.users),
+      h("dt", {}, "Status"), h("dd", {}, g.status),
+      h("dt", {}, "Permission sets"), h("dd", {}, g.sets.length ? g.sets.map((x) => (x.license ? `${x.label} (needs ${x.license} license)` : x.label)).join(", ") : "None"),
+      g.muting ? [h("dt", {}, "Muting permission set"), h("dd", {}, g.muting)] : null));
+
+  const sumRows = model.summary.map((a) => h("tr", {},
+    h("th", { scope: "row" }, a.title),
+    a.count
+      ? h("td", {}, h("span", { class: "n" }, num(a.count)), h("ul", {}, a.items.map((i) => h("li", { class: i.powerful ? "power" : "" }, i.text))), a.more ? h("span", { class: "more" }, `and ${num(a.more)} more`) : null)
+      : h("td", { class: "none-cell" }, h("span", { class: "quiet" }, "None"))));
+  const sumTable = h("div", { class: "scroll" }, h("table", { class: "sum one" },
+    h("thead", {}, h("tr", {}, h("th", { scope: "col", class: "w-name" }, "Area"), h("th", { scope: "col", class: "w-side" }, "What this group gives"))),
+    h("tbody", {}, sumRows)));
+
+  const power = model.powerful.items.length
+    ? h("ul", { class: "risks" }, model.powerful.items.map((i) => h("li", {},
+      h("b", {}, `${i.name}:`), " ", i.does,
+      i.objects && i.objects.length > 3 ? h("span", { class: "objs" }, `All ${num(i.objects.length)}: ${i.objects.join(", ")}`) : null)))
+    : h("p", { class: "none" }, model.powerful.quiet);
+
+  const LABELS = { type: "Type", name: "Name", allows: "What it allows", from: "Comes from" };
+  const areaEls = model.areas.map((area) => {
+    const parts = area.parts.map((part) => {
+      const cols = part.columns;
+      const first = { userPermissions: "Permission", customPermissions: "Custom permission", objectPermissions: "Object", fieldPermissions: "Field", tabs: "Tab" }[area.key];
+      const labelOf = (c) => (c === "name" ? (area.key === "components" ? (part.title === "Removed by muting" ? "Name" : "Permission set") : first || "Name") : c === "allows" && part.title === "Removed by muting" ? "What muting takes away" : LABELS[c]);
+      const groups = part.groups || [{ title: "", rows: part.rows }];
+      const bodies = groups.map((g) => h("tbody", {},
+        g.title ? h("tr", {}, h("td", { class: "obj", colspan: cols.length }, g.title)) : null,
+        g.rows.map((r) => h("tr", {},
+          cols.map((c) => (c === "type" ? h("td", {}, r.type || "")
+            : c === "name" ? h("td", {}, r.name, r.tag ? h("span", { class: "tag" }, r.tag) : null, r.note ? h("span", { class: "does" }, r.note) : null, r.api ? h("span", { class: "api" }, r.api) : null)
+              : c === "allows" ? h("td", {}, r.allows)
+                : h("td", {}, r.from)))))));
+      return [
+        part.title ? h("h3", {}, `${part.title} (${num(part.count)})`) : null,
+        part.intro ? h("p", { class: "small" }, part.intro) : null,
+        h("div", { class: "scroll" }, h("table", { class: cols.includes("type") ? "one" : "notype one" },
+          h("thead", {}, h("tr", {}, cols.map((c) => h("th", { scope: "col", class: `w-${c === "from" || c === "allows" ? "side" : c}` }, labelOf(c))))), bodies)),
+      ];
+    });
+    return h("section", {},
+      h("h2", {}, `${area.title} (${num(area.count)})`),
+      area.count ? parts : h("p", { class: "none" }, "None."));
+  });
+
+  return h("article", { class: "report", lang: "en" },
+    h("h1", {}, model.title),
+    h("p", { class: "made" }, `${model.names.a}. Report made ${model.madeAt}.`),
+    warn,
+    h("div", { class: "sides" }, card),
+    h("p", { class: "verdict" }, model.sentence),
+    h("h2", {}, "Powerful access this group gives"),
+    power,
+    h("h2", {}, "What this group gives"),
+    sumTable,
+    h("h2", {}, `Every item (${num(model.total)})`),
+    areaEls,
+    model.notes.length ? [h("h2", {}, "Notes"), h("ul", { class: "plain" }, model.notes.map((n) => h("li", {}, n)))] : null,
+    h("h2", {}, "How to read this"),
+    h("ul", { class: "plain" }, model.howTo.map((t) => h("li", {}, t))));
+}
+
 // ---------- the saved web page file ----------
 
 const VOID = new Set(["meta", "br", "hr", "img", "link", "input", "col"]);
@@ -229,8 +314,8 @@ export function reportFileText(doc, model) {
       h("meta", { "http-equiv": "Content-Security-Policy", content: REPORT_CSP }),
       h("meta", { name: "viewport", content: "width=device-width, initial-scale=1" }),
       h("meta", { name: "color-scheme", content: "light" }),
-      h("title", {}, `${model.title}: ${model.names.a} and ${model.names.b}`),
+      h("title", {}, model.kind === "one" ? `${model.title}: ${model.names.a}` : `${model.title}: ${model.names.a} and ${model.names.b}`),
       h("style", {}, `html, body { margin: 0; background: #fff; color: #1a1a1a; color-scheme: light; }\n${REPORT_CSS}`)),
-    h("body", {}, buildReport(doc, model)));
+    h("body", {}, model.kind === "one" ? buildOneReport(doc, model) : buildReport(doc, model)));
   return `<!doctype html>\n${serializeNode(html)}\n`;
 }

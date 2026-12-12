@@ -15,6 +15,8 @@
 .headline.unsure { color: var(--text); padding-left: 12px; border-left: 3px dashed var(--muted); }
 #todo ul { margin: 8px 0 0; padding-left: 20px; max-width: 760px; }
 #todo .lead { margin: 12px 0 0; font-weight: 600; }
+.stale { margin: 8px 0 0; padding: 8px 12px; max-width: 760px; border: 1px solid var(--line); border-left: 3px dashed var(--warn); border-radius: var(--radius); font-weight: 600; overflow-wrap: anywhere; }
+.sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
 .also { background: var(--panel); border: 1px solid var(--line); border-left: 3px solid var(--warn); border-radius: var(--radius); padding: 8px 12px; margin: 12px 0 0; max-width: 760px; }
 .resultactions { display: flex; gap: 12px; align-items: center; justify-content: flex-start; flex-wrap: wrap; margin-top: 12px; }
 #copied { color: var(--good); font-size: 14px; }
@@ -31,6 +33,22 @@
 #loginTable .own { display: block; font: 12px var(--mono); color: var(--muted); overflow-wrap: anywhere; font-weight: 400; }
 #loginTable .tag { display: inline-block; font-size: 12px; border: 1px solid var(--line); border-radius: 8px; padding: 0 6px; margin-left: 6px; color: var(--muted); }
 #notesPanel #tech { font: 12px var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; margin-top: 4px; }
+
+/* Unfreeze / Unlock (only while "Allow changes to Salesforce" is on) */
+.fixbox { margin-top: 16px; text-align: left; max-width: 760px; }
+.fixrow { border: 1px solid var(--line); border-left: 3px solid var(--warn); border-radius: var(--radius); padding: 8px 12px; margin: 8px 0; }
+.fixrow .fixline { margin: 0 0 8px; font-weight: 600; overflow-wrap: anywhere; }
+.fixrow .hint { margin: 6px 0 0; }
+.fixrow .fixwhy + .fixbtn { margin-top: 10px; }
+.fixrow.cannot, .fixrow.checking { border-left-color: var(--muted); }
+.fixrow.cannot .fixwhy, .fixrow.checking .fixwhy { margin: 0; }
+.fixdone { background: var(--panel); border: 1px solid var(--line); border-left: 3px solid var(--good); border-radius: var(--radius); padding: 8px 12px; margin: 12px 0 0; overflow-wrap: anywhere; }
+.fixdone p { margin: 4px 0; }
+.fixdone .fixnote-first { font-weight: 600; }
+#fixStatus:focus, #fixQuiet:focus, #fixDone:focus, #fixLate:focus { outline: 2px solid var(--link); outline-offset: 2px; }
+@media (max-width: 480px) {
+  .fixbtn { width: 100%; }
+}
 
 /* Narrow screens: each sign-in is a small block with its labels, instead of a cramped scrolling table. */
 @media (max-width: 640px) {

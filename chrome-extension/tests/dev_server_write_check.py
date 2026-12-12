@@ -208,6 +208,80 @@ check(st == 403, "flag: a Host that is not this server refused")
 st, _ = call(port, "PATCH", GOOD, upd, raw_headers=[("Transfer-Encoding", "chunked")])
 check(st in (411, 400, 403), "flag: chunked refused")
 check(len(seen) == 0, "flag: none of the refused requests reached the org")
+
+# the one named exception: a UserLogin may be unfrozen or unlocked (one record, one of two fields, only false) and nothing else
+UL = "0Yw000000000001AAA"
+def ul(**kw):
+    return {"allOrNone": False, "records": [{"attributes": {"type": "UserLogin"}, "id": UL, **kw}]}
+seen.clear()
+for good in ({"IsFrozen": False}, {"IsPasswordLocked": False}):
+    seen.clear()
+    st, _ = call(port, "PATCH", GOOD, ul(**good))
+    check(st == 200 and len(seen) == 1, f"flag: UserLogin {good} is forwarded")
+seen.clear()
+ul_bad = [
+    ("UserLogin freeze (true)", "PATCH", ul(IsFrozen=True)),
+    ("UserLogin lock (true)", "PATCH", ul(IsPasswordLocked=True)),
+    ("UserLogin text false", "PATCH", ul(IsFrozen="false")),
+    ("UserLogin number zero", "PATCH", ul(IsFrozen=0)),
+    ("UserLogin null", "PATCH", ul(IsFrozen=None)),
+    ("UserLogin both fields", "PATCH", ul(IsFrozen=False, IsPasswordLocked=False)),
+    ("UserLogin other field", "PATCH", ul(UserId="005000000000001AAA")),
+    ("UserLogin no field", "PATCH", ul()),
+    ("UserLogin create", "POST", {"allOrNone": False, "records": [{"attributes": {"type": "UserLogin"}, "IsFrozen": False}]}),
+    ("UserLogin create with id", "POST", ul(IsFrozen=False)),
+    ("UserLogin two records", "PATCH", {"allOrNone": False, "records": ul(IsFrozen=False)["records"] * 2}),
+    ("UserLogin and an account", "PATCH", {"allOrNone": False, "records": ul(IsFrozen=False)["records"] + upd["records"]}),
+    ("UserLogin other id prefix", "PATCH", {"allOrNone": False, "records": [{"attributes": {"type": "UserLogin"}, "id": "001000000000001AAA", "IsFrozen": False}]}),
+    ("UserLogin id with a long tail", "PATCH", {"allOrNone": False, "records": [{"attributes": {"type": "UserLogin"}, "id": UL + "AAA", "IsFrozen": False}]}),
+    ("a user", "PATCH", {"allOrNone": False, "records": [{"attributes": {"type": "User"}, "id": "005000000000001AAA", "IsActive": False}]}),
+    ("UserLogin lower case type", "PATCH", {"allOrNone": False, "records": [{"attributes": {"type": "userlogin"}, "id": UL, "IsFrozen": False}]}),
+]
+for name, m, b in ul_bad:
+    st, _ = call(port, m, GOOD, b)
+    check(st in (403, 405, 413) and st != 200, f"flag: refused: {name} ({st})")
+check(len(seen) == 0, "flag: none of the refused UserLogin requests reached the org")
+
+# the second named exception: add users to one Einstein Activity Capture configuration (a create, two fields, 005 and 063, one configuration, nobody twice)
+CFG, CFG2 = "063000000000001AAA", "063000000000002AAA"
+def eac(*rows):
+    return {"allOrNone": False, "records": [{"attributes": {"type": "UserEmailCalendarSync"}, "AssignedId": u, "ConfigurationId": c} for u, c in rows]}
+def usr(n):
+    return f"005{n:012d}AAA"
+seen.clear()
+st, _ = call(port, "POST", GOOD, eac((usr(1), CFG), (usr(2), CFG)))
+check(st == 200 and len(seen) == 1 and seen[0][0] == "POST", "flag: adding two users to one configuration is forwarded")
+seen.clear()
+st, _ = call(port, "POST", GOOD, eac(*[(usr(i), CFG) for i in range(200)]))
+check(st == 200 and len(seen) == 1, "flag: 200 users in one request are forwarded")
+seen.clear()
+def rec_with(**kw):
+    r = {"attributes": {"type": "UserEmailCalendarSync"}, "AssignedId": usr(1), "ConfigurationId": CFG}
+    r.update(kw)
+    return {"allOrNone": False, "records": [r]}
+eac_bad = [
+    ("EAC 201 users", "POST", eac(*[(usr(i), CFG) for i in range(201)])),
+    ("EAC update", "PATCH", {"allOrNone": False, "records": [{"attributes": {"type": "UserEmailCalendarSync"}, "id": "000000000000000AAA", "ConfigurationId": CFG}]}),
+    ("EAC update with the add fields", "PATCH", {"allOrNone": False, "records": [{"attributes": {"type": "UserEmailCalendarSync"}, "id": "000000000000000AAA", "AssignedId": usr(1), "ConfigurationId": CFG}]}),
+    ("EAC a profile", "POST", eac(("00e000000000001AAA", CFG))),
+    ("EAC a contact", "POST", eac(("003000000000001AAA", CFG))),
+    ("EAC a configuration that is not 063", "POST", eac((usr(1), "001000000000001AAA"))),
+    ("EAC two configurations", "POST", eac((usr(1), CFG), (usr(2), CFG2))),
+    ("EAC a user twice", "POST", eac((usr(1), CFG), (usr(1), CFG))),
+    ("EAC a user twice (15 characters)", "POST", eac((usr(1), CFG), (usr(1)[:15], CFG))),
+    ("EAC ExternalId", "POST", rec_with(ExternalId="x")),
+    ("EAC an Id", "POST", rec_with(id="000000000000000AAA")),
+    ("EAC another field", "POST", rec_with(Name="x")),
+    ("EAC no configuration", "POST", {"allOrNone": False, "records": [{"attributes": {"type": "UserEmailCalendarSync"}, "AssignedId": usr(1)}]}),
+    ("EAC a number for the user", "POST", rec_with(AssignedId=5)),
+    ("EAC null configuration", "POST", rec_with(ConfigurationId=None)),
+    ("EAC mixed with an account", "POST", {"allOrNone": False, "records": eac((usr(1), CFG))["records"] + [{"attributes": {"type": "Account"}, "Name": "x"}]}),
+    ("EAC lower case type", "POST", {"allOrNone": False, "records": [{"attributes": {"type": "useremailcalendarsync"}, "AssignedId": usr(1), "ConfigurationId": CFG}]}),
+]
+for name, m, b in eac_bad:
+    st, _ = call(port, m, GOOD, b)
+    check(st in (403, 405, 413) and st != 200, f"flag: refused: {name} ({st})")
+check(len(seen) == 0, "flag: none of the refused UserEmailCalendarSync requests reached the org")
 srv.shutdown()
 
 # 3. with the flag but no org: nothing is forwarded

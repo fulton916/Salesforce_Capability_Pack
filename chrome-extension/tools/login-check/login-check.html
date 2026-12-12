@@ -8,6 +8,7 @@
 <title>Why can't this user log in?</title>
 <link rel="stylesheet" href="../../shared/pack.css">
 <link rel="stylesheet" href="../../shared/user-picker.css">
+<link rel="stylesheet" href="../../shared/change-panel.css">
 <link rel="stylesheet" href="login-check.css">
 </head>
 <body>
@@ -38,12 +39,25 @@
       <span id="progress" role="status"></span>
     </div>
     <div id="error" class="error" hidden></div>
+    <p id="fixLate" class="fixdone" role="status" tabindex="-1" hidden></p>
   </section>
 
-  <section id="results" hidden aria-live="polite">
+  <!-- One live region per message: the first answer is said through #announceAnswer, the messages of the unfreeze / unlock part through #announceFix.
+       #results itself is not live (it holds other live parts, and the same text would be said twice). -->
+  <p id="announceAnswer" class="sr-only" role="status"></p>
+  <p id="announceFix" class="sr-only" role="status"></p>
+  <section id="results" hidden>
     <div class="panel hero">
       <p class="headline" id="headline"></p>
+      <p class="stale" id="staleNote" hidden></p>
       <div id="todo"></div>
+      <div id="fixBox" class="fixbox" hidden>
+        <div id="fixRows"></div>
+        <p id="fixQuiet" class="hint" tabindex="-1" hidden></p>
+        <p id="fixStatus" class="hint" tabindex="-1" hidden></p>
+        <div id="fixPanel"></div>
+        <div id="fixDone" class="fixdone" tabindex="-1" hidden></div>
+      </div>
       <p class="also" id="also" hidden></p>
       <div class="resultactions">
         <a id="setupLink" class="setup-link" target="_blank" rel="noopener noreferrer" hidden></a>
@@ -95,7 +109,7 @@
     </details>
   </section>
 
-  <p class="footer">Read-only: this page only reads from your org and never changes anything. Nothing about the user is saved.</p>
+  <p class="footer" id="footer">Read-only: this page only reads from your org and never changes anything. Nothing about the user is saved.</p>
 </main>
 <script type="module" src="login-check.js"></script>
 </body>

@@ -1,0 +1,840 @@
+{
+ "schema": "sf-go-live-demo/1",
+ "note": "Made-up orgs for the demo page and the tests. The first org is the org of the demo tab.",
+ "orgs": [
+  {
+   "id": "00DDEMOPRD00001",
+   "name": "Example Production",
+   "host": "example.my.example.com",
+   "isSandbox": false,
+   "facts": {
+    "schema": "sf-go-live/1",
+    "versionListFailed": false,
+    "lists": {
+     "flows": {
+      "status": "ok",
+      "rows": [
+       {
+        "key": "lead_assign_owner",
+        "apiName": "Lead_Assign_Owner",
+        "label": "Lead: assign owner",
+        "isActive": false,
+        "managed": false,
+        "processType": "AutolaunchedFlow",
+        "ns": ""
+       },
+       {
+        "key": "update_account_rating_v1",
+        "apiName": "Update_Account_Rating_V1",
+        "label": "Update Account Rating",
+        "isActive": true,
+        "managed": false,
+        "processType": "AutolaunchedFlow",
+        "ns": ""
+       },
+       {
+        "key": "opportunity_stage_check",
+        "apiName": "Opportunity_Stage_Check",
+        "label": "Opportunity Stage Check",
+        "isActive": true,
+        "managed": false,
+        "processType": "AutolaunchedFlow",
+        "ns": ""
+       },
+       {
+        "key": "quote_approval_notice",
+        "apiName": "Quote_Approval_Notice",
+        "label": "Quote Approval Notice",
+        "isActive": true,
+        "managed": false,
+        "processType": "AutolaunchedFlow",
+        "ns": ""
+       },
+       {
+        "key": "only_in_prod_flow",
+        "apiName": "Only_In_Prod_Flow",
+        "label": "Only In Production",
+        "isActive": true,
+        "managed": false,
+        "processType": "AutolaunchedFlow",
+        "ns": ""
+       }
+      ]
+     },
+     "rules": {
+      "status": "ok",
+      "rows": [
+       {
+        "key": "opportunity.close_date_check",
+        "object": "Opportunity",
+        "objectLabel": "Opportunity",
+        "name": "Close_Date_Check",
+        "active": false,
+        "managed": false,
+        "ns": ""
+       },
+       {
+        "key": "contact.phone_format",
+        "object": "Contact",
+        "objectLabel": "Contact",
+        "name": "Phone_Format",
+        "active": true,
+        "managed": false,
+        "ns": ""
+       },
+       {
+        "key": "case.reason_required",
+        "object": "Case",
+        "objectLabel": "Case",
+        "name": "Reason_Required",
+        "active": false,
+        "managed": false,
+        "ns": ""
+       },
+       {
+        "key": "account.only_in_prod_rule",
+        "object": "Account",
+        "objectLabel": "Account",
+        "name": "Only_In_Prod_Rule",
+        "active": true,
+        "managed": false,
+        "ns": ""
+       }
+      ]
+     },
+     "jobs": {
+      "status": "ok",
+      "rows": [
+       {
+        "key": "weekly pipeline digest",
+        "name": "Weekly Pipeline Digest",
+        "jobType": "7",
+        "state": "PAUSED",
+        "cron": "0 0 7 ? * MON"
+       },
+       {
+        "key": "monthly archive run",
+        "name": "Monthly Archive Run",
+        "jobType": "7",
+        "state": "COMPLETE",
+        "cron": "0 0 3 1 * ?"
+       },
+       {
+        "key": "hourly sync",
+        "name": "Hourly Sync",
+        "jobType": "7",
+        "state": "WAITING",
+        "cron": "0 0 * * * ?"
+       },
+       {
+        "key": "quarterly reconciliation",
+        "name": "Quarterly Reconciliation",
+        "jobType": "7",
+        "state": "WAITING",
+        "cron": "0 0 4 1 */3 ?"
+       }
+      ],
+      "excluded": {
+       "type": 2,
+       "name": 1,
+       "total": 3,
+       "groups": {
+        "uuid": 1,
+        "id:01Z": 1,
+        "other": 1
+       }
+      }
+     },
+     "fields": {
+      "status": "ok",
+      "rows": [
+       {
+        "key": "account.region_code__c",
+        "object": "Account",
+        "objectLabel": "Account",
+        "apiName": "Region_Code__c",
+        "managed": false,
+        "unknownObject": false,
+        "ns": ""
+       },
+       {
+        "key": "opportunity.renewal_date__c",
+        "object": "Opportunity",
+        "objectLabel": "Opportunity",
+        "apiName": "Renewal_Date__c",
+        "managed": false,
+        "unknownObject": false,
+        "ns": ""
+       },
+       {
+        "key": "opportunity.parent_contract__c",
+        "object": "Opportunity",
+        "objectLabel": "Opportunity",
+        "apiName": "Parent_Contract__c",
+        "managed": false,
+        "unknownObject": false,
+        "ns": ""
+       },
+       {
+        "key": "opportunity.contract_ref__c",
+        "object": "Opportunity",
+        "objectLabel": "Opportunity",
+        "apiName": "Contract_Ref__c",
+        "managed": false,
+        "unknownObject": false,
+        "ns": ""
+       },
+       {
+        "key": "activity.call_notes__c",
+        "object": "Activity",
+        "objectLabel": "Activity",
+        "apiName": "Call_Notes__c",
+        "managed": false,
+        "unknownObject": false,
+        "ns": ""
+       },
+       {
+        "key": "activity.follow_up__c",
+        "object": "Activity",
+        "objectLabel": "Activity",
+        "apiName": "Follow_Up__c",
+        "managed": false,
+        "unknownObject": false,
+        "ns": ""
+       },
+       {
+        "key": "account.prod_only_field__c",
+        "object": "Account",
+        "objectLabel": "Account",
+        "apiName": "Prod_Only_Field__c",
+        "managed": false,
+        "unknownObject": false,
+        "ns": ""
+       },
+       {
+        "key": ".imported_one__c",
+        "object": "",
+        "objectLabel": "",
+        "apiName": "Imported_One__c",
+        "managed": false,
+        "unknownObject": true,
+        "ns": ""
+       },
+       {
+        "key": "lead.score_band__c",
+        "object": "Lead",
+        "objectLabel": "Lead",
+        "apiName": "Score_Band__c",
+        "managed": false,
+        "ns": "",
+        "unknownObject": false
+       }
+      ],
+      "nameLookup": {
+       "tables": 1,
+       "found": 0,
+       "failed": 1,
+       "stopped": false
+      }
+     },
+     "access": {
+      "status": "ok",
+      "rowsRead": 7,
+      "rows": [
+       "account.region_code__c",
+       "event.call_notes__c",
+       "account.prod_only_field__c"
+      ]
+     },
+     "objects": {
+      "status": "ok",
+      "rows": [
+       "account",
+       "contact",
+       "opportunity",
+       "lead",
+       "case",
+       "task",
+       "event"
+      ],
+      "prefixes": {
+       "01Z": "Dashboard",
+       "001": "Account"
+      }
+     }
+    }
+   },
+   "permissionable": {
+    "opportunity.renewal_date__c": true,
+    "opportunity.contract_ref__c": false,
+    "activity.follow_up__c": true
+   },
+   "edition": "Enterprise Edition",
+   "trial": false
+  },
+  {
+   "id": "00DDEMOSBX00001",
+   "name": "Example Sandbox",
+   "host": "example--qa.sandbox.my.example.com",
+   "isSandbox": true,
+   "facts": {
+    "schema": "sf-go-live/1",
+    "versionListFailed": false,
+    "lists": {
+     "flows": {
+      "status": "ok",
+      "rows": [
+       {
+        "key": "case_escalation_notice",
+        "apiName": "Case_Escalation_Notice",
+        "label": "Case Escalation Notice",
+        "isActive": true,
+        "managed": false,
+        "processType": "AutolaunchedFlow",
+        "ns": ""
+       },
+       {
+        "key": "lead_assign_owner",
+        "apiName": "Lead_Assign_Owner",
+        "label": "Lead: assign owner",
+        "isActive": true,
+        "managed": false,
+        "processType": "AutolaunchedFlow",
+        "ns": ""
+       },
+       {
+        "key": "update_account_rating_v1",
+        "apiName": "Update_Account_Rating_V1",
+        "label": "Update Account Rating",
+        "isActive": true,
+        "managed": false,
+        "processType": "AutolaunchedFlow",
+        "ns": ""
+       },
+       {
+        "key": "update_account_rating_v2",
+        "apiName": "Update_Account_Rating_V2",
+        "label": "Update Account Rating",
+        "isActive": true,
+        "managed": false,
+        "processType": "AutolaunchedFlow",
+        "ns": ""
+       },
+       {
+        "key": "pkg__renewal_reminder",
+        "apiName": "pkg__Renewal_Reminder",
+        "label": "Renewal Reminder",
+        "isActive": true,
+        "managed": true,
+        "processType": "AutolaunchedFlow",
+        "ns": "pkg"
+       },
+       {
+        "key": "opportunity_stage_check",
+        "apiName": "Opportunity_Stage_Check",
+        "label": "Opportunity Stage Check",
+        "isActive": true,
+        "managed": false,
+        "processType": "AutolaunchedFlow",
+        "ns": ""
+       },
+       {
+        "key": "old_draft_flow",
+        "apiName": "Old_Draft_Flow",
+        "label": "Old Draft Flow",
+        "isActive": false,
+        "managed": false,
+        "processType": "AutolaunchedFlow",
+        "ns": ""
+       },
+       {
+        "key": "quote_approval_notice",
+        "apiName": "Quote_Approval_Notice",
+        "label": "Quote Approval Notice",
+        "isActive": false,
+        "managed": false,
+        "processType": "AutolaunchedFlow",
+        "ns": ""
+       }
+      ]
+     },
+     "rules": {
+      "status": "ok",
+      "rows": [
+       {
+        "key": "account.require_industry",
+        "object": "Account",
+        "objectLabel": "Account",
+        "name": "Require_Industry",
+        "active": true,
+        "managed": false,
+        "ns": ""
+       },
+       {
+        "key": "opportunity.close_date_check",
+        "object": "Opportunity",
+        "objectLabel": "Opportunity",
+        "name": "Close_Date_Check",
+        "active": true,
+        "managed": false,
+        "ns": ""
+       },
+       {
+        "key": "contact.phone_format",
+        "object": "Contact",
+        "objectLabel": "Contact",
+        "name": "Phone_Format",
+        "active": true,
+        "managed": false,
+        "ns": ""
+       },
+       {
+        "key": "case.reason_required",
+        "object": "Case",
+        "objectLabel": "Case",
+        "name": "Reason_Required",
+        "active": false,
+        "managed": false,
+        "ns": ""
+       },
+       {
+        "key": "opportunity.pkg__margin_check",
+        "object": "Opportunity",
+        "objectLabel": "Opportunity",
+        "name": "pkg__Margin_Check",
+        "active": true,
+        "managed": true,
+        "ns": "pkg"
+       },
+       {
+        "key": "lead.legacy_source_check",
+        "object": "Lead",
+        "objectLabel": "Lead",
+        "name": "Legacy_Source_Check",
+        "active": false,
+        "managed": false,
+        "ns": ""
+       }
+      ]
+     },
+     "jobs": {
+      "status": "ok",
+      "rows": [
+       {
+        "key": "nightly account cleanup",
+        "name": "Nightly Account Cleanup",
+        "jobType": "7",
+        "state": "WAITING",
+        "cron": "0 0 2 * * ?"
+       },
+       {
+        "key": "weekly pipeline digest",
+        "name": "Weekly Pipeline Digest",
+        "jobType": "7",
+        "state": "WAITING",
+        "cron": "0 0 7 ? * MON"
+       },
+       {
+        "key": "monthly archive run",
+        "name": "Monthly Archive Run",
+        "jobType": "7",
+        "state": "WAITING",
+        "cron": "0 0 3 1 * ?"
+       },
+       {
+        "key": "hourly sync",
+        "name": "Hourly Sync",
+        "jobType": "7",
+        "state": "WAITING",
+        "cron": "0 0 * * * ?"
+       },
+       {
+        "key": "retired report job",
+        "name": "Retired Report Job",
+        "jobType": "7",
+        "state": "COMPLETE",
+        "cron": "0 0 2 * * ?"
+       }
+      ],
+      "excluded": {
+       "type": 4,
+       "name": 2,
+       "total": 6,
+       "groups": {
+        "uuid": 2,
+        "id:01Z": 1,
+        "flowid": 1,
+        "other": 2
+       }
+      }
+     },
+     "fields": {
+      "status": "ok",
+      "rows": [
+       {
+        "key": "account.region_code__c",
+        "object": "Account",
+        "objectLabel": "Account",
+        "apiName": "Region_Code__c",
+        "managed": false,
+        "unknownObject": false,
+        "ns": ""
+       },
+       {
+        "key": "opportunity.renewal_date__c",
+        "object": "Opportunity",
+        "objectLabel": "Opportunity",
+        "apiName": "Renewal_Date__c",
+        "managed": false,
+        "unknownObject": false,
+        "ns": ""
+       },
+       {
+        "key": "opportunity.parent_contract__c",
+        "object": "Opportunity",
+        "objectLabel": "Opportunity",
+        "apiName": "Parent_Contract__c",
+        "managed": false,
+        "unknownObject": false,
+        "ns": ""
+       },
+       {
+        "key": "opportunity.contract_ref__c",
+        "object": "Opportunity",
+        "objectLabel": "Opportunity",
+        "apiName": "Contract_Ref__c",
+        "managed": false,
+        "unknownObject": false,
+        "ns": ""
+       },
+       {
+        "key": "activity.call_notes__c",
+        "object": "Activity",
+        "objectLabel": "Activity",
+        "apiName": "Call_Notes__c",
+        "managed": false,
+        "unknownObject": false,
+        "ns": ""
+       },
+       {
+        "key": "activity.follow_up__c",
+        "object": "Activity",
+        "objectLabel": "Activity",
+        "apiName": "Follow_Up__c",
+        "managed": false,
+        "unknownObject": false,
+        "ns": ""
+       },
+       {
+        "key": "account.churn_risk__c",
+        "object": "Account",
+        "objectLabel": "Account",
+        "apiName": "Churn_Risk__c",
+        "managed": false,
+        "unknownObject": false,
+        "ns": ""
+       },
+       {
+        "key": "account.pkg__score__c",
+        "object": "Account",
+        "objectLabel": "Account",
+        "apiName": "pkg__Score__c",
+        "managed": true,
+        "unknownObject": false,
+        "ns": "pkg"
+       },
+       {
+        "key": "warranty__c.term_months__c",
+        "object": "Warranty__c",
+        "objectLabel": "Warranty",
+        "apiName": "Term_Months__c",
+        "managed": false,
+        "unknownObject": false,
+        "ns": ""
+       },
+       {
+        "key": "warranty__c.status__c",
+        "object": "Warranty__c",
+        "objectLabel": "Warranty",
+        "apiName": "Status__c",
+        "managed": false,
+        "unknownObject": false,
+        "ns": ""
+       },
+       {
+        "key": ".imported_one__c",
+        "object": "",
+        "objectLabel": "",
+        "apiName": "Imported_One__c",
+        "managed": false,
+        "unknownObject": true,
+        "ns": ""
+       },
+       {
+        "key": ".imported_two__c",
+        "object": "",
+        "objectLabel": "",
+        "apiName": "Imported_Two__c",
+        "managed": false,
+        "unknownObject": true,
+        "ns": ""
+       },
+       {
+        "key": ".imported_three__c",
+        "object": "",
+        "objectLabel": "",
+        "apiName": "Imported_Three__c",
+        "managed": false,
+        "unknownObject": true,
+        "ns": ""
+       },
+       {
+        "key": "account.industry_code__c",
+        "object": "Account",
+        "objectLabel": "Account",
+        "apiName": "Industry_Code__c",
+        "managed": false,
+        "ns": "",
+        "unknownObject": false
+       },
+       {
+        "key": "account.segment__c",
+        "object": "Account",
+        "objectLabel": "Account",
+        "apiName": "Segment__c",
+        "managed": false,
+        "ns": "",
+        "unknownObject": false
+       },
+       {
+        "key": "account.territory_code__c",
+        "object": "Account",
+        "objectLabel": "Account",
+        "apiName": "Territory_Code__c",
+        "managed": false,
+        "ns": "",
+        "unknownObject": false
+       },
+       {
+        "key": "acme__invoice__c.acme__amount__c",
+        "object": "acme__Invoice__c",
+        "objectLabel": "Invoice",
+        "apiName": "acme__Amount__c",
+        "managed": true,
+        "ns": "acme",
+        "unknownObject": false
+       },
+       {
+        "key": "acme__invoice__c.acme__due_date__c",
+        "object": "acme__Invoice__c",
+        "objectLabel": "Invoice",
+        "apiName": "acme__Due_Date__c",
+        "managed": true,
+        "ns": "acme",
+        "unknownObject": false
+       },
+       {
+        "key": "acme__invoice__c.acme__status__c",
+        "object": "acme__Invoice__c",
+        "objectLabel": "Invoice",
+        "apiName": "acme__Status__c",
+        "managed": true,
+        "ns": "acme",
+        "unknownObject": false
+       },
+       {
+        "key": "contact.acme__loyalty__c",
+        "object": "Contact",
+        "objectLabel": "Contact",
+        "apiName": "acme__Loyalty__c",
+        "managed": true,
+        "ns": "acme",
+        "unknownObject": false
+       },
+       {
+        "key": "individualconsent.id__c",
+        "object": "IndividualConsent",
+        "objectLabel": "IndividualConsent",
+        "apiName": "Id__c",
+        "managed": false,
+        "ns": "",
+        "unknownObject": false,
+        "viaFullName": true
+       },
+       {
+        "key": "individualconsent.opt_out_date__c",
+        "object": "IndividualConsent",
+        "objectLabel": "IndividualConsent",
+        "apiName": "Opt_Out_Date__c",
+        "managed": false,
+        "ns": "",
+        "unknownObject": false,
+        "viaFullName": true
+       },
+       {
+        "key": "lead.score_band__c",
+        "object": "Lead",
+        "objectLabel": "Lead",
+        "apiName": "Score_Band__c",
+        "managed": false,
+        "ns": "",
+        "unknownObject": false
+       }
+      ],
+      "nameLookup": {
+       "tables": 3,
+       "found": 0,
+       "failed": 3,
+       "stopped": false
+      }
+     },
+     "access": {
+      "status": "ok",
+      "rowsRead": 24,
+      "rows": [
+       "account.region_code__c",
+       "account.churn_risk__c",
+       "opportunity.renewal_date__c",
+       "opportunity.contract_ref__c",
+       "task.call_notes__c",
+       "task.follow_up__c",
+       "warranty__c.term_months__c",
+       "account.pkg__score__c",
+       "lead.score_band__c"
+      ]
+     },
+     "objects": {
+      "status": "ok",
+      "rows": [
+       "account",
+       "contact",
+       "opportunity",
+       "lead",
+       "case",
+       "task",
+       "event",
+       "warranty__c",
+       "acme__invoice__c"
+      ],
+      "prefixes": {
+       "01Z": "Dashboard",
+       "001": "Account"
+      }
+     }
+    }
+   },
+   "fieldLabels": {
+    "account.churn_risk__c": "Churn Risk",
+    "account.pkg__score__c": "Package Score",
+    "warranty__c.term_months__c": "Term (months)",
+    "warranty__c.status__c": "Warranty Status",
+    "opportunity.renewal_date__c": "Renewal Date",
+    "activity.follow_up__c": "Follow-up Needed"
+   },
+   "edition": "Enterprise Edition",
+   "trial": false
+  },
+  {
+   "id": "00DDEMOSBX00002",
+   "name": "Example Partner Sandbox",
+   "host": "example--partner.sandbox.my.example.com",
+   "isSandbox": true,
+   "facts": {
+    "schema": "sf-go-live/1",
+    "versionListFailed": false,
+    "lists": {
+     "flows": {
+      "status": "ok",
+      "rows": [
+       {
+        "key": "case_escalation_notice",
+        "apiName": "Case_Escalation_Notice",
+        "label": "Case Escalation Notice",
+        "isActive": true,
+        "managed": false,
+        "processType": "AutolaunchedFlow",
+        "ns": ""
+       },
+       {
+        "key": "partner_intake",
+        "apiName": "Partner_Intake",
+        "label": "Partner Intake",
+        "isActive": true,
+        "managed": false,
+        "processType": "AutolaunchedFlow",
+        "ns": ""
+       }
+      ]
+     },
+     "rules": {
+      "status": "ok",
+      "rows": [
+       {
+        "key": "account.require_industry",
+        "object": "Account",
+        "objectLabel": "Account",
+        "name": "Require_Industry",
+        "active": true,
+        "managed": false,
+        "ns": ""
+       }
+      ]
+     },
+     "jobs": {
+      "status": "failed",
+      "rows": [],
+      "reason": "Salesforce would not let this page read it. The person running this page may not have access to it.",
+      "raw": "INSUFFICIENT_ACCESS: sObject type 'CronTrigger' is not supported (made-up text for the demo)"
+     },
+     "fields": {
+      "status": "ok",
+      "rows": [
+       {
+        "key": "account.region_code__c",
+        "object": "Account",
+        "objectLabel": "Account",
+        "apiName": "Region_Code__c",
+        "managed": false,
+        "unknownObject": false,
+        "ns": ""
+       },
+       {
+        "key": "account.churn_risk__c",
+        "object": "Account",
+        "objectLabel": "Account",
+        "apiName": "Churn_Risk__c",
+        "managed": false,
+        "unknownObject": false,
+        "ns": ""
+       }
+      ]
+     },
+     "access": {
+      "status": "ok",
+      "rowsRead": 2,
+      "rows": [
+       "account.region_code__c"
+      ]
+     },
+     "objects": {
+      "status": "ok",
+      "rows": [
+       "account",
+       "contact"
+      ],
+      "prefixes": {
+       "01Z": "Dashboard",
+       "001": "Account"
+      }
+     }
+    }
+   },
+   "fieldLabels": {
+    "account.churn_risk__c": "Churn Risk"
+   },
+   "permissionable": {},
+   "edition": "Developer Edition",
+   "trial": false
+  }
+ ]
+}

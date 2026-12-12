@@ -20,21 +20,23 @@ To update: download the zip again, unzip it over the same folder, then click the
 
 ### The tools
 
-They use the Salesforce login you already have. They are read-only unless you turn on "Allow changes to Salesforce" in Settings (off by default). Today one tool uses it: **All fields of this record** can change a value that is not on the page layout, after a preview and a typed confirmation.
+They use the Salesforce login you already have. They are read-only unless you turn on "Allow changes to Salesforce" in Settings (off by default). Four tools can use it, each after a preview and your confirmation: **All fields of this record** (change a value that is not on the page layout), **Import or update records** (a developer tool: correct many records, or create new ones, from a file), **Why can't this user log in?** (unfreeze or unlock the user you looked up, one user at a time) and **Einstein Activity Capture (email and calendar)**, which can add the people on its Add list to one configuration (up to 200 at a time; never a move or a remove). That add has not been tried in a real org yet.
 
-- **Compare permission set groups**: find out how two groups differ.
+- **Compare permission set groups**: see what one group gives, which of its permission sets gives each thing, or how two groups differ.
 - **User access summary and comparison**: see what a user can access, compare two users (or the same person in two orgs).
 - **What broke since yesterday?**: see in plain words what failed in this org since yesterday (flows, background jobs, data loads, deployments, failed sign-ins) and what needs attention now (approvals waiting on inactive people, limits, quiet integrations), with a summary to copy for the morning call.
-- **Einstein Activity Capture (email and calendar)**: see who is in each configuration (or in one configuration) and who is not connected, download the lists for Excel, and prepare adds, moves and removes as text for Salesforce Inspector.
+- **Einstein Activity Capture (email and calendar)**: see who is in each configuration (or in one configuration) and who is not connected, download the lists for Excel, and prepare adds, moves and removes as text for Salesforce Inspector. With "Allow changes to Salesforce" on, the Add list can also be added from the page, after a preview and your confirmation (not tried in a real org yet: add one person first and check in Setup).
 - **Territory & role hierarchy**: see the whole tree, narrow it to one branch, export it for Excel.
+- **Did everything reach production?**: after a go-live, compare two orgs open in your browser and list the flows, validation rules, scheduled jobs and custom fields that did not arrive or arrived switched off; hide what is expected to differ and download the rest for Excel.
 - **Why can a user see this record?**: explain who can see the record open in the tab, and why.
 - **All fields of this record**: see every field of the record open in the tab (or of a pasted record Id), including those not on the page layout, with readable values and API names; search, copy and download for Excel.
 - **Where is it used?**: find the flows, Apex, page layouts, validation rules and other places that use an object, a field or a record Id.
 - **Page details for a ticket**: copy who you are, which org and which page, to paste into a ticket.
 - **Error Tracer: read a debug log**: see what failed, where and for which user.
 - **Where does a user get this permission?**: find every profile, permission set and group that gives a user one permission.
-- **Why can't this user log in?**: find out why a user cannot sign in (inactive, frozen, locked, login hours, IP address, verification) and what to do.
+- **Why can't this user log in?**: find out why a user cannot sign in (inactive, frozen, locked, login hours, IP address, verification) and what to do. With "Allow changes to Salesforce" on, it can also unfreeze or unlock that user.
 - **Who has this permission?**: list every active user who has one permission, and how each one gets it.
+- **Will this email be delivered?**: find the sender addresses Salesforce will not send from because their domain is not verified, and the flows and email alerts that use them. It checks the setup; it does not know whether an email was delivered.
 - **Search the Setup Audit Trail**: find who changed what in Setup, without downloading a file.
 - **Run a query (SOQL)** (a developer tool, off until you turn on "Show developer tools in the menu"): write a query with suggestions, see the rows, and download them as CSV or copy them into Excel.
 - **Import or update records** (a developer tool, off until you turn on "Show developer tools in the menu"; saving also needs "Allow changes to Salesforce" in Settings): correct existing records or create new ones from an Excel sheet or a CSV file. It matches columns to fields, checks every row, shows a preview, saves, and tells you what happened to each row (with the new Id of every record it created). Rows from "Run a query (SOQL)" can be taken over, for updating only.
@@ -73,7 +75,7 @@ The extension has the same two links built in. Describe problems with made-up na
 
 ## Safety
 
-The Chrome extension is read-only unless you turn on "Allow changes to Salesforce" in its Settings (off by default; today only "All fields of this record" can change a value, after a preview and a typed confirmation). Command-line tools that can write (production metadata, user access, password resets) default to read-only or dry run, and their READMEs say which step writes. Rehearse in a sandbox first; check the "not tested" notes in each README.
+The Chrome extension is read-only unless you turn on "Allow changes to Salesforce" in its Settings (off by default; only the tools named in its README can change anything, each after a preview and your confirmation). Command-line tools that can write (production metadata, user access, password resets) default to read-only or dry run, and their READMEs say which step writes. Rehearse in a sandbox first; check the "not tested" notes in each README.
 
 ## For contributors
 

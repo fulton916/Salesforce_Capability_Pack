@@ -625,6 +625,7 @@ const DEMO_HINTS = [
   "Ines Inactive: the user is inactive.",
   "Frank Frozen: the user is frozen.",
   "Lena Locked: locked out by wrong passwords.",
+  "To try the Unfreeze and Unlock buttons (they are made-up, nothing real changes), add &changes=1 to the address of this page: Frank Frozen (frozen), Lena Locked (locked out), Bo Both (frozen and locked out), Ivy Inactivefrozen (frozen and inactive), Rex Refused (Salesforce refuses the save), Cal Changed (someone else changed it after the preview), Lou Lost (the answer to the save is lost, and the user is no longer frozen afterwards), Nina Notallowed (your permissions do not allow it).",
   "Walt Wrong: the last attempt had a wrong password.",
   "Hana Hours: outside the profile's login hours right now (the page shows the hours).",
   "Ivan IPblocked: the address was not allowed.",
@@ -659,7 +660,7 @@ export function demoModel(now = new Date()) {
   const base = (id, name, username, extra = {}) => ({
     schema: FACTS_SCHEMA, readAt: now.toISOString(), orgTimeZone: DEMO_ORG_TZ,
     user: { id, name, username, isActive: true, userType: "Standard", profile: "Standard User", profileId: "00e000000000001AAA" },
-    userLogin: { state: "read", isFrozen: false, isPasswordLocked: false },
+    userLogin: { state: "read", id: id.replace(/^005/, "0Yw"), isFrozen: false, isPasswordLocked: false }, // the UserLogin record the buttons change
     logins: { state: "read", rows: [row(now, 3000), row(now, 1500)], limit: 50 },
     verifications: { state: "read", rows: [] },
     profile: { state: "read", loginHours: null, ipRanges: [] },
@@ -671,6 +672,7 @@ export function demoModel(now = new Date()) {
   const facts = {};
   const put = (n, name, username, extra, userExtra) => {
     const f = base(u(n), name, username, extra);
+    if (f.userLogin.state === "read" && !f.userLogin.id) f.userLogin.id = f.user.id.replace(/^005/, "0Yw");
     if (userExtra) f.user = { ...f.user, ...userExtra };
     facts[f.user.id] = f;
   };
@@ -741,6 +743,13 @@ export function demoModel(now = new Date()) {
       row(now, 90, { statusText: "Invalid Password" }),
       row(now, 3000)] },
   });
+  const frozen = () => ({ userLogin: { state: "read", isFrozen: true, isPasswordLocked: false } });
+  put(18, "Bo Both", "bo.both@example.com", { userLogin: { state: "read", isFrozen: true, isPasswordLocked: true } });
+  put(19, "Ivy Inactivefrozen", "ivy.inactivefrozen@example.com", frozen(), { isActive: false });
+  put(20, "Rex Refused", "rex.refused@example.com", frozen());
+  put(21, "Cal Changed", "cal.changed@example.com", frozen());
+  put(23, "Lou Lost", "lou.lost@example.com", frozen());
+  put(22, "Nina Notallowed", "nina.notallowed@example.com", frozen());
   const users = Object.values(facts).map((f) => ({ ...f.user, isActive: f.user.isActive }));
   return { org: { name: "Demo org (made up)" }, hints: DEMO_HINTS, users, facts };
 }

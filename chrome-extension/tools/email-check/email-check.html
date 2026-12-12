@@ -1,0 +1,127 @@
+<!doctype html>
+<!-- Copyright (c) 2026 Sean R Fulton. All rights reserved. No permission is granted to use, copy, modify,
+     or distribute this software without written permission. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Will this email be delivered?</title>
+<link rel="stylesheet" href="../../shared/pack.css">
+<link rel="stylesheet" href="email-check.css">
+</head>
+<body>
+<header class="top">
+  <h1>Will this email be delivered?</h1>
+  <div class="org" id="org">Not connected</div>
+  <div class="feedback-links" id="feedback" aria-label="Feedback"></div>
+</header>
+
+<main>
+  <section class="panel" id="panelAbout">
+    <h2>What this page checks</h2>
+    <p>Salesforce no longer sends email from a sender address whose domain is not verified. A blocked email gives no error on screen. This page lists the sender addresses your org uses (org-wide addresses, active users, email alerts and flows), says which of their domains are verified, and names the flows and email alerts that use the ones that are not.</p>
+    <p class="strong-note" id="checksSetup"></p>
+    <p class="strong-note" id="apexNote"></p>
+  </section>
+
+  <section class="panel" id="demoPanel" hidden>
+    <h2 class="step">Made-up org</h2>
+    <p class="hint">This is a demo: nothing is read from an org.</p>
+    <label class="pick-label" for="demoKind">What could be read</label>
+    <select id="demoKind"></select>
+  </section>
+
+  <section class="panel" id="panelRead">
+    <h2 class="step">Check the senders</h2>
+    <p class="hint org-only" id="readHint">This reads your DKIM keys, authorized domains, org-wide addresses, active users, email alerts and the contents of every active flow. A big org can take a minute. Nothing is changed in the org.</p>
+    <div class="actions org-only">
+      <button id="check" class="primary" disabled>Check the senders</button>
+      <button id="stop" hidden>Stop</button>
+      <span id="progress" role="status"></span>
+    </div>
+    <div id="error" class="error" hidden></div>
+  </section>
+
+  <section id="results" hidden aria-live="polite">
+    <div class="panel hero" id="hero">
+      <p class="headline" id="headline"></p>
+      <div id="lines"></div>
+      <div id="todo"></div>
+      <div class="resultactions">
+        <button id="copy">Copy for a ticket</button>
+        <button id="csv">Download all as CSV</button>
+        <span id="copied" role="status"></span>
+      </div>
+      <div id="copyFallback" hidden>
+        <p class="hint">Your browser did not allow copying. Select all and copy it yourself.</p>
+        <textarea id="copyText" rows="10" readonly spellcheck="false" aria-label="Text to copy"></textarea>
+      </div>
+      <p class="hint" id="readAt"></p>
+    </div>
+
+    <div class="panel" id="lookupPanel">
+      <h2>Look up one address</h2>
+      <p class="hint">Type or paste one sender address (or only its domain) to see whether Salesforce would send from it.</p>
+      <div class="lookuprow" id="lookupForm">
+        <label class="pick-label" for="lookupInput">Email address</label>
+        <input type="text" id="lookupInput" autocomplete="off" spellcheck="false" placeholder="name@example.com">
+        <button class="primary" id="lookupGo">Look up</button>
+      </div>
+      <div id="lookupAnswer" aria-live="polite"></div>
+    </div>
+
+    <div class="panel" id="domainsPanel">
+      <h2>Sending domains</h2>
+      <p class="hint" id="domainsHint"></p>
+      <div class="toolbar">
+        <label class="check" for="showWhich">Show
+          <select id="showWhich">
+            <option value="attention">Needs attention</option>
+            <option value="all">All sending domains</option>
+          </select>
+        </label>
+        <input type="search" id="domainSearch" placeholder="Search a domain, address, flow or alert" aria-label="Search the sending domains, and the flows and alerts listed further down">
+      </div>
+      <p id="domainCount" class="hint" role="status"></p>
+      <ul class="domains" id="domainList"></ul>
+    </div>
+
+    <div class="panel" id="runtimePanel" hidden>
+      <h2>Sender decided when it runs</h2>
+      <p class="hint">These flows and email alerts do not name a fixed address, so this page cannot say whether they will be blocked. They are not counted as fine.</p>
+      <p class="hint" id="runtimeCount" role="status"></p>
+      <ul class="plainlist" id="runtimeList"></ul>
+    </div>
+
+    <div class="panel" id="unreadPanel" hidden>
+      <h2>Could not be looked into</h2>
+      <p class="hint">These were not checked. They are not counted as fine.</p>
+      <p class="hint" id="unreadCount" role="status"></p>
+      <ul class="plainlist" id="unreadList"></ul>
+    </div>
+
+    <div class="panel" id="settingsPanel">
+      <h2>Deliverability setting and email limits</h2>
+      <p id="substituteText"></p>
+      <p class="hint" id="substituteHint"></p>
+      <p class="lead">Daily email limits</p>
+      <ul class="plainlist" id="limitList"></ul>
+    </div>
+
+    <div class="panel" id="coveragePanel">
+      <h2>What this page cannot tell you</h2>
+      <ul id="notCovered"></ul>
+    </div>
+
+    <details class="panel notes" id="notesPanel">
+      <summary>Technical details</summary>
+      <p id="dkimSwitch"></p>
+      <div id="tech"></div>
+    </details>
+  </section>
+
+  <p class="footer">Read-only: this page only reads from your org and never changes anything. Nothing it reads is saved.</p>
+</main>
+<script type="module" src="email-check.js"></script>
+</body>
+</html>

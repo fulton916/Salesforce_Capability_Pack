@@ -17,14 +17,16 @@ import { humanize, groupStatus } from "./compare-groups-logic.js";
 // v3 adds: apiVersion (the Salesforce API version the group was read with, e.g. "68.0").
 // v1 and v2 files (saved earlier) are still accepted; the comparison falls back for the missing parts
 // (a file with no usable apiVersion counts as "not recorded").
-export const SNAPSHOT_SCHEMA = "sf-psg-snapshot/3";
-export const ACCEPTED_SCHEMAS = ["sf-psg-snapshot/1", "sf-psg-snapshot/2", SNAPSHOT_SCHEMA];
+// v4 adds: sources (which permission set inside the group gives each thing; optional) and a Description on custom permissions.
+// v1 to v3 files still load; a file with no sources says so once instead of showing empty "Comes from" answers.
+export const SNAPSHOT_SCHEMA = "sf-psg-snapshot/4";
+export const ACCEPTED_SCHEMAS = ["sf-psg-snapshot/1", "sf-psg-snapshot/2", "sf-psg-snapshot/3", SNAPSHOT_SCHEMA];
 
 // SetupEntityAccess types we can name. Anything else is kept by Id with a warning.
 export const SETUP_TYPES = {
   ApexClass: { label: "Apex class", sobject: "ApexClass", name: "Name", ns: "NamespacePrefix" },
   ApexPage: { label: "Visualforce page", sobject: "ApexPage", name: "Name", ns: "NamespacePrefix" },
-  CustomPermission: { label: "Custom permission", sobject: "CustomPermission", name: "DeveloperName", ns: "NamespacePrefix", display: "MasterLabel" },
+  CustomPermission: { label: "Custom permission", sobject: "CustomPermission", name: "DeveloperName", ns: "NamespacePrefix", display: "MasterLabel", desc: "Description" },
   TabSet: { label: "App", sobject: "AppMenuItem", id: "ApplicationId", name: "Name", ns: "NamespacePrefix", display: "Label" },
   ConnectedApplication: { label: "Connected app", sobject: "ConnectedApplication", name: "Name" },
   NamedCredential: { label: "Named credential", sobject: "NamedCredential", name: "DeveloperName", ns: "NamespacePrefix" },
@@ -39,6 +41,8 @@ export const SETUP_TYPES = {
   CustomEntityDefinition: { label: "Custom setting / metadata type", sobject: "CustomObject", tooling: true, name: "DeveloperName", ns: "NamespacePrefix" },
   FlowDefinition: { label: "Flow", sobject: "FlowDefinition", tooling: true, name: "DeveloperName", ns: "NamespacePrefix" },
   ServicePresenceStatus: { label: "Presence status", sobject: "ServicePresenceStatus", name: "DeveloperName", display: "MasterLabel" },
+  // No NamespacePrefix column: it was not checked against a real org, so a name that would need one is not guessed.
+  BotDefinition: { label: "Einstein bot", sobject: "BotDefinition", name: "DeveloperName", display: "MasterLabel" },
 };
 
 const ID_CHUNK = 200; // Ids per IN (...) clause, keeps the URL short.
@@ -119,8 +123,11 @@ async function tabSettings(api, parentId) {
 
 const lowerFirst = (t) => (/^(Apex|Visualforce)\b/.test(t) ? t : t.charAt(0).toLowerCase() + t.slice(1));
 
-/** Name raw SetupEntityAccess records, as { "<Type>|<name>": {type, typeLabel, name, label, byId?} }. */
-async function nameSetup(api, records, warnings) {
+/**
+ * Name raw SetupEntityAccess records, as { "<Type>|<name>": {type, typeLabel, name, label, description?, byId?} }.
+ * `idKeys` (optional) is filled with { <first 15 characters of the Id>: "<Type>|<name>" }, so later reads can match by Id.
+ */
+async function nameSetup(api, records, warnings, idKeys = null) {
   const byType = {};
   for (const r of records) (byType[r.SetupEntityType] ||= []).push(r.SetupEntityId);
 
@@ -132,8 +139,8 @@ async function nameSetup(api, records, warnings) {
     let reason = spec ? "" : "this tool does not read names for this kind of item";
     if (spec) {
       const idField = spec.id || "Id";
-      const cols = [...new Set([idField, spec.name, spec.ns, spec.display, ...(spec.cols || [])].filter(Boolean))];
-      try {
+      const read = async (withDesc) => {
+        const cols = [...new Set([idField, spec.name, spec.ns, spec.display, withDesc ? spec.desc : null, ...(spec.cols || [])].filter(Boolean))];
         for (const part of chunk(ids, ID_CHUNK)) {
           const soql = `SELECT ${cols.join(", ")} FROM ${spec.sobject} WHERE ${idField} IN (${part.map(soqlString).join(", ")})`;
           const { records: recs } = await api.query(soql, { tooling: !!spec.tooling });
@@ -141,8 +148,18 @@ async function nameSetup(api, records, warnings) {
             names[rec[idField].slice(0, 15)] = {
               name: spec.nameOf ? spec.nameOf(rec) : qualified(spec.ns && rec[spec.ns], rec[spec.name]),
               label: spec.display ? tidy(rec[spec.display]) || null : null,
+              description: withDesc && spec.desc ? tidy(rec[spec.desc]) || null : null,
             };
           }
+        }
+      };
+      try {
+        try {
+          await read(true);
+        } catch (e) {
+          // A description is a bonus: if the org refuses that column, the names must still come through.
+          if (!spec.desc || e?.status === 401) throw e;
+          await read(false);
         }
       } catch (e) {
         reason = e.message;
@@ -152,10 +169,12 @@ async function nameSetup(api, records, warnings) {
     for (const id of ids) {
       const hit = names[id.slice(0, 15)];
       if (hit?.name) {
-        out[`${type}|${hit.name}`] = { type, typeLabel, name: hit.name, label: hit.label };
+        out[`${type}|${hit.name}`] = { type, typeLabel, name: hit.name, label: hit.label, ...(hit.description ? { description: hit.description } : {}) };
+        if (idKeys) idKeys[id.slice(0, 15)] = `${type}|${hit.name}`;
       } else {
         unnamed++;
         out[`${type}|${id}`] = { type, typeLabel, name: id, label: null, byId: true };
+        if (idKeys) idKeys[id.slice(0, 15)] = `${type}|${id}`;
       }
     }
     if (unnamed) {
@@ -218,7 +237,7 @@ const inList = (xs) => xs.map(soqlString).join(", ");
  * missing from the aggregate. (Salesforce does not always apply a mute to the aggregate, so "muted"
  * alone is not enough.) Returns the effective items plus how many muted items took nothing away.
  */
-async function mutedEffect(api, muting, compIds, agg, opFields, warnings) {
+async function mutedEffect(api, muting, compIds, agg, opFields, warnings, idKeys = null) {
   try {
     const eff = { userPermissions: {}, objectPermissions: {}, fieldPermissions: {}, tabSettings: {}, setupAccess: {}, nothingToTake: 0 };
     const fldMuted = Object.entries(muting.fieldPermissions || {}).filter(([, f]) => f.Read || f.Edit);
@@ -299,7 +318,7 @@ async function mutedEffect(api, muting, compIds, agg, opFields, warnings) {
       }
       const inAgg = new Set((agg.setupRecs || []).map((r) => r.SetupEntityId.slice(0, 15)));
       const removed = sMuted.filter((r) => given.has(r.SetupEntityId.slice(0, 15)) && !inAgg.has(r.SetupEntityId.slice(0, 15)));
-      Object.assign(eff.setupAccess, await nameSetup(api, removed, warnings));
+      Object.assign(eff.setupAccess, await nameSetup(api, removed, warnings, idKeys));
     }
     const effective = Object.keys(eff.fieldPermissions).length + Object.keys(eff.objectPermissions).length +
       Object.keys(eff.userPermissions).length + Object.keys(eff.tabSettings).length + Object.keys(eff.setupAccess).length;
@@ -308,6 +327,87 @@ async function mutedEffect(api, muting, compIds, agg, opFields, warnings) {
   } catch (e) {
     warnings.push(`Could not work out what the muting permission set removes, so that list may be incomplete. (${e.message})`);
     return null;
+  }
+}
+
+const SOURCE_COMP_CHUNK = 50; // permission sets per IN (...) clause when asking what each one gives
+
+/**
+ * Which permission sets inside the group (the ones that are not muting sets) give each thing.
+ * Read-only, SELECTs only, chunked over the components and run side by side. Stored compactly: `sets` lists the sets by API
+ * name and every other part says which of them, as a text of positions ("0,2"), so the file stays small.
+ * Only things the group's own aggregate (or its muting set) has are kept: the aggregate stays the truth for what the group
+ * gives, this only explains it. Any failure other than a 401 gives { failed: true, error } and nothing else, so a half-read
+ * answer is never shown as if it were whole.
+ */
+async function readSources(api, sets, wanted, opFields, psFieldNames) {
+  const bad = (e) => { if (e?.status === 401) throw e; return { failed: true, error: String(e?.message || e) }; };
+  try {
+    const pos = new Map(sets.map((c, i) => [c.id.slice(0, 15), i]));
+    const ids = sets.map((c) => c.id);
+    const tasks = [];
+    const hits = { user: [], obj: [], fld: [], tab: [], setup: [] };
+    const q = (soql) => api.query(soql).then((r) => r.records);
+    const inList = (xs) => xs.map(soqlString).join(", ");
+    if (ids.length) {
+      const flagFields = [...wanted.user].filter((f) => psFieldNames.has(f));
+      for (const part of chunk(flagFields, FIELD_CHUNK)) {
+        for (const c of chunk(ids, 100)) tasks.push(async () => hits.user.push(...await q(`SELECT Id, ${part.join(", ")} FROM PermissionSet WHERE Id IN (${inList(c)})`)));
+      }
+      for (const c of chunk(ids, SOURCE_COMP_CHUNK)) {
+        tasks.push(async () => hits.obj.push(...await q(`SELECT ParentId, SobjectType, ${opFields.join(", ")} FROM ObjectPermissions WHERE ParentId IN (${inList(c)})`)));
+        tasks.push(async () => hits.fld.push(...await q(`SELECT ParentId, Field, PermissionsRead, PermissionsEdit FROM FieldPermissions WHERE ParentId IN (${inList(c)})`)));
+        tasks.push(async () => hits.tab.push(...await q(`SELECT ParentId, Name, Visibility FROM PermissionSetTabSetting WHERE ParentId IN (${inList(c)})`)));
+        tasks.push(async () => hits.setup.push(...await q(`SELECT ParentId, SetupEntityId, SetupEntityType FROM SetupEntityAccess WHERE ParentId IN (${inList(c)})`)));
+      }
+    }
+    await pool(tasks, 4, (t) => t());
+
+    const acc = { userPermissions: {}, objectPermissions: {}, fieldPermissions: {}, setupAccess: {}, tabSettings: {} };
+    const put = (area, key, sub, i) => {
+      const bucket = ((acc[area][key] ||= {})[sub] ||= new Set());
+      bucket.add(i);
+    };
+    const at = (r) => pos.get(String(r.ParentId || "").slice(0, 15));
+    for (const r of hits.user) {
+      const i = pos.get(String(r.Id || "").slice(0, 15));
+      if (i === undefined) continue;
+      for (const f of wanted.user) if (r[f] === true) put("userPermissions", f, "", i);
+    }
+    for (const r of hits.obj) {
+      const i = at(r);
+      if (i === undefined || !wanted.obj.has(r.SobjectType)) continue;
+      for (const f of opFields) if (r[f] === true) put("objectPermissions", r.SobjectType, f.replace(/^Permissions/, ""), i);
+    }
+    for (const r of hits.fld) {
+      const i = at(r);
+      if (i === undefined || !wanted.fld.has(r.Field)) continue;
+      if (r.PermissionsRead === true) put("fieldPermissions", r.Field, "Read", i);
+      if (r.PermissionsEdit === true) put("fieldPermissions", r.Field, "Edit", i);
+    }
+    for (const r of hits.tab) {
+      const i = at(r);
+      if (i === undefined || !wanted.tab.has(r.Name) || !r.Visibility) continue;
+      put("tabSettings", r.Name, r.Visibility, i);
+    }
+    for (const r of hits.setup) {
+      const i = at(r);
+      const key = wanted.setup[String(r.SetupEntityId || "").slice(0, 15)];
+      if (i === undefined || !key) continue;
+      put("setupAccess", key, "", i);
+    }
+    const text = (set) => [...set].sort((x, y) => x - y).join(",");
+    const out = { sets: sets.map((c) => c.name) };
+    for (const [area, byKey] of Object.entries(acc)) {
+      out[area] = {};
+      for (const [key, subs] of Object.entries(byKey)) {
+        // Permissions and setup items have one list; objects, fields and tabs have one per right or setting.
+        out[area][key] = "" in subs && Object.keys(subs).length === 1 ? text(subs[""]) : Object.fromEntries(Object.entries(subs).map(([k, v]) => [k, text(v)]));
+      }
+    }
+    return out;
+  } catch (e) {
+    return bad(e);
   }
 }
 
@@ -448,11 +548,12 @@ export async function takeSnapshot(api, psgId, { org, progress = () => {} } = {}
   const mutingP = readMuting();
   const labelsP = Promise.all([fldP, mutingP]).then(([f]) =>
     readFieldLabels(api, [...Object.keys(f), ...Object.keys(muting?.fieldPermissions || {})], warnings));
+  const idKeys = {}; // first 15 characters of a setup item's Id -> its key, for matching what each permission set gives
   const [userPermissions, objPerms, fldPerms, setupRead, tabs, assigned, assignedActive, global] = await Promise.all([
     truePermissions(api, "PermissionSet", agg.Id, psFields),
     objectPermissions(api, agg.Id, opFields),
     fldP,
-    setupRecords(api, [agg.Id]).then(async (recs) => ({ recs, named: await nameSetup(api, recs, warnings) })),
+    setupRecords(api, [agg.Id]).then(async (recs) => ({ recs, named: await nameSetup(api, recs, warnings, idKeys) })),
     tabSettings(api, agg.Id),
     api.count(`SELECT COUNT() FROM PermissionSetAssignment WHERE PermissionSetGroupId = ${idLit}`),
     api.count(`SELECT COUNT() FROM PermissionSetAssignment WHERE PermissionSetGroupId = ${idLit} AND Assignee.IsActive = true`),
@@ -466,11 +567,22 @@ export async function takeSnapshot(api, psgId, { org, progress = () => {} } = {}
   const aggregate = { userPermissions, objPerms, fldPerms, tabs, setupRecs };
   const [effective, fieldLabels] = await Promise.all([
     muting?.userPermissions
-      ? mutedEffect(api, muting, components.filter((c) => !c.isMuting).map((c) => c.id), aggregate, opFields, warnings)
+      ? mutedEffect(api, muting, components.filter((c) => !c.isMuting).map((c) => c.id), aggregate, opFields, warnings, idKeys)
       : null,
     labelsP,
   ]);
   if (muting && effective) muting.effective = effective;
+
+  // Which permission set inside the group gives each thing. It only explains: the aggregate above stays the truth.
+  progress("Finding which permission set gives each thing");
+  const m = muting || {};
+  const sources = await readSources(api, components.filter((c) => !c.isMuting), {
+    user: new Set([...Object.keys(userPermissions), ...Object.keys(m.userPermissions || {})]),
+    obj: new Set([...Object.keys(objPerms), ...Object.keys(m.objectPermissions || {})]),
+    fld: new Set([...Object.keys(fldPerms), ...Object.keys(m.fieldPermissions || {})]),
+    tab: new Set([...Object.keys(tabs), ...Object.keys(m.tabSettings || {})]),
+    setup: idKeys,
+  }, opFields, new Set(psFields.map((f) => f.name)));
 
   progress("Putting it together");
   const wanted = new Set([
@@ -509,6 +621,7 @@ export async function takeSnapshot(api, psgId, { org, progress = () => {} } = {}
     fieldPermissions: fldPerms,
     setupAccess: setup,
     tabSettings: tabs,
+    sources,
     objectLabels,
     fieldLabels,
     warnings,

@@ -31,7 +31,7 @@ async function part(fn) {
 const columnMissing = (e) => /INVALID_FIELD|No such column/i.test(`${e?.errorCode || ""} ${e?.message || ""}`);
 
 export const userQuery = (id) => `SELECT Id, Name, Username, IsActive, UserType, ProfileId, Profile.Name, LastLoginDate FROM User WHERE Id = ${soqlString(id)}`;
-export const userLoginQuery = (id) => `SELECT UserId, IsFrozen, IsPasswordLocked FROM UserLogin WHERE UserId = ${soqlString(id)}`;
+export const userLoginQuery = (id) => `SELECT Id, UserId, IsFrozen, IsPasswordLocked FROM UserLogin WHERE UserId = ${soqlString(id)}`;
 export const loginHistoryQuery = (id) => `SELECT Id, LoginTime, LoginType, LoginSubType, SourceIp, Status, Application, Browser, Platform, AuthMethodReference, CountryIso FROM LoginHistory WHERE UserId = ${soqlString(id)} ORDER BY LoginTime DESC LIMIT ${LOGIN_LIMIT}`;
 export const verificationQuery = (id) => `SELECT Id, VerificationTime, VerificationMethod, Activity, Status, Policy, LoginHistoryId, Remarks FROM VerificationHistory WHERE UserId = ${soqlString(id)} ORDER BY VerificationTime DESC LIMIT ${VERIFICATION_LIMIT}`;
 export const profileQuery = (id) => `SELECT Id, Metadata FROM Profile WHERE Id = ${soqlString(id)}`;
@@ -123,7 +123,7 @@ export async function readLoginFacts(api, user, opts = {}) {
       // A system user (Automated Process and the like) has no UserLogin row: nobody signs in as it.
       if (!r && isSystemUserType(u.UserType)) return { state: "none", system: true };
       if (!r) return { state: "unreadable", raw: "No lock record was returned for this user." };
-      return { state: "read", isFrozen: r.IsFrozen === true, isPasswordLocked: r.IsPasswordLocked === true };
+      return { state: "read", ...(typeof r.Id === "string" ? { id: r.Id } : {}), isFrozen: r.IsFrozen === true, isPasswordLocked: r.IsPasswordLocked === true }; // `id` is the UserLogin record that the unfreeze and unlock buttons change
     }),
     part(() => readLogins(api, u.Id)),
     system ? { ...notApplicable, rows: [] } : part(() => readVerifications(api, u.Id)),
