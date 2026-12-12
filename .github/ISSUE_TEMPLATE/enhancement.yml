@@ -34,6 +34,7 @@ body:
         - Will this email be delivered? (extension)
         - Run a query (SOQL) (extension)
         - Import or update records (extension)
+        - What changed recently, with package.xml (extension)
         - Extension menu / other
         - sf-country-state-codes
         - sf-safe-translation-push

@@ -5,7 +5,7 @@
 A Chrome extension with tools that only read your org by default: **Compare permission set groups**, **User access summary and
 comparison**, **What broke since yesterday?**, **Einstein Activity Capture (email and calendar)**, **Territory & role hierarchy**, **Why can a user see this record?**, **All fields of this record**, **Where is it used?**,
 **Page details for a ticket**, **Error Tracer: read a debug log**, **Where does a user get this permission?**, **Who has this permission?**, **Why can't this user log in?**, **Will this email be delivered?** and
-**Search the Setup Audit Trail**, **Why does this case have this owner?** and **Did everything reach production?**. Two developer tools, **Run a query (SOQL)** and **Import or update records**, are off until you turn on "Show developer tools in the menu" in Settings.
+**Search the Setup Audit Trail**, **Why does this case have this owner?** and **Did everything reach production?**. Three developer tools, **Run a query (SOQL)**, **Import or update records** and **What changed recently, with package.xml**, are off until you turn on "Show developer tools in the menu" in Settings.
 
 It works in any org you can log in to. It uses the Salesforce login you already have in the
 browser, so there is nothing to set up in the org. It only reads, unless you turn on **Allow changes to Salesforce** in Settings (off by default, see below). Four tools use it: **All fields of this record** can change a value that is not on the page layout, the developer tool **Import or update records** can correct many records, or create new ones, from a file, **Why can't this user log in?** can unfreeze or unlock the user it shows, and **Einstein Activity Capture (email and calendar)** can add the people on its Add list to one configuration (not tried in a real org yet).
@@ -376,6 +376,27 @@ A developer tool (turn on "Show developer tools in the menu" in Settings). It co
 **Leaving.** Closing the page (also while a save is running), or changing the kind of record, with rows loaded and not saved asks first; changing the kind of record clears the rows. After a save, closing the page and "Start over" ask as long as some rows were not saved and neither file was downloaded and they were not taken back ("Start over" then says those rows are lost); when every row was saved or already right, nothing asks.
 
 Try it without an org: <http://127.0.0.1:8765/tools/import-records/import-records.html?demo=1&changes=1> (made-up org; the page lists samples with problems, refusals, a record that changes after the preview and 2,000 rows; add `&prod=1` to make the made-up org a production org, `&fast=1` for no wait on a save, `&slow=1500` to make every read slower, the list of kinds of record too, and `&slowsave=2500` to make the save slower, to try pressing a button before the list has arrived or changing something during a check, a preview or a save). Verified live only in a throwaway Developer Edition org through the dev server (`--allow-changes`).
+
+## What changed recently, with package.xml
+
+A developer tool (turn on "Show developer tools in the menu" in Settings), for the question "what changed since a date, and can I get it as a package.xml?". The Setup Audit Trail says who did what but cannot give a component list for a deployment. This page reads the components themselves and their changed date.
+
+1. **Choose when.** Last 24 hours, 7, 30 or 90 days, or two dates (the last day is included). The days are your own days in your browser's time zone, which the page names; times in the list and the CSV are in that zone (the CSV also has UTC).
+2. **Choose a person (optional).** Search by name, username or email, or paste a user Id. Empty means everyone.
+3. **Find what changed.** The page reads every kind of component it covers (the list is under "Kinds of component this page does not cover"), several at a time, with a Stop button. Each component shows its label, API name, the object it belongs to, who changed it last and when.
+4. **Filter.** By kind, and by words (label, API name, object or person, in any order). Components from installed packages are left out, with their count; one switch shows them.
+5. **Tick.** One component, everything under one kind, or everything shown. The package.xml holds exactly the ticked components (also ones a filter now hides; the page says how many), for the org's newest API version. **Copy package.xml** and **Download package.xml** give the text; **Download the list** gives a CSV for Excel; **Copy the list shown** gives plain text for a ticket.
+
+**Names.** A package.xml lists names, and a wrong name makes a retrieve fail or quietly skip it. The page builds names by rules that were compared with Salesforce's own list (`sf org list metadata`) in two orgs: a field is `Object.Field__c` with the object's API name (Salesforce's Tooling API sometimes gives an Id instead, which the page looks up), a validation rule, record type, workflow item or quick action on an object is `Object.Name`, a global quick action has no object in front, an email template, report or dashboard has its folder in front (`unfiled$public/` for the Unfiled Public folder), a flow is named without a version number (several changed versions are one component), a layout is `Object-Layout name`. Where no rule is safe (a profile, whose name is not always its label, so System Administrator is `Admin`; a layout name with brackets or an ampersand, which Salesforce writes in its own way; workflow field updates, tasks and outbound messages), the page asks Salesforce for the exact name of that one component. A row whose name cannot be built or read says why and cannot be ticked; the page never writes a guessed name. Permission sets that Salesforce makes itself (one for each profile, the combined set of each permission set group) are not components and are not listed. Components of installed packages can be shown but not ticked (this page does not offer them; the page says how many there are, and how many of them have no name). So are components Salesforce keeps but a retrieve did not give when this was tried against real orgs: deleted fields (renamed with _del), fields of an object the org's object list does not hold (apart from Task and Event fields, which are offered; custom fields of objects Salesforce gives this page no name for, such as Data Cloud objects, are listed apart: this page cannot look up their names, so it does not offer them, but most of them can still be retrieved, and `sf org list metadata --metadata-type CustomField --target-org <alias>` gives the names to add by hand), layouts that Salesforce itself says it cannot retrieve, layouts made by approval processes, field sets of objects that cannot be customized, and reports or email templates in a private folder. Reports, dashboards and email templates in a folder that is not shared with anyone, and reports in Unfiled Public, can be ticked but carry a note: a retrieve gives only what the person retrieving may see, so they may be left out of the result (in one test most of them came back, in another most did not). A folder inside a folder is written Parent/Folder/Name.
+
+**What it cannot tell you (also on the page).**
+- Salesforce keeps only the last person who changed a component. Choosing a person therefore misses components that someone else changed after them.
+- Components that were deleted do not appear.
+- A changed date can move without a person editing: a deployment, a package update or a Salesforce release can touch it.
+- Lightning pages have a changed date but no "changed by". With a person chosen they are in their own group, "Changed in this period, by whom is not known", not matched to anybody and not dropped.
+- A kind that could not be read, or was read in part, is listed with the reason, and the page never says nothing changed while one is missing.
+
+Try it without an org: <http://127.0.0.1:8765/tools/recent-changes/recent-changes.html?demo=1> (a made-up org with every name trap, a kind that cannot be read and one read in part).
 
 ## Where does a user get this permission?
 
@@ -1217,7 +1238,7 @@ one again, or press **Show all tools**, to bring it back. Each change saves at o
 one place (the arrow stays under your keyboard focus, so you can press it again), or drag a row to a new place. The default order is:
 Compare permission set groups, User access summary and comparison, What broke since yesterday?, Territory & role hierarchy, Did everything reach production?, Why can a user see this record?, All fields of this record,
 Where is it used?, Where does a user get this permission?, Who has this permission?, Why can't this user log in?, Will this email be delivered?, Search the Setup Audit Trail, Why does this case have this owner?,
-Einstein Activity Capture (email and calendar), Page details for a ticket, Error Tracer: read a debug log. The developer group has two tools so far: Run a query (SOQL) and Import or update records. **Put tools back in the default order** returns both groups to it and does not change which tools are on
+Einstein Activity Capture (email and calendar), Page details for a ticket, Error Tracer: read a debug log. The developer group has three tools so far: Run a query (SOQL), Import or update records and What changed recently, with package.xml. **Put tools back in the default order** returns both groups to it and does not change which tools are on
 or off. Tools you have turned off still show in Settings, so you can move them and turn them back on.
 
 - Hiding a tool only removes it from the menu. It changes nothing in Salesforce and does not stop anyone opening the tool.
@@ -1369,6 +1390,11 @@ Each tool has its own folder under `tools/`: `<tool>.html/.js/.css` is the page,
 | `tools/query/query-logic.js` | The check before any request, suggestions at the cursor, rows to columns, sorting, filtering, CSV and Excel text, errors in plain words. Pure |
 | `tools/query/query-read.js` | Reads the query in steps (GET only, through `SfApi`) and the object and field lists for suggestions |
 | `tools/query/query-demo.js` | The made-up org behind `?demo=1` |
+| `tools/recent-changes/recent-changes.*` | The "What changed recently, with package.xml" page (html, js, extra css on top of `shared/pack.css` and `shared/user-picker.css`) |
+| `tools/recent-changes/recent-changes-types.js` | The kinds of component it reads and how each one's name in a package.xml is built. Pure |
+| `tools/recent-changes/recent-changes-logic.js` | The period, filters, groups, ticks, the package.xml text, the CSV and the honest wording. Pure |
+| `tools/recent-changes/recent-changes-read.js` | Reads each kind (GET only, through `SfApi`, at the org's newest API version) and the lookups and exact names it needs |
+| `tools/recent-changes/recent-changes-demo.js` | The made-up org behind `?demo=1` |
 | `tools/import-records/import-records.*` | The "Import or update records" page (html, js, extra css on top of `shared/pack.css` and `shared/change-panel.css`) |
 | `tools/import-records/import-records-logic.js` | Reading pasted text and files, matching columns, the date and number questions, every cell to a value, the check of every row, the result of every row, the downloads. Pure |
 | `tools/import-records/import-records-read.js` | The object list, the description of one object, and which Ids exist (GET only, 100 Ids per query) |

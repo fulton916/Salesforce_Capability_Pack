@@ -137,4 +137,11 @@ export const TOOLS = [
     description: "Correct existing records or create new ones from an Excel sheet or a CSV file: match columns to fields, check every row, preview, save, and see what happened to each row",
     group: "developer",
   },
+  {
+    id: "recent-changes",
+    page: "tools/recent-changes/recent-changes.html",
+    title: "What changed recently, with package.xml",
+    description: "List the components changed in a period (and by whom), tick the ones you want, and copy a package.xml with their names",
+    group: "developer",
+  },
 ];
