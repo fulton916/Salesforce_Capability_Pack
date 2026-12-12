@@ -2024,7 +2024,13 @@ ${x.meta.hay}`;
     const list = bigList(650000);
     const tBuild = Date.now() - t0;
     assert.equal(list.length, 650000);
-    const pipe = createPipeline();
+    // What this guards: one slice never does more than its budget allows. That is measured in WORK, not in milliseconds, so a busy
+    // machine cannot fail it: the pipeline's clock is a counter that moves by 1 at every look (the pipeline looks once per 256 changes),
+    // so step(20) is 20 looks, at most 20 x 256 changes of each pass. A slice that did everything at once (a clock that is never
+    // looked at, a bigger chunk) would be a few slices, not hundreds. The wall-clock numbers below keep only a wide margin (5 times
+    // the 100 ms the page aims at, 2 seconds for the whole result) so a really slow slice is still caught but a loaded machine is not.
+    let ticks = 0;
+    const pipe = createPipeline({ now: () => (ticks += 1) });
     pipe.setSource(list);
     const f = emptyFilters();
     f.search = 'field_5__c "set_3"';
@@ -2041,16 +2047,21 @@ ${x.meta.hay}`;
     }
     const total = Date.now() - t1;
     console.log(`       (650,000 changes: build ${tBuild} ms; a new search in ${slices} slices, longest ${worst} ms, all ${total} ms)`);
-    assert.ok(worst < 100, `a slice took ${worst} ms`);
-    assert.ok(total < 1000, `the result took ${total} ms`);
-    assert.ok(slices > 3, "the work really was split");
+    const PER_SLICE = 20 * 256 + 256; // looks per slice x changes per look, plus the one chunk that ends the slice
+    assert.ok(slices >= Math.ceil(650000 / PER_SLICE), `${slices} slices: one slice did too much work (at most ${PER_SLICE} changes each)`);
+    assert.ok(slices <= 650000 / 256 + 2, `${slices} slices: far more slices than the work needs`);
+    assert.ok(worst < 500, `a slice took ${worst} ms (the budget is 20; 500 is a wide margin for a busy machine)`);
+    assert.ok(total < 2000, `the result took ${total} ms (the aim is under a second; 2000 is a wide margin for a busy machine)`);
     assert.ok(sameIds(pipe.shown, runFilters(list, f).shown), "sliced equals one pass");
     // typing again: the pass starts over, the first slice still short
     f.search = 'field_5__c "set_3" -"user 7"';
     pipe.configure(null, f);
     const s2 = Date.now();
-    pipe.step(20);
-    assert.ok(Date.now() - s2 < 100);
+    const ticks2 = ticks;
+    const doneFirst = pipe.step(20);
+    assert.equal(doneFirst, false, "the first slice after typing does not do the whole list");
+    assert.ok(ticks - ticks2 <= 25, `the first slice looked at the clock ${ticks - ticks2} times (20 is the budget)`);
+    assert.ok(Date.now() - s2 < 500, "the first slice after typing is short (wide margin for a busy machine)");
     pipe.finish();
     assert.ok(sameIds(pipe.shown, runFilters(list, f).shown));
     // the texts are shared, not copied for each change
@@ -2294,9 +2305,31 @@ ${x.meta.hay}`;
     [nearly[5000], nearly[5001]] = [nearly[5001], nearly[5000]];
     assert.deepEqual(topEntries(nearly, "when", "asc", 200).map((e) => e.seq), sortEntries(nearly, "when", "asc").slice(0, 200).map((e) => e.seq));
     // in order and newest first: the answer comes without a full sort (one look at the list)
-    const t0 = performance.now();
-    topEntries(make((i) => base - i * 1000), "when", "asc", 200);
-    assert.ok(performance.now() - t0 < 500);
+    // Measured by counting, not by the clock, so a busy machine cannot change the result. Two counts:
+    //  (1) every entry is read through a wrapper and the reads of `ms` are counted: the fast path needs about 2n (one look at each
+    //      neighbour pair). A comparator sort reading the time again and again fails this for "asc" (about n log n reads), but not
+    //      for "desc" on in-order data (about 2n reads, measured 17,998 against a limit of 36,000); a full sortEntries reads only n.
+    //  (2) Array.prototype.sort is watched (put back in `finally`): the fast path may only sort a short list (the end of the list,
+    //      about k entries), never the whole list. This is the check that catches every full sort, whatever its reads. It does not
+    //      catch a sort written by hand without Array.prototype.sort.
+    const sorted = make((i) => base - i * 1000);
+    let reads = 0;
+    const counted = sorted.map((e) => new Proxy(e, { get(t, k) { if (k === "ms") reads++; return t[k]; } }));
+    const realSort = Array.prototype.sort;
+    let longestSorted = 0;
+    Array.prototype.sort = function (...args) { longestSorted = Math.max(longestSorted, this.length); return realSort.apply(this, args); };
+    try {
+      for (const dir of ["asc", "desc"]) {
+        reads = 0;
+        longestSorted = 0;
+        const top = topEntries(counted, "when", dir, 200);
+        assert.equal(top.length, 200);
+        assert.ok(reads < 4 * n, `${dir}: ${reads} reads of the time for ${n} changes: more than a few looks at the list`);
+        assert.ok(longestSorted < 1000, `${dir}: a list of ${longestSorted} changes was sorted; the in-order case must not sort the whole list`);
+      }
+    } finally {
+      Array.prototype.sort = realSort;
+    }
   });
 
   // ===== flow name changes (issue 166) =====

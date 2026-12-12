@@ -5,7 +5,7 @@
 
 import { matchesWords, searchWords } from "../../shared/pick.js";
 import { toCsv } from "../../shared/csv.js";
-import { TYPES, NOT_COVERED, UNNAMED_OBJECT_GROUP, UNNAMED_OBJECT_GROUP_NOTE } from "./recent-changes-types.js";
+import { TYPES, NOT_COVERED, UNNAMED_OBJECT_GROUP, UNNAMED_OBJECT_GROUP_NOTE, UNNAMED_OBJECT_COMMAND } from "./recent-changes-types.js";
 
 // ---------- the period ----------
 
@@ -122,7 +122,7 @@ export function groupComponents(components, { person = false } = {}) {
     const rows = by.get(t.id);
     if (rows) out.push({ id: t.id, label: t.label, rows: sortRows(rows), unknownWho: false, apart: false, note: rows.some((c) => c.warn) ? GROUP_WARN : "" });
   }
-  if (apart.length) out.push({ id: UNNAMED_OBJECT_GROUP.id, label: UNNAMED_OBJECT_GROUP.label, rows: sortRows(apart), unknownWho: false, apart: true, note: UNNAMED_OBJECT_GROUP_NOTE });
+  if (apart.length) out.push({ id: UNNAMED_OBJECT_GROUP.id, label: UNNAMED_OBJECT_GROUP.label, rows: sortRows(apart), unknownWho: false, apart: true, note: UNNAMED_OBJECT_GROUP_NOTE, noteCommand: UNNAMED_OBJECT_COMMAND });
   if (unknown.length) out.push({ id: UNKNOWN_WHO_GROUP.id, label: UNKNOWN_WHO_GROUP.label, rows: sortRows(unknown), unknownWho: true, apart: false, note: "" });
   return out;
 }

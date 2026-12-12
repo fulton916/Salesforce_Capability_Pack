@@ -249,7 +249,12 @@ function drawGroup(g, open) {
     el("thead", {}, el("tr", {}, el("th", { text: "Tick", scope: "col" }), el("th", { text: "Component", scope: "col" }), el("th", { text: "Object", scope: "col" }), el("th", { text: "Changed last by", scope: "col" }), el("th", { text: `Changed (${TZ})`, scope: "col" }))),
     rowsBox);
   if (g.unknownWho) body.append(el("p", { class: "gnote", text: UNKNOWN_WHO_TEXT }));
-  if (g.note) body.append(el("p", { class: "gnote", text: g.note }));
+  if (g.note) {
+    // a command inside the note is shown as a code element built with el() (no backquotes)
+    const at = g.noteCommand ? g.note.indexOf(g.noteCommand) : -1;
+    if (at < 0) body.append(el("p", { class: "gnote", text: g.note }));
+    else body.append(el("p", { class: "gnote" }, g.note.slice(0, at), el("code", { text: g.noteCommand }), g.note.slice(at + g.noteCommand.length)));
+  }
   body.append(el("div", { class: "tablewrap" }, table), more);
   state.views.push(view);
   return el("details", { class: `group${g.unknownWho ? " unknown" : ""}`, open: open ? true : false },

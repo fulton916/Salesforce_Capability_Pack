@@ -146,7 +146,9 @@ export const UNNAMED_OBJECT_WHY = "Could not look up the object this belongs to.
 /** Shown on a report in Unfiled Public (still offered for ticking: whether the person may run it cannot be read reliably). */
 export const UNFILED_REPORT_WARN = "In Unfiled Public. A retrieve gives only the reports the person retrieving may run, so this one may be missing from the result.";
 export const UNNAMED_OBJECT_GROUP = { id: "unnamedObject", label: "Fields of objects Salesforce does not name to this page" };
-export const UNNAMED_OBJECT_GROUP_NOTE = "These custom fields belong to objects that Salesforce gives this page no name for (the object lists it can read do not hold them). This page cannot look up the names of these fields, so it does not offer them. Most of them can still be retrieved: to get their names, run `sf org list metadata --metadata-type CustomField --target-org <alias>` and add the ones you need by hand. They are listed here, apart, so they do not bury the rest.";
+// The command is its own constant so the page can show it as <code> (never with backquotes); the note itself is plain text with the command in it.
+export const UNNAMED_OBJECT_COMMAND = "sf org list metadata --metadata-type CustomField --target-org <alias>";
+export const UNNAMED_OBJECT_GROUP_NOTE = `These custom fields belong to objects that Salesforce gives this page no name for (the object lists it can read do not hold them). This page cannot look up the names of these fields, so it does not offer them. Most of them can still be retrieved: to get their names, run ${UNNAMED_OBJECT_COMMAND} and add the ones you need by hand. They are listed here, apart, so they do not bury the rest.`;
 
 export const typeById = (id) => TYPES.find((t) => t.id === id);
 

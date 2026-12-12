@@ -10,7 +10,7 @@ import path from "node:path";
 
 import { TOOLS } from "../shared/tool-list.js";
 import { FEEDBACK_TOOLS } from "../shared/feedback.js";
-import { TYPES, NOT_COVERED, buildComponent, nsName, isObjectId, typeById } from "../tools/recent-changes/recent-changes-types.js";
+import { TYPES, NOT_COVERED, UNNAMED_OBJECT_COMMAND, UNNAMED_OBJECT_GROUP_NOTE, buildComponent, nsName, isObjectId, typeById } from "../tools/recent-changes/recent-changes-types.js";
 import { readChanges, buildQuery, buildWhere, soqlDate } from "../tools/recent-changes/recent-changes-read.js";
 import {
   PERIODS, periodBounds, filterComponents, groupComponents, packageXml, xmlEscape, setTicks, allTicked, tickedComponents, tickable, whyNotTickable, key, INSTALLED_WHY,
@@ -707,6 +707,9 @@ export async function run(test) {
       assert.match(apart.note, /cannot look up the names of these fields, so it does not offer them/);
       assert.match(apart.note, /Most of them can still be retrieved/);
       assert.ok(apart.note.includes("sf org list metadata --metadata-type CustomField --target-org <alias>"), "says how to get the names");
+      assert.equal(apart.noteCommand, UNNAMED_OBJECT_COMMAND, "the page gets the command on its own, to show it as code");
+      assert.ok(apart.note.includes(UNNAMED_OBJECT_COMMAND));
+      assert.ok(!apart.note.includes("`") && !UNNAMED_OBJECT_GROUP_NOTE.includes("`"), "no backquote in the note shown or copied");
       assert.ok(!/cannot be put in a package|cannot be retrieved/i.test(apart.note), "the false claim is gone");
       assert.equal(g.find((x) => x.id === "customField").rows.length, 1, "the nameable field stays with its kind");
       if (person) assert.deepEqual(ids.slice(-2), ["unnamedObject", "unknownWho"]);

@@ -122,16 +122,16 @@ export async function run(test) {
   });
 
   await test("picker labels tell same-named orgs apart by host, like the results", () => {
-    const l = crossPickerLabels({ name: "PPG", host: "ppg.my.salesforce.com" }, { name: "PPG", host: "ppg--dv2.sandbox.my.salesforce.com" });
-    assert.equal(l.a, "Person in PPG (ppg.my.salesforce.com)");
-    assert.equal(l.b, "The same person in PPG (ppg--dv2.sandbox.my.salesforce.com)");
+    const l = crossPickerLabels({ name: "Example Corp", host: "example.my.salesforce.com" }, { name: "Example Corp", host: "example--uat.sandbox.my.salesforce.com" });
+    assert.equal(l.a, "Person in Example Corp (example.my.salesforce.com)");
+    assert.equal(l.b, "The same person in Example Corp (example--uat.sandbox.my.salesforce.com)");
     assert.notEqual(l.a.replace("Person in ", ""), l.b.replace("The same person in ", ""));
-    const n = orgSideNames({ name: "PPG", host: "x" }, { name: "PPG", host: "y" });
-    assert.equal(l.a.length > 0 && crossPickerLabels({ name: "PPG", host: "x" }, { name: "PPG", host: "y" }).b, `The same person in ${n.b}`);
+    const n = orgSideNames({ name: "Example Corp", host: "x" }, { name: "Example Corp", host: "y" });
+    assert.equal(l.a.length > 0 && crossPickerLabels({ name: "Example Corp", host: "x" }, { name: "Example Corp", host: "y" }).b, `The same person in ${n.b}`);
     assert.deepEqual(crossPickerLabels({ name: "Example Production" }, { name: "Example Sandbox" }), { a: "Person in Example Production", b: "The same person in Example Sandbox" });
-    assert.deepEqual(crossPickerLabels({ name: "PPG" }, null), { a: "Person in PPG", b: "The same person in the other org" });
+    assert.deepEqual(crossPickerLabels({ name: "Example Corp" }, null), { a: "Person in Example Corp", b: "The same person in the other org" });
     // the org list entries keep name + host
-    assert.notEqual(choiceLabel({ name: "PPG", host: "a" }), choiceLabel({ name: "PPG", host: "b" }));
+    assert.notEqual(choiceLabel({ name: "Example Corp", host: "a" }), choiceLabel({ name: "Example Corp", host: "b" }));
   });
 
   await test("an org whose session was found but could not be read is named; a tab with no session stays quiet", () => {
