@@ -80,9 +80,15 @@ Did everything reach production?:
 
 ## Known limits
 
-- The Salesforce Capability Pack toolbar button was checked once, on 2026-11-24, in Chromium 141 with a made-up org
-  (opened by script, not a real click). It has not been checked against a real org's session or in your own Chrome.
-  Other checks used a local test server (see "What has been tested").
+- On 2026-12-05 the real extension (version 0.12.0) was loaded in Playwright's Chromium and checked read-only against a
+  sandbox, using the browser's own Salesforce sign-in. These tools opened from the real toolbar popup and showed real data:
+  Compare permission set groups, User access summary and comparison, Territory & role hierarchy, Why can a user see this
+  record?, Where is it used?, Page details for a ticket, Error Tracer, Where does a user get this permission?, Search the
+  Setup Audit Trail and Why does this case have this owner? A second independent pass agreed. The popup was opened by
+  script (`chrome.action.openPopup()`), not with a mouse click.
+  Not covered: your own Chrome profile and a real click on the toolbar icon; opening a debug log through the toolbar (the
+  org had none); the same person across two orgs; tools added after 0.12.0. Other checks used a local test server (see
+  "What has been tested").
 - A group is only read correctly when its Status is **Updated**. If it is Outdated or Failed, the
   page says so; recalculate the group in Setup and compare again.
 - User access summary and comparison does not cover field or object access, what a permission set contains,
@@ -229,7 +235,7 @@ The toolbar menu opens it as `flow-usage.html?host=<org host>` plus `object=` an
 
 Checked against a live sandbox (read-only, through the dev server): the flow list and contents reads and the matching on
 real flows (about 260 readable flows, read in about a minute), and the object view's list of triggered flows for Account.
-Not checked: the Salesforce Capability Pack button in Chrome's toolbar, opening the CSV in Excel, the "Open in Flow Builder" links, Process Builder (the sandbox has none).
+Not checked: your own Chrome with a real click on the Salesforce Capability Pack button (the toolbar path was checked in Playwright's Chromium against a sandbox on 2026-12-05), opening the CSV in Excel, the "Open in Flow Builder" links, Process Builder (the sandbox has none).
 
 ## Page details for a ticket
 
@@ -271,7 +277,7 @@ Paste it only into your company's own ticket system.
 
 Try it: `python dev/dev_server.py --no-org`, then open
 <http://127.0.0.1:8765/tools/page-details/page-details.html?demo=1> (made-up details). The toolbar menu opens it as
-`tools/page-details/page-details.html?host=<org host>&url=<cleaned address>`. Checked read-only against a sandbox (org, user, record pages, a list view, a Setup page and home). Not checked: opening it from the Salesforce Capability Pack button in Chrome's toolbar, and the real clipboard.
+`tools/page-details/page-details.html?host=<org host>&url=<cleaned address>`. Checked read-only against a sandbox (org, user, record pages, a list view, a Setup page and home). Checked from the toolbar in Playwright's Chromium against a sandbox on 2026-12-05. Not checked: your own Chrome with a real click on the toolbar button, and the real clipboard.
 
 ## Error Tracer: read a debug log
 
@@ -463,7 +469,7 @@ What it reads (GET and `SELECT` only; nothing is written and nothing is kept aft
 Not checked in this version: permission set licenses, sharing, and access to Apex classes and Visualforce pages. The user's license can also limit what a permission does. On an API version without expiry or revoked details for assignments, an assignment that has ended may still be counted (a note says so). A session-based set or group is always listed under "Needs session activation": Salesforce does not tell this page whether it was activated. When the page could not check a detail of the org (for example because Salesforce would not describe an object), it answers "Not sure" (or a "Yes" that says what could not be checked), never a "No": a "No" is only given when everything needed was read. A "Yes" that rests on one group that is still being recalculated says it may change.
 
 Try it: `python dev/dev_server.py --no-org`, then open
-<http://127.0.0.1:8765/tools/who-grants/who-grants.html?demo=1>. The demo has a made-up org with three users (one inactive) and a list of things to try at the top of the page. Checked read-only in a developer org through the dev server: the lists (system permissions, objects, fields), a profile, a directly assigned set, a group with a muting permission set, a session-based set, an expiry date and access from View All Fields. Checked again after a fix for asking about Modify All Data, View All Data or View All Fields (Global), for a test user and an administrator in a developer org: system permissions, object levels and fields all matched a separate query. Not checked in a real org: a group that is not Updated, an expired or revoked assignment, an inactive user, and View All Data or Modify All Data covering an object. Checked by a tester on 2026-11-24 in real Chromium 141 with a made-up org: the real toolbar popup (opened with `chrome.action.openPopup`, not a physical click), the cookie session lookup, all 8 menu entries, the answer pages, the real Windows clipboard, the Setup link opening, Settings on and off, that nothing is stored, and the 401 and no-cookie messages. Still not checked: the toolbar path against a real org's session, and in the user's own Chrome. If the page cannot connect (no session cookie, expired session, org not reachable), it hides the two steps and shows only what to do (log in to the org in this browser, then reload this page); a raw error text is only ever shown under the folded Technical details.
+<http://127.0.0.1:8765/tools/who-grants/who-grants.html?demo=1>. The demo has a made-up org with three users (one inactive) and a list of things to try at the top of the page. Checked read-only in a developer org through the dev server: the lists (system permissions, objects, fields), a profile, a directly assigned set, a group with a muting permission set, a session-based set, an expiry date and access from View All Fields. Checked again after a fix for asking about Modify All Data, View All Data or View All Fields (Global), for a test user and an administrator in a developer org: system permissions, object levels and fields all matched a separate query. Not checked in a real org: a group that is not Updated, an expired or revoked assignment, an inactive user, and View All Data or Modify All Data covering an object. Checked by a tester on 2026-11-24 in real Chromium 141 with a made-up org: the real toolbar popup (opened with `chrome.action.openPopup`, not a physical click), the cookie session lookup, all 8 menu entries, the answer pages, the real Windows clipboard, the Setup link opening, Settings on and off, that nothing is stored, and the 401 and no-cookie messages. Checked from the toolbar in Playwright's Chromium against a sandbox on 2026-12-05. Still not checked: your own Chrome with a real click on the toolbar button. If the page cannot connect (no session cookie, expired session, org not reachable), it hides the two steps and shows only what to do (log in to the org in this browser, then reload this page); a raw error text is only ever shown under the folded Technical details.
 
 ## Why can't this user log in?
 
@@ -831,7 +837,7 @@ has no Comes from.
 them. A custom permission muted by the group is listed under What's inside as "Custom permission".
 "Einstein bot" items are named in Apps and other access. Checked read-only on 2026-12-11 in one
 sandbox: the Einstein bot name read and the permission-set read behind Comes from matched separate queries, with no mismatch.
-Not checked: a bot from a managed package (no namespace column is used), the real toolbar path and the real print window.
+Not checked: a bot from a managed package (no namespace column is used), your own Chrome with a real click on the toolbar button (the toolbar path was checked in Playwright's Chromium against a sandbox on 2026-12-05) and the real print window.
 
 The result starts with a sentence saying who has what, for example "Sales Rep has 3 things Sales
 Manager doesn't. Sales Manager has 21 things Sales Rep doesn't." or "Sales Manager has everything
@@ -1191,12 +1197,12 @@ Search the Setup Audit Trail:
 - The facts the page is built on were checked read-only in three real orgs: which fields exist, that only `CreatedDate`, `CreatedById`, `Action`, `DelegateUser` and `ResponsibleNamespacePrefix` may be in a WHERE (`Section` and `Display` are refused), that `ORDER BY CreatedDate DESC, Id DESC` works and that `nextRecordsUrl` ends in `-<offset>`.
 - Offline tests: the query text with the type conditions, local-day bounds across a daylight-saving change, the reader (pages out of order, a missing or short page, retry, a final failure, Stop and Keep searching with several changes in one second, the one-page-at-a-time fallback, the 1,000,000 limit), the plain names table, the search words, the pick lists and counts, the sliced filtering (also with 650,000 changes), the honest wording in every status and the banned-word scan. The demo page was checked in Chrome (`?demo=1`).
 - The reader (the whole period, six pages at a time) was checked read-only in two large sandboxes on 2026-12-10: 644,564 changes in 70 seconds and 254,133 in 26 seconds with one press, the counts equal to `SELECT COUNT()`; the type Flows gave 13,199 and 3,707 changes in 2 to 3 seconds; Stop followed by Keep searching gave the same list as one straight search. The plain names come from the real texts in two orgs.
-- Not checked: the real Salesforce Capability Pack button in your own Chrome, Excel itself, a live person search (made to them, both), the 1,000,000 limit in a real org.
+- Not checked: a real click on the Salesforce Capability Pack button in your own Chrome (the toolbar path was checked in Playwright's Chromium against a sandbox on 2026-12-05), Excel itself, a live person search (made to them, both), the 1,000,000 limit in a real org.
 
 Not tested:
 - Muted apps, pages and code (no muting permission set in that org mutes any).
-- The extension's own cookie session from the Salesforce Capability Pack button in Chrome (all live checks used the
-  dev server).
+- Your own Chrome with a real click on the Salesforce Capability Pack button. The toolbar path was checked in
+  Playwright's Chromium against a sandbox on 2026-12-05 (opened by script, not a mouse click).
 - Opening the CSV in Excel.
 
 Before relying on those, compare two groups you know well and check a few rows against Setup.
