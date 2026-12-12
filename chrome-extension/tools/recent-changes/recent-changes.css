@@ -41,6 +41,7 @@ details.group .gcount { color: var(--muted); font: 13px var(--mono); }
 details.group .gtick { margin-left: auto; font-size: 13px; display: inline-flex; gap: 4px; align-items: center; }
 details.group.unknown { border-color: var(--warn); }
 .gnote { margin: 0 12px 8px; font-size: 14px; color: var(--muted); }
+.gnote code { font-family: var(--mono, monospace); font-size: 13px; overflow-wrap: anywhere; }
 .tablewrap { overflow-x: auto; }
 table.comps { table-layout: fixed; width: 100%; }
 table.comps th:nth-child(1) { width: 56px; white-space: nowrap; }
