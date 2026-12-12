@@ -51,15 +51,24 @@ On both paths, only passing work is committed, and it goes in through a pull req
 merges it itself, without asking, once it is approved, the branch is up to date and re-tested, and
 CI is green; it stops and asks the user first for deletions, permission or security changes,
 production or shared orgs, secrets, unfixable failures or conflicts, work beyond its issue, or doubt
-(full list in `project-manager.md`). It then tells the user in one line what merged. The user can say
+(full list in `project-manager.md`). It asks in the chat; when the user is away, the question goes to
+the Project Command Center as a `needs-decision` poll on the issue, and for that list the work waits
+for the answer. It then tells the user in one line what merged. The user can say
 "wait" in the chat and that wins. Direct pushes to main happen only when the user asks.
+When new work turns up, the session gives the user a paste-ready prompt in the chat and files the
+GitHub issue at the same time, with the same prompt in the body under `## Paste-ready prompt`. A
+session that starts work on an issue first marks it `in-progress`. Any other question the user has
+not answered within 30 minutes, or that comes up between 22:00 and 08:00, goes to the Command Center
+as a `needs-decision` poll. The full steps are in `project-manager.md`.
 Planned work is one GitHub issue per feature, labelled `enhancement` (bugs: `bug`) plus
 `group: <area>` for the part of the pack it touches, and its pull request closes it.
 Developers never commit or push; testers never edit. On the full path, briefs for anything people see
 or use name a bar (the best available alternative to compare against, not just the thing being
 replaced); bug fixes and wording have none. The tester, who is not given the developer's
 self-assessment, picks ours or the bar and names the biggest gap (or, if ours wins, our biggest
-remaining weakness). At most 3 rounds, then the user decides.
+remaining weakness). At most 3 rounds; after that the manager decides (merge with a follow-up issue
+for what remains, or one more round) and writes why in the PR. A failing offline test, guardrail or
+acceptance criterion is never merged.
 
 Releasing: bump `version` in `chrome-extension/manifest.json`, merge, then push a tag `vX.Y.Z` equal to it.
 `.github/workflows/release.yml` builds `salesforce-capability-pack-extension.zip` (extension files at the zip root,
