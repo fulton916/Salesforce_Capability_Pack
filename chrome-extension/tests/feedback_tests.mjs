@@ -21,7 +21,7 @@ export async function run(test) {
     const u = new URL(issueUrl({ kind: "bug", tool: FEEDBACK_TOOLS.psg, version: "Extension 0.8.0, Chrome 131" }));
     assert.equal(`${u.origin}${u.pathname}`, `${REPO_URL}/issues/new`);
     assert.equal(u.searchParams.get("template"), "bug.yml");
-    assert.equal(u.searchParams.get("tool"), "Compare permission set groups (extension)");
+    assert.equal(u.searchParams.get("tool"), "Compare profiles, permission sets or groups (extension)");
     assert.equal(u.searchParams.get("version"), "Extension 0.8.0, Chrome 131");
   });
 

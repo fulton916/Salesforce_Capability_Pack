@@ -2,7 +2,7 @@
 
 (Formerly the `sf-psg-compare` folder. Saved group files still use the schema ids `sf-psg-snapshot/1`, `/2` and `/3`.)
 
-A Chrome extension with tools that only read your org by default: **Compare permission set groups**, **User access summary and
+A Chrome extension with tools that only read your org by default: **Compare profiles, permission sets or groups**, **User access summary and
 comparison**, **What broke since yesterday?**, **Einstein Activity Capture (email and calendar)**, **Territory & role hierarchy**, **Why can a user see this record?**, **All fields of this record**, **Where is it used?**, **Field list for Excel**,
 **Page details for a ticket**, **Error Tracer: read a debug log**, **Where does a user get this permission?**, **Who has this permission?**, **Why can't this user log in?**, **Will this email be delivered?** and
 **Search the Setup Audit Trail**, **Why does this case have this owner?** and **Did everything reach production?**. Three developer tools, **Run a query (SOQL)**, **Import or update records** and **What changed recently, with package.xml**, are off until you turn on "Show developer tools in the menu" in Settings.
@@ -12,7 +12,7 @@ browser, so there is nothing to set up in the org. It only reads, unless you tur
 
 ## What each tool answers
 
-Compare permission set groups:
+Compare profiles, permission sets or groups:
 - What is different between these two groups?
 - Does group X have anything group Y doesn't?
 - Is the sandbox version of a group the same as production?
@@ -82,7 +82,7 @@ Did everything reach production?:
 
 - On 2026-12-05 the real extension (version 0.12.0) was loaded in Playwright's Chromium and checked read-only against a
   sandbox, using the browser's own Salesforce sign-in. These tools opened from the real toolbar popup and showed real data:
-  Compare permission set groups, User access summary and comparison, Territory & role hierarchy, Why can a user see this
+  Compare profiles, permission sets or groups, User access summary and comparison, Territory & role hierarchy, Why can a user see this
   record?, Where is it used?, Page details for a ticket, Error Tracer, Where does a user get this permission?, Search the
   Setup Audit Trail and Why does this case have this owner? A second independent pass agreed. The popup was opened by
   script (`chrome.action.openPopup()`), not with a mouse click.
@@ -772,7 +772,7 @@ push it by policy.
 
 1. Open any page of the org in Chrome (Lightning, Setup or Classic) and log in as usual.
 2. Click the Salesforce Capability Pack button in Chrome's toolbar. On a Salesforce tab it shows "Connected to this org:"
-   and one button for each tool: **Compare permission set groups** ("See what one permission set group gives, or how two differ"), **User access summary and comparison** ("See what a user can access, compare two users or the same person in two orgs (also their email and calendar connection)"),
+   and one button for each tool: **Compare profiles, permission sets or groups** ("See what one permission set group, permission set or profile gives, or how two of the same kind differ"), **User access summary and comparison** ("See what a user can access, compare two users or the same person in two orgs (also their email and calendar connection)"),
    **Territory & role hierarchy** ("See the whole territory or role tree; export it for Excel"),
    **Why can a user see this record?** ("Explain who can see the record open in this tab, and why"),
    **All fields of this record** ("See every field of the record open in this tab, including those not on the page layout, with labels, values and API names"),
@@ -791,7 +791,24 @@ push it by policy.
    box.
 3. The tool opens in a new tab, connected to that org.
 
-### Compare permission set groups
+### Compare profiles, permission sets or groups
+
+At the top, **What do you want to look at?** has three choices: **Permission set groups** (the default),
+**Permission sets** and **Profiles**. Everything below works the same for all three, with the words of the thing you
+chose ("profile", "permission set", "group"). Both sides are always the same kind. Changing the choice clears both
+picks, the saved files and the results. A single permission set is read from itself; a profile is read from the
+permission set Salesforce keeps for it. They have no "What's inside", no muting, no update status and no "Comes from"
+(nothing is built from other permission sets), so those parts are not shown and are not counted. The Summary has
+name, API name, description, license (a profile: user license and user type), people assigned (total and active),
+org and the counts. **Not compared for a profile:** page layouts, record type assignments, default apps, login hours
+and login IP ranges (the page says so in Notes and in the report). Things are matched by API name, never by Id: a
+permission set by its name (with the package prefix), a profile by its name. A saved file records its kind; loading a
+file of another kind switches the page to it when the other side is empty, and otherwise says "This file is a saved
+profile, but the other side is a permission set. Compare two of the same kind." and changes nothing. Files saved
+before kinds existed load as groups. Two profiles of one org can share a name (a real org has two called "Authenticated Website"): picking both
+live compares them as two profiles (the saved-file route and the other org match by name). Demo: `?demo=1&kind=permset` and `?demo=1&kind=profile` (and `&one=1`).
+
+(The steps below say "group"; for a permission set or profile read it as that.)
 
 1. Pick a group: type any part of the name or API name (words in any order), then press
    Enter or click it. Or load a saved group file. The second group is optional ("Second group
@@ -1147,7 +1164,7 @@ assumed to be on.
 The offline tests cover the compare logic, the query and session handling, and the saved-file shape
 against faked API responses. Everything below was read-only.
 
-Compare permission set groups:
+Compare profiles, permission sets or groups:
 - A Developer Edition org with 22 groups. For every group, the aggregate permission set's object
   permissions matched its component permission sets. Spot-checked rows matched Setup. A compare of
   two groups takes about 4 seconds.
@@ -1213,7 +1230,7 @@ Before relying on those, compare two groups you know well and check a few rows a
 
 ## How it reads the org
 
-All requests go from the extension page straight to `https://<your org>/services/data/v<version>/`. The shared default is v67.0 (one tested version for every org, one release behind the newest). Compare permission set groups and Where does a user get this permission? first read `/services/data/` and use the org's newest version (even if it is older than v67.0, so an org on an older release is not asked for a version it lacks), because permissions that only newer versions have (many system permissions, and View All Fields on objects) are missing at an older one; if that list cannot be read they stay at v67.0 and the result carries a note.
+All requests go from the extension page straight to `https://<your org>/services/data/v<version>/`. The shared default is v67.0 (one tested version for every org, one release behind the newest). Compare profiles, permission sets or groups and Where does a user get this permission? first read `/services/data/` and use the org's newest version (even if it is older than v67.0, so an org on an older release is not asked for a version it lacks), because permissions that only newer versions have (many system permissions, and View All Fields on objects) are missing at an older one; if that list cannot be read they stay at v67.0 and the result carries a note.
 Nothing is sent anywhere else. Everything is a read (`SELECT`, describe, `COUNT()`); nothing writes.
 
 The permissions of a group come from its aggregate permission set (`PermissionSet` with
@@ -1274,7 +1291,7 @@ one again, or press **Show all tools**, to bring it back. Each change saves at o
 
 **Change the order.** The menu lists the tools in the order Settings shows them. Moves stay inside a group: a developer tool moves only among developer tools, and the first and last tool of each group have that arrow switched off. Press the up or down arrow beside a tool to move it
 one place (the arrow stays under your keyboard focus, so you can press it again), or drag a row to a new place. The default order is:
-Compare permission set groups, User access summary and comparison, What broke since yesterday?, Territory & role hierarchy, Did everything reach production?, Why can a user see this record?, All fields of this record,
+Compare profiles, permission sets or groups, User access summary and comparison, What broke since yesterday?, Territory & role hierarchy, Did everything reach production?, Why can a user see this record?, All fields of this record,
 Where is it used?, Field list for Excel, Where does a user get this permission?, Who has this permission?, Why can't this user log in?, Will this email be delivered?, Search the Setup Audit Trail, Why does this case have this owner?,
 Einstein Activity Capture (email and calendar), Page details for a ticket, Error Tracer: read a debug log. The developer group has three tools so far: Run a query (SOQL), Import or update records and What changed recently, with package.xml. **Put tools back in the default order** returns both groups to it and does not change which tools are on
 or off. Tools you have turned off still show in Settings, so you can move them and turn them back on.
@@ -1378,7 +1395,7 @@ Each tool has its own folder under `tools/`: `<tool>.html/.js/.css` is the page,
 | `settings-logic.js` | What the Settings page does on a click: keeps the boxes in step with what is saved, then shows one status |
 | `shared/tool-list.js` | The one list of tools (id, page, title, description) that the menu and Settings both read. Its order is the default menu order. Add a tool here |
 | `shared/menu-settings.js` | The only file that uses `chrome.storage`: keeps the list of hidden tool ids (`hiddenTools`) and the chosen order of tool ids (`toolOrder`) in Chrome's local storage (this computer only); falls back to showing every tool in the default order |
-| `tools/compare-groups/compare-groups.*` | The Compare permission set groups page |
+| `tools/compare-groups/compare-groups.*` | The Compare profiles, permission sets or groups page |
 | `tools/user-access/user-access.*` | The User access summary and comparison page (html, js, and a little extra css on top of `shared/pack.css` and `shared/user-picker.css`) |
 | `tools/user-access/user-access-read.js` | Reads one user's access from the org (`readUserAccess`) |
 | `tools/user-access/user-access-logic.js` | Turns user access into rows and compares two users, or one person in two orgs (`compareAcrossOrgs`); CSV. Pure, no browser APIs |

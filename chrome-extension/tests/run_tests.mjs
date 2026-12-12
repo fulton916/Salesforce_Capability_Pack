@@ -36,6 +36,7 @@ await (await import("./user_access_tests.mjs")).run(test);
 await (await import("./compare_groups_tests.mjs")).run(test);
 await (await import("./compare_groups_one_tests.mjs")).run(test);
 await (await import("./compare_groups_followup_tests.mjs")).run(test);
+await (await import("./compare_kinds_tests.mjs")).run(test);
 await (await import("./eac_tests.mjs")).run(test);
 await (await import("./user_access_cross_org_tests.mjs")).run(test);
 await (await import("./feedback_tests.mjs")).run(test);
@@ -326,7 +327,7 @@ await test("listPsgs qualifies namespaced names", async () => {
 await test("validateSnapshot accepts the samples and rejects other JSON", () => {
   validateSnapshot(sample("sample_a.json"));
   validateSnapshot(sample("sample_b.json"));
-  assert.throws(() => validateSnapshot({ hello: 1 }), /Not a saved group file/);
+  assert.throws(() => validateSnapshot({ hello: 1 }), /This is not a file saved by this page/);
   const broken = sample("sample_a.json");
   delete broken.fieldPermissions;
   assert.throws(() => validateSnapshot(broken), /missing "fieldPermissions"/);
@@ -424,7 +425,7 @@ await test("when the version list cannot be read, it still reads at 67.0 and the
     // On the page it reads well: no "Try Compare again" (it would not help), and no "snapshot" or "PSG".
     const note = compareSnapshots(s, s).highlights.find((h) => h.text.includes("newest releases"));
     assert.equal(note.level, "warn");
-    assert.equal(note.text, `Sales: ${w[0]}`);
+    assert.equal(note.text, `Sales (first group): ${w[0]}`); // both sides are the same group here, so the sides are told apart
     assert.ok(!/snapshot|PSG|Try Compare again/i.test(note.text));
   }
 });
@@ -450,7 +451,7 @@ await test("an expired session (401) still shows the session message, also when 
 
 await test("a saved group file records apiVersion as a string and survives a save and load", async () => {
   const s = await takeSnapshot(apiWith(versionedRoutes()), "0PG1");
-  assert.equal(s.schema, "sf-psg-snapshot/4");
+  assert.equal(s.schema, "sf-psg-snapshot/5");
   assert.equal(typeof s.apiVersion, "string");
   const back = validateSnapshot(JSON.parse(JSON.stringify(s)));
   assert.equal(back.apiVersion, "68.0");
@@ -460,13 +461,13 @@ await test("a saved group file records apiVersion as a string and survives a sav
 });
 
 await test("saved files of schema /1 to /3 still load and compare as before", () => {
-  for (const schema of ["sf-psg-snapshot/1", "sf-psg-snapshot/2", "sf-psg-snapshot/3", "sf-psg-snapshot/4"]) {
+  for (const schema of ["sf-psg-snapshot/1", "sf-psg-snapshot/2", "sf-psg-snapshot/3", "sf-psg-snapshot/4", "sf-psg-snapshot/5"]) {
     const f = structuredClone(sample("sample_a.json"));
     f.schema = schema;
-    if (schema !== "sf-psg-snapshot/3" && schema !== "sf-psg-snapshot/4") delete f.apiVersion;
+    if (!["sf-psg-snapshot/3", "sf-psg-snapshot/4", "sf-psg-snapshot/5"].includes(schema)) delete f.apiVersion;
     assert.equal(validateSnapshot(f), f);
   }
-  assert.throws(() => validateSnapshot({ ...sample("sample_a.json"), schema: "sf-psg-snapshot/5" }), /Not a saved group file/);
+  assert.throws(() => validateSnapshot({ ...sample("sample_a.json"), schema: "sf-psg-snapshot/6" }), /This is not a file saved by this page/);
   const two = structuredClone(sample("sample_a.json"));
   two.schema = "sf-psg-snapshot/2";
   delete two.apiVersion;
@@ -736,7 +737,7 @@ await test("objects line: Modify All added on top of View All still counts", () 
   x.objectPermissions.Case = { Read: true, ViewAllRecords: true, ModifyAllRecords: true };
   y.objectPermissions.Case = { Read: true, ViewAllRecords: true };
   const t = compareSnapshots(x, y).highlights.find((h) => h.area === "objects").text;
-  assert.ok(/^Sales Rep can view or change every record on 1 object \(Case\), where .+ has less\. See Objects\.$/.test(t), t);
+  assert.ok(/^Sales Rep \(first group\) can view or change every record on 1 object \(Case\), where .+ has less\. See Objects\.$/.test(t), t);
 });
 
 await test("fields: a difference says which side has more", () => {
@@ -892,7 +893,7 @@ await test("muting: compare lists only effective items, in plain words, plus one
     "Perm 5: Removed",
   ].sort());
   const note = r.highlights.find((h) => h.text.includes("removes nothing") || h.text.includes("remove nothing"));
-  assert.ok(note && note.text === "G: the muting permission set has 5 more items, but they remove nothing, so they are not listed.", JSON.stringify(r.highlights));
+  assert.ok(note && note.text === "G (first group): the muting permission set has 5 more items, but they remove nothing, so they are not listed.", JSON.stringify(r.highlights));
 });
 
 await test("v1 snapshots still load and compare; their muted items do not claim removal", () => {
@@ -982,7 +983,7 @@ function sourceRoutes(give = {}) {
 
 await test("sources: the group's permission sets give each thing, and two sets with different rights are both named", async () => {
   const s = await takeSnapshot(apiWith(sourceRoutes()), "0PG1");
-  assert.equal(s.schema, "sf-psg-snapshot/4");
+  assert.equal(s.schema, "sf-psg-snapshot/5");
   const src = s.sources;
   assert.deepEqual(src.sets, ["Alpha", "Beta"]);
   assert.deepEqual(src.userPermissions, { PermissionsP001: "0,1", PermissionsModifyAllData: "1", PermissionsP005: "0" });

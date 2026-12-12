@@ -12,6 +12,7 @@
 
 import { chunk, soqlString, useNewestVersion } from "../../shared/sfconn.js";
 import { humanize, groupStatus } from "./compare-groups-logic.js";
+import { kindOf, kindWords, pageTexts } from "./compare-groups-kinds.js";
 
 // v2 adds: fieldLabels, muting.tabSettings and muting.effective (what the muting set really removes).
 // v3 adds: apiVersion (the Salesforce API version the group was read with, e.g. "68.0").
@@ -19,8 +20,10 @@ import { humanize, groupStatus } from "./compare-groups-logic.js";
 // (a file with no usable apiVersion counts as "not recorded").
 // v4 adds: sources (which permission set inside the group gives each thing; optional) and a Description on custom permissions.
 // v1 to v3 files still load; a file with no sources says so once instead of showing empty "Comes from" answers.
-export const SNAPSHOT_SCHEMA = "sf-psg-snapshot/4";
-export const ACCEPTED_SCHEMAS = ["sf-psg-snapshot/1", "sf-psg-snapshot/2", "sf-psg-snapshot/3", SNAPSHOT_SCHEMA];
+// v5 adds: kind ("group" | "permissionSet" | "profile"). A file with no kind (v1 to v4) is a group. A permission set or profile
+// file has the same parts as a group file (no components, no muting, no sources) and psg.license, plus psg.userLicense and psg.userType for a profile.
+export const SNAPSHOT_SCHEMA = "sf-psg-snapshot/5";
+export const ACCEPTED_SCHEMAS = ["sf-psg-snapshot/1", "sf-psg-snapshot/2", "sf-psg-snapshot/3", "sf-psg-snapshot/4", SNAPSHOT_SCHEMA];
 
 // SetupEntityAccess types we can name. Anything else is kept by Id with a warning.
 export const SETUP_TYPES = {
@@ -445,7 +448,7 @@ function plain(message) {
   return Object.assign(new Error(message), { plain: true });
 }
 
-/** Read one PSG into a snapshot. `progress(text)` is called before each step. */
+/** Read one PSG into a snapshot. (A permission set or a profile: takeKindSnapshot below.) `progress(text)` is called before each step. */
 export async function takeSnapshot(api, psgId, { org, progress = () => {} } = {}) {
   const warnings = [];
   const idLit = soqlString(psgId);
@@ -602,6 +605,7 @@ export async function takeSnapshot(api, psgId, { org, progress = () => {} } = {}
 
   return {
     schema: SNAPSHOT_SCHEMA,
+    kind: "group",
     takenAt: new Date().toISOString(),
     apiVersion: String(api.apiVersion),
     org: org || null,
@@ -628,13 +632,166 @@ export async function takeSnapshot(api, psgId, { org, progress = () => {} } = {}
   };
 }
 
+// ---------- one permission set, or one profile ----------
+
+/** Permission sets that stand on their own (not a profile's own, not a group's combined set, not a muting set), for the picker. */
+export async function listPermissionSets(api) {
+  await useNewestVersion(api);
+  const read = (cols) => api.query(`SELECT ${cols} FROM PermissionSet WHERE IsOwnedByProfile = false ORDER BY Label`);
+  let records;
+  try {
+    ({ records } = await read("Id, Name, Label, NamespacePrefix, Type, License.Name"));
+  } catch (e) {
+    if (e?.status === 401) throw e;
+    ({ records } = await read("Id, Name, Label, NamespacePrefix, Type, LicenseId")); // the license name is a bonus
+  }
+  return records
+    .filter((r) => r.Type !== "Group" && r.Type !== "Muting") // a group's combined set and muting sets are not permission sets to pick
+    .map((r) => ({
+      id: r.Id,
+      kind: "permissionSet",
+      developerName: qualified(r.NamespacePrefix, r.Name),
+      label: tidy(r.Label) || r.Name,
+      sub: r.License?.Name || "",
+      status: null,
+    }));
+}
+
+/** Profiles in the org, for the picker. The key is Profile.Name: the name of the permission set a profile owns is generated and differs between orgs. */
+export async function listProfiles(api) {
+  await useNewestVersion(api);
+  let records;
+  try {
+    ({ records } = await api.query("SELECT Id, Name, UserLicense.Name, UserType, CreatedDate, Description FROM Profile ORDER BY Name"));
+  } catch (e) {
+    if (e?.status === 401) throw e;
+    ({ records } = await api.query("SELECT Id, Name, UserLicense.Name, UserType FROM Profile ORDER BY Name")); // the date and description are a bonus
+  }
+  return records.map((r) => ({
+    id: r.Id,
+    kind: "profile",
+    developerName: r.Name,
+    label: tidy(r.Name),
+    sub: [r.UserLicense?.Name, r.UserType && r.UserType !== "Standard" ? r.UserType : ""].filter(Boolean).join(" · "),
+    created: typeof r.CreatedDate === "string" ? r.CreatedDate.slice(0, 10) : "",
+    description: tidy(r.Description || ""),
+    status: null,
+  }));
+}
+
+/** The picker list for a kind. */
+export function listKind(api, kind) {
+  return kind === "permissionSet" ? listPermissionSets(api) : kind === "profile" ? listProfiles(api) : listPsgs(api);
+}
+
+/**
+ * Read one permission set or one profile into a snapshot (same shape as a group's, so it compares and saves the same way).
+ * Permissions come from the permission set itself, or, for a profile, from the permission set the profile owns
+ * (`PermissionSet WHERE ProfileId = <id> AND IsOwnedByProfile = true`). That set is only read by its Id: its generated Name is never
+ * kept, because it differs between orgs. `progress(text)` is called before each step.
+ */
+export async function takeKindSnapshot(api, kind, id, { org, progress = () => {} } = {}) {
+  if (kind !== "permissionSet" && kind !== "profile") throw new Error(`Unknown kind: ${kind}`);
+  const W = kindWords(kind);
+  const warnings = [];
+  const idLit = soqlString(id);
+  await useNewestVersion(api);
+  if (api.versionListFailed) {
+    warnings.push(`This tool could not ask Salesforce which versions it offers, so permissions added in the newest releases may be missing. ${pageTexts(kind).versionFix}`);
+  }
+
+  progress(`Reading the ${W.one}`);
+  let psg;
+  let setId;
+  if (kind === "permissionSet") {
+    let rec;
+    try {
+      ({ records: [rec] } = await api.query(`SELECT Id, Name, Label, NamespacePrefix, Description, Type, License.Name FROM PermissionSet WHERE Id = ${idLit} AND IsOwnedByProfile = false`));
+    } catch (e) {
+      if (e?.status === 401) throw e;
+      ({ records: [rec] } = await api.query(`SELECT Id, Name, Label, NamespacePrefix, Description, Type, LicenseId FROM PermissionSet WHERE Id = ${idLit} AND IsOwnedByProfile = false`));
+      if (rec?.LicenseId) rec.License = { Name: (await licenceNames(api, [rec.LicenseId], warnings))[rec.LicenseId] || null };
+    }
+    if (!rec || rec.Type === "Group" || rec.Type === "Muting") throw plain(pageTexts(kind).notFound);
+    setId = rec.Id;
+    psg = { id: rec.Id, developerName: qualified(rec.NamespacePrefix, rec.Name), label: tidy(rec.Label) || rec.Name, description: rec.Description || null, license: rec.License?.Name || null };
+  } else {
+    let rec;
+    try {
+      ({ records: [rec] } = await api.query(`SELECT Id, Name, Description, UserType, UserLicense.Name FROM Profile WHERE Id = ${idLit}`));
+    } catch (e) {
+      if (e?.status === 401) throw e;
+      ({ records: [rec] } = await api.query(`SELECT Id, Name, UserType, UserLicense.Name FROM Profile WHERE Id = ${idLit}`)); // the description is a bonus
+    }
+    if (!rec) throw plain(pageTexts(kind).notFound);
+    const own = await api.query(`SELECT Id FROM PermissionSet WHERE ProfileId = ${idLit} AND IsOwnedByProfile = true`);
+    if (!own.records[0]) throw plain("Salesforce has no permissions on record for this profile. Reload the page and pick it again.");
+    setId = own.records[0].Id;
+    psg = { id: rec.Id, developerName: rec.Name, label: tidy(rec.Name), description: rec.Description || null, userLicense: rec.UserLicense?.Name || null, userType: rec.UserType || null };
+  }
+
+  progress("Reading permissions");
+  const [psFields, opDesc] = await Promise.all([permissionFields(api, "PermissionSet"), permissionFields(api, "ObjectPermissions")]);
+  const opFields = opDesc.map((f) => f.name);
+  const readGlobal = api.describeGlobal().catch((e) => {
+    warnings.push(`Could not read the names of some objects, so their API names are shown instead. Your user may be missing access in Setup. (${e.message})`);
+    return { sobjects: [] };
+  });
+  const fldP = fieldPermissions(api, setId);
+  const labelsP = fldP.then((f) => readFieldLabels(api, Object.keys(f), warnings));
+  const people = kind === "profile"
+    ? [`SELECT COUNT() FROM User WHERE ProfileId = ${idLit}`, `SELECT COUNT() FROM User WHERE ProfileId = ${idLit} AND IsActive = true`]
+    : [`SELECT COUNT() FROM PermissionSetAssignment WHERE PermissionSetId = ${idLit}`, `SELECT COUNT() FROM PermissionSetAssignment WHERE PermissionSetId = ${idLit} AND Assignee.IsActive = true`];
+  const [userPermissions, objPerms, fldPerms, setupRead, tabs, assigned, assignedActive, global, fieldLabels] = await Promise.all([
+    truePermissions(api, "PermissionSet", setId, psFields),
+    objectPermissions(api, setId, opFields),
+    fldP,
+    setupRecords(api, [setId]).then(async (recs) => ({ recs, named: await nameSetup(api, recs, warnings) })),
+    tabSettings(api, setId),
+    api.count(people[0]),
+    api.count(people[1]),
+    readGlobal,
+    labelsP,
+  ]);
+
+  progress("Putting it together");
+  const wanted = new Set([
+    ...Object.keys(objPerms),
+    ...Object.keys(fldPerms).map((f) => f.split(".")[0]),
+    ...Object.keys(tabs).map((t) => t.replace(/^standard-/, "")),
+  ]);
+  const objectLabels = {};
+  for (const o of global.sobjects || []) if (wanted.has(o.name)) objectLabels[o.name] = tidy(o.label);
+
+  return {
+    schema: SNAPSHOT_SCHEMA,
+    kind,
+    takenAt: new Date().toISOString(),
+    apiVersion: String(api.apiVersion),
+    org: org || null,
+    psg: { ...psg, status: null, aggregatePermissionSetId: setId },
+    components: [],
+    muting: null,
+    assignments: { total: assigned, active: assignedActive },
+    userPermissions,
+    objectPermissions: objPerms,
+    fieldPermissions: fldPerms,
+    setupAccess: setupRead.named,
+    tabSettings: tabs,
+    objectLabels,
+    fieldLabels,
+    warnings,
+  };
+}
+
 /** Check that a parsed JSON file is a snapshot this tool can read. */
 export function validateSnapshot(s) {
   if (!s || typeof s !== "object" || !ACCEPTED_SCHEMAS.includes(s.schema)) {
-    throw new Error(`Not a saved group file (expected schema "${SNAPSHOT_SCHEMA}").`);
+    throw new Error(`This is not a file saved by this page (expected schema "${SNAPSHOT_SCHEMA}").`);
   }
+  if (s.kind !== undefined && !["group", "permissionSet", "profile"].includes(s.kind)) throw new Error('The saved file has an unknown "kind".');
   for (const k of ["psg", "components", "userPermissions", "objectPermissions", "fieldPermissions", "setupAccess", "tabSettings"]) {
-    if (!(k in s)) throw new Error(`The saved group file is missing "${k}".`);
+    if (!(k in s)) throw new Error(`The saved file is missing "${k}".`);
   }
   return s;
 }

@@ -5,6 +5,8 @@
 // printing (built into this page) and the saved web page file (built in a separate document, then written out as text).
 // Org text is only ever set as a text node, never parsed as HTML, and the file writer escapes every text and attribute.
 
+import { pageTexts } from "./compare-groups-kinds.js";
+
 /**
  * The report's own look: white paper, dark text, the two side colours as in the light theme, plain tables.
  * It does not use the page's colour tokens, so the page's dark mode cannot reach it. No "greater than" or "ampersand"
@@ -107,9 +109,13 @@ function maker(doc) {
 
 const num = (n) => n.toLocaleString("en-US");
 
+/** The kind-dependent sentences of a report model (a model made before kinds existed says group). */
+const textsOf = (model) => model.texts || pageTexts("group");
+
 /** The report as one element (an `article`), built from `reportModel` data in the given document. */
 export function buildReport(doc, model) {
   const h = maker(doc);
+  const T = textsOf(model);
   const side = (s) => h("div", { class: `side ${s.side}` },
     h("h2", {}, h("span", { class: `badge ${s.side}` }, s.letter), s.name),
     h("dl", {},
@@ -117,7 +123,8 @@ export function buildReport(doc, model) {
       h("dt", {}, "Org"), h("dd", {}, s.org, s.orgKind ? ` (${s.orgKind.toLowerCase()})` : ""),
       h("dt", {}, "Read on"), h("dd", {}, s.readAt, s.fromFile ? ". Loaded from a saved file." : ""),
       h("dt", {}, "Users"), h("dd", {}, s.users),
-      h("dt", {}, "Status"), h("dd", {}, s.status)));
+      (s.facts || []).map(([k, v]) => [h("dt", {}, k), h("dd", {}, v)]),
+      s.status ? [h("dt", {}, "Status"), h("dd", {}, s.status)] : null));
 
   const warn = model.warnings.length
     ? h("div", { class: "warnbox", role: "alert" }, h("h2", {}, "These results may be incomplete"), h("ul", {}, model.warnings.map((w) => h("li", {}, w))))
@@ -188,9 +195,9 @@ export function buildReport(doc, model) {
     h("div", { class: "sides" }, model.sides.map(side)),
     h("p", { class: "verdict" }, model.verdict.text),
     model.verdict.detail ? h("p", { class: "small" }, model.verdict.detail) : null,
-    h("h2", {}, "What each group has extra"),
+    h("h2", {}, T.extraTitle),
     sumTable,
-    h("h2", {}, "Powerful access that only one group has"),
+    h("h2", {}, T.riskTitle),
     powerBlocks,
     model.powerful.quiet ? h("p", { class: "none" }, model.powerful.quiet) : null,
     h("h2", {}, `All differences (${num(model.differences)})`),
@@ -206,6 +213,8 @@ export function buildReport(doc, model) {
  */
 export function buildOneReport(doc, model) {
   const h = maker(doc);
+  const T = textsOf(model);
+  const isGroup = !model.thing || model.thing === "group";
   const g = model.group;
   const warn = model.warnings.length
     ? h("div", { class: "warnbox", role: "alert" }, h("h2", {}, "These results may be incomplete"), h("ul", {}, model.warnings.map((w) => h("li", {}, w))))
@@ -218,8 +227,9 @@ export function buildOneReport(doc, model) {
       h("dt", {}, "Org"), h("dd", {}, g.org, g.orgKind ? ` (${g.orgKind.toLowerCase()})` : ""),
       h("dt", {}, "Read on"), h("dd", {}, g.readAt, g.fromFile ? ". Loaded from a saved file." : ""),
       h("dt", {}, "Users"), h("dd", {}, g.users),
-      h("dt", {}, "Status"), h("dd", {}, g.status),
-      h("dt", {}, "Permission sets"), h("dd", {}, g.sets.length ? g.sets.map((x) => (x.license ? `${x.label} (needs ${x.license} license)` : x.label)).join(", ") : "None"),
+      (g.facts || []).map(([k, v]) => [h("dt", {}, k), h("dd", {}, v)]),
+      g.status ? [h("dt", {}, "Status"), h("dd", {}, g.status)] : null,
+      isGroup ? [h("dt", {}, "Permission sets"), h("dd", {}, g.sets.length ? g.sets.map((x) => (x.license ? `${x.label} (needs ${x.license} license)` : x.label)).join(", ") : "None")] : null,
       g.muting ? [h("dt", {}, "Muting permission set"), h("dd", {}, g.muting)] : null));
 
   const sumRows = model.summary.map((a) => h("tr", {},
@@ -228,7 +238,7 @@ export function buildOneReport(doc, model) {
       ? h("td", {}, h("span", { class: "n" }, num(a.count)), h("ul", {}, a.items.map((i) => h("li", { class: i.powerful ? "power" : "" }, i.text))), a.more ? h("span", { class: "more" }, `and ${num(a.more)} more`) : null)
       : h("td", { class: "none-cell" }, h("span", { class: "quiet" }, "None"))));
   const sumTable = h("div", { class: "scroll" }, h("table", { class: "sum one" },
-    h("thead", {}, h("tr", {}, h("th", { scope: "col", class: "w-name" }, "Area"), h("th", { scope: "col", class: "w-side" }, "What this group gives"))),
+    h("thead", {}, h("tr", {}, h("th", { scope: "col", class: "w-name" }, "Area"), h("th", { scope: "col", class: "w-side" }, T.oneGivesCol))),
     h("tbody", {}, sumRows)));
 
   const power = model.powerful.items.length
@@ -269,9 +279,9 @@ export function buildOneReport(doc, model) {
     warn,
     h("div", { class: "sides" }, card),
     h("p", { class: "verdict" }, model.sentence),
-    h("h2", {}, "Powerful access this group gives"),
+    h("h2", {}, T.onePowerTitle),
     power,
-    h("h2", {}, "What this group gives"),
+    h("h2", {}, T.oneGivesTitle),
     sumTable,
     h("h2", {}, `Every item (${num(model.total)})`),
     areaEls,

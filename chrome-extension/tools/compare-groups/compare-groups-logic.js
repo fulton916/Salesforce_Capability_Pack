@@ -3,6 +3,7 @@
 
 import { searchWords, matchesWords } from "../../shared/pick.js";
 import { comesFrom, sourcesState, sourcesNote } from "./compare-groups-sources.js";
+import { kindOf, kindWords, isGroupKind, pageTexts, PROFILE_NOT_COMPARED } from "./compare-groups-kinds.js";
 
 // Compare two PSG snapshots. Pure functions, no browser or network access.
 //
@@ -119,6 +120,14 @@ export const SECTION_HELP = {
   setupAccess: "Apps, Visualforce pages, Apex classes, Einstein bots and other things users are allowed to use. Custom permissions have their own list.",
   tabs: "How each tab is set for users: shown, available but hidden by default, or hidden.",
 };
+
+/** The help line of a list. The Summary and What's inside lines name the thing, so they follow the kind. */
+export function sectionHelp(key, kind = "group") {
+  const w = kindWords(kind);
+  if (key === "overview") return `The two ${w.ones} side by side.`;
+  if (key === "components" && !isGroupKind(kind)) return ""; // only a group has permission sets inside it
+  return SECTION_HELP[key] || "";
+}
 
 /** A 15 or 18 character Salesforce Id (letters and digits, at least one digit). */
 export function looksLikeId(v) {
@@ -444,7 +453,7 @@ function orgLabel(o) {
   return `${o.name || o.id}${o.isSandbox ? " (sandbox)" : ""}`;
 }
 
-function overview(a, b, sections) {
+function overview(a, b, sections, kind = "group") {
   const rows = [];
   // `na` / `nb` are the plain numbers behind a count row, so the Summary can say who has more.
   const add = (label, va, vb, num = null) =>
@@ -455,12 +464,18 @@ function overview(a, b, sections) {
   add("Name", a.psg.label, b.psg.label);
   add("API name", a.psg.developerName, b.psg.developerName);
   add("Description", a.psg.description, b.psg.description);
-  add("Status", groupStatus(a.psg.status, { saved: true }), groupStatus(b.psg.status, { saved: true }));
+  if (isGroupKind(kind)) add("Status", groupStatus(a.psg.status, { saved: true }), groupStatus(b.psg.status, { saved: true }));
+  else if (kind === "profile") {
+    add("User license", a.psg.userLicense || "Not recorded", b.psg.userLicense || "Not recorded");
+    add("User type", a.psg.userType || "Not recorded", b.psg.userType || "Not recorded");
+  } else add("License", a.psg.license || "None", b.psg.license || "None");
   const nActive = (s) => (typeof s.assignments?.active === "number" ? s.assignments.active : null);
   add("Users assigned", assigned(a), assigned(b), [nActive(a), nActive(b)]);
   const nSets = (s) => (s.components || []).filter((c) => !c.isMuting).length;
-  add("Permission sets in the group", nSets(a), nSets(b), [nSets(a), nSets(b)]);
-  add("Muting permission set", a.muting?.label || a.muting?.name || "None", b.muting?.label || b.muting?.name || "None");
+  if (isGroupKind(kind)) {
+    add("Permission sets in the group", nSets(a), nSets(b), [nSets(a), nSets(b)]);
+    add("Muting permission set", a.muting?.label || a.muting?.name || "None", b.muting?.label || b.muting?.name || "None");
+  }
   add("System permissions turned on", has(sections.userPermissions, "a"), has(sections.userPermissions, "b"), [has(sections.userPermissions, "a"), has(sections.userPermissions, "b")]);
   add("Custom permissions turned on", has(sections.customPermissions, "a"), has(sections.customPermissions, "b"), [has(sections.customPermissions, "a"), has(sections.customPermissions, "b")]);
   add("Objects with access", has(sections.objectPermissions, "a"), has(sections.objectPermissions, "b"), [has(sections.objectPermissions, "a"), has(sections.objectPermissions, "b")]);
@@ -477,6 +492,8 @@ const plural = (n, one, many = one + "s") => `${n} ${n === 1 ? one : many}`;
 // The areas that count in the verdict sentence, in the order the page shows them. What's inside comes last and is not counted.
 export const COUNTED_AREAS = ["userPermissions", "customPermissions", "objectPermissions", "fieldPermissions", "setupAccess", "tabs"];
 export const AREA_ORDER = [...COUNTED_AREAS, "components"];
+/** The areas a kind has: What's inside (the permission sets in a group, and muting) belongs to groups only. */
+export const areasOf = (kind) => (isGroupKind(kind) ? AREA_ORDER : COUNTED_AREAS);
 export const AREA_TITLES = { ...SECTION_TITLES, components: "What's inside (permission sets and muting)" };
 
 const hasTab = (v) => !!v && v !== TAB_LABELS.Hidden;
@@ -630,7 +647,7 @@ export function areaSummary(result, shown = 4) {
       totals: totalsOf(key, rows, part), a: side(mine.a), b: side(mine.b), neither, narrow: part ? PART_NARROW[part] : "",
     };
   };
-  return AREA_ORDER.flatMap((key) => (key === "components" ? [entry(key, "sets"), entry(key, "muted")] : [entry(key)])).filter(Boolean);
+  return areasOf(result.kind).flatMap((key) => (key === "components" ? [entry(key, "sets"), entry(key, "muted")] : [entry(key)])).filter(Boolean);
 }
 
 /**
@@ -670,8 +687,7 @@ const VIEW_ONLY_LABEL = "View All, without Modify All";
  * `quiet` is the one plain line for a group that has none, or for both.
  */
 export function powerfulAccess(result) {
-  const A = result.a.psg.label || result.a.psg.developerName;
-  const B = result.b.psg.label || result.b.psg.developerName;
+  const [A, B] = sideNames(result.a, result.b, result.kind);
   const out = {};
   for (const side of ["a", "b"]) {
     const items = [];
@@ -697,7 +713,7 @@ export function powerfulAccess(result) {
     out[side] = { name: side === "a" ? A : B, items };
   }
   const none = { a: !out.a.items.length, b: !out.b.items.length };
-  out.quiet = none.a && none.b ? "Neither group has powerful access the other lacks."
+  out.quiet = none.a && none.b ? `Neither ${kindWords(result.kind).one} has powerful access the other lacks.`
     : none.a ? `${A} has no powerful access that ${B} lacks.`
       : none.b ? `${B} has no powerful access that ${A} lacks.` : "";
   return out;
@@ -828,18 +844,33 @@ export function versionNumber(s) {
 }
 
 /**
+ * The two names of the sides. When both have the same label they are told apart: "Label (org name)" when the orgs differ and are
+ * known, else "Label (first profile)" / "Label (second profile)" (the kind's word). One rule for the verdict, the report, the CSV and the page.
+ */
+export function tellApart(a, b, A, B, kind = "group") {
+  if (A !== B) return [A, B];
+  const diffOrgs = !!(a.org?.id && b.org?.id && a.org.id !== b.org.id);
+  if (diffOrgs && orgLabel(a.org) !== orgLabel(b.org)) return [`${A} (${orgLabel(a.org)})`, `${B} (${orgLabel(b.org)})`];
+  const W = kindWords(kind);
+  return [`${A} (first ${W.one})`, `${B} (second ${W.one})`];
+}
+
+/** The name of each side as the page, the report and the files say it: the label, told apart when both are the same. */
+export function sideNames(a, b, kind = kindOf(a)) {
+  return tellApart(a, b, a.psg.label || a.psg.developerName, b.psg.label || b.psg.developerName, kind);
+}
+
+/**
  * A plain-words note when the two groups were not read with the same API version, or null.
  * When both groups have the same label the sides are told apart by org name, else "first" / "second".
  */
-function versionNote(a, b, A, B) {
+function versionNote(a, b, A, B, kind = "group") {
   const va = versionNumber(a);
   const vb = versionNumber(b);
   const words = (n) => n.toFixed(1);
   const diffOrgs = !!(a.org?.id && b.org?.id && a.org.id !== b.org.id);
-  if (A === B) {
-    if (diffOrgs && orgLabel(a.org) !== orgLabel(b.org)) [A, B] = [`${A} (${orgLabel(a.org)})`, `${B} (${orgLabel(b.org)})`];
-    else [A, B] = [`${A} (first group)`, `${B} (second group)`];
-  }
+  [A, B] = tellApart(a, b, A, B, kind);
+  const W = kindWords(kind);
   if (va !== null && vb !== null) {
     if (va === vb) return null;
     const [older, newer, vo, vn] = va < vb ? [A, B, va, vb] : [B, A, vb, va];
@@ -849,17 +880,17 @@ function versionNote(a, b, A, B) {
     return `${older} was read with Salesforce API version ${words(vo)} and ${newer} with ${words(vn)}. Permissions that exist only in the newer version can look like a difference when they are not (they show as only in ${newer}). ${fix}`;
   }
   if (va === null && vb === null) {
-    return "Both files were saved by an earlier copy of this tool, which did not see the newest Salesforce permissions, so some differences may be missing. To fix this, read both groups again from their orgs and save their files again, then compare.";
+    return `Both files were saved by an earlier copy of this tool, which did not see the newest Salesforce permissions, so some differences may be missing. To fix this, read both ${W.ones} again from their orgs and save their files again, then compare.`;
   }
   const [old, other] = va === null ? [A, B] : [B, A];
   return `The file for ${old} was saved by an earlier copy of this tool, which did not see the newest Salesforce permissions. Permissions that exist only in newer versions can look like a difference when they are not (they show as only in ${other}). To fix this, read ${old} again from its org and save its file again, then compare.`;
 }
 
 /** Plain-language findings. kind: verdict | risk | area | note. */
-function highlights(a, b, sections) {
+function highlights(a, b, sections, kind = "group") {
   const out = [];
-  const A = a.psg.label || a.psg.developerName;
-  const B = b.psg.label || b.psg.developerName;
+  const W = kindWords(kind);
+  const [A, B] = sideNames(a, b, kind);
   const push = (kind, level, text) => out.push({ kind, level, text });
 
   const gives = givesCounts(sections);
@@ -869,15 +900,15 @@ function highlights(a, b, sections) {
     // Nothing extra on either side, but rows can still be set up differently (a tab Hidden against no setting, muting that differs).
     const n = setUpDifferently(sections);
     const inside = sections.components.some((r) => r.status !== "same");
-    if (n) push("verdict", "info", `Both groups give the same access, but ${things(n)} ${n === 1 ? "is" : "are"} set up differently.`);
+    if (n) push("verdict", "info", `Both ${W.ones} give the same access, but ${things(n)} ${n === 1 ? "is" : "are"} set up differently.`);
     else if (inside) push("verdict", "info", "Both groups give the same access, but they are built from different permission sets or muting.");
-    else push("verdict", "good", "Both groups have exactly the same access.");
+    else push("verdict", "good", `Both ${W.ones} have exactly the same access.`);
   }
   else if (gives.a && !gives.b) push("verdict", "info", `${A} has everything ${B} has, and ${num(gives.a)} more.`);
   else if (gives.b && !gives.a) push("verdict", "info", `${B} has everything ${A} has, and ${num(gives.b)} more.`);
   else push("verdict", "info", `${A} has ${things(gives.a)} ${B} doesn't. ${B} has ${things(gives.b)} ${A} doesn't.`);
   // Second, muted line under the verdict: what the numbers count (they do not match one card).
-  out.at(-1).detail = "Counts system permissions, custom permissions, objects, fields, apps and other access, and tabs (not permission sets). If both groups have an item but one has more, such as Edit instead of Read, it counts for that group. A tab shown differently counts for the group that shows it more.";
+  out.at(-1).detail = `Counts system permissions, custom permissions, objects, fields, apps and other access, and tabs${isGroupKind(kind) ? " (not permission sets)" : ""}. If both ${W.ones} have an item but one has more, such as Edit instead of Read, it counts for that ${W.one}. A tab shown differently counts for the ${W.one} that shows it more.`;
 
   // System permissions first, one line each.
   for (const r of sections.userPermissions.filter((x) => x.highRisk && x.status !== "same")) {
@@ -912,7 +943,7 @@ function highlights(a, b, sections) {
   }
 
   if (a.org?.id && b.org?.id && a.org.id !== b.org.id) {
-    push("note", "info", `The groups come from different orgs (${orgLabel(a.org)} and ${orgLabel(b.org)}). Items are matched by their API names, so a renamed item shows up as two separate items. No action needed.`);
+    push("note", "info", `The ${W.ones} come from different orgs (${orgLabel(a.org)} and ${orgLabel(b.org)}). Items are matched by their API names, so a renamed item shows up as two separate items. No action needed.`);
   }
   for (const [s, name] of [[a, A], [b, B]]) {
     const n = s.muting?.effective?.nothingToTake;
@@ -920,13 +951,14 @@ function highlights(a, b, sections) {
       push("note", "info", `${name}: the muting permission set has ${plural(n, "more item")}, but ${n === 1 ? "it removes" : "they remove"} nothing, so ${n === 1 ? "it is" : "they are"} not listed.`);
     }
   }
-  const note = versionNote(a, b, A, B);
+  const note = versionNote(a, b, A, B, kind);
   if (note) push("note", "warn", note);
   // Not "warn": nothing is missing from the access shown, only the "Comes from" lines.
   for (const t of sourceNotes([[a, A], [b, B]])) push("note", "info", t);
+  if (kind === "profile") push("note", "info", PROFILE_NOT_COMPARED);
   for (const [s, name] of [[a, A], [b, B]]) {
     const st = s.psg.status;
-    if (st !== "Updated") {
+    if (isGroupKind(kind) && st !== "Updated") {
       if (typeof st === "string" && st.trim()) {
         push("note", "warn", `${name}: Salesforce has not finished updating this group (status: ${st.trim()}), so what is shown for it may be out of date. In Setup, open the group, wait for its status to say Updated, then compare again.`);
       } else {
@@ -964,6 +996,8 @@ export function sourceNotes(list) {
 }
 
 export function compareSnapshots(a, b) {
+  const kind = kindOf(a);
+  if (kindOf(b) !== kind) throw new Error(pageTexts(kind).kindClash(b.kind, a.kind));
   const labels = { ...(b.objectLabels || {}), ...(a.objectLabels || {}) };
   const fieldLabels = { ...(b.fieldLabels || {}), ...(a.fieldLabels || {}) };
   const sections = {
@@ -976,14 +1010,14 @@ export function compareSnapshots(a, b) {
     tabs: compareTabs(a, b, labels),
   };
   attachSources(sections, a, b);
-  sections.overview = overview(a, b, sections);
+  sections.overview = overview(a, b, sections, kind);
   const counts = Object.fromEntries(Object.entries(sections).map(([k, rows]) => [k, tally(rows)]));
   // Regular permission sets and the muting permission set itself are counted apart.
   counts.componentSets = tally(sections.components.filter((r) => r.part === "sets" && r.group !== MUTING_SET_GROUP));
   counts.componentMutingSet = tally(sections.components.filter((r) => r.part === "sets" && r.group === MUTING_SET_GROUP));
   counts.componentMuted = tally(sections.components.filter((r) => r.part === "muted"));
   const mutedLegacy = { a: !!a.muting && !a.muting.effective, b: !!b.muting && !b.muting.effective };
-  return { a, b, sections, counts, gives: givesCounts(sections), mutedLegacy, highlights: highlights(a, b, sections) };
+  return { kind, a, b, sections, counts, gives: givesCounts(sections), mutedLegacy, highlights: highlights(a, b, sections, kind) };
 }
 
 export function statusText(status, nameA = "A", nameB = "B") {
@@ -1222,9 +1256,8 @@ export const NARROW_WORDS = { right: ["Right", "Any right"], object: ["Object", 
  */
 export function toRows(result, onlySection = null, opts = {}) {
   const { sort = null, summary = true, ...filter } = opts;
-  const A = result.a.psg.label || result.a.psg.developerName;
-  const B = result.b.psg.label || result.b.psg.developerName;
-  const header = ["Section", "Group", "Item", "API name", "Difference", A, B, `Only ${A}`, `Only ${B}`, "Kind of item"];
+  const [A, B] = sideNames(result.a, result.b, result.kind);
+  const header = ["Section", isGroupKind(result.kind) ? "Group" : "Type or object", "Item", "API name", "Difference", A, B, `Only ${A}`, `Only ${B}`, "Kind of item"];
   const withSub = (v, sub) => (v === null ? "No" : sub ? `${cell(v)} · ${sub}` : cell(v));
   const shown = [];
   for (const [k, all] of Object.entries(result.sections)) {
@@ -1281,27 +1314,39 @@ function orgKey(org) {
 }
 
 /**
- * Are both sides the same group? Same org and same group API name (matched by name, never by group Id).
- * Each side is `{org, developerName, live}`. Two live picks (`live: true`) come from the one connected org (demo counts as one),
- * so the name alone decides. If either side comes from a saved file the org must match too; when an org is unknown the
- * answer is false (we do not guess).
+ * Are both sides the same item? The API name must match (never the Id across orgs), and the kind.
+ * Each side is `{org, developerName, live, kind, id}`. Two live picks (`live: true`) come from the one connected org (demo counts as one).
+ * Otherwise the org must be the same: by org Id when both have one, else by org name; when an org is unknown the answer is false
+ * (we do not guess, so the comparison is allowed). Within one org the Id decides when both sides have one: a real org can hold
+ * two profiles with one name, and a saved file of one against the other live one is two items, not one.
  */
 export function sameGroupOnBothSides(a, b) {
   const na = String(a?.developerName || "").toLowerCase();
   const nb = String(b?.developerName || "").toLowerCase();
   if (!na || na !== nb) return false;
-  if (a.live && b.live) return true;
-  const oa = orgKey(a.org);
-  const ob = orgKey(b.org);
-  return !!oa && oa === ob;
+  if (kindOf(a?.kind) !== kindOf(b?.kind)) return false;
+  const sameOrg = (a.live && b.live) || (() => {
+    const oa = orgKey(a.org);
+    return !!oa && oa === orgKey(b.org);
+  })();
+  if (!sameOrg) return false;
+  const ia = String(a.id || "").slice(0, 15);
+  const ib = String(b.id || "").slice(0, 15);
+  return !(ia && ib && ia !== ib);
+}
+
+/** Is this side's pick no longer visible? A chosen item (not a saved file) whose box is empty has been taken away by the person. */
+export function isHiddenPick(side, boxText) {
+  return !!(side?.psgId && !side.fileName && !String(boxText || "").trim());
 }
 
 export const SAME_GROUP_NOTE = "You picked the same group on both sides, so there is nothing to compare. Pick a different group on one side.";
+export const sameNote = (kind) => pageTexts(kind).sameNote;
 
 /** The message when reading the org worked or failed at one stage. stage: "connect" | "list". */
-export function connectFailureText(stage, e) {
+export function connectFailureText(stage, e, kind = "group") {
   if (stage === "list" && e?.status !== 401) {
-    return `Connected, but could not read the list of permission set groups: ${e?.message || "unknown reason"}.`;
+    return pageTexts(kind).listFail(e?.message || "unknown reason");
   }
   return "Could not connect to the org. If you have been away a while, reload the Salesforce tab and try again.";
 }
@@ -1342,6 +1387,23 @@ export const REPORT_HOW_TO = [
   "The report was made by reading the org. Nothing was changed.",
 ];
 
+/** The report's title and "How to read this" lines for a kind (the group ones are REPORT_TITLE and REPORT_HOW_TO). */
+export function reportWords(kind = "group") {
+  if (isGroupKind(kind)) return { title: REPORT_TITLE, howTo: REPORT_HOW_TO };
+  const w = kindWords(kind);
+  return {
+    title: `${w.One} comparison`,
+    howTo: [
+      `Access is what a user with the ${w.one} ends up with from it.`,
+      "Items are matched by their API names, not by their labels or Ids. An item that was renamed shows up as two separate items.",
+      `This report lists differences only, not what is the same in both ${w.ones}.`,
+      "The filters on the page do not change this report. It always covers all differences.",
+      `A tinted cell marks the ${w.one} that has more. The Difference column says the same in words.`,
+      "The report was made by reading the org. Nothing was changed.",
+    ],
+  };
+}
+
 const REPORT_AREAS = ["userPermissions", "customPermissions", "objectPermissions", "fieldPermissions", "setupAccess", "tabs", "components"];
 
 function whenText(iso, timeZone) {
@@ -1358,21 +1420,25 @@ function whenText(iso, timeZone) {
  * `timeZone` an IANA zone for the dates (UTC when not given); `fromFile` says which side was loaded from a saved file.
  */
 export function reportModel(result, { now = new Date(), timeZone = "UTC", fromFile = {} } = {}) {
-  const nameOf = (s) => s.psg.label || s.psg.developerName;
-  const A = nameOf(result.a);
-  const B = nameOf(result.b);
+  const [A, B] = sideNames(result.a, result.b, result.kind);
   const names = { a: A, b: B };
+  const kind = result.kind || "group";
+  const words = reportWords(kind);
+  const W = kindWords(kind);
   const sides = ["a", "b"].map((side) => {
     const s = result[side];
     const n = s.assignments;
     return {
+      facts: isGroupKind(kind) ? [] : kind === "profile"
+        ? [["User license", s.psg.userLicense || "Not recorded"], ["User type", s.psg.userType || "Not recorded"]]
+        : [["License", s.psg.license || "None"]],
       side, letter: side.toUpperCase(), name: names[side], apiName: s.psg.developerName || "",
       org: s.org ? s.org.name || "Name not recorded" : "Not recorded",
       orgKind: s.org && typeof s.org.isSandbox === "boolean" ? (s.org.isSandbox ? "Sandbox" : "Not a sandbox") : "",
       readAt: whenText(s.takenAt, timeZone),
       fromFile: !!fromFile[side],
       users: n && typeof n.active === "number" ? `${n.active.toLocaleString("en-US")} active ${n.active === 1 ? "user" : "users"} (${typeof n.total === "number" ? n.total.toLocaleString("en-US") : "?"} in total)` : "Not recorded",
-      status: s.psg.status === "Updated" ? "Up to date" : !(typeof s.psg.status === "string" && s.psg.status.trim()) ? NOT_RECORDED_STATUS : `Not up to date (${s.psg.status}). Salesforce may still be recalculating it, so the access shown could be out of date.`,
+      status: !isGroupKind(kind) ? "" : s.psg.status === "Updated" ? "Up to date" : !(typeof s.psg.status === "string" && s.psg.status.trim()) ? NOT_RECORDED_STATUS : `Not up to date (${s.psg.status}). Salesforce may still be recalculating it, so the access shown could be out of date.`,
     };
   });
   const notes = result.highlights.filter((h) => h.kind === "note");
@@ -1390,11 +1456,14 @@ export function reportModel(result, { now = new Date(), timeZone = "UTC", fromFi
     quiet: p.quiet,
   };
 
-  const areas = REPORT_AREAS.map((key) => areaModel(result, key, A, B));
+  const areas = REPORT_AREAS.filter((k) => isGroupKind(kind) || k !== "components").map((key) => areaModel(result, key, A, B));
   const differences = areas.reduce((n, a) => n + a.count, 0);
   const d = now instanceof Date ? now : new Date(now);
   return {
-    title: REPORT_TITLE,
+    title: words.title,
+    thing: kind,
+    words: { one: W.one, ones: W.ones, One: W.One },
+    texts: pageTexts(kind),
     madeAt: whenText(d.toISOString(), timeZone),
     names: { a: A, b: B },
     sides,
@@ -1405,7 +1474,7 @@ export function reportModel(result, { now = new Date(), timeZone = "UTC", fromFi
     powerful,
     areas,
     differences,
-    howTo: REPORT_HOW_TO,
+    howTo: words.howTo,
   };
 }
 

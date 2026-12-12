@@ -1,0 +1,98 @@
+{
+  "schema": "sf-psg-snapshot/5",
+  "takenAt": "2026-11-18T15:00:00.000Z",
+  "apiVersion": "67.0",
+  "org": {
+    "id": "00D000000000001EAA",
+    "name": "Example Corp (sample)",
+    "isSandbox": true,
+    "instance": "CS0",
+    "edition": "Enterprise Edition",
+    "host": "example--dev.sandbox.my.salesforce.com"
+  },
+  "psg": {
+    "id": "00e00000000USER",
+    "developerName": "Sample Standard User",
+    "label": "Sample Standard User",
+    "description": null,
+    "status": null,
+    "aggregatePermissionSetId": "0PS00000000XSER",
+    "userLicense": "Salesforce",
+    "userType": "Standard"
+  },
+  "components": [],
+  "muting": null,
+  "assignments": {
+    "total": 120,
+    "active": 112
+  },
+  "userPermissions": {
+    "PermissionsApiEnabled": "API Enabled",
+    "PermissionsRunReports": "Run Reports",
+    "PermissionsEditTask": "Edit Tasks"
+  },
+  "objectPermissions": {
+    "Account": {
+      "Read": true,
+      "Create": true,
+      "Edit": true,
+      "Delete": false,
+      "ViewAllFields": false,
+      "ViewAllRecords": false,
+      "ModifyAllRecords": false
+    },
+    "Contact": {
+      "Read": true,
+      "Create": true,
+      "Edit": true,
+      "Delete": false,
+      "ViewAllFields": false,
+      "ViewAllRecords": false,
+      "ModifyAllRecords": false
+    },
+    "Opportunity": {
+      "Read": true,
+      "Create": true,
+      "Edit": true,
+      "Delete": false,
+      "ViewAllFields": false,
+      "ViewAllRecords": false,
+      "ModifyAllRecords": false
+    }
+  },
+  "fieldPermissions": {
+    "Account.Industry": {
+      "Read": true,
+      "Edit": true
+    },
+    "Opportunity.Amount": {
+      "Read": true,
+      "Edit": true
+    }
+  },
+  "setupAccess": {
+    "TabSet|standard__Sales": {
+      "type": "TabSet",
+      "typeLabel": "App",
+      "name": "standard__Sales",
+      "label": "Sales"
+    },
+    "ApexPage|QuotePdf": {
+      "type": "ApexPage",
+      "typeLabel": "Visualforce page",
+      "name": "QuotePdf",
+      "label": null
+    }
+  },
+  "tabSettings": {
+    "standard-Account": "DefaultOn",
+    "standard-Contact": "DefaultOn",
+    "standard-Opportunity": "DefaultOff"
+  },
+  "objectLabels": {},
+  "fieldLabels": {
+    "Account.Industry": "Industry"
+  },
+  "warnings": [],
+  "kind": "profile"
+}

@@ -12,7 +12,7 @@ export const REPO_URL = "https://github.com/fulton916/Salesforce_Capability_Pack
 
 /** Exact option labels of the "tool" dropdown in .github/ISSUE_TEMPLATE/*.yml. */
 export const FEEDBACK_TOOLS = {
-  psg: "Compare permission set groups (extension)",
+  psg: "Compare profiles, permission sets or groups (extension)",
   access: "User access summary and comparison (extension)",
   eac: "Einstein Activity Capture (email and calendar) (extension)",
   broke: "What broke since yesterday? (extension)",

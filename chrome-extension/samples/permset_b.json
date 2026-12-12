@@ -1,0 +1,100 @@
+{
+  "schema": "sf-psg-snapshot/5",
+  "takenAt": "2026-11-18T15:00:00.000Z",
+  "apiVersion": "67.0",
+  "org": {
+    "id": "00D000000000001EAA",
+    "name": "Example Corp (sample)",
+    "isSandbox": true,
+    "instance": "CS0",
+    "edition": "Enterprise Edition",
+    "host": "example--dev.sandbox.my.salesforce.com"
+  },
+  "psg": {
+    "id": "0PS00000000OVER",
+    "developerName": "Quote_Approver",
+    "label": "Quote Approver",
+    "description": "Lets managers approve quotes and see every opportunity.",
+    "status": null,
+    "aggregatePermissionSetId": "0PS00000000XVER",
+    "license": "Salesforce"
+  },
+  "components": [],
+  "muting": null,
+  "assignments": {
+    "total": 9,
+    "active": 9
+  },
+  "userPermissions": {
+    "PermissionsApiEnabled": "API Enabled",
+    "PermissionsRunReports": "Run Reports",
+    "PermissionsViewAllData": "View All Data",
+    "PermissionsExportReport": "Export Reports"
+  },
+  "objectPermissions": {
+    "Account": {
+      "Read": true,
+      "Create": false,
+      "Edit": true,
+      "Delete": false,
+      "ViewAllFields": false,
+      "ViewAllRecords": false,
+      "ModifyAllRecords": false
+    },
+    "Opportunity": {
+      "Read": true,
+      "Create": true,
+      "Edit": true,
+      "Delete": true,
+      "ViewAllFields": false,
+      "ViewAllRecords": true,
+      "ModifyAllRecords": false
+    },
+    "Quota__c": {
+      "Read": true,
+      "Create": false,
+      "Edit": false,
+      "Delete": false,
+      "ViewAllFields": false,
+      "ViewAllRecords": false,
+      "ModifyAllRecords": false
+    }
+  },
+  "fieldPermissions": {
+    "Opportunity.Amount": {
+      "Read": true,
+      "Edit": false
+    },
+    "Quota__c.Target__c": {
+      "Read": true,
+      "Edit": false
+    }
+  },
+  "setupAccess": {
+    "ApexClass|QuoteController": {
+      "type": "ApexClass",
+      "typeLabel": "Apex class",
+      "name": "QuoteController",
+      "label": null
+    },
+    "CustomPermission|Approve_Discounts": {
+      "type": "CustomPermission",
+      "typeLabel": "Custom permission",
+      "name": "Approve_Discounts",
+      "label": "Approve Discounts",
+      "description": "Lets a manager approve discounts over 10 percent."
+    }
+  },
+  "tabSettings": {
+    "standard-Opportunity": "DefaultOn",
+    "Quota__c": "DefaultOn"
+  },
+  "objectLabels": {
+    "Quota__c": "Sales Quota"
+  },
+  "fieldLabels": {
+    "Quota__c.Target__c": "Quota Target"
+  },
+  "warnings": [],
+  "kind": "permissionSet"
+}

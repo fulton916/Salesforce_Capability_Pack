@@ -14,9 +14,12 @@ import {
 } from "./compare-groups-logic.js";
 import { comesFrom, sourcesState, sourcesNote, setChoices } from "./compare-groups-sources.js";
 import { searchWords } from "../../shared/pick.js";
+import { kindOf, kindWords, isGroupKind, pageTexts, PROFILE_NOT_COMPARED } from "./compare-groups-kinds.js";
 
 /** The lists of one group, in the order the page shows them. */
 export const ONE_AREAS = ["userPermissions", "customPermissions", "objectPermissions", "fieldPermissions", "setupAccess", "tabs", "components"];
+/** The lists of one permission set or profile: What's inside belongs to groups only. */
+export const oneAreasOf = (kind) => (isGroupKind(kind) ? ONE_AREAS : ONE_AREAS.filter((k) => k !== "components"));
 export const ONE_TITLES = { ...SECTION_TITLES, components: "What's inside" };
 
 /** The narrowing of the Tabs list: what people get, or the tabs set to Hidden. */
@@ -79,13 +82,15 @@ function oneRow(r, s, section) {
  * { snapshot, name, sections (rows per list), counts, sourcesState, notes, sets, mutingSet }
  */
 export function oneGroup(s) {
-  const cmp = compareSnapshots(s, EMPTY);
+  const kind = kindOf(s);
+  const W = kindWords(kind);
+  const cmp = compareSnapshots(s, { ...EMPTY, ...(kind === "group" ? {} : { kind }) });
   const sections = {};
-  for (const k of ONE_AREAS) {
+  for (const k of oneAreasOf(kind)) {
     const rows = cmp.sections[k] || [];
     sections[k] = (k === "components" ? rows.filter((r) => r.part === "muted" || r.group !== "Muting permission set") : rows).map((r) => oneRow(r, s, k));
   }
-  const rowsOf = (k, f = () => true) => sections[k].filter(f).length;
+  const rowsOf = (k, f = () => true) => (sections[k] || []).filter(f).length;
   const counts = {
     userPermissions: rowsOf("userPermissions"),
     customPermissions: rowsOf("customPermissions"),
@@ -97,23 +102,26 @@ export function oneGroup(s) {
     sets: rowsOf("components", (r) => r.part === "sets"),
     muted: rowsOf("components", (r) => r.part === "muted"),
   };
-  const name = s.psg.label || s.psg.developerName || "This group";
+  const name = s.psg.label || s.psg.developerName || `This ${W.one}`;
   const mutingSet = s.muting ? s.muting.label || s.muting.name || null : null;
-  return { snapshot: s, name, sections, counts, mutingSet, notes: oneNotes(s), sourcesState: sourcesState(s) };
+  return { kind, snapshot: s, name, sections, counts, mutingSet, notes: oneNotes(s), sourcesState: sourcesState(s) };
 }
 
 /** The notes for one group: { level: "warn" | "info", text }. Same causes as the notes of a comparison, without a group name in front. */
 export function oneNotes(s) {
   const out = [];
+  const kind = kindOf(s);
+  const W = kindWords(kind);
   const push = (level, text) => out.push({ level, text });
   const st = s.psg?.status;
-  if (st !== "Updated") {
+  if (isGroupKind(kind) && st !== "Updated") {
     if (typeof st === "string" && st.trim()) push("warn", `Salesforce has not finished updating this group (status: ${st.trim()}), so what is shown may be out of date. In Setup, open the group, wait for its status to say Updated, then read it again.`);
     else push("warn", "The saved file does not say whether Salesforce had finished updating this group, so what is shown may be out of date. To be sure, read the group again from its org.");
   }
   if (versionNumber(s) === null) {
-    push("warn", "This saved file was made by an earlier copy of this tool, which did not see the newest Salesforce permissions, so some access may be missing. To fix this, read the group again from its org and save its file again.");
+    push("warn", `This saved file was made by an earlier copy of this tool, which did not see the newest Salesforce permissions, so some access may be missing. To fix this, read the ${W.one} again from its org and save its file again.`);
   }
+  if (kind === "profile") push("info", PROFILE_NOT_COMPARED);
   for (const w of (s.warnings || []).filter((x) => !/^Not up to date/.test(x))) push("warn", `${w}${/^Could not/.test(w) ? " These results may be incomplete. Try again." : ""}`);
   const n = s.muting?.effective?.nothingToTake;
   if (n) push("info", `The muting permission set has ${plural(n, "more item")}, but ${n === 1 ? "it removes" : "they remove"} nothing, so ${n === 1 ? "it is" : "they are"} not listed.`);
@@ -136,6 +144,8 @@ function joinList(items) {
  */
 export function oneSentence(one) {
   const c = one.counts;
+  const W = kindWords(one.kind);
+  const who = W.one === "group" ? "People in this group" : `People with this ${W.one}`;
   const parts = [];
   if (c.userPermissions) parts.push(plural(c.userPermissions, "system permission"));
   if (c.customPermissions) parts.push(plural(c.customPermissions, "custom permission"));
@@ -147,8 +157,8 @@ export function oneSentence(one) {
   }
   if (c.setupAccess) parts.push(c.setupAccess === 1 ? "1 app or other item" : `${num(c.setupAccess)} apps and other items`);
   if (c.tabs) parts.push(plural(c.tabs, "tab"));
-  if (!parts.length) return "People in this group get nothing from it: no system permissions, custom permissions, objects, fields, apps or tabs.";
-  return `People in this group get ${joinList(parts)}.`;
+  if (!parts.length) return `${who} get nothing from it: no system permissions, custom permissions, objects, fields, apps or tabs.`;
+  return `${who} get ${joinList(parts)}.`;
 }
 
 const byPower = (x, y) => (y.powerful - x.powerful) || COLLATOR.compare(x.label, y.label);
@@ -166,6 +176,7 @@ export function oneAreaSummary(one, shown = 4) {
   const s = one.sections;
   const list = ONE_AREAS.filter((k) => k !== "components").map((k) =>
     entry(k, "", ONE_TITLES[k], k === "tabs" ? TABS_GIVEN : "", k === "tabs" ? s.tabs.filter((r) => r.given) : s[k]));
+  if (!isGroupKind(one.kind)) return list;
   list.push(entry("components", "sets", "Permission sets in the group", NARROW_SETS, s.components.filter((r) => r.part === "sets")));
   if (one.counts.muted) list.push(entry("components", "muted", "Removed by muting", NARROW_MUTED, s.components.filter((r) => r.part === "muted")));
   return list;
@@ -189,7 +200,7 @@ export function onePowerful(one) {
   for (const r of one.sections.userPermissions) {
     if (r.highRisk) items.push({ kind: "system", name: r.label, key: r.key, does: HIGH_RISK_DOES[r.key] || "", from: r.fromText });
   }
-  return { items, quiet: items.length ? "" : "This group gives no powerful access." };
+  return { items, quiet: items.length ? "" : `This ${kindWords(one.kind).one} gives no powerful access.` };
 }
 
 // ---------- the lists ----------
@@ -269,7 +280,7 @@ const allows = (v, sub) => {
 export function oneToRows(one, onlySection = null, opts = {}) {
   const { sort = null, ...f } = opts;
   const shown = [];
-  for (const k of ONE_AREAS) {
+  for (const k of oneAreasOf(one.kind)) {
     if (onlySection && k !== onlySection) continue;
     const rows = onlySection ? oneShownRows(one, k, f, sort) : one.sections[k];
     for (const r of rows) shown.push([k, r]);
@@ -299,6 +310,19 @@ export function oneToRows(one, onlySection = null, opts = {}) {
 // ---------- the report ----------
 
 export const ONE_REPORT_TITLE = "Permission set group report";
+export function oneReportWords(kind = "group") {
+  if (isGroupKind(kind)) return { title: ONE_REPORT_TITLE, howTo: ONE_HOW_TO };
+  const w = kindWords(kind);
+  return {
+    title: `${w.One} report`,
+    howTo: [
+      `Access is what a user with the ${w.one} ends up with from it.`,
+      "Items are matched by their API names, which are shown under each item.",
+      "Hidden tabs are listed as Hidden and are not counted as something people get.",
+      "The report was made by reading the org. Nothing was changed.",
+    ],
+  };
+}
 export const ONE_HOW_TO = [
   "Access is what a user in the group ends up with: everything its permission sets allow, minus what its muting permission set removes.",
   "Items are matched by their API names, which are shown under each item.",
@@ -348,7 +372,7 @@ export function oneReportModel(one, { now = new Date(), timeZone = "UTC", fromFi
       from: r.fromText || "",
     };
   };
-  const areas = ONE_AREAS.map((key) => {
+  const areas = oneAreasOf(one.kind).map((key) => {
     const all = one.sections[key];
     const out = { key, title: ONE_TITLES[key], count: all.length, parts: [] };
     if (!all.length) return out;
@@ -384,7 +408,10 @@ export function oneReportModel(one, { now = new Date(), timeZone = "UTC", fromFi
   const notes = one.notes;
   return {
     kind: "one",
-    title: ONE_REPORT_TITLE,
+    thing: one.kind,
+    words: { one: kindWords(one.kind).one, ones: kindWords(one.kind).ones, One: kindWords(one.kind).One },
+    texts: pageTexts(one.kind),
+    title: oneReportWords(one.kind).title,
     madeAt: whenText(d.toISOString(), timeZone),
     names: { a: one.name },
     group: {
@@ -396,7 +423,10 @@ export function oneReportModel(one, { now = new Date(), timeZone = "UTC", fromFi
       readAt: whenText(s.takenAt, timeZone),
       fromFile: !!fromFile,
       users: oneUsers(s),
-      status: s.psg.status === "Updated" ? "Up to date" : !(typeof s.psg.status === "string" && s.psg.status.trim()) ? "Not recorded in the saved file" : `Not up to date (${s.psg.status}). Salesforce may still be recalculating it, so the access shown could be out of date.`,
+      facts: isGroupKind(one.kind) ? [] : one.kind === "profile"
+        ? [["User license", s.psg.userLicense || "Not recorded"], ["User type", s.psg.userType || "Not recorded"]]
+        : [["License", s.psg.license || "None"]],
+      status: !isGroupKind(one.kind) ? "" : s.psg.status === "Updated" ? "Up to date" : !(typeof s.psg.status === "string" && s.psg.status.trim()) ? "Not recorded in the saved file" : `Not up to date (${s.psg.status}). Salesforce may still be recalculating it, so the access shown could be out of date.`,
       sets: oneSets(s),
       muting: one.mutingSet,
     },
@@ -407,6 +437,6 @@ export function oneReportModel(one, { now = new Date(), timeZone = "UTC", fromFi
     powerful: { items: power.items.map((i) => ({ name: i.name, does: i.does, objects: i.objects || null })), quiet: power.quiet },
     areas,
     total,
-    howTo: ONE_HOW_TO,
+    howTo: oneReportWords(one.kind).howTo,
   };
 }

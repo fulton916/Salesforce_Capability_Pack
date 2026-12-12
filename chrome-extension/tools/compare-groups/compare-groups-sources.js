@@ -19,8 +19,12 @@ const FLAG_WORDS = {
   ViewAllFields: "View All Fields", ViewAllRecords: "View All", ModifyAllRecords: "Modify All",
 };
 
-/** "ok" (sources were read), "failed" (the read failed) or "none" (an older file, or nothing recorded). */
+/**
+ * "ok" (sources were read), "failed" (the read failed), "none" (an older file, or nothing recorded) or "na" (a single
+ * permission set or a profile: nothing is built from other permission sets, so there is no "Comes from" and nothing is missing).
+ */
 export function sourcesState(s) {
+  if (s && (s.kind === "permissionSet" || s.kind === "profile")) return "na";
   const src = s && typeof s === "object" ? s.sources : null;
   if (!src || typeof src !== "object" || Array.isArray(src)) return "none";
   if (src.failed === true) return "failed";
@@ -30,7 +34,7 @@ export function sourcesState(s) {
 /** The one note a group with no usable sources gets, or null. `name` is put in front when comparing. */
 export function sourcesNote(s, name = "") {
   const state = sourcesState(s);
-  if (state === "ok") return null;
+  if (state === "ok" || state === "na") return null;
   const body = state === "failed"
     ? `${FAILED_NOTE}${s.sources.error ? ` (${String(s.sources.error)})` : ""}`
     : NOT_RECORDED_NOTE;
@@ -42,7 +46,7 @@ export function sourcesNote(s, name = "") {
  * Null when every group has it. Names the group and says why (an older saved file, or the read failed).
  */
 export function sourcesGapLine(list) {
-  const missing = list.filter(([s]) => sourcesState(s) !== "ok");
+  const missing = list.filter(([s]) => ["none", "failed"].includes(sourcesState(s)));
   if (!missing.length) return null;
   const names = (state) => missing.filter(([s]) => sourcesState(s) === state).map(([, n]) => n || "this group");
   const both = (a) => (a.length === 2 ? `${a[0]} and ${a[1]}` : a.join(", "));
