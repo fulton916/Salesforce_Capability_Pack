@@ -75,6 +75,7 @@ await (await import("./import_records_create_tests.mjs")).run(test);
 await (await import("./import_records_ids_tests.mjs")).run(test);
 await (await import("./recent_changes_tests.mjs")).run(test);
 await (await import("./field_list_tests.mjs")).run(test);
+await (await import("./field_list_counts_tests.mjs")).run(test);
 await (await import("./flow_check_tests.mjs")).run(test);
 await (await import("./go_live_check_tests.mjs")).run(test);
 await (await import("./settings_tests.mjs")).run(test);

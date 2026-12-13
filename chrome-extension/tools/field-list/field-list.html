@@ -58,6 +58,26 @@
       </div>
       <p class="statusline" id="summary" role="status"></p>
 
+      <div class="countbox" id="countBox" hidden>
+        <h2 class="step">How many records have a value?</h2>
+        <p class="hint">To decide whether anyone uses a field: count, for one object, the records where each field is not empty (for a checkbox, the records where it is checked). Nothing is counted until you press the button.</p>
+        <div class="countrow">
+          <div class="field" id="countObjectBox" hidden>
+            <label class="pick-label" for="countObject">Object to count</label>
+            <select id="countObject"></select>
+          </div>
+          <button id="countBtn" type="button" class="primary">Count how many records have a value</button>
+          <button id="countStop" type="button" hidden>Stop</button>
+        </div>
+        <p id="countProgress" role="status"></p>
+        <p class="hint" id="countWho"></p>
+        <div id="countError" class="error" role="alert" hidden></div>
+        <div class="alert partial" id="countProblems" role="alert" hidden>
+          <ul id="countProblemList"></ul>
+        </div>
+        <ul class="countlines" id="countLines"></ul>
+      </div>
+
       <div class="filters">
         <div class="field grow">
           <label class="pick-label" for="textFilter">Search the fields</label>
@@ -76,6 +96,7 @@
         <label class="check"><input type="checkbox" id="customOnly"> <span id="customText">Custom fields only</span></label>
         <label class="check"><input type="checkbox" id="noDesc"> <span id="noDescText">No description</span></label>
         <label class="check"><input type="checkbox" id="requiredOnly"> <span id="requiredText">Required fields only</span></label>
+        <label class="check"><input type="checkbox" id="noValues" disabled> <span id="noValuesText">Fields with no values or never checked (count an object first)</span></label>
       </div>
       <p class="statusline" id="countLine" role="status"></p>
       <p class="hint" id="gapNote" role="status"></p>
