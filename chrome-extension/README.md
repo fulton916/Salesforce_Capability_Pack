@@ -255,6 +255,9 @@ extension icon, then **Page details for a ticket**. A page opens with plain labe
   from the title on the browser tab (only that name, never the page contents), or from a built-in list when
   the tab cannot be read, or made from the address as a last resort. Object Manager pages read like the
   breadcrumb, for example "Object Manager > Fields & Relationships".
+  The Setup page line uses the browser tab's title; when it cannot be read it uses a built-in list of common
+  Setup pages; for a page missing from that list it makes a name from the address, for example "SomeNewThing"
+  becomes "Some New Thing".
 - **Browser and extension**: browser and extension version.
 
 Type what happened in the box at the top (optional; it goes first in the text), then click **Copy**

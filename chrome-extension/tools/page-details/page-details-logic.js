@@ -93,6 +93,33 @@ export const SETUP_TITLES = {
   ImportedPackage: "Installed Packages", ExternalStrings: "Custom Labels", StaticResources: "Static Resources",
   CustomTabs: "Tabs", SetupOneHome: "Setup Home",
   Territory2Models: "Territory Models", OrgEmailSettings: "Deliverability", SecurityEvents: "View Setup Audit Trail",
+  // Security and sign-in
+  SecuritySession: "Session Settings", SecurityPolicies: "Password Policies", NetworkAccess: "Network Access",
+  LoginAccessPolicies: "Login Access Policies", SecurityRemoteProxy: "Remote Site Settings", CorsWhitelistEntries: "CORS",
+  CertificatesAndKeysManagement: "Certificate and Key Management", AuthProviders: "Auth Providers",
+  SingleSignOn: "Single Sign-On Settings", OrgDomain: "My Domain", IdentityVerification: "Identity Verification",
+  FileTypeSetting: "File Upload and Download Security", CustomPermissions: "Custom Permissions",
+  UserManagementSettings: "User Management Settings", LoginFlow: "Login Flows",
+  // Automation and rules
+  ApprovalProcesses: "Approval Processes", WorkflowRules: "Workflow Rules", WorkflowEmails: "Email Alerts",
+  WorkflowFieldUpdates: "Field Updates", WorkflowSettings: "Process Automation Settings",
+  CustomNotifications: "Custom Notifications", DuplicateRules: "Duplicate Rules", MatchingRules: "Matching Rules",
+  LeadRules: "Lead Assignment Rules", CaseRules: "Case Assignment Rules", CaseEscRules: "Escalation Rules",
+  EmailToCase: "Email-to-Case", BusinessHours: "Business Hours", Holiday: "Holidays", ForecastFiscalYear: "Fiscal Year",
+  // Language and translation
+  LanguageSettings: "Language Settings", LabelWorkbenchSetup: "Translation Language Settings",
+  LabelWorkbenchTranslate: "Translate", LabelWorkbenchOverride: "Override", LabelWorkbenchExport: "Export",
+  LabelWorkbenchImport: "Import",
+  // Email
+  OrgWideEmailAddresses: "Organization-Wide Addresses", CommunicationTemplatesEmail: "Classic Email Templates",
+  EmailLogFiles: "Email Log Files", TestEmailDeliverability: "Test Deliverability",
+  // Apps, development and data
+  NavigationMenus: "App Manager", FlexiPageList: "Lightning App Builder", GlobalActions: "Global Actions",
+  Picklists: "Picklist Value Sets", EventObjects: "Platform Events", CustomReportTypeLightning: "Report Types",
+  ApexPages: "Visualforce Pages", LightningComponentBundles: "Lightning Components",
+  ApexTestQueue: "Application Test Execution", DataManagementDataImporter: "Data Import Wizard",
+  DataManagementExport: "Data Export", CompanyResourceDisk: "Storage Usage",
+  ManageExternalClientApplication: "External Client App Manager", ApexExceptionEmail: "Apex Exception Email",
   // Not checked live (developer orgs have no Sandboxes page):
   DataManagementCreateTestInstance: "Sandboxes",
 };
