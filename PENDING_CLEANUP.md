@@ -29,10 +29,4 @@ the same change.
 
 ## Open items
 
-### Point developer and tester briefs at docs/tools/ (issue 205, step 3)
-- Date: 2026-12-13
-- File(s): .claude/agents/developer.md, .claude/agents/tester.md
-- Change: where each says to read the package's README.md and CLAUDE.md, add "and, for a chrome-extension tool, `chrome-extension/docs/tools/<tool>.md`".
-- Deferred because: issue 204 is changing developer.md and tester.md (open, in progress)
-- Belongs to: claude/205-slim-extension-claude-md
-- Added by: project-manager session for issue 205
+None.

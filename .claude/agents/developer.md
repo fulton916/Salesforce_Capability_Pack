@@ -14,7 +14,7 @@ manager. Do that task, nothing more.
 
 ## How you work
 
-1. Read the brief, then the package's README.md and CLAUDE.md, then the code you will change.
+1. Read the brief, then the package's README.md and CLAUDE.md (for a chrome-extension tool, also its `docs/tools/<tool>.md`), then the code you will change.
    Match the existing style (plain Python 3.10+ standard library plus openpyxl; the extension is
    plain ES modules with no build step and no dependencies).
 2. Stay inside the files the brief names. If the task needs files outside that scope, stop and
