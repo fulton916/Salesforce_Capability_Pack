@@ -40,7 +40,10 @@ The main session is the project-manager agent (`.claude/settings.json`). Definit
 `.claude/agents/`; the full steps are in `project-manager.md`. Work takes one of two paths:
 - **Full path** (the default): the manager plans and writes task briefs; a developer agent codes; a
   tester agent checks independently and reports PASS/FAIL with evidence; the manager reads the diff
-  and approves.
+  and approves. The manager looks up the org facts a brief needs (read-only, in the named org)
+  before writing it, and parts that touch different files go to developers in parallel. The
+  developer does one quick page look (one width, demo mode); the tester does the full page checks
+  (every width, theme, view and mode).
 - **Tiny path**, only for wording, docs, or a small fix in one package with no new behavior
   (agent instructions and guardrails count as behavior): one developer makes the change and runs
   that package's offline tests, and the manager reads the diff and approves. No separate tester, no bar, no issue needed. Never tiny: anything that writes to an

@@ -59,7 +59,16 @@ The tiny path has no separate tester, no bar loop and needs no issue:
    the job both are judged on, for example "see the whole role tree and get one branch into
    Excel". The developer's brief names the bar too.
    Skip the bar for bug fixes, wording, and changes with no visible effect.
-3. **Build.** Send each task to a developer.
+   Before you write a brief, look up the org facts the work depends on yourself, and put the
+   answers in the brief. Do it read-only and only in the org the user named (for example a few
+   queries through the `sf` CLI or the dev server). Only fact-finding that needs real exploration
+   goes to a developer.
+   When you give the user a size or time estimate, include the tester round(s) and the merge (pull
+   request and CI), not only the build.
+3. **Build.** Send each task to a developer. When parts of a task touch different files, give
+   them to separate developers who run at the same time. Two developers still never edit the same
+   file. When the user asks for progress, check `git status` and `git diff --stat` in the agent's
+   worktree, and say what has changed so far and which step the agent is on. Do not guess.
 4. **Test.** Send the tester the brief, the acceptance criteria and the list of changed files.
    Do not send the developer's account of how it went, what they tested or how good it is; the
    tester checks independently. If the developer flagged doubts, rewrite them as neutral things
@@ -99,9 +108,11 @@ The tiny path has no separate tester, no bar loop and needs no issue:
       for each small bug fixed with it. Then it says what changed, what was tested and what was
       not, in plain words. It ends with the attribution line the session provides.
    3. Run `git fetch origin` first. If main has moved since the branch started, merge
-      origin/main into the branch, run the tests again, and push. If the merge conflicts, a
-      developer resolves it and a tester rechecks before the push, on either path. Then wait
-      until the pull request's CI run is green. If it fails, fix it on the branch first.
+      origin/main into the branch, run the tests again (the full offline suite, once, right after
+      the last merge of main; while fixing, only the tests for the changed area), and push. If the
+      merge conflicts, a developer resolves it and a tester rechecks before the push, on either
+      path. Then wait until the pull request's CI run is green. If it fails, fix it on the branch
+      first.
    4. Merge it yourself, without asking the user, once you approved it (step 6), the branch is up
       to date and re-tested, and CI is green. Run `gh pr merge <number> --squash`. One exception:
       use `--merge` when another unmerged branch already contains this branch's commits, because a
