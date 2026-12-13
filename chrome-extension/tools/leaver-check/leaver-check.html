@@ -1,0 +1,96 @@
+<!doctype html>
+<!-- Copyright (c) 2026 Sean R Fulton. All rights reserved. No permission is granted to use, copy, modify,
+     or distribute this software without written permission. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>What breaks if this person leaves?</title>
+<link rel="stylesheet" href="../../shared/pack.css">
+<link rel="stylesheet" href="../../shared/user-picker.css">
+<link rel="stylesheet" href="leaver-check.css">
+</head>
+<body>
+<header class="top">
+  <h1>What breaks if this person leaves?</h1>
+  <div class="org" id="org">Not connected</div>
+  <div class="feedback-links" id="feedback" aria-label="Feedback"></div>
+</header>
+
+<main>
+  <section class="panel" id="demoHints" hidden>
+    <h2 class="step">Things to try in this demo</h2>
+    <ul class="demo-hints" id="demoHintList"></ul>
+  </section>
+
+  <section class="panel" id="panelUser">
+    <h2 class="step">Choose the person who is leaving</h2>
+    <p class="hint org-only">Before you deactivate someone, this lists what stops working and what needs a new owner. It only reads: nothing is changed. Type part of a name or username; inactive users are found too.</p>
+    <div class="field org-only">
+      <label class="pick-label" for="userInput">User</label>
+      <div class="combo">
+        <input type="text" id="userInput" class="psg-input" role="combobox" aria-expanded="false" aria-autocomplete="list" aria-controls="userList" autocomplete="off" placeholder="Start typing a name or username">
+        <ul class="psg-list" id="userList" role="listbox" hidden></ul>
+      </div>
+    </div>
+    <div class="actions org-only">
+      <button id="find" class="primary" disabled>Find what depends on them</button>
+      <button id="stop" hidden>Stop</button>
+      <span id="progress" role="status"></span>
+    </div>
+    <div id="error" class="error" hidden></div>
+  </section>
+
+  <section id="results" hidden aria-live="polite">
+    <div class="panel hero" id="hero">
+      <p class="headline" id="headline"></p>
+      <div id="notes"></div>
+      <div class="resultactions">
+        <button id="copy">Copy for a ticket</button>
+        <button id="csv">Download CSV</button>
+        <span id="copied" role="status"></span>
+      </div>
+      <div id="copyFallback" hidden>
+        <p class="hint">Your browser did not allow copying. Select all and copy it yourself.</p>
+        <textarea id="copyText" rows="10" readonly spellcheck="false" aria-label="Text to copy"></textarea>
+      </div>
+      <p class="hint" id="readAt"></p>
+    </div>
+
+    <div class="panel" id="stopPanel">
+      <h2 id="stopTitle">Will stop working</h2>
+      <p class="hint">These run as this person or wait on them. Once they are deactivated they stop, and nobody is told.</p>
+      <ul class="findings" id="stopList"></ul>
+    </div>
+
+    <div class="panel" id="ownerPanel">
+      <h2 id="ownerTitle">Needs a new owner</h2>
+      <p class="hint">These belong to this person, or name them. Someone else has to take them over.</p>
+      <ul class="findings" id="ownerList"></ul>
+    </div>
+
+    <div class="panel" id="checkedPanel">
+      <h2>What was checked</h2>
+      <ul id="checked" class="plainlist"></ul>
+      <div id="unreadFlows" hidden>
+        <h3>Flows that could not be looked into</h3>
+        <ul id="unreadFlowList" class="plainlist"></ul>
+      </div>
+    </div>
+
+    <div class="panel" id="notCheckedPanel">
+      <h2>What this did not check</h2>
+      <ul id="notChecked"></ul>
+    </div>
+
+    <details class="panel notes" id="notesPanel" hidden>
+      <summary>Technical details</summary>
+      <div id="tech"></div>
+    </details>
+  </section>
+
+  <p class="footer" id="footer">Read-only: this page only reads from your org and never changes anything. Nothing about the user is saved.</p>
+</main>
+<script type="module" src="leaver-check.js"></script>
+</body>
+</html>
