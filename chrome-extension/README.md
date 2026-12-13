@@ -4,7 +4,7 @@
 
 A Chrome extension with tools that only read your org by default: **Compare profiles, permission sets or groups**, **User access summary and
 comparison**, **What broke since yesterday?**, **Einstein Activity Capture (email and calendar)**, **Territory & role hierarchy**, **Why can a user see this record?**, **All fields of this record**, **Where is it used?**, **Field list for Excel**,
-**Page details for a ticket**, **Error Tracer: read a debug log**, **Where does a user get this permission?**, **Who has this permission?**, **Why can't this user log in?**, **Will this email be delivered?** and
+**Page details for a ticket**, **Error Tracer: read a debug log**, **Where does a user get this permission?**, **Who has this permission?**, **Why can't this user log in?**, **What breaks if this person leaves?**, **Will this email be delivered?** and
 **Search the Setup Audit Trail**, **Why does this case have this owner?** and **Did everything reach production?**. Three developer tools, **Run a query (SOQL)**, **Import or update records** and **What changed recently, with package.xml**, are off until you turn on "Show developer tools in the menu" in Settings.
 
 It works in any org you can log in to. It uses the Salesforce login you already have in the
@@ -60,6 +60,9 @@ Where does a user get this permission?:
 
 Why can't this user log in?:
 - A user says "I can't log in": is the user inactive, frozen or locked out, was the last attempt refused for login hours, IP address, a wrong password, an unfinished verification or single sign-on, and what should I do?
+
+What breaks if this person leaves?:
+- Before I deactivate Pat, what will stop working (scheduled jobs, dashboards, integrations, approvals) and what needs a new owner (reports, queues, default owners, flows, open records)?
 
 Will this email be delivered?:
 - Which sender addresses will Salesforce not send from, because their domain is not verified, and which flows and email alerts use them?
@@ -498,6 +501,21 @@ Not read: the org's own trusted IP ranges and lockout settings, whether the user
 Try it: `python dev/dev_server.py --no-org`, then open
 <http://127.0.0.1:8765/tools/login-check/login-check.html?demo=1>. The demo has twenty-three made-up users (frozen and locked-out ones to try the Unfreeze and Unlock buttons with `&changes=1` on the address; inactive, frozen, locked, wrong password, outside login hours, IP not allowed, verification not finished, single sign-on, fixed since a failure, nothing found, privileged, unreadable, a system user, a program that was refused, a failure five weeks ago, only programs signing in, a background sign-in newer than a person's failure) and a list of things to try.
 
+## What breaks if this person leaves?
+
+Use it before you deactivate someone. Pick the user (active or inactive) and press **Find what depends on them**. It reads the org (nothing is changed, nothing is saved) and gives two lists. Each line says what it is, why it matters and where to change it (a Setup path in words, with an "Open in Setup" link where the address is certain).
+
+- **Will stop working:** scheduled jobs they own (finished jobs are not listed), dashboards that run as them, connected apps with a saved sign-in of theirs and programs that signed in as them in the last 30 days (they stop when the person is deactivated), approval requests waiting on them, email services that run as them, single sign-on providers that register new users as them, and case escalation entries that notify them.
+- **Needs a new owner:** active people who report to them or named them as delegated approver, queues where they are the only direct member, sites that give them guest records, the default case owner and automated case user, email-to-case routing owners, their open cases, unconverted leads, open opportunities, accounts, contacts, open tasks and upcoming events (counts), active flows that name them by Id or username, and active case and lead assignment rule entries and case escalation reassignments that go to them.
+
+The headline counts both lists. With nothing found it says **Nothing found in what was checked.** and still lists what was checked and what was not: this is never an all-clear. If a part could not be read (for example you lack access to it) it says **Could not be checked: <reason>** and the answer is **Not a full answer**; so it is if you press **Stop** while the flows are read, if flows from installed packages cannot be looked into, or if a person's program sign-ins come in more than 2,000 different kinds (Salesforce answers at most 2,000 groups of the summary; every sign-in is counted otherwise). If Salesforce will not give the app names, the page says so and tells programs apart by how they signed in. **What this did not check** is always shown: scheduled report emails and report subscriptions, dashboard subscriptions, the default workflow user and the default lead owner (Salesforce does not let the page read them), other settings, records of other objects (only the objects named above are counted), Apex, custom metadata and formulas, approval processes that name them, private folders, flows that name them only by email, and inactive rules. Salesforce's own deactivation check stops on some of these (for example the default owner of guest records), one at a time; this page lists them together.
+
+**Copy for a ticket** copies the person, both lists, what was checked and what was not. **Download CSV** has one row per finding (group, kind, what, details, why it matters, where to change it) and note rows for what was not checked; a file from an incomplete answer has `-not-complete` in its name.
+
+What it reads (GET and `SELECT` only, plus the fixed read of case and lead assignment rules and case escalation rules that "Why does this case have this owner?" also uses): `User`, `CronTrigger`, `Dashboard`, `OauthToken`, `LoginHistory`, `ProcessInstanceWorkitem`, `EmailServicesAddress`, `AuthProvider`, `GroupMember`, `Site`, the Tooling `CaseSettings`, `COUNT()` of owned records, the active flows and their contents. It needs access to these (View Setup and Configuration, and Manage Users for Login History, is normal); a part you cannot read is named, not hidden.
+
+Try it: `python dev/dev_server.py --no-org`, then open <http://127.0.0.1:8765/tools/leaver-check/leaver-check.html?demo=1>. Pat Example has one of every kind, Sam Sample has nothing found, Alex Demo has reads that failed.
+
 ## Will this email be delivered?
 
 Salesforce no longer sends email from a sender address whose domain is not verified (Salesforce Help article 005316090, "Spring '26 Email-Sending Domain Verification Requirement"). A blocked email gives no error on screen; Setup > Email Logs shows "550 5.7.1 Delivery not authorized, message discarded". This page lists every sending domain of the org (org-wide addresses, active users' addresses, email alerts, flows), marks each one, and names the flows and email alerts that use the ones that are not verified. **It checks the setup. It does not know whether an email was delivered.**
@@ -784,7 +802,7 @@ push it by policy.
    ticket"), **Error Tracer: read a debug log** ("See what failed, where and for which user, from a
    debug log") and **Where does a user get this permission?** ("Find every profile, permission set and group that
    gives a user one permission"), **Who has this permission?** ("List every active user who has one permission, and
-   how each one gets it"), **Why can't this user log in?** ("Find out why a user cannot sign in (inactive, frozen, locked, login hours, IP address, verification) and what to do"), **Will this email be delivered?** ("Find the sender addresses Salesforce will not send from because their domain is not verified, and the flows and email alerts that use them") and **Search the Setup Audit Trail** ("Find who changed what in Setup, without
+   how each one gets it"), **Why can't this user log in?** ("Find out why a user cannot sign in (inactive, frozen, locked, login hours, IP address, verification) and what to do"), **What breaks if this person leaves?** ("Before you deactivate someone, list what stops working (scheduled jobs, dashboards, integrations, approvals) and what needs a new owner"), **Will this email be delivered?** ("Find the sender addresses Salesforce will not send from because their domain is not verified, and the flows and email alerts that use them") and **Search the Setup Audit Trail** ("Find who changed what in Setup, without
    downloading a file") and **Why does this case have this owner?** ("Find out why a case went to its owner or queue: owner history, assignment rule, flows and Omni-Channel"), and **Did everything reach production?** ("After a go-live, compare two orgs and list the flows, validation rules, scheduled jobs and custom fields that did not arrive or arrived switched off"). On any other tab the buttons are greyed out; go to a Salesforce tab and click the icon again.
    The record button reads the record Id from the address of the tab. On a Salesforce tab with no
    record open it stays enabled, says "Open a record first", and the page opens with an empty record
@@ -1292,7 +1310,7 @@ one again, or press **Show all tools**, to bring it back. Each change saves at o
 **Change the order.** The menu lists the tools in the order Settings shows them. Moves stay inside a group: a developer tool moves only among developer tools, and the first and last tool of each group have that arrow switched off. Press the up or down arrow beside a tool to move it
 one place (the arrow stays under your keyboard focus, so you can press it again), or drag a row to a new place. The default order is:
 Compare profiles, permission sets or groups, User access summary and comparison, What broke since yesterday?, Territory & role hierarchy, Did everything reach production?, Why can a user see this record?, All fields of this record,
-Where is it used?, Field list for Excel, Where does a user get this permission?, Who has this permission?, Why can't this user log in?, Will this email be delivered?, Search the Setup Audit Trail, Why does this case have this owner?,
+Where is it used?, Field list for Excel, Where does a user get this permission?, Who has this permission?, Why can't this user log in?, What breaks if this person leaves?, Will this email be delivered?, Search the Setup Audit Trail, Why does this case have this owner?,
 Einstein Activity Capture (email and calendar), Page details for a ticket, Error Tracer: read a debug log. The developer group has three tools so far: Run a query (SOQL), Import or update records and What changed recently, with package.xml. **Put tools back in the default order** returns both groups to it and does not change which tools are on
 or off. Tools you have turned off still show in Settings, so you can move them and turn them back on.
 
@@ -1438,6 +1456,8 @@ Each tool has its own folder under `tools/`: `<tool>.html/.js/.css` is the page,
 | `tools/email-check/email-check.*` | The "Will this email be delivered?" page (html, js, extra css on top of `shared/pack.css`) |
 | `tools/email-check/email-check-logic.js`, `-senders.js`, `-read.js`, `-demo.js` | Domain checks and the answer, the sender of a flow step or alert, the reads (GET and `SELECT` only), the made-up demo org |
 | `tools/who-grants/who-grants-read.js` | Reads the user's assignments, groups, parts, muting sets and the object or field permissions for one permission (GET and `SELECT` only; the newest API version for this page only) |
+| `tools/leaver-check/leaver-check.*`, `leaver-check-logic.js`, `leaver-check-read.js`, `leaver-check-demo.js` | The "What breaks if this person leaves?" page, its pure logic (findings, headline, copy, CSV), the reads (SELECT and the fixed rule read only) and the made-up demo org |
+| `shared/rule-xml.js` | `parseAssignmentRules` and `parseEscalationRules`: the Metadata API rule answers as plain rules (case routing re-exports them) |
 | `tools/what-broke/what-broke.*`, `what-broke-logic.js`, `what-broke-read.js`, `what-broke-sections.js`, `what-broke-flows.js`, `what-broke-jobs.js`, `what-broke-loads.js`, `what-broke-stopped.js`, `what-broke-deploys.js`, `what-broke-logins.js`, `what-broke-approvals.js`, `what-broke-limits.js`, `what-broke-quiet.js`, `what-broke-viewer.js`, `what-broke-demo.js`, `shared/login-words.js` (also used by login-check), `shared/current-user.js` (also used by Page details) | The "What broke since yesterday?" page: the frame (period, answer, copy, CSV, the section contract) and one small module per section; the demo is a made-up org behind the same reads. GET and SELECT only |
 | `tools/who-has/who-has.*` | The "Who has this permission?" page (html, js, extra css on top of `shared/pack.css`, `shared/user-picker.css` and `shared/permission-pages.css`) |
 | `tools/who-has/who-has-logic.js` | Turns what was read into the people, the places, what is not counted, the counts, the "at least" / "up to" / "about" wording and the caveats (groups being recalculated, session activation not known), the CSV and the copy text. Pure, no browser APIs |

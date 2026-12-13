@@ -36,6 +36,7 @@ They use the Salesforce login you already have. They are read-only unless you tu
 - **Error Tracer: read a debug log**: see what failed, where and for which user.
 - **Where does a user get this permission?**: find every profile, permission set and group that gives a user one permission.
 - **Why can't this user log in?**: find out why a user cannot sign in (inactive, frozen, locked, login hours, IP address, verification) and what to do. With "Allow changes to Salesforce" on, it can also unfreeze or unlock that user.
+- **What breaks if this person leaves?**: before you deactivate someone, list what stops working (scheduled jobs, dashboards, integrations, approvals) and what needs a new owner (reports, queues, default owners, flows, open records). It lists what it did not check too.
 - **Who has this permission?**: list every active user who has one permission, and how each one gets it.
 - **Will this email be delivered?**: find the sender addresses Salesforce will not send from because their domain is not verified, and the flows and email alerts that use them. It checks the setup; it does not know whether an email was delivered.
 - **Search the Setup Audit Trail**: find who changed what in Setup, without downloading a file.

@@ -90,6 +90,12 @@ export const TOOLS = [
     description: "Find out why a user cannot sign in (inactive, frozen, locked, login hours, IP address, verification) and what to do",
   },
   {
+    id: "leaver-check",
+    page: "tools/leaver-check/leaver-check.html",
+    title: "What breaks if this person leaves?",
+    description: "Before you deactivate someone, list what stops working (scheduled jobs, dashboards, integrations, approvals) and what needs a new owner",
+  },
+  {
     id: "email-check",
     page: "tools/email-check/email-check.html",
     title: "Will this email be delivered?",

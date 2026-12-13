@@ -25,6 +25,7 @@ export const FEEDBACK_TOOLS = {
   errors: "Error Tracer: read a debug log (extension)",
   grants: "Where does a user get this permission? (extension)",
   login: "Why can't this user log in? (extension)",
+  leaver: "What breaks if this person leaves? (extension)",
   has: "Who has this permission? (extension)",
   email: "Will this email be delivered? (extension)",
   audit: "Search the Setup Audit Trail (extension)",
