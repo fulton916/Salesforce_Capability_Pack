@@ -1177,7 +1177,7 @@ Sales': records owned by role 'UK Service' and the roles below it are shared wit
 (Read/Write)", then a line saying the owner matches (or does not, or could not be checked), then the usual steps of how the
 user reaches that role or group. Several that fit are all listed ("one of these 2 rules"). None that fits keeps the old
 wording, says "no matching rule found" and, on its own line, why and where to look in Setup > Sharing Settings. A rule to the
-same group at another access level is listed too, never hidden. When several rules fit, none fits, or the one rule that fits says the record does not match, one more line says "The rule or the record may have changed since this share was made, or Salesforce may still be updating its shares." (once per route, also in the copied text; never on a clean single match or a "may match"). Rules store picklist values by label and record types by name,
+same group at another access level is listed too, never hidden. When several rules fit, none fits, or the one rule that fits says the record does not match, one more line says "The rule or the record may have changed since this share was made, or Salesforce may still be updating its shares." (once per route, also in the copied text; never on a clean single match or a "may match"). On those same outcomes the page also looks in the Setup Audit Trail (last 24 hours, one read) for a sharing recalculation that started and has no finish yet. If it finds one, that line is replaced by a specific one, for example "Salesforce started recalculating sharing rules for Account at 14:05 today and the Setup Audit Trail shows no finish yet, so its shares may still be catching up." If the Audit Trail cannot be read, the old line stays and a note says so. Rules store picklist values by label and record types by name,
 and territories as "model.territory"; the page maps these through the object's field list and says "does not match" only when
 it is certain, otherwise "may match". Anything that cannot be
 worked out (a date compared by size, a territory owner, a group inside a group, a guest rule) is "may match" or "not
@@ -1320,7 +1320,8 @@ record's share table (`AccountShare`, `OpportunityShare`, `CaseShare`, `LeadShar
 `<Object>__Share` for custom objects, `<Object>Share` otherwise; the parent and access field names
 come from describe), for a Case or Opportunity with an account also the account's `AccountShare` rows,
 the account owner and the owner's role settings, and `AccountTeamMember`, `Group`, `GroupMember`, `UserRole`, `Territory2` (active model),
-`UserTerritory2Association`, `ObjectTerritory2Association`, `PermissionSetAssignment`,
+`UserTerritory2Association`, `ObjectTerritory2Association`, `PermissionSetAssignment`, `SetupAuditTrail`
+(only the sharing recalculation entries of the last 24 hours, and only when a share row comes from a sharing rule),
 `PermissionSetGroup`, `ObjectPermissions`, `UserRecordAccess`, the team member objects and `COUNT()`
 of child records. The groups a user is in are worked out upward, level by level, with a visited set
 and a depth cap of 10, so loops cannot hang it.
