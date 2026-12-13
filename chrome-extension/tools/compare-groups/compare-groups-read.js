@@ -30,7 +30,12 @@ export const SETUP_TYPES = {
   ApexClass: { label: "Apex class", sobject: "ApexClass", name: "Name", ns: "NamespacePrefix" },
   ApexPage: { label: "Visualforce page", sobject: "ApexPage", name: "Name", ns: "NamespacePrefix" },
   CustomPermission: { label: "Custom permission", sobject: "CustomPermission", name: "DeveloperName", ns: "NamespacePrefix", display: "MasterLabel", desc: "Description" },
-  TabSet: { label: "App", sobject: "AppMenuItem", id: "ApplicationId", name: "Name", ns: "NamespacePrefix", display: "Label" },
+  // Apps: AppMenuItem names standard apps as namespace "standard" (so "standard__Sales"). Tooling CustomApplication gives the same
+  // names (checked live: the same 32 of 55 and 61 of 90 apps), so it is only a second source for when AppMenuItem is refused or misses one.
+  TabSet: {
+    label: "App", sobject: "AppMenuItem", id: "ApplicationId", name: "Name", ns: "NamespacePrefix", display: "Label",
+    also: [{ sobject: "CustomApplication", tooling: true, name: "DeveloperName", ns: "NamespacePrefix", display: "Label" }],
+  },
   ConnectedApplication: { label: "Connected app", sobject: "ConnectedApplication", name: "Name" },
   NamedCredential: { label: "Named credential", sobject: "NamedCredential", name: "DeveloperName", ns: "NamespacePrefix" },
   ExternalCredential: { label: "External credential", sobject: "ExternalCredential", name: "DeveloperName", ns: "NamespacePrefix" },
@@ -139,34 +144,29 @@ async function nameSetup(api, records, warnings, idKeys = null) {
     const spec = SETUP_TYPES[type];
     const typeLabel = spec?.label || humanize(type);
     const names = {};
-    let reason = spec ? "" : "this tool does not read names for this kind of item";
+    let reason = "";
+    let failed = false;
     if (spec) {
-      const idField = spec.id || "Id";
-      const read = async (withDesc) => {
-        const cols = [...new Set([idField, spec.name, spec.ns, spec.display, withDesc ? spec.desc : null, ...(spec.cols || [])].filter(Boolean))];
-        for (const part of chunk(ids, ID_CHUNK)) {
-          const soql = `SELECT ${cols.join(", ")} FROM ${spec.sobject} WHERE ${idField} IN (${part.map(soqlString).join(", ")})`;
-          const { records: recs } = await api.query(soql, { tooling: !!spec.tooling });
-          for (const rec of recs) {
-            names[rec[idField].slice(0, 15)] = {
-              name: spec.nameOf ? spec.nameOf(rec) : qualified(spec.ns && rec[spec.ns], rec[spec.name]),
-              label: spec.display ? tidy(rec[spec.display]) || null : null,
-              description: withDesc && spec.desc ? tidy(rec[spec.desc]) || null : null,
-            };
-          }
-        }
-      };
-      try {
+      // The main source first; a second source (spec.also) only for the Ids still unnamed. A refused source is kept as the reason.
+      const errors = [];
+      for (const src of [spec, ...(spec.also || [])]) {
+        const todo = ids.filter((id) => !names[id.slice(0, 15)]);
+        if (!todo.length) break;
         try {
-          await read(true);
+          try {
+            await readNames(api, src, todo, names, true);
+          } catch (e) {
+            // A description is a bonus: if the org refuses that column, the names must still come through.
+            if (!src.desc || e?.status === 401) throw e;
+            await readNames(api, src, todo, names, false);
+          }
         } catch (e) {
-          // A description is a bonus: if the org refuses that column, the names must still come through.
-          if (!spec.desc || e?.status === 401) throw e;
-          await read(false);
+          errors.push(e.message);
         }
-      } catch (e) {
-        reason = e.message;
       }
+      // A reason only counts if some Id is still unnamed after every source was tried.
+      reason = ids.some((id) => !names[id.slice(0, 15)]) ? errors[0] || "" : "";
+      failed = !!reason;
     }
     let unnamed = 0;
     for (const id of ids) {
@@ -180,15 +180,31 @@ async function nameSetup(api, records, warnings, idKeys = null) {
         if (idKeys) idKeys[id.slice(0, 15)] = `${type}|${id}`;
       }
     }
-    if (unnamed) {
+    // An item nobody could name (not an error: Salesforce does not list it for this user) is kept by Id and marked byId; the
+    // comparison says what it did about it. Only a read that FAILED is a warning.
+    if (unnamed && failed) {
       const noun = `${spec ? lowerFirst(typeLabel) : typeLabel.toLowerCase()}${unnamed === 1 ? "" : "s"}`;
-      warnings.push(
-        `${unnamed} ${noun} could not be named in this org, so ${unnamed === 1 ? "it is" : "they are"} listed by Id, which differs between orgs.` +
-        `${reason ? ` (${reason})` : ""}`
-      );
+      warnings.push(`Could not read the names of ${unnamed} ${noun} (${reason}), so ${unnamed === 1 ? "it is" : "they are"} listed by Id.`);
     }
   }
   return out;
+}
+
+/** Read the names of `ids` from one source into `names` (keyed by the Id's first 15 characters). */
+async function readNames(api, spec, ids, names, withDesc) {
+  const idField = spec.id || "Id";
+  const cols = [...new Set([idField, spec.name, spec.ns, spec.display, withDesc ? spec.desc : null, ...(spec.cols || [])].filter(Boolean))];
+  for (const part of chunk(ids, ID_CHUNK)) {
+    const soql = `SELECT ${cols.join(", ")} FROM ${spec.sobject} WHERE ${idField} IN (${part.map(soqlString).join(", ")})`;
+    const { records: recs } = await api.query(soql, { tooling: !!spec.tooling });
+    for (const rec of recs) {
+      names[rec[idField].slice(0, 15)] = {
+        name: spec.nameOf ? spec.nameOf(rec) : qualified(spec.ns && rec[spec.ns], rec[spec.name]),
+        label: spec.display ? tidy(rec[spec.display]) || null : null,
+        description: withDesc && spec.desc ? tidy(rec[spec.desc]) || null : null,
+      };
+    }
+  }
 }
 
 async function setupRecords(api, parentIds, extra = "") {
