@@ -100,7 +100,8 @@ It never deletes old releases; that cleanup stays manual.
 ## Tests
 
 Run from the package folder: `python tests/run_tests.py` (Python packages), `node tests/run_tests.mjs`
-(`chrome-extension`). All packages from the repo root:
+(`chrome-extension`). For one extension tool: `node tests/run_tests.mjs <word>` runs only the test files
+whose name contains the word. All packages from the repo root:
 
 ```bash
 for d in sf-country-state-codes sf-safe-translation-push sf-territory-export \
