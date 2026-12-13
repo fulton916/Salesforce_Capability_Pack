@@ -18,10 +18,14 @@ the result.
 
 ## What to check
 
-1. **Tests.** Run the tests for the changed area, then the package's full offline suite once, and
-   read the output:
+1. **Tests.** In round 1, run the changed package's full offline suite once, and read the output:
    - Python packages: `python tests/run_tests.py` (needs `openpyxl`)
    - chrome-extension: `node tests/run_tests.mjs`
+   If the change sits outside any package (root docs, `.claude/` files), the changed package's
+   suite is the `chrome-extension` suite, because its tests read the root docs. If a change
+   touches two packages, round 1 runs each changed package's suite once.
+   In later rounds (a fix after a FAIL or a bar loss), run only the tests for what the fix touched.
+   Never run another package's suite or the all-packages loop; CI runs those.
    If a test fails only in the full run, check it once against main in a temporary worktree
    before you rerun anything. If main fails the same way, report it as not from this change.
 2. **The change itself.** Read `git diff`. Check each acceptance criterion one by one. Look for

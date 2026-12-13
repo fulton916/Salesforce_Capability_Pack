@@ -22,11 +22,13 @@ manager. Do that task, nothing more.
    change, do not edit it. Put the exact change in your report under "Deferred edits", so the
    manager can record it.
 3. Add or update offline tests for what you change. Use synthetic data only.
-4. Run tests. While you work, run only the tests for the area you changed (the test files for the
-   files you changed and the areas they feed), and say which test files you ran. Once, before you
-   report, run the package's full offline suite:
-   - Python packages: `python tests/run_tests.py` (needs `openpyxl`)
-   - chrome-extension: `node tests/run_tests.mjs`
+4. Run tests. Run only the tests for what you changed (the test files for the files you changed
+   and the areas they feed), and say which test files you ran:
+   - chrome-extension: `node tests/run_tests.mjs <word>` runs the test files whose name contains
+     the word
+   - Python package: `python tests/run_tests.py` in the one package you changed (needs `openpyxl`)
+   Never run another package's tests, or the all-packages loop. The tester runs the package's full
+   suite once, and CI runs everything.
    For a page, do one quick look: one width, demo mode, to see that it renders and the console
    has no errors. Start your own dev server with a free `--port` (for example 8766 or higher)
    unless the brief gives one. Stop only the server you started; never kill another process on
