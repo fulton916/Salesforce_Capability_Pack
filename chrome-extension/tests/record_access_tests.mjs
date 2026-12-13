@@ -11,7 +11,7 @@ import path from "node:path";
 import { SfApi, SalesforceError } from "../shared/sfconn.js";
 import { recordIdFromUrl } from "../shared/recordid.js";
 import { looksLikeId, to18, explain, toPlainText, sfLabelFor, causeInfo, owdText, sfLevel, shareLevel, exactFirst, givesText } from "../tools/record-access/record-access-logic.js";
-import { terrBare } from "../tools/record-access/record-access-sharing.js";
+import { terrBare, openRecalcs, recalcSentence, recalcWhen } from "../tools/record-access/record-access-sharing.js";
 import { parseCriteria, checkRule, neededFields } from "../tools/record-access/record-access-rules.js";
 import { readRecordContext, readRecordAccess, readMemberRoles, readUserById, withRetry, withLimit, createReadCache, clearRecordFacts, MAX_IN_FLIGHT } from "../tools/record-access/record-access-read.js";
 
@@ -1205,7 +1205,7 @@ export async function run(test) {
   // ---------- reading from the org ----------
 
   /** A fake org: describe, describeGlobal and a few tables that SELECTs are answered from. */
-  function fakeOrg({ failOn = [], meta = newMeta() } = {}) {
+  function fakeOrg({ failOn = [], meta = newMeta(), audit = [] } = {}) {
     const log = [];
     const inList = (q) => [...(q.match(/IN \(([^)]*)\)/)?.[1] || "").matchAll(/'([^']*)'/g)].map((m) => m[1]);
     const groupsTable = [
@@ -1225,6 +1225,7 @@ export async function run(test) {
     };
     const route = (q) => {
       if (failOn.some((re) => re.test(q))) return { fail: "INSUFFICIENT_ACCESS", code: "INSUFFICIENT_ACCESS" };
+      if (/FROM SetupAuditTrail/.test(q)) return audit;
       if (/FROM RestrictionRule/.test(q)) return [];
       if (/FROM EntityDefinition/.test(q)) return [{ InternalSharingModel: "Private", ExternalSharingModel: "Private" }];
       if (/FROM Account WHERE Id/.test(q)) return [{ Id: ID.rec, Name: "Contoso (sample)", OwnerId: ID.maria }];
@@ -3002,6 +3003,139 @@ export async function run(test) {
     assert.ok(res.notes.some((n) => /^Sharing rules for Account could not be read \(your user does not have the permission/.test(n)));
     await readRecordAccess(api, ctx, [{ id: ID.alice, name: "Alice Smith" }], { cache });
     assert.equal(meta.calls.length, 2, "asked again next time");
+  });
+
+  // ---------- an unfinished sharing recalculation (issue 98) ----------
+
+  const NOW = new Date(2026, 11, 13, 16, 0, 0);
+  const at = (h, m, sec = 0, day = 13) => new Date(2026, 11, day, h, m, sec).toISOString();
+  const aud = (action, display, created) => ({ action, display, created });
+  const OPEN1 = { read: true, error: "", open: [{ kind: "object", what: "Account", started: at(14, 5) }] };
+  const ruleFor = (recalc, items) => ruleFacts({ ...rulesFor("Account", items), recalc });
+  const stepsAt = (f) => { const res = explain(f); return { steps: res.users[0].routes[0].steps, notes: res.notes }; };
+  const NOTE_UNREAD = "The Setup Audit Trail could not be read, so the page did not check whether a sharing recalculation is still running.";
+  const SENT1 = "Salesforce started recalculating sharing rules for Account at 14:05 today and the Setup Audit Trail shows no finish yet, so its shares may still be catching up.";
+
+  await test("recalculation: starts and completions are paired by kind and by the text after the colon", () => {
+    const S = "recalcSharingRuleStart", C = "recalcSharingRuleComplete", SS = "recalcSingleSharingRuleStart", SC = "recalcSingleSharingRuleComplete";
+    // same second = done; the completion listed before its start (newest first) = done
+    assert.deepEqual(openRecalcs([aud(S, "Initiated sharing rule recalculation: Account", at(14, 5, 3)), aud(C, "Completed sharing rule recalculation: Account", at(14, 5, 3))]), []);
+    assert.deepEqual(openRecalcs([aud(C, "Completed sharing rule recalculation: Account", at(14, 5, 3)), aud(S, "Initiated sharing rule recalculation: Account", at(14, 5, 3))]), []);
+    // a start with no completion is open
+    assert.deepEqual(openRecalcs([aud(S, "Initiated sharing rule recalculation: Account", at(14, 5))]), [{ kind: "object", what: "Account", started: at(14, 5) }]);
+    // two objects, one open
+    const two = openRecalcs([
+      aud(C, "Completed sharing rule recalculation: Account", at(14, 9)), aud(S, "Initiated sharing rule recalculation: Account", at(14, 5)),
+      aud(S, "Initiated sharing rule recalculation: Account Plan", at(14, 6)),
+    ]);
+    assert.deepEqual(two.map((o) => o.what), ["Account Plan"]);
+    // a completion for another object does not close it; a single-rule completion does not close an all-rules start
+    assert.equal(openRecalcs([aud(S, "Initiated sharing rule recalculation: Account", at(14, 5)), aud(C, "Completed sharing rule recalculation: Case", at(14, 6))]).length, 1);
+    assert.equal(openRecalcs([aud(S, "Initiated sharing rule recalculation: Account", at(14, 5)), aud(SC, "Completed Case Criteria Rule recalculation: Account", at(14, 6))]).length, 1);
+    // single rule: key is the rule's name
+    const single = openRecalcs([aud(SS, "Initiated Case Criteria Rule recalculation: Smart Order Case Sharing", at(14, 5)), aud(SS, "Initiated Case Owner Rule recalculation: Other Rule", at(14, 6)), aud(SC, "Completed Case Owner Rule recalculation: Other Rule", at(14, 7))]);
+    assert.deepEqual(single, [{ kind: "rule", what: "Smart Order Case Sharing", started: at(14, 5) }]);
+    // no colon: the family alone is the key; a completion with no start is ignored; an earlier completion does not close a later start
+    assert.deepEqual(openRecalcs([aud(S, "Initiated sharing rule recalculation", at(14, 5))]).map((o) => o.what), [""]);
+    assert.deepEqual(openRecalcs([aud(S, "Initiated sharing rule recalculation", at(14, 5)), aud(C, "Completed sharing rule recalculation", at(14, 6))]), []);
+    assert.deepEqual(openRecalcs([aud(C, "Completed sharing rule recalculation: Account", at(14, 6))]), []);
+    assert.equal(openRecalcs([aud(C, "Completed sharing rule recalculation: Account", at(14, 4)), aud(S, "Initiated sharing rule recalculation: Account", at(14, 5))]).length, 1);
+    // other actions and the Salesforce date style (+0000) are handled
+    assert.deepEqual(openRecalcs([aud("changedUserEmail", "x: y", at(1, 1)), aud(S, "Initiated sharing rule recalculation: Account", "2026-12-13T14:05:00.000+0000")]).length, 1);
+    assert.deepEqual(openRecalcs(null), []);
+  });
+
+  await test("recalculation: the time is in the person's local time, plain", () => {
+    assert.equal(recalcWhen(at(14, 5), NOW), "14:05 today");
+    assert.equal(recalcWhen(at(23, 50, 0, 12), NOW), "23:50 yesterday");
+    assert.equal(recalcWhen(at(9, 3, 0, 10), NOW), "09:03 on 10 Dec");
+    assert.equal(recalcSentence(OPEN1, NOW), SENT1);
+    assert.equal(recalcSentence({ read: false, open: [{ kind: "object", what: "Account", started: at(14, 5) }] }, NOW), "");
+    assert.equal(recalcSentence({ read: true, open: [] }, NOW), "");
+    assert.equal(recalcSentence(undefined, NOW), "");
+    assert.equal(recalcSentence({ read: true, open: [{ kind: "rule", what: "Smart Order Case Sharing", started: at(14, 5) }] }, NOW),
+      "Salesforce started recalculating the sharing rule 'Smart Order Case Sharing' at 14:05 today and the Setup Audit Trail shows no finish yet, so its shares may still be catching up.");
+    const five = { read: true, open: ["A", "B", "C", "D", "E"].map((w, i) => ({ kind: i === 1 ? "rule" : "object", what: w, started: at(14, i) })) };
+    assert.equal(recalcSentence(five, NOW),
+      "Salesforce started recalculating sharing rules for A (at 14:00 today), the sharing rule 'B' (at 14:01 today), sharing rules for C (at 14:02 today) and 2 more, and the Setup Audit Trail shows no finish for them yet, so shares may still be catching up.");
+  });
+
+  await test("recalculation: an open one replaces the generic sentence on each uncertain outcome, in the same place", () => {
+    const eq = [{ field: "Region__c", op: "equals", value: "East" }];
+    const desc = { fields: { region__c: { name: "Region__c", label: "Region", type: "string", picklist: [] } }, recordTypes: [] };
+    const none = stepsAt(ruleFor(OPEN1, [])).steps;
+    assert.equal(none[2], SENT1); assert.equal(hints(none), 0);
+    assert.match(none[1], /^No sharing rules were found for Account/);
+    const owner = stepsAt(ruleFor(OPEN1, [ownerRule("O", "Other", side("role", "UK_Rep"), side("group", "UK_Sales"))])).steps;
+    assert.equal(owner[2], SENT1);
+    const lvl = stepsAt(ruleFor(OPEN1, [ownerRule("E", "Edit rule", side("role", "UK_Rep"), TO_EMEA, "Edit")])).steps;
+    assert.ok(lvl.includes(SENT1) && hints(lvl) === 0);
+    const crit = stepsAt({ ...ruleFor(OPEN1, [critRule("C", "Criteria C", TO_EMEA, eq)]), sharing: { ...rulesFor("Account", [critRule("C", "Criteria C", TO_EMEA, eq)]), recalc: OPEN1, values: { Account: { Region__c: "West" } }, describes: { Account: desc } } }).steps;
+    assert.ok(crit.includes(SENT1) && hints(crit) === 0, "the one rule says the record does not match");
+    const two = stepsAt(ruleFor(OPEN1, [ownerRule("A", "Rule A", side("role", "UK_Rep"), TO_EMEA), ownerRule("B", "Rule B", side("roleAndSubordinates", "Sales_Director"), TO_EMEA)])).steps;
+    assert.equal(two[1], SENT1, "several fit: same position as the generic sentence");
+    assert.ok(!two[0].includes("catching up"), "never in the headline");
+    // the copied text carries it
+    assert.match(toPlainText(explain(ruleFor(OPEN1, []))), /Salesforce started recalculating sharing rules for Account at 14:05 today/);
+  });
+
+  await test("recalculation: a clean single match or a may-match never gets the sentence", () => {
+    const clean = stepsAt(ruleFor(OPEN1, [ownerRule("UK", "UK to EMEA", side("role", "UK_Rep"), TO_EMEA)]));
+    assert.ok(!clean.steps.join("|").includes("catching up") && !clean.steps.join("|").includes("Audit Trail"));
+    assert.ok(!clean.notes.includes(NOTE_UNREAD));
+    const may = stepsAt(ruleFor(OPEN1, [ownerRule("T", "Terr", side("territory", "North"), TO_EMEA)]));
+    assert.ok(!may.steps.join("|").includes("catching up"));
+  });
+
+  await test("recalculation: not read gives the generic sentence and one note; read with nothing open gives the generic sentence and no note", () => {
+    for (const recalc of [undefined, { read: false, error: "boom", open: [] }]) {
+      const r = stepsAt(ruleFor(recalc, []));
+      assert.equal(hints(r.steps), 1);
+      assert.equal(r.notes.filter((n) => n === NOTE_UNREAD).length, 1);
+    }
+    const ok = stepsAt(ruleFor({ read: true, error: "", open: [] }, []));
+    assert.equal(hints(ok.steps), 1);
+    assert.ok(!ok.notes.includes(NOTE_UNREAD));
+    // a clean match with no read: no note (nothing uncertain was shown)
+    assert.ok(!stepsAt(ruleFor(undefined, [ownerRule("UK", "UK to EMEA", side("role", "UK_Rep"), TO_EMEA)])).notes.includes(NOTE_UNREAD));
+  });
+
+  await test("recalculation: the reader asks with one SELECT, only when a Rule row exists and rules were read; a failure is soft", async () => {
+    const xml = (inner) => `<?xml version="1.0"?><soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns="http://soap.sforce.com/2006/04/metadata"><soapenv:Body><readMetadataResponse><result><records><fullName>Account</fullName>${inner}</records></result></readMetadataResponse></soapenv:Body></soapenv:Envelope>`;
+    const audit = [
+      { Action: "recalcSharingRuleComplete", Display: "Completed sharing rule recalculation: Case", CreatedDate: "2026-12-13T09:01:00.000+0000" },
+      { Action: "recalcSharingRuleStart", Display: "Initiated sharing rule recalculation: Case", CreatedDate: "2026-12-13T09:00:00.000+0000" },
+      { Action: "recalcSharingRuleStart", Display: "Initiated sharing rule recalculation: Account", CreatedDate: "2026-12-13T09:05:00.000+0000" },
+    ];
+    const o = fakeOrg({ meta: newMeta(xml("")), audit });
+    const ctx = await readRecordContext(o.api, ID.rec);
+    const f = await readRecordAccess(o.api, ctx, [{ id: ID.alice, name: "Alice Smith" }]);
+    const qs = o.log.filter((l) => /SetupAuditTrail/.test(l.q || ""));
+    assert.equal(qs.length, 1);
+    assert.match(qs[0].q, /^SELECT Action, Display, CreatedDate FROM SetupAuditTrail WHERE CreatedDate >= \d{4}-\d\d-\d\dT[\d:.]+Z AND Action IN \('recalcSharingRuleStart', 'recalcSharingRuleComplete', 'recalcSingleSharingRuleStart', 'recalcSingleSharingRuleComplete'\) ORDER BY CreatedDate DESC LIMIT 200$/);
+    assert.ok(o.log.every((l) => l.method === "GET"));
+    assert.equal(f.sharing.recalc.read, true);
+    assert.deepEqual(f.sharing.recalc.open.map((x) => [x.kind, x.what]), [["object", "Account"]]);
+    // a second read asks again (nothing is kept)
+    const cache = createReadCache();
+    await readRecordAccess(o.api, ctx, [{ id: ID.alice, name: "Alice Smith" }], { cache });
+    await readRecordAccess(o.api, ctx, [{ id: ID.alice, name: "Alice Smith" }], { cache });
+    assert.equal(o.log.filter((l) => /SetupAuditTrail/.test(l.q || "")).length, 3);
+    // the read fails: soft
+    const bad = fakeOrg({ meta: newMeta(xml("")), failOn: [/FROM SetupAuditTrail/] });
+    const f2 = await readRecordAccess(bad.api, await readRecordContext(bad.api, ID.rec), [{ id: ID.alice, name: "Alice Smith" }]);
+    assert.equal(f2.sharing.recalc.read, false);
+    assert.ok(f2.warnings.some((w) => /^Setup Audit Trail \(sharing recalculation\): /.test(w)));
+    assert.equal(explain(f2).verdict, "Alice Smith can edit this record.");
+    // no Rule row: no audit read. Rules not readable (permission fault): no audit read either
+    const none = fakeOrg({ meta: newMeta(xml("")) });
+    const orig = none.api.fetch;
+    none.api.fetch = async (u, op) => (/FROM AccountShare/.test(decodeURIComponent(u)) ? { ok: true, status: 200, text: async () => JSON.stringify({ done: true, totalSize: 1, records: [{ UserOrGroupId: ID.maria, AccountAccessLevel: "All", RowCause: "Owner" }] }) } : orig(u, op));
+    await readRecordAccess(none.api, await readRecordContext(none.api, ID.rec), [{ id: ID.alice, name: "Alice Smith" }]);
+    assert.equal(none.log.filter((l) => /SetupAuditTrail/.test(l.q || "")).length, 0);
+    const fault = fakeOrg();
+    await readRecordAccess(fault.api, await readRecordContext(fault.api, ID.rec), [{ id: ID.alice, name: "Alice Smith" }]);
+    assert.equal(fault.log.filter((l) => /SetupAuditTrail/.test(l.q || "")).length, 0);
   });
 
   await test("sharing rules: the page and the demo (a named rule shows; made-up names only)", () => {

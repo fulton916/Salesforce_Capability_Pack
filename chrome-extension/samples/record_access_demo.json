@@ -275,6 +275,11 @@
  "notes": [],
  "warnings": [],
  "sharing": {
+  "recalc": {
+   "read": true,
+   "error": "",
+   "open": []
+  },
   "rules": {
    "Account": {
     "read": true,

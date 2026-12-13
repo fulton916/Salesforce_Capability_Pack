@@ -190,11 +190,72 @@ export function fromText(rule, noun, env) {
 /** One plain sentence, only on the uncertain outcomes (several rules fit, none fits, the one rule says the record does not match). */
 export const RULE_MAY_HAVE_CHANGED = "The rule or the record may have changed since this share was made, or Salesforce may still be updating its shares.";
 
+// ---------- an unfinished sharing recalculation (read from the Setup Audit Trail) ----------
+
+const RECALC_KINDS = {
+  recalcSharingRuleStart: { family: "object", start: true }, recalcSharingRuleComplete: { family: "object", start: false },
+  recalcSingleSharingRuleStart: { family: "rule", start: true }, recalcSingleSharingRuleComplete: { family: "rule", start: false },
+};
+export const RECALC_ACTIONS = Object.keys(RECALC_KINDS);
+const stamp = (iso) => Date.parse(String(iso || "").replace(/([+-]\d\d)(\d\d)$/, "$1:$2"));
+
+/** From Setup Audit Trail rows ({action, display, created}): the recalculations that started and have no completion yet.
+ *  Key = all-rules or single-rule + the text after the first ": " in the display (the object label, or the rule's name).
+ *  A start is open when no completion with the same key is dated the same second or later. Completions with no start are ignored.
+ *  Returns [{kind: "object"|"rule", what, started}], oldest first. */
+export function openRecalcs(rows) {
+  const done = new Map(); // key -> latest completion time
+  const starts = [];
+  for (const r of rows || []) {
+    const info = RECALC_KINDS[r?.action];
+    const t = stamp(r?.created);
+    if (!info || Number.isNaN(t)) continue;
+    const disp = String(r.display || "");
+    const i = disp.indexOf(": ");
+    const what = i >= 0 ? disp.slice(i + 2).trim() : "";
+    const key = `${info.family}|${what}`;
+    if (info.start) starts.push({ key, kind: info.family, what, started: r.created, t });
+    else done.set(key, Math.max(done.get(key) ?? -Infinity, t));
+  }
+  const seen = new Set();
+  const open = [];
+  for (const s of starts.sort((a, b) => a.t - b.t)) {
+    if ((done.get(s.key) ?? -Infinity) >= s.t || seen.has(s.key)) continue;
+    seen.add(s.key);
+    open.push({ kind: s.kind, what: s.what, started: s.started });
+  }
+  return open;
+}
+
+const pad = (n) => String(n).padStart(2, "0");
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+/** "14:05 today", "14:05 yesterday" or "14:05 on 12 Dec", in the person's local time. */
+export function recalcWhen(iso, now = new Date()) {
+  const d = new Date(stamp(iso));
+  if (Number.isNaN(d.getTime())) return "an unknown time";
+  const hm = `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  const day = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+  const diff = Math.round((day(now) - day(d)) / 86400000);
+  return diff === 0 ? `${hm} today` : diff === 1 ? `${hm} yesterday` : `${hm} on ${d.getDate()} ${MONTHS[d.getMonth()]}`;
+}
+
+/** The plain sentence that replaces RULE_MAY_HAVE_CHANGED when a recalculation has started and not finished; "" when none is open. */
+export function recalcSentence(recalc, now = new Date()) {
+  const open = recalc?.read ? recalc.open || [] : [];
+  if (!open.length) return "";
+  const item = (o) => (o.kind === "rule" ? (o.what ? `the sharing rule '${o.what}'` : "a sharing rule") : o.what ? `sharing rules for ${o.what}` : "sharing rules");
+  if (open.length === 1) return `Salesforce started recalculating ${item(open[0])} at ${recalcWhen(open[0].started, now)} and the Setup Audit Trail shows no finish yet, so its shares may still be catching up.`;
+  const shown = open.slice(0, 3).map((o) => `${item(o)} (at ${recalcWhen(o.started, now)})`);
+  const more = open.length > 3 ? ` and ${open.length - 3} more` : "";
+  return `Salesforce started recalculating ${shown.join(", ")}${more}, and the Setup Audit Trail shows no finish for them yet, so shares may still be catching up.`;
+}
+
 const ruleName = (r) => `'${r.label || r.devName}'`;
 
 /** The words for a route: {lead, extra}. `lead` replaces "Shared by a sharing rule with <group>"; `extra` are further steps.
  *  prefix: "Shared" or "The account is shared". toLabel: the row's group in words. noun: "cases", "accounts" ... */
-export function ruleWords(res, { prefix, toLabel, noun, env, objectLabel, onAccount, level }) {
+export function ruleWords(res, { prefix, toLabel, noun, env, objectLabel, onAccount, level, recalc, now }) {
+  const hint = recalcSentence(recalc, now) || RULE_MAY_HAVE_CHANGED;
   const likely = res.candidates.filter((c) => c.state !== "no");
   const ruledOut = res.candidates.filter((c) => c.state === "no");
   const where = onAccount ? "the account" : "the record";
@@ -222,7 +283,8 @@ export function ruleWords(res, { prefix, toLabel, noun, env, objectLabel, onAcco
     if (ruledOut.length) listed.push(`Ruled out: ${ruledOut.map((c) => ruleName(c.rule)).join(", ")} (${where} does not match their conditions)`);
     return {
       lead: `${prefix} by a sharing rule with ${toLabel} (${lvl(likely[0])}). It is one of these ${likely.length} rules, and Salesforce's share row does not say which`,
-      extra: [RULE_MAY_HAVE_CHANGED, ...listed, ...otherText, ...extra],
+      extra: [hint, ...listed, ...otherText, ...extra],
+      uncertain: true,
     };
   }
   const reason = res.total
@@ -234,6 +296,7 @@ export function ruleWords(res, { prefix, toLabel, noun, env, objectLabel, onAcco
     : `No sharing rules were found for ${objectLabel}`;
   return {
     lead: `${prefix} by a sharing rule with ${toLabel} (no matching rule found)`,
-    extra: [`${reason}. Look in Setup > Sharing Settings, under the ${objectLabel} sharing rules`, RULE_MAY_HAVE_CHANGED, ...ruledOut.map((c) => `${ruleName(c.rule)}: ${c.text}`), ...otherText, ...extra],
+    extra: [`${reason}. Look in Setup > Sharing Settings, under the ${objectLabel} sharing rules`, hint, ...ruledOut.map((c) => `${ruleName(c.rule)}: ${c.text}`), ...otherText, ...extra],
+    uncertain: true,
   };
 }
