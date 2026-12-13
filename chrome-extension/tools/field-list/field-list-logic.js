@@ -24,7 +24,7 @@ export const NO_DESCRIPTION = "No description";
 
 export const STANDARD_NOTE = "Standard field (Salesforce keeps no description for it)";
 
-export const REQUIRED_NOTE = "Required means the field itself cannot be left empty when a record is saved, whichever way it comes in (a page, an import or the API). It is not counted when Salesforce fills the field in by itself when a record is created (for example the owner, which becomes the person creating it) or for a checkbox (it is always checked or unchecked). Page layouts and validation rules can make more fields required; this page does not look at them.";
+export const REQUIRED_NOTE = "Required means the field itself cannot be left empty when a record is saved, whichever way it comes in (a page, an import or the API). It is not counted when Salesforce fills the field in by itself when a record is created (for example the owner, which becomes the person creating it) or for a checkbox (it is always checked or unchecked). A custom field marked Required in Setup that also has a default value is counted and says \"Yes (has a default)\": it cannot be left empty, but a new record gets the default. Page layouts and validation rules can make more fields required; this page does not look at them.";
 export const PICKLIST_NOTE = "Picklist values are the ones Salesforce's description of the object lists, for all record types together; values that only some record types offer are not told apart. Salesforce leaves inactive values out (checked in one developer org: a value that had been made inactive was not listed), so inactive values are not shown. For a dependent picklist the page names the controlling field; it does not say which value belongs to which controlling value.";
 export const DEFINITION_NOTE = "Description, last change and data sensitivity come from Salesforce's field definition list, help text and everything else from the object's own description. Salesforce records no description or change date for its standard fields, so their Description stays empty (the Description note says \"Standard field\"; only custom fields can be listed as having no description) and their last change says \"Not recorded by Salesforce\". A Description that could not be read is empty too, and its Description note says \"Could not be read\".";
 export const TIME_NOTE = (tz) => `Times are in your time zone${tz ? ` (${tz})` : ""}; the heading of the last-change column names it, on the page and in the file.`;
@@ -95,8 +95,14 @@ export function typeInfo(f) {
 /** Required in the sense of REQUIRED_NOTE: Salesforce does not accept an empty value on a field you can fill in, and does not fill it in itself
  *  on create (`defaultedOnCreate`, such as OwnerId). A checkbox is never empty. */
 export function isRequired(f) {
-  return f.nillable === false && f.createable === true && f.type !== "boolean" && f.defaultedOnCreate !== true;
+  if (f.nillable !== false || f.createable !== true || f.type === "boolean") return false;
+  // A custom field Setup marks Required is `nillable: false` also when it has a default value (then `defaultedOnCreate` is true as well; checked live: a required
+  // text field with the default value formula "x"). Only Salesforce's own fields that it fills in itself (OwnerId) are left out.
+  return f.custom === true || f.defaultedOnCreate !== true;
 }
+
+/** True for a required custom field that has a default value, so an empty value is filled in with the default when a record is created. */
+export const requiredHasDefault = (f) => isRequired(f) && f.custom === true && f.defaultedOnCreate === true;
 
 // ---------- picklist values ----------
 
@@ -212,7 +218,7 @@ function fromField(obj, f, byName, defs) {
     object: obj.api, objectLabel: obj.label,
     label: String(f.label || f.name), api: f.name,
     typeText: t.text, family: t.family,
-    required: isRequired(f),
+    required: isRequired(f), requiredDefault: requiredHasDefault(f),
     description: descriptionOf(defs, entry, partOf),
     helpText: help,
     picklist: pick,
@@ -228,12 +234,29 @@ function fromField(obj, f, byName, defs) {
   };
 }
 
+// The type of a field only the definition list has, in the same words as the other rows. The list's own `DataType` text ("Lookup(Campaign)") is translated into the
+// language of the org ("Reference(Campagne)" in a French one), so it is never used; the columns used are ValueTypeId (checked live: id, boolean, string, double, integer,
+// date, datetime, time, address ...), ExtraTypeInfo, ReferenceTo and IsCalculated, which are not translated. ValueTypeId does not tell a text from a picklist, so a
+// "string" is shown as "Text or picklist" and is not put in the Text choice. What cannot be worked out is "Other".
+const VALUE_TYPE = { boolean: "boolean", date: "date", datetime: "datetime", time: "time", double: "double", integer: "int", long: "long", address: "address", location: "location", base64: "base64" };
+
+/** `{text, family}` of a definition entry (see `definitionsFrom`), from the columns that are not translated; never the raw `DataType`. */
+export function definitionType(entry) {
+  const vt = String(entry.valueType || "").toLowerCase();
+  const targets = Array.isArray(entry.referenceTo) ? entry.referenceTo.filter((t) => typeof t === "string" && /^\w+$/.test(t)) : [];
+  if (entry.calculated) return { text: "Calculated", family: "Calculated" };
+  if (vt === "id") return targets.length ? typeInfo({ type: "reference", referenceTo: targets, extraTypeInfo: entry.extraTypeInfo }) : typeInfo({ type: "id" });
+  if (VALUE_TYPE[vt]) return typeInfo({ type: VALUE_TYPE[vt] });
+  if (vt === "string") return { text: "Text or picklist", family: "Other" };
+  return { text: "Other", family: "Other" };
+}
+
 function fromDefinition(obj, entry) {
   return {
     key: `${obj.api}.${entry.api}`,
     object: obj.api, objectLabel: obj.label,
     label: String(entry.label || entry.api), api: entry.api,
-    typeText: String(entry.dataType || "Unknown"), family: "Other",
+    typeText: definitionType(entry).text, family: definitionType(entry).family,
     required: null,
     description: String(entry.description ?? "").trim() ? { state: "value", text: String(entry.description) } : { state: "empty", text: "" },
     helpText: "",
@@ -267,14 +290,23 @@ export function sortRows(rows) {
   return rows.slice().sort((a, b) => order.get(a.object) - order.get(b.object) || collator.compare(a.label, b.label) || collator.compare(a.api, b.api));
 }
 
-/** Entries of a FieldDefinition read as `{api, label, dataType, description, lastModifiedDate, lastModifiedBy, sensitivity}`, keyed by lower-case API name. */
+/** The targets of a ReferenceTo value: the data API answers `{"referenceTo": ["Campaign"]}` (an object, or its text); anything else is an empty list. */
+function referenceTargets(v) {
+  let x = v;
+  if (typeof x === "string") { try { x = JSON.parse(x); } catch { return []; } }
+  const list = x && typeof x === "object" && !Array.isArray(x) ? x.referenceTo : x;
+  return Array.isArray(list) ? list.map(String) : [];
+}
+
+/** Entries of a FieldDefinition read as `{api, label, valueType, extraTypeInfo, referenceTo, calculated, description, lastModifiedDate, lastModifiedBy, sensitivity}`, keyed by lower-case API name. */
 export function definitionsFrom(records) {
   const byName = new Map();
   for (const r of records || []) {
     const api = String(r.QualifiedApiName || "");
     if (!api) continue;
     byName.set(api.toLowerCase(), {
-      api, label: r.Label, dataType: r.DataType, description: r.Description, lastModifiedDate: r.LastModifiedDate,
+      api, label: r.Label, valueType: r.ValueTypeId, extraTypeInfo: r.ExtraTypeInfo, referenceTo: referenceTargets(r.ReferenceTo), calculated: r.IsCalculated === true,
+      description: r.Description, lastModifiedDate: r.LastModifiedDate,
       lastModifiedBy: r.LastModifiedBy?.Name || "", sensitivity: r.SecurityClassification,
     });
   }
@@ -299,6 +331,17 @@ export function descriptionNote(row) {
   return { text: row.custom ? NO_DESCRIPTION : STANDARD_NOTE, kind: "quiet" };
 }
 
+/** A name cut into pieces where a line may break on the page: after "_" and "/", between a lower-case letter or digit and a capital ("BillingGeocodeAccuracy"
+ *  -> "Billing", "Geocode", "Accuracy") and before the last capital of a run of capitals that starts a word ("DandBCompany" -> "Dand", "B", "Company"). Joined again the
+ *  pieces are exactly the text; the page puts a `wbr` between them, so a name breaks only there and never inside a piece. */
+export function breakPieces(text) {
+  const s = String(text ?? "");
+  return s ? s.split(/(?<=[_\/])|(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])/) : [];
+}
+
+/** The time zone as the page shows it in the column heading: "America/New York" (the underscores of the zone name are spaces, so a line breaks there or after "/"). The file keeps the real name. */
+export const zoneOnPage = (tz) => String(tz ?? "").replace(/_/g, " ");
+
 /** The pieces of the Object cell on the page: the label, and the API name only when it is a different word. */
 export const objectCellParts = (row) => (row.objectLabel === row.object ? [row.objectLabel] : [row.objectLabel, row.object]);
 
@@ -308,7 +351,7 @@ export function helpCell(row) {
 }
 
 export function requiredWords(row) {
-  return row.required === null ? "Not known" : row.required ? "Yes" : "No";
+  return row.required === null ? "Not known" : row.required ? (row.requiredDefault ? "Yes (has a default)" : "Yes") : "No";
 }
 
 const pad2 = (n) => String(n).padStart(2, "0");

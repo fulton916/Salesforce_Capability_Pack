@@ -9,7 +9,7 @@ import { issueUrl, FEEDBACK_TOOLS, versionText } from "../../shared/feedback.js"
 import { readObjectList, readFields, readCounts, plainProblem } from "./field-list-read.js";
 import {
   FAMILIES, REQUIRED_NOTE, PICKLIST_NOTE, DEFINITION_NOTE, TIME_NOTE, searchTerms, filterRows, facetCounts, countLine, noDescriptionNote,
-  summaryLine, problemList, matchObjects, pickContextObject, descriptionCell, descriptionNote, STANDARD_NOTE, objectCellParts, helpCell, lastChangedTitle, requiredWords, lastChangedCell, controllerText,
+  summaryLine, problemList, matchObjects, pickContextObject, descriptionCell, descriptionNote, STANDARD_NOTE, objectCellParts, helpCell, lastChangedTitle, requiredWords, lastChangedCell, breakPieces, zoneOnPage, controllerText,
   fieldsCsv, fieldsTsv, fieldTable, splitNote, csvFileName,
   countCell, countSummary, noValuesNote, COUNT_WHO_NOTE, COUNT_COST_NOTE, COUNT_RULE_NOTE,
 } from "./field-list-logic.js";
@@ -41,6 +41,13 @@ function el(tag, attrs = {}, ...children) {
   }
   for (const c of children.flat()) if (c !== null && c !== undefined && c !== false) n.append(c instanceof Node ? c : document.createTextNode(String(c)));
   return n;
+}
+
+/** Text with places a line may break (`wbr`, made as DOM nodes, never HTML): the text is cut by `breakPieces`, so a long name breaks between its parts, not inside one. */
+function soft(text) {
+  const out = [];
+  breakPieces(text).forEach((piece, i) => { if (i) out.push(document.createElement("wbr")); out.push(piece); });
+  return out;
 }
 
 let manifestVersion = "";
@@ -266,11 +273,11 @@ function headRow() {
     const th = el("th", { class: `c-${id}` });
     const m = id === "lastchanged" || id === "count" ? /^(.*?) (\(.*\))$/.exec(c) : null;
     if (!m) { th.textContent = c; return th; }
-    // The time zone goes on its own line and may break only after a "/" or "_", never inside a word.
+    // The time zone goes on its own line and breaks only after a "/" or at a space (the "_" of the name shows as a space on the page).
     th.append(m[1]);
     if (id === "count") { th.append(el("span", { class: "zone", text: m[2] })); return th; }
     const zone = el("span", { class: "zone" });
-    m[2].split(/(?<=[\/_])/).forEach((piece, i) => { if (i) zone.append(document.createElement("wbr")); zone.append(piece); });
+    zoneOnPage(m[2]).split(/(?<=\/)/).forEach((piece, i) => { if (i) zone.append(document.createElement("wbr")); zone.append(piece); });
     th.append(zone);
     return th;
   }));
@@ -296,7 +303,7 @@ function picklistCell(row) {
   const p = row.picklist;
   const td = el("td", { class: "c-picklistvalues" });
   if (!p) return td;
-  if (p.controller) td.append(el("div", { class: "quiet small", text: controllerText(p.controller) }));
+  if (p.controller) td.append(el("div", { class: "quiet small" }, soft(controllerText(p.controller))));
   if (!p.count) { td.append(el("span", { class: "quiet", text: "No values" })); return td; }
   const words = p.values.map(p.word);
   const body = el("span", { text: words.slice(0, PICKS_SHOWN).join("; ") + (p.count > PICKS_SHOWN ? "; ..." : "") });
@@ -316,7 +323,7 @@ function picklistCell(row) {
 
 /** On the page the note sits in the Description cell, shorter than in the CSV (the "What to know" fold has the full wording). */
 function pageNote(dn) {
-  return dn.text === STANDARD_NOTE ? "Standard field: no description in Salesforce" : dn.text;
+  return dn.text === STANDARD_NOTE ? "Standard field" : dn.text;
 }
 
 function countTd(row) {
@@ -335,15 +342,15 @@ function rowEl(row, multi) {
   const lc = lastChangedCell(row, TZ);
   const required = requiredWords(row);
   return el("tr", { class: row.custom ? "custom" : "" },
-    multi ? el("td", { class: "c-object" }, objectCellParts(row).map((t, i) => (i === 0 ? t : el("span", { class: "api", text: t })))) : null,
+    multi ? el("td", { class: "c-object" }, objectCellParts(row).map((t, i) => (i === 0 ? t : el("span", { class: "api" }, soft(t))))) : null,
     el("td", { class: "c-field" },
       el("strong", { text: row.label }),
-      el("span", { class: "api", text: row.api }),
+      el("span", { class: "api" }, soft(row.api)),
       row.custom ? el("span", { class: "tag", text: "Custom" }) : null,
       row.partOf ? el("span", { class: "quiet small", text: ` Part of ${row.partOf}` }) : null,
       row.definitionOnly ? el("span", { class: "quiet small", text: " Only in Salesforce's field definition list, not in the object description" }) : null),
-    el("td", { class: "c-type", text: row.typeText }),
-    el("td", { class: required === "Yes" ? "c-required yes" : "c-required", text: required }),
+    el("td", { class: "c-type" }, soft(row.typeText)),
+    el("td", { class: required.startsWith("Yes") ? "c-required yes" : "c-required", text: required }),
     el("td", { class: "c-description" }, d.text ? clipped(d.text, d.kind) : el("div", { class: `cell descnote ${dn.kind}`, text: pageNote(dn) })),
     el("td", { class: "c-helptext" }, clipped(h.text, h.kind)),
     picklistCell(row),

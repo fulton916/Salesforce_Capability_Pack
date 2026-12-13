@@ -11,6 +11,8 @@
 //  - FieldDefinition (data API, filtered by EntityDefinition.QualifiedApiName) gives Description, LastModifiedDate, LastModifiedBy.Name and
 //    SecurityClassification for custom fields, and null for standard fields; it does NOT list compound parts or many system fields
 //    (User has 192 described fields and 76 definitions), and has a few the describe lacks (UserRecordAccessId);
+//  - for a field only FieldDefinition lists (UserRecordAccessId on five objects, Lead.CampaignId; 6 of 6 seen were lookups) the type is built from ValueTypeId,
+//    ExtraTypeInfo, ReferenceTo and IsCalculated (not translated); DataType is not asked for, because it comes back in the org's language ("Reference(Campagne)");
 //  - FieldDefinition does not support queryMore, so one object per query (a whole answer comes back in one batch);
 //  - the Tooling API's FieldDefinition also lists hidden internal fields the describe does not, so it is not used.
 //
@@ -51,7 +53,7 @@ export async function readObjectList(api) {
 /** The FieldDefinition rows of one object: `{state: "ok", byName}` or `{state: "failed", problem, raw}`. A partial answer counts as failed. */
 export async function readDefinitions(api, objectApi) {
   if (!isApiName(objectApi)) return { state: "failed", problem: "The object name is not a plain API name.", raw: objectApi };
-  const soql = "SELECT QualifiedApiName, Label, DataType, Description, LastModifiedDate, LastModifiedBy.Name, SecurityClassification"
+  const soql = "SELECT QualifiedApiName, Label, ValueTypeId, ExtraTypeInfo, ReferenceTo, IsCalculated, Description, LastModifiedDate, LastModifiedBy.Name, SecurityClassification"
     + ` FROM FieldDefinition WHERE EntityDefinition.QualifiedApiName = ${soqlString(objectApi)}`;
   try {
     const r = await api.query(soql);
