@@ -959,7 +959,7 @@ export async function run(test) {
   await test("docs: no tool count in the prose or package.json, and CLAUDE.md has the Adding a tool checklist", () => {
     const words = /\b(?:eleven|twelve|thirteen|fourteen|ten|nine|eight)\s+(?:read-only\s+)?(?:tools|buttons|pages)\b/i;
     const repoFile = (...p) => readFileSync(path.join(here, "..", "..", ...p), "utf-8");
-    for (const [name, text] of [["README.md", repoFile("README.md")], ["CLAUDE.md", repoFile("CLAUDE.md")], ["chrome-extension/README.md", read("README.md")], ["chrome-extension/CLAUDE.md", read("CLAUDE.md")], ["package.json", read("package.json")]]) {
+    for (const [name, text] of [["README.md", repoFile("README.md")], ["CLAUDE.md", repoFile("CLAUDE.md")], ["chrome-extension/README.md", read("README.md")], ["chrome-extension/CLAUDE.md", read("CLAUDE.md")], ["package.json", read("package.json")], ...readdirSync(ext("docs", "tools")).map((n) => [`chrome-extension/docs/tools/${n}`, read(`docs/tools/${n}`)])]) {
       assert.ok(!words.test(text), `${name} spells out a tool count`);
     }
     const guide = read("CLAUDE.md");

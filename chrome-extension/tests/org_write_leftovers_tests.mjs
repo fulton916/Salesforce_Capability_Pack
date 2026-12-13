@@ -368,7 +368,7 @@ export async function run(test) {
       const line = text.split("\n").find((l) => /^- `chrome-extension`.*Allow changes to Salesforce/.test(l));
       assert.ok(line && /Tools that offer a change can save it only while the person has turned on/.test(line) && !/read-only (against the org )?unless/.test(line), f);
     }
-    const ext = read("CLAUDE.md");
+    const ext = read("docs", "tools", "record-access.md");
     assert.ok(!/It is the only place a request method is set \(/.test(ext) && /apart from the fixed saves in `shared\/org-write\.js`/.test(ext));
     const readme = read("README.md");
     assert.match(readme, /anything else gets 405 \(except the change panel's saves, and only when the server was started with `--allow-changes`/);

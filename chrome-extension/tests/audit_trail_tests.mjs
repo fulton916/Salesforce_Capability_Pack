@@ -1940,7 +1940,7 @@ ${x.meta.hay}`;
     // The docs say the same, per choice.
     const readme = read(ext("README.md"));
     assert.ok(readme.includes("does not look at who made the change"), "README states the rule per choice");
-    assert.ok(/per choice|for each choice/i.test(read(ext("CLAUDE.md"))), "CLAUDE.md states the rule per choice");
+    assert.ok(/per choice|for each choice/i.test(read(ext("docs", "tools", "audit-trail.md"))), "docs/tools/audit-trail.md states the rule per choice");
   });
 
   // ===== smooth with a lot of data =====
