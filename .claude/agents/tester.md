@@ -18,9 +18,12 @@ the result.
 
 ## What to check
 
-1. **Tests.** Run the package's offline tests and read the output:
+1. **Tests.** Run the tests for the changed area, then the package's full offline suite once, and
+   read the output:
    - Python packages: `python tests/run_tests.py` (needs `openpyxl`)
    - chrome-extension: `node tests/run_tests.mjs`
+   If a test fails only in the full run, check it once against main in a temporary worktree
+   before you rerun anything. If main fails the same way, report it as not from this change.
 2. **The change itself.** Read `git diff`. Check each acceptance criterion one by one. Look for
    edge cases the tests miss: empty input, very large orgs (thousands of fields), namespaced
    names, missing permissions, a group whose Status is not Updated.
@@ -32,6 +35,7 @@ the result.
    - Open `http://127.0.0.1:<port>/tools/compare-groups/compare-groups.html?demo=1` (or `?dev=1` for the live org) in the
      browser pane. Use the page as a non-technical admin would: pick two groups with the search
      box, compare, open each tab, search, switch "Only differences / Everything", download.
+     Look at every view, mode, switch and tab the page has, not only the first.
    - Check the console for errors, light and dark mode, and two desktop window sizes: a wide window
      (about 1280px) and a smaller laptop window (about 1024px). The extension is used on desktop Chrome
      only, so phone widths are not checked.
