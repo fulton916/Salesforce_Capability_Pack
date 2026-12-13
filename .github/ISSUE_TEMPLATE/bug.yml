@@ -37,6 +37,7 @@ body:
         - Run a query (SOQL) (extension)
         - Import or update records (extension)
         - What changed recently, with package.xml (extension)
+        - Check a flow for common problems (extension)
         - Extension menu / other
         - sf-country-state-codes
         - sf-safe-translation-push

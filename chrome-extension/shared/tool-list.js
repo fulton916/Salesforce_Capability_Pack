@@ -157,4 +157,11 @@ export const TOOLS = [
     description: "List the components changed in a period (and by whom), tick the ones you want, and copy a package.xml with their names",
     group: "developer",
   },
+  {
+    id: "flow-check",
+    page: "tools/flow-check/flow-check.html",
+    title: "Check a flow for common problems",
+    description: "Find risky steps in one flow or in all active flows: records changed inside a loop, steps with no path for errors, record Ids typed in, old API versions and missing descriptions",
+    group: "developer",
+  },
 ];

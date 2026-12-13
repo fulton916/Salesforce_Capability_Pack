@@ -5,7 +5,7 @@
 A Chrome extension with tools that only read your org by default: **Compare profiles, permission sets or groups**, **User access summary and
 comparison**, **What broke since yesterday?**, **Einstein Activity Capture (email and calendar)**, **Territory & role hierarchy**, **Why can a user see this record?**, **All fields of this record**, **Where is it used?**, **Field list for Excel**,
 **Page details for a ticket**, **Error Tracer: read a debug log**, **Where does a user get this permission?**, **Who has this permission?**, **Why can't this user log in?**, **What breaks if this person leaves?**, **Will this email be delivered?** and
-**Search the Setup Audit Trail**, **Why does this case have this owner?** and **Did everything reach production?**. Three developer tools, **Run a query (SOQL)**, **Import or update records** and **What changed recently, with package.xml**, are off until you turn on "Show developer tools in the menu" in Settings.
+**Search the Setup Audit Trail**, **Why does this case have this owner?** and **Did everything reach production?**. Four developer tools, **Run a query (SOQL)**, **Import or update records**, **What changed recently, with package.xml** and **Check a flow for common problems**, are off until you turn on "Show developer tools in the menu" in Settings.
 
 It works in any org you can log in to. It uses the Salesforce login you already have in the
 browser, so there is nothing to set up in the org. It only reads, unless you turn on **Allow changes to Salesforce** in Settings (off by default, see below). Four tools use it: **All fields of this record** can change a value that is not on the page layout, the developer tool **Import or update records** can correct many records, or create new ones, from a file, **Why can't this user log in?** can unfreeze or unlock the user it shows, and **Einstein Activity Capture (email and calendar)** can add the people on its Add list to one configuration (not tried in a real org yet).
@@ -410,6 +410,25 @@ A developer tool (turn on "Show developer tools in the menu" in Settings), for t
 - A kind that could not be read, or was read in part, is listed with the reason, and the page never says nothing changed while one is missing.
 
 Try it without an org: <http://127.0.0.1:8765/tools/recent-changes/recent-changes.html?demo=1> (a made-up org with every name trap, a kind that cannot be read and one read in part).
+
+## Check a flow for common problems
+
+A developer tool (turn on "Show developer tools in the menu" in Settings), for people who build flows: find risky steps before users do. It reads the contents of one flow, or of every active flow, and runs five checks of its own. Read-only: GET only, nothing changed, nothing saved.
+
+1. **Choose a flow.** Search by label or API name and pick one (an active flow is read at its active version, a flow that is not active at its latest version), or press **Check all active flows**. Progress is shown ("Read 12 of 100 flows") and **Stop** ends the run: the flows not read are named and counted.
+2. **Read the findings.** Flows with the most problems come first. Each finding names the step (its kind, label and API name), says what is wrong, **why it matters** and **what to do**, in plain words. A kind of problem with many steps (for example 30 steps with no path for errors) is folded under one heading. Filter by kind of problem or by flow name. **Open in Flow Builder** is shown only when the page was opened from a Salesforce tab.
+3. **Download.** **Download all results (CSV for Excel)** has one row per finding, one row for each flow read with no findings ("No problems found by these five checks"), one row for each flow that could not be checked (with the reason), and one for each flow not read because you pressed Stop. Every flow's API version is in the file.
+
+**The five checks.**
+- *Records read or changed inside a loop.* A Get, Create, Update or Delete Records step that runs once for each item of a loop. The page follows every connector of the flow (decisions, default paths, go-to connectors, error paths), so a step reached through a decision counts. A step counts as inside the loop only if it is on a path that comes back to the loop: a step after the loop ends does not, and neither does an error-logging step that ends the flow (it runs once). An error path that goes back to the loop is reported as running for each item that fails. Nested loops work; the finding names the loop (and the outer one).
+- *Step with no path for errors.* A Get, Create, Update or Delete Records step, an Action or an Apex plug-in call with no path for errors. It is not checked for flows that run before a record is saved or deleted, or for Process Builder processes and orchestrations; the page says so for each such flow.
+- *Record Id typed into the flow.* A typed value, formula, text template or screen text with something that looks like a record Id. An 18-character value counts only if its ending is right for the first 15 characters and a digit is among the first 3; a 15-character value only if it has a digit among the first 3, a "0" as the 6th character and a letter. The finding says "looks like" and shows the value and where it sits. Names, labels, references and merge fields are never read. A doubtful value is left out, so an unusual 15-character Id may be missed.
+- *Old API version.* Flagged when the flow's API version is 9 or more versions behind the newest the org offers (about three years), and always when it is below 50.0. If the page cannot ask Salesforce for the newest version, it says so, flags only flows below 50.0, and never calls the others fine.
+- *No description.* The flow version has no description.
+
+**What it will not do.** A flow it cannot look inside (flows from installed packages return no contents; the list shows how many) is listed as "Could not be checked" with the reason and counted apart, never as having no problems. A check that could not be made for a flow is said under that flow. "No problems found" is only said for flows that were read, and always "by these five checks". It does not check whether a flow does what you want, other versions of a flow, typed values that are not Ids, or changes made by Apex or subflows a loop calls.
+
+Try it without an org: <http://127.0.0.1:8765/tools/flow-check/flow-check.html?demo=1> (a made-up org with nested loops, typed Ids, a flow that runs before save, installed-package flows that cannot be read, and a flow whose read fails).
 
 ## Field list for Excel
 
@@ -1311,7 +1330,7 @@ one again, or press **Show all tools**, to bring it back. Each change saves at o
 one place (the arrow stays under your keyboard focus, so you can press it again), or drag a row to a new place. The default order is:
 Compare profiles, permission sets or groups, User access summary and comparison, What broke since yesterday?, Territory & role hierarchy, Did everything reach production?, Why can a user see this record?, All fields of this record,
 Where is it used?, Field list for Excel, Where does a user get this permission?, Who has this permission?, Why can't this user log in?, What breaks if this person leaves?, Will this email be delivered?, Search the Setup Audit Trail, Why does this case have this owner?,
-Einstein Activity Capture (email and calendar), Page details for a ticket, Error Tracer: read a debug log. The developer group has three tools so far: Run a query (SOQL), Import or update records and What changed recently, with package.xml. **Put tools back in the default order** returns both groups to it and does not change which tools are on
+Einstein Activity Capture (email and calendar), Page details for a ticket, Error Tracer: read a debug log. The developer group has four tools so far: Run a query (SOQL), Import or update records, What changed recently, with package.xml and Check a flow for common problems. **Put tools back in the default order** returns both groups to it and does not change which tools are on
 or off. Tools you have turned off still show in Settings, so you can move them and turn them back on.
 
 - Hiding a tool only removes it from the menu. It changes nothing in Salesforce and does not stop anyone opening the tool.
@@ -1474,6 +1493,10 @@ Each tool has its own folder under `tools/`: `<tool>.html/.js/.css` is the page,
 | `tools/recent-changes/recent-changes-logic.js` | The period, filters, groups, ticks, the package.xml text, the CSV and the honest wording. Pure |
 | `tools/recent-changes/recent-changes-read.js` | Reads each kind (GET only, through `SfApi`, at the org's newest API version) and the lookups and exact names it needs |
 | `tools/recent-changes/recent-changes-demo.js` | The made-up org behind `?demo=1` |
+| `tools/flow-check/flow-check.*` | The "Check a flow for common problems" page (html, js, extra css on top of `shared/pack.css`) |
+| `tools/flow-check/flow-check-logic.js` | The five checks, the connector graph, the findings, the summary and the CSV. Pure |
+| `tools/flow-check/flow-check-read.js` | Reads the list of flows, the newest API version and each flow's contents (GET only, through `SfApi`, using `shared/flows-read.js`) |
+| `tools/flow-check/flow-check-demo.js`, `samples/flow_check_demo.json` | The made-up org behind `?demo=1` (invented flows) |
 | `tools/import-records/import-records.*` | The "Import or update records" page (html, js, extra css on top of `shared/pack.css` and `shared/change-panel.css`) |
 | `tools/import-records/import-records-logic.js` | Reading pasted text and files, matching columns, the date and number questions, every cell to a value, the check of every row, the result of every row, the downloads. Pure |
 | `tools/import-records/import-records-read.js` | The object list, the description of one object, and which Ids exist (GET only, 100 Ids per query) |
