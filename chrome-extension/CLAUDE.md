@@ -23,7 +23,7 @@ People "Load unpacked" this folder: `manifest.json` sits directly inside it.
 manifest.json, menu.html, menu.js    the toolbar menu
 settings.html, settings.js           the Settings page (manifest `options_ui`): turn tools on or off in the menu, and set their order
 shared/        the code several tools share (see `docs/tools/files.md`, "The shared/ entry of the layout block")
-tools/<tool>/  one folder per tool: compare-groups, user-access, eac, hierarchy, go-live-check, record-access, record-fields, flow-usage, field-list, who-grants, who-has, login-check, leaver-check, email-check, audit-trail, case-routing, page-details, error-tracer, query, import-records, recent-changes, flow-check, what-broke
+tools/<tool>/  one folder per tool: compare-groups, user-access, eac, hierarchy, go-live-check, record-access, record-fields, flow-usage, field-list, who-grants, who-has, login-check, leaver-check, email-check, audit-trail, case-routing, page-details, error-tracer, query, import-records, recent-changes, flow-check, compare-component, what-broke
 icons/, samples/, tests/, dev/dev_server.py
 docs/tools/    one file per tool (`<tool>.md`, named like its folder under `tools/`), plus `files.md`, `general.md` and `org-write.md`
 ```
