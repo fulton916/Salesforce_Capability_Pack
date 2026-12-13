@@ -62,7 +62,7 @@ const byApi = (run, name) => run.results.find((r) => r.def.apiName === name);
 export async function run(test) {
   // ---------- registration ----------
 
-  await test("flow check: registered as the last developer tool, with its files, feedback entry and issue forms", () => {
+  await test("flow check: registered as a developer tool after the first three, with its files, feedback entry and issue forms", () => {
     const t = TOOLS.find((x) => x.id === "flow-check");
     assert.ok(t, "in TOOLS");
     assert.equal(t.title, "Check a flow for common problems");
@@ -70,7 +70,7 @@ export async function run(test) {
     assert.equal(t.group, "developer");
     assert.equal(FEEDBACK_TOOLS.flowcheck, `${t.title} (extension)`);
     const dev = TOOLS.filter((x) => x.group === "developer").map((x) => x.id);
-    assert.equal(dev.at(-1), "flow-check", "after the other developer tools");
+    assert.ok(dev.indexOf("flow-check") > dev.indexOf("recent-changes"), "after the developer tools that came before it"); // a tool added later goes after it
     for (const f of ["flow-check.html", "flow-check.js", "flow-check.css", "flow-check-read.js", "flow-check-logic.js", "flow-check-demo.js"]) assert.ok(readdirSync(ext("tools", "flow-check")).includes(f), f);
     assert.ok(read(ext("tools", "flow-check", "flow-check.js")).includes("FEEDBACK_TOOLS.flowcheck"));
     for (const f of ["bug.yml", "enhancement.yml"]) assert.ok(read(path.join(here, "..", "..", ".github", "ISSUE_TEMPLATE", f)).includes(`- ${FEEDBACK_TOOLS.flowcheck}`), f);

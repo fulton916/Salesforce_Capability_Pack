@@ -164,4 +164,11 @@ export const TOOLS = [
     description: "Find risky steps in one flow or in all active flows: records changed inside a loop, steps with no path for errors, record Ids typed in, old API versions and missing descriptions",
     group: "developer",
   },
+  {
+    id: "compare-component",
+    page: "tools/compare-component/compare-component.html",
+    title: "Compare one flow, class or rule between two orgs",
+    description: "Is it the same in production? Pick one Apex class, trigger, flow or validation rule and see the two versions side by side, with the changed lines marked and a copy for a ticket",
+    group: "developer",
+  },
 ];

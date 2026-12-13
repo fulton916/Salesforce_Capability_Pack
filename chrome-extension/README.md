@@ -5,7 +5,7 @@
 A Chrome extension with tools that only read your org by default: **Compare profiles, permission sets or groups**, **User access summary and
 comparison**, **What broke since yesterday?**, **Einstein Activity Capture (email and calendar)**, **Territory & role hierarchy**, **Why can a user see this record?**, **All fields of this record**, **Where is it used?**, **Field list for Excel**,
 **Page details for a ticket**, **Error Tracer: read a debug log**, **Where does a user get this permission?**, **Who has this permission?**, **Why can't this user log in?**, **What breaks if this person leaves?**, **Will this email be delivered?** and
-**Search the Setup Audit Trail**, **Why does this case have this owner?** and **Did everything reach production?**. Four developer tools, **Run a query (SOQL)**, **Import or update records**, **What changed recently, with package.xml** and **Check a flow for common problems**, are off until you turn on "Show developer tools in the menu" in Settings.
+**Search the Setup Audit Trail**, **Why does this case have this owner?** and **Did everything reach production?**. The developer tools, **Run a query (SOQL)**, **Import or update records**, **What changed recently, with package.xml**, **Check a flow for common problems** and **Compare one flow, class or rule between two orgs**, are off until you turn on "Show developer tools in the menu" in Settings.
 
 It works in any org you can log in to. It uses the Salesforce login you already have in the
 browser, so there is nothing to set up in the org. It only reads, unless you turn on **Allow changes to Salesforce** in Settings (off by default, see below). Four tools use it: **All fields of this record** can change a value that is not on the page layout, the developer tool **Import or update records** can correct many records, or create new ones, from a file, **Why can't this user log in?** can unfreeze or unlock the user it shows, and **Einstein Activity Capture (email and calendar)** can add the people on its Add list to one configuration (not tried in a real org yet).
@@ -429,6 +429,23 @@ A developer tool (turn on "Show developer tools in the menu" in Settings), for p
 **What it will not do.** A flow it cannot look inside (flows from installed packages return no contents; the list shows how many) is listed as "Could not be checked" with the reason and counted apart, never as having no problems. A check that could not be made for a flow is said under that flow. "No problems found" is only said for flows that were read, and always "by these five checks". It does not check whether a flow does what you want, other versions of a flow, typed values that are not Ids, or changes made by Apex or subflows a loop calls.
 
 Try it without an org: <http://127.0.0.1:8765/tools/flow-check/flow-check.html?demo=1> (a made-up org with nested loops, typed Ids, a flow that runs before save, installed-package flows that cannot be read, and a flow whose read fails).
+
+## Compare one flow, class or rule between two orgs
+
+A developer tool (turn on "Show developer tools in the menu" in Settings), for the question "is this the same in production?". Setup shows one org at a time; this page puts one Apex class, Apex trigger, flow or validation rule from two orgs side by side. Read-only: GET only, nothing changed, nothing saved.
+
+1. **Pick the other org.** Open both orgs in this browser (each in its own tab, logged in) and pick the other one, as on "Did everything reach production?". The same org on both sides is refused. Each org is named and the page says which is production; production goes on the right when the other org is known not to be production, and **Swap** turns them round.
+2. **Pick one thing.** Choose the kind (Apex class, Apex trigger, flow, validation rule) and search. The list holds the names from **both** orgs, so something that exists in only one of them can still be picked; each name says "In both orgs" or "Only in <org>". Things are matched by API name (a class or trigger by namespace and name, a flow by namespace and API name, a validation rule by object and rule name), never by Id: two rules with one name on different objects are two rules.
+3. **Read the two versions.** The page says in one line how they differ ("12 lines differ in 3 places.", or "The two versions are the same."). Below, the left org and the right org are side by side with line numbers on both sides. A line only on the left is marked with a minus, a line only on the right with a plus, a changed line with a tilde, and the part of a changed line that differs is underlined, so colour is never the only sign. **Only the changes, with a few lines around them** folds the unchanged parts (each fold can be opened); **The whole thing** shows every line, however long. **Ignore extra spaces, tabs and blank lines** is a switch, and the page says when it is on (blank lines are then not shown). The text of a flow leaves out canvas positions (where a step sits on the screen) unless you tick **Include canvas positions**.
+4. **Copy.** **Copy the differences** gives plain text for a ticket (unified-diff style, with the org names as headers and the settings that were on); **Download as .diff** and **Download as .txt** save the same text.
+
+**What is compared.** Apex: the code (and, for a trigger, its object and events, and for both the API version and status, shown apart from the code). Flow: the active version in each org; a flow with no active version in an org is read at its latest version and the side says "Not active; showing version N". The page always says which version is shown. The flow is turned into text (keys in alphabetical order, one value per line, lists of steps sorted by name), so the same flow gives the same text in both orgs; a flow that differs only in canvas positions says "the same". Validation rule: active (yes or no), description, error message, error location and the error condition formula, as labelled lines.
+
+**Missing and unreadable are not differences.** "Not in <org>" means the question was answered and nothing with that name is there. "Could not be read in <org>" means it was not answered (no permission, a session that ended, the contents not returned; the raw reason is in a folded Technical details). The code of an installed package is hidden by Salesforce, so it is "could not be read: Salesforce hides the code of managed packages". In both cases there is no comparison, no "the same", and the side that could be read is shown alone.
+
+**What it does not do.** It does not compare other versions of a flow, other kinds of component, or anything a person has not picked. A name that exists only in an org whose list of names could not be read is not in the list (the page says which list failed).
+
+Try it without an org: <http://127.0.0.1:8765/tools/compare-component/compare-component.html?demo=1> (made-up orgs: a class that differs, one that is the same, one only in the sandbox, one hidden by a package, one that cannot be read, flows that differ only by positions or really, a flow not active in production, and validation rules).
 
 ## Field list for Excel
 
@@ -1338,7 +1355,7 @@ one again, or press **Show all tools**, to bring it back. Each change saves at o
 one place (the arrow stays under your keyboard focus, so you can press it again), or drag a row to a new place. The default order is:
 Compare profiles, permission sets or groups, User access summary and comparison, What broke since yesterday?, Territory & role hierarchy, Did everything reach production?, Why can a user see this record?, All fields of this record,
 Where is it used?, Field list for Excel, Where does a user get this permission?, Who has this permission?, Why can't this user log in?, What breaks if this person leaves?, Will this email be delivered?, Search the Setup Audit Trail, Why does this case have this owner?,
-Einstein Activity Capture (email and calendar), Page details for a ticket, Error Tracer: read a debug log. The developer group has four tools so far: Run a query (SOQL), Import or update records, What changed recently, with package.xml and Check a flow for common problems. **Put tools back in the default order** returns both groups to it and does not change which tools are on
+Einstein Activity Capture (email and calendar), Page details for a ticket, Error Tracer: read a debug log. The developer group holds: Run a query (SOQL), Import or update records, What changed recently, with package.xml, Check a flow for common problems and Compare one flow, class or rule between two orgs. **Put tools back in the default order** returns both groups to it and does not change which tools are on
 or off. Tools you have turned off still show in Settings, so you can move them and turn them back on.
 
 - Hiding a tool only removes it from the menu. It changes nothing in Salesforce and does not stop anyone opening the tool.
@@ -1501,6 +1518,10 @@ Each tool has its own folder under `tools/`: `<tool>.html/.js/.css` is the page,
 | `tools/recent-changes/recent-changes-logic.js` | The period, filters, groups, ticks, the package.xml text, the CSV and the honest wording. Pure |
 | `tools/recent-changes/recent-changes-read.js` | Reads each kind (GET only, through `SfApi`, at the org's newest API version) and the lookups and exact names it needs |
 | `tools/recent-changes/recent-changes-demo.js` | The made-up org behind `?demo=1` |
+| `tools/compare-component/compare-component.*` | The "Compare one flow, class or rule between two orgs" page (html, js, extra css on top of `shared/pack.css`) |
+| `tools/compare-component/compare-component-logic.js` | The line diff (Myers, linear space), side-by-side rows, folding, flow metadata as stable text, validation rule lines, matching by API name, the copy text. Pure |
+| `tools/compare-component/compare-component-read.js` | Reads the names and one item from one org (GET only, through `SfApi`; Apex by name, validation rules by object and name, flows by API name) |
+| `tools/compare-component/compare-component-demo.js`, `samples/compare_component_demo.json` | The made-up orgs behind `?demo=1` |
 | `tools/flow-check/flow-check.*` | The "Check a flow for common problems" page (html, js, extra css on top of `shared/pack.css`) |
 | `tools/flow-check/flow-check-logic.js` | The five checks, the connector graph, the findings, the summary and the CSV. Pure |
 | `tools/flow-check/flow-check-read.js` | Reads the list of flows, the newest API version and each flow's contents (GET only, through `SfApi`, using `shared/flows-read.js`) |
