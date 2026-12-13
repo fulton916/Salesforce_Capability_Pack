@@ -47,7 +47,7 @@ export const PARTS = [
   { id: "escalation", group: "both", label: "Case escalation rules (who a case is reassigned to or told)" },
   { id: "managees", group: "owner", label: "People who report to them" },
   { id: "delegates", group: "owner", label: "People who named them as delegated approver" },
-  { id: "queues", group: "owner", label: "Queues where they are the only member" },
+  { id: "queues", group: "owner", label: "Queues where they are the only direct member" },
   { id: "sites", group: "owner", label: "Sites that give them guest records" },
   { id: "caseSettings", group: "owner", label: "Case settings: default case owner, automated case user, email-to-case owners" },
   ...RECORD_OBJECTS.map((o) => ({ id: countPartId(o.object), group: "owner", label: `Their ${o.words}` })),
@@ -67,6 +67,7 @@ export const NOT_CHECKED = [
   "Reports, list views, email templates and documents in this person's private folders: they stay, but nobody else can open them.",
   "Flows that name this person only by their email address or by name (flows are searched for the user Id and the username).",
   "Inactive case and lead assignment rules.",
+  "Queues the person belongs to only through a public group or a role. A queue counts as having them alone by its direct members only: a public group or role inside the queue was not checked for other active people.",
 ];
 
 // ---------- small helpers ----------
@@ -123,11 +124,35 @@ const CRON_STATES = {
   PAUSED_BLOCKED: "paused", ERROR: "stopped with an error",
 };
 const CRON_ENDED = new Set(["COMPLETE", "DELETED"]);
-// Only two job type codes are named; the others are shown as the code Salesforce gives, never guessed.
-const CRON_TYPES = { 7: "Scheduled Apex", 8: "Scheduled report" };
-export const cronTypeWords = (t) => CRON_TYPES[str(t)] || (str(t) ? `scheduled job (type ${str(t)})` : "scheduled job");
+// Only the codes in Salesforce's CronJobDetail.JobType documentation are named (3, 4, 7, 8, 9, A; the documentation label of 8 is
+// "Report Run"). Other codes (0, 1, 2, 5, 6, and letters seen live such as P, S, K) are undocumented or documented in conflict,
+// so they are shown as a code and never guessed.
+const CRON_TYPES = { 3: "Dashboard refresh", 4: "Reporting snapshot", 7: "Scheduled Apex", 8: "Scheduled report", 9: "Batch job", A: "Analytics notification" };
+export const cronTypeWords = (t) => {
+  const c = str(t).trim();
+  if (!c) return "scheduled job";
+  return Object.hasOwn(CRON_TYPES, c) ? CRON_TYPES[c] : `a kind of scheduled job Salesforce does not name; code ${c}`;
+};
 /** True when a scheduled job has ended for good (it is not counted). */
 export const cronEnded = (state) => CRON_ENDED.has(str(state).toUpperCase());
+
+/** Entry hits grouped by rule (and object), in the order each rule first appears; entry numbers sorted and without repeats. */
+function groupEntries(hits, keyOf) {
+  const byKey = new Map();
+  for (const h of hits) {
+    const k = keyOf(h);
+    if (!byKey.has(k)) byKey.set(k, { ...h, ns: [] });
+    const g = byKey.get(k);
+    if (!g.ns.includes(h.n)) g.ns.push(h.n);
+  }
+  for (const g of byKey.values()) g.ns.sort((a, b) => Number(a) - Number(b));
+  return [...byKey.values()];
+}
+/** "entry 3", "entries 1 and 2", "entries 1, 2 and 4". */
+export function entryWords(ns) {
+  if (ns.length === 1) return `entry ${ns[0]}`;
+  return `entries ${ns.slice(0, -1).join(", ")} and ${ns[ns.length - 1]}`;
+}
 
 function F(group, part, kind, what, why, where, extra = {}) {
   return { group, part, kind, what, detail: "", why, where, link: null, items: [], ...extra };
@@ -157,18 +182,36 @@ export function findingsOf(facts, { timeZone } = {}) {
       { detail: r.folder ? `In the folder ${r.folder}` : "", link: r.id ? { record: { object: "Dashboard", id: r.id } } : null }));
   }
   // connected apps with a saved sign-in: rows {app, tokens, lastUsed, uses}
+  // program sign-ins: rows {how, application, count, last}. A program row whose application is the same app (not case sensitive,
+  // trimmed) as a connected app row is joined to it: one app is one finding.
+  const appKey = (x) => lc(x).trim();
+  const programRows = eachRow(facts, "programs");
+  const joined = new Set();
+  const programDetail = (r) => `${r.how}; ${nf(r.count)} ${plural(r.count, "sign-in", "sign-ins")} in the last ${PROGRAM_DAYS} days${r.last ? `, the last on ${when(r.last)}` : ""}`;
+  const seenApps = new Set();
   for (const r of eachRow(facts, "oauth")) {
-    out.push(F("stop", "oauth", "Connected app", `${r.app || "An app"}`,
-      "This app holds a saved sign-in of this person. If a program uses it, that program stops working when they are deactivated. If only the person uses it themselves, it simply ends with them.",
-      "Setup > Apps > Connected Apps > Connected Apps OAuth Usage: see who uses it, then sign the app in again with the person or integration user who takes over.",
-      { detail: `${r.tokens} saved ${plural(r.tokens, "sign-in", "sign-ins")}, used ${r.uses} ${plural(r.uses, "time", "times")}${r.lastUsed ? `, last used ${when(r.lastUsed)}` : ""}`, link: { page: "ConnectedAppsUsage" } }));
+    const key = appKey(r.app);
+    const mine = key && key !== "n/a" && !seenApps.has(key) ? programRows.filter((p) => appKey(p.application) === key) : [];
+    if (key) seenApps.add(key);
+    const detail = `${r.tokens} saved ${plural(r.tokens, "sign-in", "sign-ins")}, used ${r.uses} ${plural(r.uses, "time", "times")}${r.lastUsed ? `, last used ${when(r.lastUsed)}` : ""}`;
+    if (mine.length) {
+      for (const p of mine) joined.add(p);
+      out.push(F("stop", "oauth", "Connected app used by a program", `${r.app || "An app"}`,
+        `This app holds a saved sign-in of this person, and a program has signed in with this person's login through it in the last ${PROGRAM_DAYS} days. When they are deactivated its sign-in is refused and whatever the program does stops.`,
+        "Setup > Apps > Connected Apps > Connected Apps OAuth Usage: see who uses it, then sign the app in again with the person or integration user who takes over. Give the program its own integration user (Setup > Identity > Login History lists every sign-in).",
+        { detail: `${detail}. As a program: ${mine.map(programDetail).join(" | ")}`, link: { page: "ConnectedAppsUsage" }, joinedPrograms: mine.length }));
+    } else {
+      out.push(F("stop", "oauth", "Connected app", `${r.app || "An app"}`,
+        "This app holds a saved sign-in of this person. If a program uses it, that program stops working when they are deactivated. If only the person uses it themselves, it simply ends with them.",
+        "Setup > Apps > Connected Apps > Connected Apps OAuth Usage: see who uses it, then sign the app in again with the person or integration user who takes over.",
+        { detail, link: { page: "ConnectedAppsUsage" } }));
+    }
   }
-  // program sign-ins: rows {how, application, count, last}
-  for (const r of eachRow(facts, "programs")) {
+  for (const r of programRows.filter((x) => !joined.has(x))) {
     out.push(F("stop", "programs", "Program sign-in", `${r.application && r.application !== "N/A" ? r.application : r.how}`,
       "A program or integration signed in with this person's login. When they are deactivated its sign-in is refused and whatever it does stops.",
       "Find out which program it is (the application name tells you) and give it its own integration user. Setup > Identity > Login History lists every sign-in.",
-      { detail: `${r.how}; ${nf(r.count)} ${plural(r.count, "sign-in", "sign-ins")} in the last ${PROGRAM_DAYS} days${r.last ? `, the last on ${when(r.last)}` : ""}` }));
+      { detail: programDetail(r) }));
   }
   // approvals waiting: rows {id, name, type, process, since}
   const appr = eachRow(facts, "approvals");
@@ -194,9 +237,9 @@ export function findingsOf(facts, { timeZone } = {}) {
   // escalation rules: part data {hits: [{rule, n, minutes}], notify: [{rule, n, minutes}]}
   if (isRead(facts, "escalation")) {
     const p = facts.parts.escalation;
-    for (const h of p.notify || []) {
-      out.push(F("stop", "escalation", "Escalation notice", `Case escalation rule "${h.rule}", entry ${h.n}`,
-        "This person is told when a case escalates. After they are deactivated nobody is told.",
+    for (const g of groupEntries(p.notify || [], (h) => h.rule)) {
+      out.push(F("stop", "escalation", "Escalation notice", `Case escalation rule "${g.rule}", ${entryWords(g.ns)}`,
+        `This person is told when a case escalates through ${g.ns.length === 1 ? "this entry" : "these entries"}. After they are deactivated nobody is told.`,
         "Setup > Service > Escalation Rules: open the rule, edit the entry and change who is notified."));
     }
   }
@@ -212,16 +255,16 @@ export function findingsOf(facts, { timeZone } = {}) {
   people("delegates", "Delegated approver", "named this person as their delegated approver",
     "Approval requests for them can be passed to this person. Once they are inactive nobody picks those up.",
     "Open each person's user record and change \"Delegated Approver\".");
-  // queues where they are the only member: rows {id, name}
+  // queues where they are the only direct member: rows {id, name}
   for (const r of eachRow(facts, "queues")) {
     out.push(F("owner", "queues", "Queue", `${r.name || "A queue"}`,
-      "This person is the only member (added directly). Records in the queue have nobody to work on them once they are deactivated.",
+      "This person is the only direct member of the queue. If nobody else works it (a public group or role in the queue was not checked), its records have nobody to work on them once they are deactivated.",
       "Setup > Users > Queues: open the queue and add other members.", { link: { page: "Queues" } }));
   }
   // sites: rows {id, name}
   for (const r of eachRow(facts, "sites")) {
     out.push(F("owner", "sites", "Guest record owner", `${r.name || "A site"}`,
-      "This person is the default owner of the records that visitors of this site create. Salesforce refuses to deactivate a user who is the default owner of guest records.",
+      "This person is the default owner of the records that visitors of this site create. Salesforce's guest user rules require the default owner to be an active user, and deactivating this person is stopped with an error until another owner is chosen.",
       "Setup > Sites (or Digital Experiences > Settings): open the site and choose another \"Default Record Owner\"."));
   }
   // case settings: part data {defaultOwner: bool, autoUser: bool, routing: [name]}
@@ -263,17 +306,17 @@ export function findingsOf(facts, { timeZone } = {}) {
   }
   // assignment rules: part data {hits: [{object, rule, n}]}
   if (isRead(facts, "assignRules")) {
-    for (const h of facts.parts.assignRules.hits || []) {
-      out.push(F("owner", "assignRules", `${h.object} assignment rule`, `${h.object} assignment rule "${h.rule}", entry ${h.n}`,
-        `${h.object === "Lead" ? "Leads" : "Cases"} that match this entry go to this person. After they are deactivated they have nobody to go to, and Salesforce may refuse to deactivate someone a rule assigns to.`,
+    for (const h of groupEntries(facts.parts.assignRules.hits || [], (x) => `${x.object}\u0000${x.rule}`)) {
+      out.push(F("owner", "assignRules", `${h.object} assignment rule`, `${h.object} assignment rule "${h.rule}", ${entryWords(h.ns)}`,
+        `${h.object === "Lead" ? "Leads" : "Cases"} that match ${h.ns.length === 1 ? "this entry go" : "these entries go"} to this person. After they are deactivated they have nobody to go to, and Salesforce may refuse to deactivate someone a rule assigns to.`,
         h.object === "Lead" ? "Setup > Feature Settings > Marketing > Lead Assignment Rules: edit the entry and choose another user or queue." : "Setup > Feature Settings > Service > Case Assignment Rules: edit the entry and choose another user or queue."));
     }
   }
   // escalation reassignments
   if (isRead(facts, "escalation")) {
-    for (const h of facts.parts.escalation.hits || []) {
-      out.push(F("owner", "escalation", "Escalation owner", `Case escalation rule "${h.rule}", entry ${h.n}`,
-        "When this entry escalates a case it is reassigned to this person. After they are deactivated escalated cases have nobody to go to.",
+    for (const h of groupEntries(facts.parts.escalation.hits || [], (x) => x.rule)) {
+      out.push(F("owner", "escalation", "Escalation owner", `Case escalation rule "${h.rule}", ${entryWords(h.ns)}`,
+        `When ${h.ns.length === 1 ? "this entry escalates a case it is" : "these entries escalate a case it is"} reassigned to this person. After they are deactivated escalated cases have nobody to go to.`,
         "Setup > Service > Escalation Rules: open the rule, edit the entry and choose another user or queue."));
     }
   }
@@ -302,13 +345,18 @@ function checkedLines(facts, findings) {
     else if (["approvals", "managees", "delegates"].includes(def.id)) n = (p.rows || []).length;
     let extra = "";
     if (def.id === "cron" && p.rows) { const ended = p.rows.filter((r) => cronEnded(r.state)).length; if (ended) extra = ` (${ended} ended ${plural(ended, "job is", "jobs are")} not counted)`; }
-    if (def.id === "programs") extra = `${p.capped ? ` (the summary reached Salesforce's limit of ${nf(AGGREGATE_ROW_LIMIT)} groups, so a program may be missing)` : ""}${p.appsUnread ? " (the app names could not be read, so programs are told apart by how they signed in only)" : ""}`;
+    if (def.id === "programs") {
+      n = (p.rows || []).length;
+      const same = n - (found.programs || 0);
+      if (same > 0) extra = ` (${nf(same)} ${plural(same, "is", "are")} the same ${plural(same, "app", "apps")} as in the connected apps line above, counted there once)`;
+    }
+    if (def.id === "programs") extra += `${p.capped ? ` (the summary reached Salesforce's limit of ${nf(AGGREGATE_ROW_LIMIT)} groups, so a program may be missing)` : ""}${p.appsUnread ? " (the app names could not be read, so programs are told apart by how they signed in only)" : ""}`;
     if (def.id === "flows") {
       const unread = (p.unread || []).length;
       extra = ` (${nf(p.readCount ?? 0)} of ${nf(p.total ?? 0)} active ${plural(p.total ?? 0, "flow", "flows")} looked into${unread ? `; ${nf(unread)} could not be: see below` : ""})`;
       if (p.stopped) extra += "; you pressed Stop";
     }
-    if (def.id === "queues" && n === 0 && p.memberships !== undefined) extra = ` (they are in ${nf(p.memberships)} ${plural(p.memberships, "queue", "queues")}, none where they are alone)`;
+    if (def.id === "queues" && n === 0 && p.memberships !== undefined) extra = ` (they are in ${nf(p.memberships)} ${plural(p.memberships, "queue", "queues")}, none where they are the only direct member)`;
     const partial = (def.id === "flows" && ((p.unread || []).length > 0 || p.stopped)) || (def.id === "programs" && p.capped);
     lines.push({ id: def.id, label: def.label, state: partial ? "partial" : n ? "found" : "none", found: n, text: `${def.label}: ${n ? `${nf(n)} found` : "none found"}${extra}`, group: def.group });
   }
@@ -338,6 +386,11 @@ export function analyze(facts, { now = new Date(), timeZone } = {}) {
     const k = gapsFor(g);
     emptyText[g] = k ? `Nothing found, but ${nf(k)} ${plural(k, "check", "checks")} for this group could not be finished (see below).` : "Nothing found in what was checked.";
   }
+  const groupGap = {};
+  for (const [g, list] of [["stop", stop], ["owner", owner]]) {
+    const k = gapsFor(g);
+    groupGap[g] = list.length && k ? `${nf(k)} ${plural(k, "check", "checks")} for this group could not be finished (see below), so there may be more.` : "";
+  }
   const nS = stop.length;
   const nO = owner.length;
   const thing = (n) => (n === 1 ? "thing" : "things");
@@ -365,7 +418,7 @@ export function analyze(facts, { now = new Date(), timeZone } = {}) {
   return {
     schema: FACTS_SCHEMA, readAt: facts.readAt || now.toISOString(), apiVersion: facts.apiVersion || "", user: facts.user || {},
     headline: { text, tone }, summary: partial ? "Not a full answer" : nS + nO ? "Found something" : "Nothing found in what was checked",
-    partial, stopped: facts.stopped === true, gaps, notes, emptyText,
+    partial, stopped: facts.stopped === true, gaps, notes, emptyText, groupGap,
     stop, owner, counts: { stop: nS, owner: nO, total: nS + nO },
     checked, unreadParts, unreadFlows, notChecked: NOT_CHECKED,
     raws: [...unreadParts.filter((c) => c.raw).map((c) => `${c.label}: ${c.raw}`), ...unreadFlows.filter((u) => u.raw && !/^Version id:/.test(u.raw)).map((u) => `Flow ${u.label || u.apiName}: ${u.raw}`)],
@@ -391,6 +444,7 @@ export function copyText(model, { orgName = "", timeZone } = {}) {
       out.push(`    Why: ${f.why}`);
       out.push(`    Where to change it: ${f.where}`);
     }
+    if (model.groupGap?.[g]) out.push(`- ${model.groupGap[g]}`);
   }
   out.push("", "What was checked:");
   for (const c of model.checked) out.push(`- ${c.text}`);
@@ -416,6 +470,7 @@ export function csvRows(model) {
   for (const g of ["stop", "owner"]) {
     for (const f of model[g]) rows.push([GROUP_TITLES[g], f.kind, f.what, [f.detail, ...f.items].filter(Boolean).join("; "), f.why, f.where]);
   }
+  for (const g of ["stop", "owner"]) if (model.groupGap?.[g]) rows.push(["Note", "Could not be checked", GROUP_TITLES[g], model.groupGap[g], "", ""]);
   for (const c of model.unreadParts) rows.push(["Note", c.state === "stopped" ? "Not checked" : "Could not be checked", c.label, c.reason, "", ""]);
   for (const f of model.unreadFlows) rows.push(["Note", "Could not be checked", `Flow: ${f.label || f.apiName}`, f.plain || "", "", ""]);
   for (const g of model.gaps.filter((x) => /^(Flows: you pressed|Program sign-ins)/.test(x))) rows.push(["Note", "Could not be checked", g, "", "", ""]);

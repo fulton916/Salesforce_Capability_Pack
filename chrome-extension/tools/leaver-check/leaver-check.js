@@ -195,9 +195,10 @@ function findingItem(f) {
       href ? [" ", el("a", { href, target: "_blank", rel: "noopener noreferrer", text: "Open in Setup" })] : null));
 }
 
-function drawGroup(list, title, items, key, emptyText) {
+function drawGroup(list, title, items, key, emptyText, gapText) {
   $(title).textContent = `${GROUP_TITLES[key]} (${items.length})`;
-  $(list).replaceChildren(...(items.length ? items.map(findingItem) : [el("li", { class: "none", text: emptyText || "Nothing found in what was checked." })]));
+  $(list).replaceChildren(...(items.length ? items.map(findingItem) : [el("li", { class: "none", text: emptyText || "Nothing found in what was checked." })]),
+    ...(items.length && gapText ? [el("li", { class: "none group-gap", text: gapText })] : []));
 }
 
 function render() {
@@ -215,8 +216,8 @@ function render() {
   $("#copied").textContent = "";
   $("#copyFallback").hidden = true;
   $("#readAt").textContent = `Read ${new Date(m.readAt).toLocaleString()}${m.apiVersion ? ` (API version ${m.apiVersion})` : ""}.`;
-  drawGroup("#stopList", "#stopTitle", m.stop, "stop", m.emptyText?.stop);
-  drawGroup("#ownerList", "#ownerTitle", m.owner, "owner", m.emptyText?.owner);
+  drawGroup("#stopList", "#stopTitle", m.stop, "stop", m.emptyText?.stop, m.groupGap?.stop);
+  drawGroup("#ownerList", "#ownerTitle", m.owner, "owner", m.emptyText?.owner, m.groupGap?.owner);
   $("#checked").replaceChildren(...m.checked.map((c) => el("li", { class: c.state, text: c.text })));
   $("#unreadFlows").hidden = !m.unreadFlows.length;
   $("#unreadFlowList").replaceChildren(...m.unreadFlows.map((f) => el("li", { text: `${f.label || f.apiName}${f.apiName && f.label !== f.apiName ? ` (${f.apiName})` : ""}: ${f.plain}` })));

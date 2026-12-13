@@ -12,7 +12,7 @@ import { TOOLS } from "../shared/tool-list.js";
 import { FEEDBACK_TOOLS } from "../shared/feedback.js";
 import { parseAssignmentRules, parseEscalationRules } from "../shared/rule-xml.js";
 import * as caseRouting from "../tools/case-routing/case-routing-logic.js";
-import { analyze, copyText, csvRows, csvText, csvName, findingsOf, linkUrl, reasonWords, PARTS, NOT_CHECKED, RECORD_OBJECTS, countPartId } from "../tools/leaver-check/leaver-check-logic.js";
+import { cronTypeWords, entryWords, analyze, copyText, csvRows, csvText, csvName, findingsOf, linkUrl, reasonWords, PARTS, NOT_CHECKED, RECORD_OBJECTS, countPartId } from "../tools/leaver-check/leaver-check-logic.js";
 import { readLeaverFacts } from "../tools/leaver-check/leaver-check-read.js";
 import { DEMO_USERS, demoFacts } from "../tools/leaver-check/leaver-check-demo.js";
 
@@ -235,6 +235,137 @@ export async function run(test) {
     assert.ok(!/function parseAssignmentRules|function parseEscalationRules/.test(text("tools/case-routing/case-routing-logic.js")));
   });
 
+
+  // ---------- issue 190 ----------
+
+  await test("leaver check: only documented scheduled job codes are named; others show their code", () => {
+    for (const [c, w] of [["3", "Dashboard refresh"], ["4", "Reporting snapshot"], ["7", "Scheduled Apex"], ["8", "Scheduled report"], ["9", "Batch job"], ["A", "Analytics notification"]]) assert.equal(cronTypeWords(c), w);
+    for (const c of ["0", "1", "2", "5", "6", "P", "S", "K", "B", "a"]) assert.equal(cronTypeWords(c), `a kind of scheduled job Salesforce does not name; code ${c}`, c);
+    assert.equal(cronTypeWords(""), "scheduled job");
+    assert.equal(cronTypeWords(undefined), "scheduled job");
+    assert.equal(cronTypeWords("constructor"), "a kind of scheduled job Salesforce does not name; code constructor");
+    const f = demoFacts(SAM.id, NOW);
+    f.parts.cron.rows = [{ id: "08e1", name: "Job P", type: "P", state: "WAITING" }, { id: "08e2", name: "Job 1", type: "1", state: "WAITING" }];
+    const m = analyze(f, { now: NOW });
+    assert.deepEqual(m.stop.map((x) => x.what), ["Job P (a kind of scheduled job Salesforce does not name; code P)", "Job 1 (a kind of scheduled job Salesforce does not name; code 1)"]);
+  });
+
+  await test("leaver check: a connected app that also signs in as a program is ONE finding, counted once everywhere", () => {
+    const m = model(PAT);
+    const apps = m.stop.filter((f) => /Billing Sync/.test(f.what));
+    assert.equal(apps.length, 1);
+    assert.equal(apps[0].kind, "Connected app used by a program");
+    assert.match(apps[0].detail, /2 saved sign-ins, used 140 times/);
+    assert.match(apps[0].detail, /310 sign-ins in the last 30 days/);
+    assert.equal(m.stop.filter((f) => f.part === "programs").length, 1, "only the other program is its own finding");
+    assert.ok(m.checked.find((c) => c.id === "oauth").text.endsWith("1 found"));
+    assert.match(m.checked.find((c) => c.id === "programs").text, /2 found \(1 is the same app as in the connected apps line above, counted there once\)/);
+    const copy = copyText(m);
+    assert.equal(copy.split("- Example Billing Sync").length, 2, "copy shows it once");
+    assert.equal(csvRows(m).filter((r) => r[2] === "Example Billing Sync").length, 1, "CSV shows it once");
+    // the headline counts things: without the join it would be one more
+    const f = demoFacts(PAT.id, NOW);
+    const n = m.counts.stop;
+    f.parts.programs.rows[0].application = "Another app";
+    const m2 = analyze(f, { now: NOW });
+    assert.equal(m2.counts.stop, n + 1, "a program of a different app stays its own finding");
+    assert.equal(m2.stop.filter((x) => x.part === "programs").length, 2);
+    assert.equal(m2.stop.find((x) => x.part === "oauth").kind, "Connected app");
+    assert.ok(m2.checked.find((c) => c.id === "programs").text.endsWith("2 found"));
+    // same app in another case and with spaces joins; a blank or N/A application never joins
+    f.parts.programs.rows[0].application = "  EXAMPLE billing sync ";
+    assert.equal(analyze(f, { now: NOW }).counts.stop, n);
+    f.parts.oauth.rows[0].app = "N/A";
+    f.parts.programs.rows[0].application = "N/A";
+    assert.equal(analyze(f, { now: NOW }).counts.stop, n + 1);
+  });
+
+  await test("leaver check: the guest record owner wording rests on what Salesforce documents", () => {
+    const site = model(PAT).owner.find((f) => f.part === "sites");
+    assert.ok(!/refuses/.test(site.why), site.why);
+    assert.match(site.why, /guest user rules require the default owner to be an active user, and deactivating this person is stopped with an error until another owner is chosen/);
+    assert.ok(!/refuses/.test(text("tools", "leaver-check", "leaver-check-logic.js").split("\n").filter((l) => /guest/i.test(l)).join("\n")));
+  });
+
+  await test("leaver check: queues say 'direct member' and the public group or role gap is in what was not checked", () => {
+    assert.equal(PARTS.find((p) => p.id === "queues").label, "Queues where they are the only direct member");
+    assert.ok(NOT_CHECKED.some((t) => /public group or a role/.test(t) && /direct members/.test(t) && /Queues/.test(t)));
+    assert.match(model(PAT).owner.find((f) => f.part === "queues").why, /only direct member/);
+    assert.ok(model(SAM).checked.find((c) => c.id === "queues").text.includes("none where they are the only direct member"));
+    const c = copyText(model(SAM));
+    assert.ok(c.includes("only through a public group or a role"));
+    assert.ok(csvRows(model(SAM)).some((r) => r[1] === "Not checked" && /public group or a role/.test(r[2])));
+  });
+
+  await test("leaver check: rule entries are grouped, one finding per rule, entry numbers in numeric order", () => {
+    assert.equal(entryWords([3]), "entry 3");
+    assert.equal(entryWords([1, 2]), "entries 1 and 2");
+    assert.equal(entryWords([1, 2, 4]), "entries 1, 2 and 4");
+    const f = demoFacts(SAM.id, NOW);
+    f.parts.assignRules = { state: "read", activeRules: 3, hits: [
+      { object: "Case", rule: "Standard", n: 10 }, { object: "Case", rule: "Standard", n: 2 }, { object: "Case", rule: "Standard", n: 4 },
+      { object: "Case", rule: "Other", n: 3 }, { object: "Lead", rule: "Standard", n: 1 }, { object: "Case", rule: "Standard", n: 2 },
+    ] };
+    f.parts.escalation = { state: "read",
+      hits: [{ rule: "Esc", n: 2 }, { rule: "Esc", n: 11 }, { rule: "Esc", n: 5 }, { rule: "Esc2", n: 1 }],
+      notify: [{ rule: "Esc", n: 3 }, { rule: "Esc", n: 1 }, { rule: "Esc2", n: 2 }] };
+    const m = analyze(f, { now: NOW });
+    assert.deepEqual(m.owner.filter((x) => x.part === "assignRules").map((x) => x.what), [
+      'Case assignment rule "Standard", entries 2, 4 and 10', 'Case assignment rule "Other", entry 3', 'Lead assignment rule "Standard", entry 1']);
+    assert.deepEqual(m.owner.filter((x) => x.part === "escalation").map((x) => x.what), ['Case escalation rule "Esc", entries 2, 5 and 11', 'Case escalation rule "Esc2", entry 1']);
+    assert.deepEqual(m.stop.filter((x) => x.part === "escalation").map((x) => x.what), ['Case escalation rule "Esc", entries 1 and 3', 'Case escalation rule "Esc2", entry 2']);
+    assert.ok(m.checked.find((c) => c.id === "assignRules").text.endsWith("3 found"), "things are rules");
+    assert.ok(m.checked.find((c) => c.id === "escalation").text.endsWith("4 found"));
+    assert.ok(copyText(m).includes('Case assignment rule "Standard", entries 2, 4 and 10'));
+    assert.ok(csvRows(m).some((r) => r[2] === 'Case escalation rule "Esc", entries 1 and 3'));
+    assert.match(m.owner.find((x) => x.part === "assignRules").why, /these entries go to this person/);
+    assert.match(m.owner.find((x) => x.what.includes('"Other"')).why, /this entry go to this person/);
+  });
+
+  await test("leaver check: a group with findings and an unfinished check says there may be more (page model, copy and CSV)", () => {
+    const f = demoFacts(PAT.id, NOW);
+    f.parts.programs.capped = true;
+    f.parts.escalation = { state: "unreadable", raw: "boom" };
+    f.parts.flows.unread = [{ label: "L", apiName: "L", plain: "x", raw: "" }];
+    const m = analyze(f, { now: NOW });
+    assert.equal(m.groupGap.stop, "2 checks for this group could not be finished (see below), so there may be more.");
+    assert.equal(m.groupGap.owner, "2 checks for this group could not be finished (see below), so there may be more.");
+    const copy = copyText(m);
+    assert.equal(copy.split("for this group could not be finished (see below), so there may be more.").length, 3);
+    const rows = csvRows(m).filter((r) => /so there may be more/.test(r[3]));
+    assert.deepEqual(rows.map((r) => r[2]), ["Will stop working", "Needs a new owner"]);
+    assert.ok(text("tools", "leaver-check", "leaver-check.js").includes("m.groupGap?.stop"));
+    // one check: singular
+    const g = demoFacts(PAT.id, NOW);
+    g.parts.programs.capped = true;
+    assert.equal(analyze(g, { now: NOW }).groupGap.stop, "1 check for this group could not be finished (see below), so there may be more.");
+    assert.equal(analyze(g, { now: NOW }).groupGap.owner, "");
+    // nothing unfinished: no line; an empty group keeps its own text and gets no gap line
+    const clean = model(PAT);
+    assert.deepEqual(clean.groupGap, { stop: "", owner: "" });
+    assert.ok(!copyText(clean).includes("so there may be more"));
+    assert.ok(!csvRows(clean).some((r) => /so there may be more/.test(r[3])));
+    const e = demoFacts(SAM.id, NOW);
+    e.parts.programs.capped = true;
+    const me = analyze(e, { now: NOW });
+    assert.equal(me.groupGap.stop, "");
+    assert.match(me.emptyText.stop, /^Nothing found, but 1 check/);
+  });
+
+  await test("leaver check: demo dates are relative to the day it runs (past for last run and waiting since, ahead for next run)", () => {
+    for (const now of [new Date(), new Date("2030-06-15T12:00:00Z"), NOW]) {
+      const f = demoFacts(PAT.id, now);
+      const t = (x) => new Date(x).getTime();
+      for (const r of f.parts.cron.rows) { if (r.previous) assert.ok(t(r.previous) <= now.getTime(), "last run is in the past"); if (r.next) assert.ok(t(r.next) > now.getTime() && t(r.next) - now.getTime() < 3 * 86400000, "next run is soon"); }
+      for (const r of f.parts.approvals.rows) assert.ok(t(r.since) < now.getTime());
+      assert.ok(t(f.parts.oauth.rows[0].lastUsed) < now.getTime());
+      assert.ok(t(f.parts.programs.rows[0].last) < now.getTime());
+      assert.ok(t(f.readAt) <= now.getTime());
+    }
+    assert.ok(!/20[23]\d-\d\d-\d\dT/.test(text("tools", "leaver-check", "leaver-check-demo.js")), "no fixed dates in the demo");
+    assert.deepEqual(demoFacts(PAT.id, NOW), demoFacts(PAT.id, NOW), "same now, same facts");
+  });
+
   // ---------- the reader, against a fake GET-only org ----------
 
   await test("leaver check reader: one of each dependency is found through GET-only reads", async () => {
@@ -280,12 +411,13 @@ export async function run(test) {
     const m = analyze(facts, { now: NOW, timeZone: "UTC" });
     assert.ok(!m.partial, JSON.stringify(m.gaps));
     const parts = (arr) => [...new Set(arr.map((f) => f.part))].sort();
-    assert.deepEqual(parts(m.stop), ["approvals", "authProviders", "cron", "dashboards", "emailServices", "escalation", "oauth", "programs"]);
+    assert.deepEqual(parts(m.stop), ["approvals", "authProviders", "cron", "dashboards", "emailServices", "escalation", "oauth"]);
     assert.deepEqual(parts(m.owner), ["assignRules", "caseSettings", "count:Account", "count:Case", "delegates", "escalation", "flows", "managees", "queues", "sites"]);
     assert.equal(m.stop.filter((f) => f.part === "cron").length, 1, "the finished job is not listed");
     assert.ok(m.stop.find((f) => f.part === "cron").what.includes("Nightly job"));
     assert.match(m.stop.find((f) => f.part === "oauth").detail, /2 saved sign-ins, used 7 times/);
-    assert.match(m.stop.find((f) => f.part === "programs").detail, /2 sign-ins/, "a person's own OAuth sign-in is not a program");
+    assert.match(m.stop.find((f) => f.part === "oauth").detail, /As a program: .*2 sign-ins/, "the app that also signs in as a program is one finding");
+    assert.equal(m.stop.find((f) => f.part === "programs"), undefined, "Billing Sync is not listed twice; Mobile is a person's own sign-in, not a program");
     assert.deepEqual(m.owner.filter((f) => f.part === "queues").map((f) => f.what), ["Alone queue"]);
     assert.deepEqual(m.owner.filter((f) => f.part === "assignRules").map((f) => f.what).sort(), ['Case assignment rule "Standard", entry 1', 'Lead assignment rule "Web", entry 2']);
     assert.deepEqual(m.owner.filter((f) => f.part === "caseSettings").map((f) => f.kind).sort(), ["Default case owner", "Email-to-case owner"]);
@@ -293,6 +425,7 @@ export async function run(test) {
     assert.ok(m.owner.find((f) => f.what.startsWith("By id")).detail.startsWith("Names them by Id"));
     assert.ok(m.owner.find((f) => f.what.startsWith("Names Pat")).detail.startsWith("Names them by username"));
     assert.ok(m.owner.some((f) => f.part === "escalation" && /entry 1/.test(f.what)) && m.stop.some((f) => f.part === "escalation" && /entry 2/.test(f.what)));
+    assert.ok(m.checked.find((c) => c.id === "programs").text.includes("1 found"));
     assert.equal(m.owner.find((f) => f.part === "count:Case").what, "4 open cases");
     assert.ok(m.checked.find((c) => c.id === "flows").text.includes("3 of 3 active flows looked into"));
   });
