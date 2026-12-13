@@ -40,7 +40,10 @@ The main session is the project-manager agent (`.claude/settings.json`). Definit
 `.claude/agents/`; the full steps are in `project-manager.md`. Work takes one of two paths:
 - **Full path** (the default): the manager plans and writes task briefs; a developer agent codes; a
   tester agent checks independently and reports PASS/FAIL with evidence; the manager reads the diff
-  and approves.
+  and approves. The manager looks up the org facts a brief needs (read-only, in the named org)
+  before writing it, and parts that touch different files go to developers in parallel. The
+  developer does one quick page look (one width, demo mode); the tester does the full page checks
+  (every width, theme, view and mode).
 - **Tiny path**, only for wording, docs, or a small fix in one package with no new behavior
   (agent instructions and guardrails count as behavior): one developer makes the change and runs
   that package's offline tests, and the manager reads the diff and approves. No separate tester, no bar, no issue needed. Never tiny: anything that writes to an
@@ -55,6 +58,9 @@ production or shared orgs, secrets, unfixable failures or conflicts, work beyond
 the Project Command Center as a `needs-decision` poll on the issue, and for that list the work waits
 for the answer. It then tells the user in one line what merged. The user can say
 "wait" in the chat and that wins. Direct pushes to main happen only when the user asks.
+After a merge, a session does not pull the main project folder; the Project Command Center
+fast-forwards it automatically, and the session's report says "the Command Center will update the
+main folder".
 When new work turns up, the session gives the user a paste-ready prompt in the chat and files the
 GitHub issue at the same time, with the same prompt in the body under `## Paste-ready prompt`. A
 session that starts work on an issue first marks it `in-progress`. Any other question the user has

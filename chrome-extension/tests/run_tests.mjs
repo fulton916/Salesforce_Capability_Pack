@@ -37,6 +37,7 @@ await (await import("./compare_groups_tests.mjs")).run(test);
 await (await import("./compare_groups_one_tests.mjs")).run(test);
 await (await import("./compare_groups_followup_tests.mjs")).run(test);
 await (await import("./compare_kinds_tests.mjs")).run(test);
+await (await import("./compare_unnamed_tests.mjs")).run(test);
 await (await import("./eac_tests.mjs")).run(test);
 await (await import("./user_access_cross_org_tests.mjs")).run(test);
 await (await import("./feedback_tests.mjs")).run(test);
@@ -306,8 +307,77 @@ await test("setup access is named across 15/18-character Ids; unknown types are 
   assert.ok(s.setupAccess["ApexClass|acme__Svc"], JSON.stringify(Object.keys(s.setupAccess)));
   assert.equal(s.setupAccess["CustomPermission|Can_Do"].label, "Can Do");
   assert.ok(s.setupAccess["MysteryType|0XYAAA000000001AAA"]);
-  assert.ok(s.warnings.some((w) => /1 mystery type could not be named in this org.*listed by Id/.test(w)), s.warnings.join("; "));
+  // An item nobody lists is kept by Id and marked; it is not a failure, so there is no "results may be incomplete" warning for it.
+  assert.ok(!s.warnings.some((w) => /mystery/i.test(w)), s.warnings.join("; "));
   assert.equal(s.setupAccess["MysteryType|0XYAAA000000001AAA"].byId, true);
+});
+
+// ---- issue 186: apps and other setup items that cannot be named ----
+
+function appRoutes({ appMenu = "ok", custom = "ok" } = {}) {
+  const routes = snapshotRoutes();
+  const seen = [];
+  routes.query.unshift([/FROM SetupEntityAccess/, () => [
+    { SetupEntityId: "02uAAA000000001AAA", SetupEntityType: "TabSet" }, // a standard app
+    { SetupEntityId: "02uAAA000000002AAA", SetupEntityType: "TabSet" }, // an app of a package
+    { SetupEntityId: "02uAAA000000003AAA", SetupEntityType: "TabSet" }, // listed nowhere
+    { SetupEntityId: "0H4AAA000000001AAA", SetupEntityType: "ConnectedApplication" },
+  ]]);
+  const names = { "02uAAA000000001": ["Sales", "standard", "Sales"], "02uAAA000000002": ["Quotes", "acme", "Quotes"] };
+  if (appMenu === "ok") {
+    routes.query.unshift([/FROM AppMenuItem/, (q, tooling) => {
+      seen.push(["AppMenuItem", tooling]);
+      return Object.entries(names).filter(([id]) => q.includes(id)).map(([id, [n, ns, l]]) => ({ ApplicationId: id + "AAA", Name: n, NamespacePrefix: ns, Label: l }));
+    }]);
+  } else if (appMenu === "partial") {
+    routes.query.unshift([/FROM AppMenuItem/, () => (seen.push(["AppMenuItem", false]), [{ ApplicationId: "02uAAA000000001AAA", Name: "Sales", NamespacePrefix: "standard", Label: "Sales" }])]);
+  }
+  if (custom === "ok") {
+    routes.query.unshift([/FROM CustomApplication/, (q, tooling) => {
+      seen.push(["CustomApplication", tooling]);
+      return Object.entries(names).filter(([id]) => q.includes(id)).map(([id, [n, ns, l]]) => ({ Id: id + "AAA", DeveloperName: n, NamespacePrefix: ns, Label: l }));
+    }]);
+  }
+  routes.query.unshift([/FROM ConnectedApplication/, () => []]);
+  return { routes, seen };
+}
+
+await test("apps are named by API name, standard apps with their namespace (standard__Sales), from AppMenuItem", async () => {
+  const { routes, seen } = appRoutes();
+  const s = await takeSnapshot(apiWith(routes), "0PG1");
+  assert.ok(s.setupAccess["TabSet|standard__Sales"], Object.keys(s.setupAccess).join());
+  assert.ok(s.setupAccess["TabSet|acme__Quotes"]);
+  assert.equal(seen[0][0], "AppMenuItem");
+  // the Tooling source is asked only for what the first source did not name
+  assert.ok(seen.every(([n, t]) => (n === "CustomApplication") === t), JSON.stringify(seen));
+  const left = Object.values(s.setupAccess).filter((e) => e.byId).map((e) => e.type).sort();
+  assert.deepEqual(left, ["ConnectedApplication", "TabSet"]);
+  assert.ok(!s.warnings.some((w) => /Could not read the names of \d/.test(w)), "unlisted items are not an error");
+});
+
+await test("apps: when AppMenuItem is refused, Tooling CustomApplication names what it can; the one nobody lists is said as a failed read", async () => {
+  const { routes, seen } = appRoutes({ appMenu: "refused" });
+  const s = await takeSnapshot(apiWith(routes), "0PG1");
+  assert.ok(s.setupAccess["TabSet|standard__Sales"] && s.setupAccess["TabSet|acme__Quotes"]);
+  assert.ok(seen.some(([n, t]) => n === "CustomApplication" && t === true));
+  const w = s.warnings.filter((x) => /Could not read the names of \d/.test(x));
+  assert.equal(w.length, 1, s.warnings.join("; "));
+  assert.match(w[0], /^Could not read the names of 1 app \(.*AppMenuItem.*\), so it is listed by Id\.$/);
+});
+
+await test("apps: AppMenuItem names some, Tooling names the rest", async () => {
+  const { routes } = appRoutes({ appMenu: "partial" });
+  const s = await takeSnapshot(apiWith(routes), "0PG1");
+  assert.ok(s.setupAccess["TabSet|standard__Sales"] && s.setupAccess["TabSet|acme__Quotes"]);
+  assert.equal(Object.values(s.setupAccess).filter((e) => e.byId && e.type === "TabSet").length, 1);
+});
+
+await test("apps: both sources refused is a failed read, said as a warning with its reason; the apps are kept by Id", async () => {
+  const { routes } = appRoutes({ appMenu: "refused", custom: "refused" });
+  const s = await takeSnapshot(apiWith(routes), "0PG1");
+  const w = s.warnings.find((x) => /names of 3 apps/.test(x));
+  assert.ok(w && /^Could not read the names of 3 apps \(.+\), so they are listed by Id\.$/.test(w), s.warnings.join("; "));
+  assert.equal(Object.values(s.setupAccess).filter((e) => e.byId && e.type === "TabSet").length, 3);
 });
 
 await test("a group that is missing or not set up gives a plain message", async () => {
@@ -1130,7 +1200,7 @@ await test("external credential principals are read through the Tooling API; unn
   assert.equal(s.setupAccess["ExternalCredentialParameter|Cred_One.Auth"].typeLabel, "External credential principal");
   assert.equal(s.setupAccess["ExternalClientApplication|Sync_App"].label, "Sync App");
   assert.equal(Object.values(s.setupAccess).filter((e) => e.byId).length, 2);
-  assert.ok(s.warnings.includes("2 external credential principals could not be named in this org, so they are listed by Id, which differs between orgs."), s.warnings.join("\n"));
+  assert.ok(!s.warnings.some((w) => /Could not read the names of \d/.test(w)), "not listed is not a failure: " + s.warnings.join("\n"));
   const row = compareSnapshots(s, s).sections.setupAccess.find((x) => x.key === "0puAAA000000002AAA");
   assert.equal(row.label, "Name not available (Id 0puAAA000000002AAA)");
   assert.equal(row.group, "External credential principal");
