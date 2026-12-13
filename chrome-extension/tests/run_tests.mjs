@@ -77,6 +77,7 @@ await (await import("./recent_changes_tests.mjs")).run(test);
 await (await import("./field_list_tests.mjs")).run(test);
 await (await import("./flow_check_tests.mjs")).run(test);
 await (await import("./go_live_check_tests.mjs")).run(test);
+await (await import("./compare_component_tests.mjs")).run(test);
 await (await import("./settings_tests.mjs")).run(test);
 await (await import("./dev_server_tests.mjs")).run(test);
 await (await import("./release_tests.mjs")).run(test);
