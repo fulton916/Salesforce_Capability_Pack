@@ -8,7 +8,9 @@
 //  - a description or last-change read that failed says "Could not be read" and is never counted as "no description";
 //  - a field Salesforce gives no entry for says so ("Not available from Salesforce"), it is not counted either;
 //  - a standard field with an entry but no change date says "Not recorded by Salesforce", not a blank;
-//  - nothing is cut: a cell longer than Excel's limit is continued in an extra column and the page and file say so.
+//  - nothing is cut: a cell longer than Excel's limit is continued in an extra column and the page and file say so;
+//  - a count of records with a value (issue 144) is a number only when Salesforce counted it. Not counted yet, cannot be counted,
+//    refused, too slow and stopped each have their own words and are never 0 or 0%.
 
 import { searchWords } from "../../shared/pick.js";
 import { toCsv, csvGuards } from "../../shared/csv.js";
@@ -121,6 +123,40 @@ export function picklistInfo(f, fieldsByName = new Map()) {
 
 export const controllerText = (c) => (c ? `Depends on ${c.label} (${c.api})` : "");
 
+// ---------- can the field be counted? ----------
+
+export const CHECKBOX_WHY = "Salesforce does not allow filtering on this checkbox, so the records where it is checked cannot be counted";
+export const COUNT_WHO_NOTE = "The counts are of the records you are allowed to see. Salesforce leaves out the records that sharing hides from you, so a count is not \"all the records in the org\" and another person may get a different number.";
+export const COUNT_COST_NOTE = "Counting asks Salesforce one question for the number of records, one for about every 50 ordinary fields, and one for each checkbox and multi-select picklist (and a few other fields), so a big object takes a while and Salesforce may refuse or time out. Press Stop at any time.";
+export const COUNT_RULE_NOTE = "For most fields \"Records with a value\" is the number of records where the field is not empty. For a checkbox it is the number of records where the box is checked (a checkbox is never empty, so \"checked\" is what shows whether anyone uses it), and the file's \"What was counted\" column says which. A field is counted only when Salesforce's description of it says it can be counted or filtered on. Long text, rich text, whole addresses and geolocations, file data and encrypted fields cannot be. A field that could not be counted says why and is never shown as 0.";
+/** The words for "what was counted" in the page and the file. */
+export const WHAT_VALUE = "Has a value";
+export const WHAT_CHECKED = "Checked";
+
+// Types Salesforce refuses even in `WHERE field != null` (checked live: a whole address is refused although the describe says it can be filtered).
+const NO_FILTER_TYPES = new Set(["address", "location", "base64", "encryptedstring", "anyType", "complexvalue", "json"]);
+
+/** Whether Salesforce can count the field, and how: `{can, kind: "ok"|"checkbox"|"nonnull"|"type", why}`.
+ *  `ok`: `COUNT(field)` in a batch (the describe says `aggregatable`). `checkbox`: one question `WHERE field = true`, the records where it is checked.
+ *  `nonnull`: one question `WHERE field != null` for a field that cannot be aggregated but can be filtered on (the describe says `filterable`): multi-select
+ *  picklists, times and the like. `type`: cannot be counted, with the plain reason. A describe without the flags is counted when asked, and a refusal is then told per field. */
+export function countInfo(f) {
+  if (f.type === "boolean") {
+    if (f.filterable === false) return { can: false, kind: "type", why: CHECKBOX_WHY };
+    return { can: true, kind: "checkbox", why: "" };
+  }
+  if (f.aggregatable !== false) return { can: true, kind: "ok", why: "" };
+  const len = Number(f.length) || 0;
+  let why = "Salesforce does not allow counting this field";
+  if (f.type === "textarea") why = String(f.extraTypeInfo || "") === "richtextarea" ? "Rich text fields cannot be counted by Salesforce" : len > 255 || String(f.extraTypeInfo || "") === "plaintextarea" ? "Long text fields cannot be counted by Salesforce" : "Text areas of this kind cannot be counted by Salesforce";
+  else if (f.type === "multipicklist") why = "Salesforce does not allow counting or filtering on this multi-select picklist";
+  else if (f.type === "address" || f.type === "location") why = "Salesforce cannot count a whole address or geolocation; its parts (street, city, latitude and so on) are counted in their own rows";
+  else if (f.type === "base64") why = "File data fields cannot be counted by Salesforce";
+  else if (f.type === "encryptedstring") why = "Encrypted fields cannot be counted by Salesforce";
+  if (f.filterable === true && !NO_FILTER_TYPES.has(f.type)) return { can: true, kind: "nonnull", why: "" };
+  return { can: false, kind: "type", why };
+}
+
 // ---------- rows ----------
 
 const API_NAME = /^[A-Za-z][A-Za-z0-9_]*$/;
@@ -187,6 +223,7 @@ function fromField(obj, f, byName, defs) {
     formulaText: f.calculated && f.calculatedFormula ? String(f.calculatedFormula) : "",
     partOf,
     sensitivity: sensitivityOf(defs, entry),
+    count: countInfo(f),
     definitionOnly: false,
   };
 }
@@ -205,6 +242,7 @@ function fromDefinition(obj, entry) {
     custom: /__[A-Za-z]+$/.test(entry.api) && !/__r$/i.test(entry.api),
     unique: false, externalId: false, defaultText: "", formulaText: "", partOf: "",
     sensitivity: String(entry.sensitivity || "") ? { state: "value", text: String(entry.sensitivity) } : { state: "empty", text: "" },
+    count: { can: false, kind: "type", why: "This field is not in the object's description (it is only in Salesforce's field definition list), so this page cannot put it in a count question" },
     definitionOnly: true,
   };
 }
@@ -327,21 +365,23 @@ function passes(row, f, skip) {
   if (skip !== "custom" && f.custom && !row.custom) return false;
   if (skip !== "noDescription" && f.noDescription && !hasNoDescription(row)) return false;
   if (skip !== "required" && f.required && row.required !== true) return false;
+  if (skip !== "noValues" && f.noValues && !hasNoValues(row, f.counts)) return false;
   return true;
 }
 
-/** Filters: `{words, object, type, custom, noDescription, required}` (all optional). */
+/** Filters: `{words, object, type, custom, noDescription, required, noValues, counts}` (all optional; `counts` is what the page holds, see `countCell`). */
 export function filterRows(rows, f = {}) {
   return rows.filter((r) => passes(r, f));
 }
 
 /** How many fields each choice would show, given the other choices as they are now (what you would get by ticking it). */
 export function facetCounts(rows, f = {}) {
-  const out = { custom: 0, noDescription: 0, required: 0, types: new Map(), objects: new Map() };
+  const out = { custom: 0, noDescription: 0, required: 0, noValues: 0, types: new Map(), objects: new Map() };
   for (const r of rows) {
     if (passes(r, f, "custom") && r.custom) out.custom++;
     if (passes(r, f, "noDescription") && hasNoDescription(r)) out.noDescription++;
     if (passes(r, f, "required") && r.required === true) out.required++;
+    if (passes(r, f, "noValues") && hasNoValues(r, f.counts)) out.noValues++;
     if (passes(r, f, "type")) out.types.set(r.family, (out.types.get(r.family) || 0) + 1);
     if (passes(r, f, "object")) out.objects.set(r.object, (out.objects.get(r.object) || 0) + 1);
   }
@@ -372,6 +412,162 @@ export function noDescriptionNote(rows, filters) {
   if (g.failed) bits.push(`${nf(g.failed)} custom field${g.failed === 1 ? "" : "s"} whose description could not be read`);
   if (g.absent) bits.push(`${nf(g.absent)} custom field${g.absent === 1 ? "" : "s"} that Salesforce gives no description entry for`);
   return bits.length ? `Not counted as having no description: ${bits.join(" and ")}.` : "";
+}
+
+// ---------- how many records have a value (issue 144) ----------
+//
+// `counts` is a Map from object API name to `{total, cells, stopped}`:
+//   total: `{state: "ok", n}` or `{state: "failed", problem, raw}`;
+//   cells: Map from lower-case field API name to one of
+//     `{state: "counted", n, how?: "checked"}`, `{state: "norecords"}`, `{state: "type", why}`, `{state: "notasked", problem}`,
+//     `{state: "failed", problem, raw}` or `{state: "stopped"}`.
+// An object that is not in the Map has not been counted. Nothing here ever turns a missing or failed count into 0.
+
+const pctOf = (n, total) => (n / total) * 100;
+
+/** The percentage in words for the page: "24%", "less than 1%" (never "0%" while the count is above 0), "more than 99%" (never "100%" unless all
+ *  records have a value). Empty when the total is not known or is 0. */
+export function percentWords(n, total) {
+  if (!(total > 0) || !Number.isFinite(n)) return "";
+  if (n <= 0) return "0%";
+  if (n >= total) return "100%";
+  const p = pctOf(n, total);
+  if (p < 1) return "less than 1%";
+  if (p >= 99.5) return "more than 99%";
+  return `${Math.round(p)}%`;
+}
+
+/** The percentage as a plain number for the CSV column ("24.08", "0.004", "99.998889"): two decimals, more when two would show 0 for a count above 0
+ *  or 100 for a count below all (never "100" unless every record has a value). Empty when not known. */
+export function percentNumber(n, total) {
+  if (!(total > 0) || !Number.isFinite(n)) return "";
+  if (n <= 0) return "0";
+  if (n >= total) return "100";
+  const p = pctOf(n, total);
+  if (p < 0.01) return Number(p.toFixed(6)) === 0 ? "0.000001" : String(Number(p.toFixed(6)));
+  let t = Number(p.toFixed(2));
+  if (t >= 100) t = Number(p.toFixed(6));
+  if (t >= 100) return "99.999999";
+  return String(t);
+}
+
+/** What a refused or failed count means, in plain words: `{kind, wide, message, raw}`. `e` is a SalesforceError (`status`, `errorCode`, `message`) or any error.
+ *  `wide` is true when the problem is about the object or the connection and not about one field (a timeout, no access, an object that cannot
+ *  be queried, no connection): retrying the same fields in smaller pieces would only repeat it. `kind`: "session" (401), "timeout", "denied", "gone",
+ *  "field", "refused", "network" or "other". `what` is "object" or "field", for the sentence. */
+export function classifyCountError(e, what = "field") {
+  const raw = String(e?.detail || e?.message || e || "");
+  const status = Number(e?.status) || 0;
+  const code = String(e?.errorCode || "");
+  const text = `${code} ${raw}`;
+  const thing = what === "object" ? "the number of records of this object" : "this field";
+  if (status === 401) return { kind: "session", wide: true, message: "Your Salesforce session has expired. Reload the Salesforce tab, then try again.", raw };
+  if (/QUERY_TIMEOUT|REQUEST_RUNNING_TOO_LONG|timed? ?out|running for too long|too long/i.test(text)) {
+    return { kind: "timeout", wide: true, message: `Salesforce took too long to count ${what === "object" ? "the records of this object" : "this field"} (the object has many records). Try again later, for example when fewer people are using the org.`, raw };
+  }
+  if (status === 403 || /INSUFFICIENT_ACCESS|FORBIDDEN/i.test(code)) return { kind: "denied", wide: true, message: "You may not be allowed to count the records of this object.", raw };
+  if (status === 404) return { kind: "gone", wide: true, message: "Salesforce does not have this object, or it is not visible to you.", raw };
+  if (e && e.name === "TypeError") return { kind: "network", wide: true, message: "Salesforce could not be reached. Check your connection and the Salesforce tab, then try again.", raw };
+  if (/BIG_OBJECT_UNSUPPORTED/i.test(text)) return { kind: "refused", wide: true, message: "Salesforce does not count the records of this kind of object (a big object).", raw };
+  if (status === 400 && (/INVALID_FIELD|INVALID_TYPE/.test(code) || /does not support aggregate|Invalid field|No such column/i.test(raw))) {
+    return { kind: "field", wide: false, message: what === "object" ? "Salesforce refused to count this object." : "Salesforce refused to count this field.", raw };
+  }
+  if (status === 400) return { kind: "refused", wide: true, message: `Salesforce refused to count ${thing}. It may need a filter, which this page does not add.`, raw };
+  return { kind: "other", wide: status >= 500 || !status, message: `Salesforce answered with an error when counting ${thing}.`, raw };
+}
+
+/** The count of one field: `{state, kind: "value"|"quiet"|"warn", text, note, what, n, of, pct, raw}`.
+ *  `text` is the sentence for the page cell (empty before the object is counted), `note` the reason for the file's "Count note" column, `what` what was
+ *  counted ("Has a value" or "Checked"; empty unless a number was counted), `n`, `of` and `pct` the numbers for the file (empty strings unless Salesforce
+ *  gave them). A counted cell has `how: "checked"` for a checkbox. */
+export function countCell(row, counts) {
+  const none = { n: "", of: "", pct: "", raw: "", what: "" };
+  const oc = counts ? counts.get(row.object) : null;
+  if (!oc) return { state: "notyet", kind: "quiet", text: "", note: "Not counted yet", ...none };
+  const total = oc.total && oc.total.state === "ok" ? oc.total.n : null;
+  const c = oc.cells.get(String(row.api).toLowerCase());
+  if (!c) return { state: "missing", kind: "warn", text: "Not counted", note: "No count was made for this field", ...none };
+  const of = total === null ? "" : String(total);
+  switch (c.state) {
+    case "counted": {
+      const checked = c.how === "checked";
+      const what = checked ? WHAT_CHECKED : WHAT_VALUE;
+      if (total === null) {
+        return { state: "counted", kind: "value", text: `${checked ? "Checked on " : ""}${nf(c.n)}${checked ? " records" : ""} (the number of records could not be read, so there is no percent)`, note: "The number of records could not be read, so there is no percent", what, n: String(c.n), of: "", pct: "", raw: "" };
+      }
+      const text = checked
+        ? (c.n === 0 ? `Never checked (0 of ${nf(total)})` : `Checked on ${nf(c.n)} of ${nf(total)} (${percentWords(c.n, total)})`)
+        : `${nf(c.n)} of ${nf(total)} (${percentWords(c.n, total)})`;
+      return { state: "counted", kind: "value", text, note: checked ? "Number of records where the box is checked" : "", what, n: String(c.n), of, pct: percentNumber(c.n, total), raw: "" };
+    }
+    case "norecords":
+      return { state: "norecords", kind: "quiet", text: "No records", note: "No records", n: "", of: "0", pct: "", raw: "", what: "" };
+    case "type":
+      return { state: "type", kind: "quiet", text: `Not counted: ${c.why}`, note: c.why, ...none, of };
+    case "failed":
+      return { state: "failed", kind: "warn", text: `Could not be counted: ${c.problem}`, note: `Could not be counted: ${c.problem}`, ...none, of, raw: c.raw || "" };
+    case "notasked":
+      return { state: "notasked", kind: "warn", text: c.problem, note: c.problem, ...none, of, raw: c.raw || "" };
+    default:
+      return { state: "stopped", kind: "warn", text: "Not counted (stopped)", note: "Not counted (stopped)", ...none, of };
+  }
+}
+
+/** What to tell about the fields that were never asked when the reader gave up on an object (`p` is the classified error that made it give up). */
+export function notAskedWords(p) {
+  const why = p && p.kind === "timeout" ? "Salesforce kept taking too long on this object"
+    : p && p.kind === "denied" ? "you may not be allowed to count the records of this object"
+    : p && p.kind === "network" ? "Salesforce could not be reached"
+    : "Salesforce kept refusing or failing on this object";
+  return `Not counted: ${why}, so the rest was not asked.`;
+}
+
+/** True only for a field Salesforce counted and found empty in every record (a real 0). A field that was not counted, could not be counted or
+ *  has no records never matches. */
+export function hasNoValues(row, counts) {
+  const c = countCell(row, counts);
+  return c.state === "counted" && c.n === "0";
+}
+
+/** The sentence under the filters when "Fields with no values" is ticked: what it could not judge. */
+export function noValuesNote(rows, filters) {
+  const base = filterRows(rows, { ...filters, noValues: false });
+  const t = { notyet: 0, other: 0 };
+  for (const r of base) {
+    const s = countCell(r, filters.counts).state;
+    if (s === "notyet") t.notyet++;
+    else if (s !== "counted") t.other++;
+  }
+  const bits = [];
+  if (t.notyet) bits.push(`${nf(t.notyet)} field${t.notyet === 1 ? "" : "s"} of objects you have not counted yet`);
+  if (t.other) bits.push(`${nf(t.other)} field${t.other === 1 ? "" : "s"} that could not be counted, were stopped, were not asked or belong to an object with no records`);
+  return bits.length ? `Not counted as having no values: ${bits.join(" and ")}.` : "";
+}
+
+/** One object's result in words: `{line, problems: [{text, raw}]}`. `rows` are the object's fields. */
+export function countSummary(obj, rows, counts) {
+  const oc = counts.get(obj.api);
+  if (!oc) return { line: "", problems: [] };
+  const t = { counted: 0, none: 0, norecords: 0, type: 0, failed: 0, notasked: 0, stopped: 0, missing: 0, checked: 0 };
+  for (const r of rows) {
+    if (r.object !== obj.api) continue;
+    const c = countCell(r, counts);
+    if (c.state === "counted") { t.counted++; if (c.what === WHAT_CHECKED) t.checked++; if (c.n === "0") t.none++; } else if (t[c.state] !== undefined) t[c.state]++;
+  }
+  const plural = (n, one, many) => `${nf(n)} ${n === 1 ? one : many}`;
+  const head = oc.total.state === "ok"
+    ? (oc.total.n === 0 ? `${obj.label}: no records you can see.` : `${obj.label}: ${plural(oc.total.n, "record", "records")} you can see.`)
+    : `${obj.label}: the number of records could not be read.`;
+  const bits = [];
+  if (t.counted) bits.push(`${plural(t.counted, "field", "fields")} counted${t.checked ? ` (${plural(t.checked, "checkbox", "checkboxes")} by how many records are checked)` : ""}${t.none ? `, ${nf(t.none)} with no values or never checked` : ""}`);
+  if (t.type) bits.push(`${nf(t.type)} cannot be counted by Salesforce`);
+  if (t.failed) bits.push(`${nf(t.failed)} could not be counted`);
+  if (t.notasked) bits.push(`${nf(t.notasked)} not asked, because the counting of this object kept failing`);
+  if (t.stopped) bits.push(`${nf(t.stopped)} not counted (stopped)`);
+  if (t.missing) bits.push(`${nf(t.missing)} not counted`);
+  const problems = [];
+  if (oc.total.state !== "ok") problems.push({ text: `${obj.label}: the number of records could not be read (${String(oc.total.problem).replace(/\.$/, "")}).${t.counted ? " The counts have no percent." : ""}`, raw: oc.total.raw || "" });
+  return { line: `${head}${bits.length ? ` ${bits.join("; ")}.` : ""}`, problems };
 }
 
 // ---------- the result of a read ----------
@@ -447,6 +643,15 @@ export const COLUMNS = [
   { id: "sensitivity", title: "Data sensitivity" },
 ];
 
+/** The columns for the counts. They are in the file only when at least one of the objects in it has been counted (see `fieldTable`). */
+export const COUNT_COLUMNS = [
+  { id: "countN", title: "Records with a value, or checked" },
+  { id: "countOf", title: "Of records (the ones you can see)" },
+  { id: "countPct", title: "Percent with a value, or checked" },
+  { id: "countWhat", title: "What was counted" },
+  { id: "countNote", title: "Count note" },
+];
+
 const yesNo = (b) => (b ? "Yes" : "No");
 
 /** The "Last changed note" cell: why the date or the name is empty. Dates and names never hold a sentence; this column does. */
@@ -460,10 +665,12 @@ function lastChangedNote(row) {
 }
 
 /** The cells of one row, as text. A cell that says nothing (no description, no help text) is empty; one Salesforce could not give says so. */
-export function rowCells(row, tz) {
+export function rowCells(row, tz, counts) {
   const lc = lastChangedCell(row, tz);
   const d = row.description;
+  const cc = counts ? countCell(row, counts) : null;
   return {
+    ...(cc ? { countN: cc.n, countOf: cc.of, countPct: cc.pct, countWhat: cc.what, countNote: cc.note } : {}),
     objectLabel: row.objectLabel, object: row.object, label: row.label, api: row.api, type: row.typeText,
     required: requiredWords(row),
     description: d.state === "value" ? d.text : "",
@@ -507,12 +714,14 @@ export function chunkText(text, limit) {
 /** The table behind the CSV and the Excel text: `{header, rows, splits}`. One column per fact; a cell longer than `limit` continues in extra
  *  columns named "<title> (part 2 of 3)" (all of that column's parts are named, so the file says it); `splits` lists `{title, cells, parts}`.
  *  `limit` leaves one character free for the apostrophe the formula guard may add. */
-export function fieldTable(rows, { tz, limit = EXCEL_CELL_LIMIT - 1 } = {}) {
-  const cells = rows.map((r) => rowCells(r, tz));
+export function fieldTable(rows, { tz, limit = EXCEL_CELL_LIMIT - 1, counts = null } = {}) {
+  const withCounts = !!counts && rows.some((r) => counts.has(r.object));
+  const cells = rows.map((r) => rowCells(r, tz, withCounts ? counts : null));
   const header = [];
   const colRows = rows.map(() => []);
   const splits = [];
-  for (const col of COLUMNS) {
+  const columns = withCounts ? COLUMNS.flatMap((c) => (c.id === "whenNote" ? [c, ...COUNT_COLUMNS] : [c])) : COLUMNS;
+  for (const col of columns) {
     const title = titleOf(col, tz);
     const chunks = cells.map((c) => chunkText(c[col.id], limit));
     const parts = chunks.reduce((m, p) => Math.max(m, p.length), 1);

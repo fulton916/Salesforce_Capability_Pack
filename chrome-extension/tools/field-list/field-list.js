@@ -6,11 +6,12 @@ import { readOrg } from "../../shared/sfread.js";
 import { contextFromParams } from "../../shared/urlcontext.js";
 import { startLiveReload } from "../../shared/livereload.js";
 import { issueUrl, FEEDBACK_TOOLS, versionText } from "../../shared/feedback.js";
-import { readObjectList, readFields, plainProblem } from "./field-list-read.js";
+import { readObjectList, readFields, readCounts, plainProblem } from "./field-list-read.js";
 import {
   FAMILIES, REQUIRED_NOTE, PICKLIST_NOTE, DEFINITION_NOTE, TIME_NOTE, searchTerms, filterRows, facetCounts, countLine, noDescriptionNote,
   summaryLine, problemList, matchObjects, pickContextObject, descriptionCell, descriptionNote, STANDARD_NOTE, objectCellParts, helpCell, lastChangedTitle, requiredWords, lastChangedCell, controllerText,
   fieldsCsv, fieldsTsv, fieldTable, splitNote, csvFileName,
+  countCell, countSummary, noValuesNote, COUNT_WHO_NOTE, COUNT_COST_NOTE, COUNT_RULE_NOTE,
 } from "./field-list-logic.js";
 import { demoFetch, DEMO_ORG } from "./field-list-demo.js";
 
@@ -54,7 +55,9 @@ const state = {
   objLimit: OBJECT_ROWS,
   result: null, // { objects, rows, ... } of the last read
   allTable: null, // the file for all rows (its split cells are told before anyone downloads)
-  filter: { words: [], text: "", object: "", type: "", custom: false, noDescription: false, required: false },
+  filter: { words: [], text: "", object: "", type: "", custom: false, noDescription: false, required: false, noValues: false },
+  counts: new Map(), // object API name -> the result of counting it (see countCell in the logic file); this page only, never stored
+  counting: false, countControl: null, countRun: 0,
   shown: [],
   drawn: 0,
 };
@@ -98,7 +101,7 @@ function drawChosen() {
   $("#chosen").replaceChildren(...(state.chosen.length
     ? state.chosen.map((api) => el("span", { class: "chip chosen" }, labelOf(api), " ", el("button", { type: "button", class: "chipx", "aria-label": `Remove ${labelOf(api)}`, text: "×", onclick: () => choose(api, false) })))
     : [el("span", { class: "quiet", text: "No object chosen yet." })]));
-  $("#read").disabled = state.reading || !state.chosen.length || (!state.api && !DEMO);
+  $("#read").disabled = state.reading || state.counting || !state.chosen.length || (!state.api && !DEMO);
   $("#clearChosen").hidden = state.chosen.length < 2;
 }
 
@@ -132,7 +135,7 @@ function setBusy(on) {
 }
 
 async function runRead() {
-  if (state.reading || !state.chosen.length || (!state.api && !DEMO)) return;
+  if (state.reading || state.counting || !state.chosen.length || (!state.api && !DEMO)) return;
   showError("");
   const run = ++state.run;
   const control = { cancel: false };
@@ -168,7 +171,8 @@ $("#stop").addEventListener("click", () => { if (state.control) state.control.ca
 // ---------- the result ----------
 
 function resetFilter() {
-  state.filter = { words: [], text: "", object: "", type: "", custom: false, noDescription: false, required: false };
+  state.filter = { words: [], text: "", object: "", type: "", custom: false, noDescription: false, required: false, noValues: false };
+  $("#noValues").checked = false;
   $("#textFilter").value = "";
   $("#customOnly").checked = false;
   $("#noDesc").checked = false;
@@ -177,6 +181,7 @@ function resetFilter() {
 
 function showResult(result) {
   state.result = result;
+  state.counts = new Map(); // a new read: the counts of the old one no longer match its fields
   resetFilter();
   $("#copyFallback").hidden = true;
   $("#copied").textContent = "";
@@ -191,16 +196,27 @@ function showResult(result) {
   $("#summary").textContent = summaryLine(result);
   $("#results").hidden = false;
   // the file with every field: told now if a cell is longer than Excel allows, before anyone downloads
-  state.allTable = fieldTable(result.rows, { tz: TZ });
-  $("#splitNote").textContent = splitNote(state.allTable.splits) ? `In the file with all fields: ${splitNote(state.allTable.splits)}` : "";
-  const multi = result.objects.filter((o) => o.state === "ok").length > 1;
+  const okObjects = result.objects.filter((o) => o.state === "ok");
+  $("#countObject").replaceChildren(...okObjects.map((o) => el("option", { value: o.api, text: `${o.label} (${nf(o.fields)} field${o.fields === 1 ? "" : "s"})` })));
+  $("#countObjectBox").hidden = okObjects.length < 2;
+  $("#countBox").hidden = !okObjects.length;
+  $("#countProgress").textContent = "";
+  showCountError("");
+  drawCountLines();
+  const multi = okObjects.length > 1;
   $("#objectBox").hidden = !multi;
+  updateAllTable();
   refresh();
+}
+
+function updateAllTable() {
+  state.allTable = fieldTable(state.result.rows, { tz: TZ, counts: state.counts });
+  $("#splitNote").textContent = splitNote(state.allTable.splits) ? `In the file with all fields: ${splitNote(state.allTable.splits)}` : "";
 }
 
 function currentFilter() {
   const f = state.filter;
-  return { words: f.words, object: f.object, type: f.type, custom: f.custom, noDescription: f.noDescription, required: f.required };
+  return { words: f.words, object: f.object, type: f.type, custom: f.custom, noDescription: f.noDescription, required: f.required, noValues: f.noValues, counts: state.counts };
 }
 
 function refresh() {
@@ -212,6 +228,9 @@ function refresh() {
   $("#customText").textContent = `Custom fields only (${nf(c.custom)})`;
   $("#noDescText").textContent = `Custom fields with no description (${nf(c.noDescription)})`;
   $("#requiredText").textContent = `Required fields only (${nf(c.required)})`;
+  const anyCounted = state.counts.size > 0;
+  $("#noValues").disabled = !anyCounted;
+  $("#noValuesText").textContent = anyCounted ? `Fields with no values or never checked (${nf(c.noValues)})` : "Fields with no values or never checked (count an object first)";
   // the type and object choices keep the picked value even if its count is 0
   $("#typeFilter").replaceChildren(el("option", { value: "", text: "All types" }),
     ...FAMILIES.filter((t) => c.types.get(t) || state.filter.type === t).map((t) => el("option", { value: t, text: `${t} (${nf(c.types.get(t) || 0)})`, selected: state.filter.type === t })));
@@ -219,7 +238,7 @@ function refresh() {
   $("#objectFilter").replaceChildren(el("option", { value: "", text: "All objects" }),
     ...okObjects.map((o) => el("option", { value: o.api, text: `${o.label} (${nf(c.objects.get(o.api) || 0)})`, selected: state.filter.object === o.api })));
   $("#countLine").textContent = countLine(state.shown.length, rows.length);
-  $("#gapNote").textContent = state.filter.noDescription ? noDescriptionNote(rows, f) : "";
+  $("#gapNote").textContent = [state.filter.noDescription ? noDescriptionNote(rows, f) : "", state.filter.noValues ? noValuesNote(rows, f) : ""].filter(Boolean).join(" ");
   drawButtons();
   drawTable();
 }
@@ -241,13 +260,15 @@ function drawButtons() {
 function headRow() {
   const multi = !$("#objectBox").hidden;
   const cols = [multi ? ["Object", "object"] : null, ["Field", "field"], ["Type", "type"], ["Required", "required"], ["Description", "description"],
-    ["Help text", "helptext"], ["Picklist values", "picklistvalues"], [lastChangedTitle(TZ), "lastchanged"]].filter(Boolean);
+    ["Help text", "helptext"], ["Picklist values", "picklistvalues"], [lastChangedTitle(TZ), "lastchanged"], state.counts.size ? ["Records with a value, or checked (records you can see)", "count"] : null].filter(Boolean);
+  $("#table").classList.toggle("withcount", state.counts.size > 0);
   $("#headRow").replaceChildren(...cols.map(([c, id]) => {
     const th = el("th", { class: `c-${id}` });
-    const m = id === "lastchanged" ? /^(.*?) (\(.*\))$/.exec(c) : null;
+    const m = id === "lastchanged" || id === "count" ? /^(.*?) (\(.*\))$/.exec(c) : null;
     if (!m) { th.textContent = c; return th; }
     // The time zone goes on its own line and may break only after a "/" or "_", never inside a word.
     th.append(m[1]);
+    if (id === "count") { th.append(el("span", { class: "zone", text: m[2] })); return th; }
     const zone = el("span", { class: "zone" });
     m[2].split(/(?<=[\/_])/).forEach((piece, i) => { if (i) zone.append(document.createElement("wbr")); zone.append(piece); });
     th.append(zone);
@@ -298,6 +319,15 @@ function pageNote(dn) {
   return dn.text === STANDARD_NOTE ? "Standard field: no description in Salesforce" : dn.text;
 }
 
+function countTd(row) {
+  const td = el("td", { class: "c-count" });
+  const c = countCell(row, state.counts);
+  if (!c.text) return td; // the object has not been counted: the cell says nothing, it is never a 0
+  td.append(el("div", { class: `cell ${c.kind}`, text: c.text }));
+  if (c.raw) td.append(el("details", { class: "tech" }, el("summary", { text: "Technical details" }), el("div", { text: c.raw })));
+  return td;
+}
+
 function rowEl(row, multi) {
   const d = descriptionCell(row);
   const dn = descriptionNote(row);
@@ -317,7 +347,8 @@ function rowEl(row, multi) {
     el("td", { class: "c-description" }, d.text ? clipped(d.text, d.kind) : el("div", { class: `cell descnote ${dn.kind}`, text: pageNote(dn) })),
     el("td", { class: "c-helptext" }, clipped(h.text, h.kind)),
     picklistCell(row),
-    el("td", { class: `c-lastchanged ${lc.kind}` }, lc.kind === "value" ? [el("span", { text: lc.when }), el("span", { class: "quiet small", text: `by ${lc.by}` })] : (lc.kind === "quiet" && row.lastChanged.state === "part" ? "\u2014" : lc.when)));
+    el("td", { class: `c-lastchanged ${lc.kind}` }, lc.kind === "value" ? [el("span", { text: lc.when }), el("span", { class: "quiet small", text: `by ${lc.by}` })] : (lc.kind === "quiet" && row.lastChanged.state === "part" ? "\u2014" : lc.when)),
+    state.counts.size ? countTd(row) : null);
 }
 
 function drawTable() {
@@ -339,6 +370,78 @@ function drawTable() {
 
 $("#moreBtn").addEventListener("click", drawTable);
 
+// ---------- counting how many records have a value ----------
+
+function showCountError(msg, raw) {
+  const box = $("#countError");
+  box.hidden = !msg;
+  box.replaceChildren();
+  if (!msg) return;
+  box.append(msg);
+  if (raw) box.append(el("details", { class: "tech" }, el("summary", { text: "Technical details" }), el("div", { text: raw })));
+}
+
+/** One line per counted object, and the problems that need to be said (the total that could not be read). */
+function drawCountLines() {
+  const lines = [];
+  const problems = [];
+  for (const o of state.result.objects.filter((x) => x.state === "ok")) {
+    const sm = countSummary(o, state.result.rows, state.counts);
+    if (sm.line) lines.push(el("li", { text: sm.line }));
+    for (const p of sm.problems) problems.push(el("li", {}, p.text, p.raw ? el("details", { class: "tech" }, el("summary", { text: "Technical details" }), el("div", { text: p.raw })) : null));
+  }
+  $("#countLines").replaceChildren(...lines);
+  $("#countProblems").hidden = !problems.length;
+  $("#countProblemList").replaceChildren(...problems);
+}
+
+async function runCount() {
+  if (state.counting || state.reading || !state.result) return;
+  const obj = state.result.objects.find((o) => o.api === $("#countObject").value && o.state === "ok");
+  if (!obj) return;
+  showCountError("");
+  const run = ++state.countRun;
+  const control = { cancel: false };
+  state.countControl = control;
+  state.counting = true;
+  $("#countBtn").disabled = true;
+  $("#countObject").disabled = true;
+  $("#countStop").hidden = false;
+  $("#countStop").disabled = false;
+  drawChosen();
+  $("#countProgress").textContent = `Counting the records of ${obj.label}...`;
+  try {
+    const res = await readCounts(state.api, obj, state.result.rows, {
+      control,
+      onProgress: (p) => { if (run === state.countRun) $("#countProgress").textContent = p.stage === "total" ? `Counting the records of ${obj.label}...` : `Counted ${nf(p.done)} of ${nf(p.total)} fields of ${obj.label}...`; },
+    });
+    if (run !== state.countRun) return;
+    state.counts.set(obj.api, res); // counting the same object again replaces its earlier counts
+    const mine = state.result.rows.filter((r) => r.object === obj.api);
+    const left = mine.filter((r) => countCell(r, state.counts).state === "stopped").length;
+    $("#countProgress").textContent = res.stopped ? `Stopped. ${nf(left)} field${left === 1 ? "" : "s"} of ${obj.label} ${left === 1 ? "was" : "were"} not counted and say so.` : "";
+    drawCountLines();
+    updateAllTable();
+    refresh();
+  } catch (e) {
+    if (run !== state.countRun) return;
+    const p = plainProblem(e, "the counts");
+    $("#countProgress").textContent = "";
+    showCountError(p.auth ? p.message : "The counts could not be read. Nothing was counted for this object.", p.raw);
+  } finally {
+    if (run === state.countRun) {
+      state.counting = false;
+      $("#countBtn").disabled = false;
+      $("#countObject").disabled = false;
+      $("#countStop").hidden = true;
+      drawChosen();
+    }
+  }
+}
+
+$("#countBtn").addEventListener("click", runCount);
+$("#countStop").addEventListener("click", () => { if (state.countControl) state.countControl.cancel = true; $("#countStop").disabled = true; $("#countProgress").textContent = "Stopping after the question being asked..."; });
+
 // ---------- filters ----------
 
 let filterTimer = 0;
@@ -351,6 +454,7 @@ $("#objectFilter").addEventListener("change", () => { state.filter.object = $("#
 $("#customOnly").addEventListener("change", () => { state.filter.custom = $("#customOnly").checked; refresh(); });
 $("#noDesc").addEventListener("change", () => { state.filter.noDescription = $("#noDesc").checked; refresh(); });
 $("#requiredOnly").addEventListener("change", () => { state.filter.required = $("#requiredOnly").checked; refresh(); });
+$("#noValues").addEventListener("change", () => { state.filter.noValues = $("#noValues").checked; refresh(); });
 
 // ---------- copy and download ----------
 
@@ -374,7 +478,7 @@ function download(name, text, type) {
 
 function downloadRows(rows, partial) {
   const apis = [...new Set(rows.map((r) => r.object))];
-  const f = fieldsCsv(rows, { tz: TZ });
+  const f = fieldsCsv(rows, { tz: TZ, counts: state.counts });
   download(csvFileName(apis, new Date(), { partial }), f.text, "text/csv;charset=utf-8");
   $("#fileNote").textContent = `Downloaded ${nf(rows.length)} field${rows.length === 1 ? "" : "s"}. ${splitNote(f.splits)}`.trim();
 }
@@ -382,7 +486,7 @@ function downloadRows(rows, partial) {
 $("#csvAll").addEventListener("click", () => downloadRows(state.result.rows, false));
 $("#csvShown").addEventListener("click", () => downloadRows(state.shown, true));
 $("#copyShown").addEventListener("click", () => {
-  const f = fieldsTsv(state.shown, { tz: TZ });
+  const f = fieldsTsv(state.shown, { tz: TZ, counts: state.counts });
   $("#fileNote").textContent = splitNote(f.splits);
   return copyText(f.text, `${nf(state.shown.length)} field${state.shown.length === 1 ? "" : "s"} copied. Paste into Excel.`);
 });
@@ -394,11 +498,13 @@ const DEMO_HINTS = [
   "Tick \"Custom fields with no description\": that is the list of fields to document (only custom fields can be given a description in Setup). The numbers in the boxes say how many each choice would show.",
   "Search for \"finance\" or \"Code\": the search looks in labels, API names, descriptions, help text and picklist values.",
   "Also pick \"Support Ticket\": its descriptions could not be read in this demo, so those cells say \"Could not be read\" and the fields are not counted as having no description. \"Archive Entry\" cannot be read at all and is listed as failed while the others still show. \"Big Demo Object\" has 522 fields.",
+  "Pick Account, Case and Event Log, press Get the fields, then use \"Count how many records have a value\" for each object in turn. Account (5,000 records) shows every case: all, almost all, \"less than 1%\", none (\"Fields with no values or never checked\" lists them), checkboxes (checked on 0 or on a few records), a multi-select picklist and a long text field that cannot be counted. Case has a field Salesforce refuses (the others are still counted), Invoice has no records, \"Big Demo Object\" is counted in several questions, and Event Log times out (every field says so, none is shown as 0). Each question takes a moment in this demo, so you can press Stop.",
   "Help text with commas, quotes and line breaks, and a note that starts with an equals sign, come out right in the CSV and in the Excel text.",
 ];
 
 async function start() {
-  $("#knowList").replaceChildren(...[REQUIRED_NOTE, PICKLIST_NOTE, DEFINITION_NOTE, TIME_NOTE(TZ)].map((t) => el("li", { text: t })));
+  $("#countWho").textContent = `${COUNT_WHO_NOTE} ${COUNT_COST_NOTE}`;
+  $("#knowList").replaceChildren(...[REQUIRED_NOTE, PICKLIST_NOTE, DEFINITION_NOTE, COUNT_RULE_NOTE, COUNT_WHO_NOTE, TIME_NOTE(TZ)].map((t) => el("li", { text: t })));
   drawChosen();
   let session;
   if (DEMO) {
