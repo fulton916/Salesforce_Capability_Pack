@@ -68,6 +68,7 @@ const ACCOUNT = [
   F("Customer_Since__c", "Customer Since", "date", { inlineHelpText: "The day the first order was signed, not the day the account was created." }),
   F("Credit_Score__c", "Credit Score", "double", { precision: 18, scale: 0, calculated: true, calculatedFormula: "IF(AnnualRevenue > 1000000, 800, 600)", createable: false, updateable: false }),
   F("Contract_Ref__c", "Contract Reference", "string", { length: 20, unique: true, externalId: true, nillable: false, inlineHelpText: "Use the format C-0000, then the year.\nExample: \"C-0042-2026\", never with spaces, or commas." }),
+  F("Billing_Tier__c", "Billing Tier", "string", { length: 20, nillable: false, defaultedOnCreate: true, defaultValueFormula: "\"Standard\"" }),
   F("Legacy_Code__c", "Legacy Code", "string", { length: 10 }),
   F("Fax_Notes__c", "Fax Notes", "textarea", { length: 32768, extraTypeInfo: "plaintextarea" }),
   F("Review_Note__c", "Review Note", "string", { length: 100, inlineHelpText: "=Check with finance first, +1 level of approval above 10,000" }),
@@ -176,6 +177,9 @@ const DESCRIPTIONS = {
 const CHANGED = { "Account.Customer_Since__c": "2026-10-01T09:30:00.000+0000", "Account.Credit_Score__c": "2026-11-12T22:48:53.000+0000", "Account.Contract_Ref__c": "2026-03-04T14:05:10.000+0000", "Account.Legacy_Code__c": "2025-06-30T08:00:00.000+0000", "Account.Fax_Notes__c": "2025-06-30T08:00:00.000+0000", "Account.Review_Note__c": "2026-12-01T10:15:00.000+0000" };
 const SENSITIVE = { "Account.Credit_Score__c": "Confidential", "Account.AnnualRevenue": "" };
 
+/** FieldDefinition's ValueTypeId (not translated) for a describe type. */
+const VALUE_TYPE = { reference: "id", id: "id", boolean: "boolean", int: "integer", double: "double", currency: "double", percent: "double", date: "date", datetime: "datetime", time: "time", address: "address", location: "location" };
+
 function definitionRows(name, fields) {
   const rows = [];
   for (const f of fields) {
@@ -183,14 +187,14 @@ function definitionRows(name, fields) {
     const k = `${name}.${f.name}`;
     const custom = f.custom;
     rows.push({
-      QualifiedApiName: f.name, Label: f.label, DataType: f.type,
+      QualifiedApiName: f.name, Label: f.label, ValueTypeId: VALUE_TYPE[f.type] || "string", ExtraTypeInfo: f.extraTypeInfo || null, ReferenceTo: { referenceTo: f.referenceTo?.length ? f.referenceTo : null }, IsCalculated: !!f.calculated,
       Description: DESCRIPTIONS[k] || null,
       LastModifiedDate: custom ? (CHANGED[k] || "2026-11-12T22:48:53.000+0000") : null,
       LastModifiedBy: custom ? { Name: k.endsWith("Legacy_Code__c") ? "Old Admin" : "Priya Shah" } : null,
       SecurityClassification: SENSITIVE[k] || null,
     });
   }
-  if (name === "Account") rows.push({ QualifiedApiName: "UserRecordAccessId", Label: "User Record Access", DataType: "Lookup()", Description: null, LastModifiedDate: null, LastModifiedBy: null, SecurityClassification: null });
+  if (name === "Account") rows.push({ QualifiedApiName: "UserRecordAccessId", Label: "Object Access Level", ValueTypeId: "id", ExtraTypeInfo: null, ReferenceTo: { referenceTo: ["UserRecordAccess"] }, IsCalculated: false, Description: null, LastModifiedDate: null, LastModifiedBy: null, SecurityClassification: null });
   return rows;
 }
 
