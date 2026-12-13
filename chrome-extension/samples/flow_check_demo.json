@@ -1,0 +1,2109 @@
+{
+ "_note": "Made-up flows for ?demo=1 of Check a flow for common problems. Every name, Id and address is invented.",
+ "org": {
+  "name": "Demo org (made up)",
+  "host": "demo.invalid"
+ },
+ "versions": [
+  "66.0",
+  "67.0",
+  "68.0"
+ ],
+ "flows": [
+  {
+   "def": {
+    "DurableId": "300000000000001AAA",
+    "Id": "300000000000001AAA",
+    "ApiName": "Sync_Account_Contacts",
+    "Label": "Sync account contacts",
+    "ProcessType": "AutoLaunchedFlow",
+    "TriggerType": null,
+    "TriggerObjectOrEventLabel": null,
+    "RecordTriggerType": null,
+    "IsActive": true,
+    "ActiveVersionId": "301000000000001AAA",
+    "LatestVersionId": "301000000000001AAA",
+    "NamespacePrefix": null,
+    "ManageableState": "unmanaged",
+    "TriggerOrder": null,
+    "LastModifiedDate": "2026-11-02T09:30:00.000+0000",
+    "HasAsyncAfterCommitPath": false
+   },
+   "metadata": {
+    "apiVersion": 52,
+    "label": "Sync account contacts",
+    "description": null,
+    "processType": "AutoLaunchedFlow",
+    "status": "Active",
+    "processMetadataValues": [
+     {
+      "name": "BuilderType",
+      "value": {
+       "stringValue": "LightningFlowBuilder"
+      }
+     },
+     {
+      "name": "CanvasMode",
+      "value": {
+       "stringValue": "AUTO_LAYOUT_CANVAS"
+      }
+     },
+     {
+      "name": "OriginalFlowId",
+      "value": {
+       "stringValue": "3015g00000AbCdEAAV"
+      }
+     }
+    ],
+    "start": {
+     "locationX": 100,
+     "locationY": 100,
+     "connector": {
+      "targetReference": "Get_Accounts"
+     }
+    },
+    "recordLookups": [
+     {
+      "name": "Get_Accounts",
+      "label": "Get accounts",
+      "locationX": 110,
+      "locationY": 110,
+      "object": "Account",
+      "getFirstRecordOnly": false,
+      "filters": [
+       {
+        "field": "Industry",
+        "operator": "EqualTo",
+        "value": {
+         "stringValue": "Energy"
+        }
+       }
+      ],
+      "connector": {
+       "targetReference": "Each_Account"
+      },
+      "faultConnector": {
+       "targetReference": "Notify_Admin"
+      },
+      "storeOutputAutomatically": true
+     },
+     {
+      "name": "Get_Contacts",
+      "label": "Get contacts",
+      "locationX": 110,
+      "locationY": 110,
+      "object": "Contact",
+      "getFirstRecordOnly": false,
+      "filters": [
+       {
+        "field": "AccountId",
+        "operator": "EqualTo",
+        "value": {
+         "elementReference": "Each_Account.Id"
+        }
+       }
+      ],
+      "connector": {
+       "targetReference": "Check_Size"
+      },
+      "storeOutputAutomatically": true
+     }
+    ],
+    "loops": [
+     {
+      "name": "Each_Account",
+      "label": "Each account",
+      "locationX": 110,
+      "locationY": 110,
+      "collectionReference": "Get_Accounts",
+      "iterationOrder": "Asc",
+      "nextValueConnector": {
+       "targetReference": "Get_Contacts"
+      },
+      "noMoreValuesConnector": {
+       "targetReference": "Log_Run"
+      }
+     },
+     {
+      "name": "Each_Contact",
+      "label": "Each contact",
+      "locationX": 110,
+      "locationY": 110,
+      "collectionReference": "Get_Contacts",
+      "iterationOrder": "Asc",
+      "nextValueConnector": {
+       "targetReference": "Set_Owner"
+      },
+      "noMoreValuesConnector": {
+       "targetReference": "Each_Account"
+      }
+     }
+    ],
+    "decisions": [
+     {
+      "name": "Check_Size",
+      "label": "Check size",
+      "locationX": 110,
+      "locationY": 110,
+      "defaultConnector": {
+       "targetReference": "Each_Account"
+      },
+      "defaultConnectorLabel": "Small",
+      "rules": [
+       {
+        "name": "Big",
+        "label": "Big account",
+        "conditionLogic": "and",
+        "conditions": [
+         {
+          "leftValueReference": "Each_Account.NumberOfEmployees",
+          "operator": "GreaterThan",
+          "rightValue": {
+           "numberValue": 100
+          }
+         }
+        ],
+        "connector": {
+         "targetReference": "Each_Contact"
+        }
+       },
+       {
+        "name": "VIP",
+        "label": "VIP record type",
+        "conditionLogic": "and",
+        "conditions": [
+         {
+          "leftValueReference": "Each_Account.RecordTypeId",
+          "operator": "EqualTo",
+          "rightValue": {
+           "stringValue": "0125g0000000AbC"
+          }
+         }
+        ],
+        "connector": {
+         "targetReference": "Each_Contact"
+        }
+       }
+      ]
+     }
+    ],
+    "assignments": [
+     {
+      "name": "Set_Owner",
+      "label": "Set owner",
+      "locationX": 110,
+      "locationY": 110,
+      "assignmentItems": [
+       {
+        "assignToReference": "Each_Contact.OwnerId",
+        "operator": "Assign",
+        "value": {
+         "stringValue": "0055g00000AbCdEAAV"
+        }
+       },
+       {
+        "assignToReference": "Each_Contact.Description",
+        "operator": "Assign",
+        "value": {
+         "stringValue": "ACCOUNT_CONTACT_SYNC_2026"
+        }
+       }
+      ],
+      "connector": {
+       "targetReference": "Update_Contact"
+      }
+     }
+    ],
+    "recordUpdates": [
+     {
+      "name": "Update_Contact",
+      "label": "Update contact",
+      "locationX": 110,
+      "locationY": 110,
+      "inputReference": "Each_Contact",
+      "connector": {
+       "targetReference": "Each_Contact"
+      }
+     }
+    ],
+    "recordCreates": [
+     {
+      "name": "Log_Run",
+      "label": "Log run",
+      "locationX": 110,
+      "locationY": 110,
+      "object": "Task",
+      "inputAssignments": [
+       {
+        "field": "Subject",
+        "value": {
+         "stringValue": "Sync finished"
+        }
+       },
+       {
+        "field": "Description",
+        "value": {
+         "stringValue": "ABCDEFGHIJKLMNOPQR"
+        }
+       }
+      ],
+      "faultConnector": {
+       "targetReference": "Notify_Admin"
+      },
+      "storeOutputAutomatically": false
+     }
+    ],
+    "actionCalls": [
+     {
+      "name": "Notify_Admin",
+      "label": "Notify admin",
+      "locationX": 110,
+      "locationY": 110,
+      "actionName": "emailSimple",
+      "actionType": "emailSimple",
+      "inputParameters": [
+       {
+        "name": "emailAddresses",
+        "value": {
+         "stringValue": "admin@example.com"
+        }
+       },
+       {
+        "name": "emailSubject",
+        "value": {
+         "stringValue": "Sync problem"
+        }
+       },
+       {
+        "name": "emailBody",
+        "value": {
+         "stringValue": "The sync stopped. Record 001ABCDEFGHIJKLMNO and 202612131530000 are not Ids."
+        }
+       }
+      ]
+     }
+    ],
+    "variables": [
+     {
+      "name": "Counter",
+      "dataType": "Number",
+      "isCollection": false,
+      "isInput": false,
+      "isOutput": false,
+      "scale": 0,
+      "value": {
+       "numberValue": 0
+      }
+     }
+    ]
+   }
+  },
+  {
+   "def": {
+    "DurableId": "300000000000002AAA",
+    "Id": "300000000000002AAA",
+    "ApiName": "Assign_Case_Owner",
+    "Label": "Assign case owner",
+    "ProcessType": "AutoLaunchedFlow",
+    "TriggerType": "RecordAfterSave",
+    "TriggerObjectOrEventLabel": "Case",
+    "RecordTriggerType": "Create",
+    "IsActive": true,
+    "ActiveVersionId": "301000000000002AAA",
+    "LatestVersionId": "301000000000002AAA",
+    "NamespacePrefix": null,
+    "ManageableState": "unmanaged",
+    "TriggerOrder": null,
+    "LastModifiedDate": "2026-11-02T09:30:00.000+0000",
+    "HasAsyncAfterCommitPath": false,
+    "TriggerObjectOrEvent": {
+     "QualifiedApiName": "Case"
+    }
+   },
+   "metadata": {
+    "apiVersion": 66,
+    "label": "Assign case owner",
+    "description": "Puts a new High priority case into the escalation queue. Asked for by Support.",
+    "processType": "AutoLaunchedFlow",
+    "status": "Active",
+    "start": {
+     "locationX": 100,
+     "locationY": 100,
+     "object": "Case",
+     "triggerType": "RecordAfterSave",
+     "recordTriggerType": "Create",
+     "connector": {
+      "targetReference": "Get_Queue"
+     }
+    },
+    "recordLookups": [
+     {
+      "name": "Get_Queue",
+      "label": "Get queue",
+      "locationX": 110,
+      "locationY": 110,
+      "object": "Group",
+      "getFirstRecordOnly": true,
+      "filters": [
+       {
+        "field": "DeveloperName",
+        "operator": "EqualTo",
+        "value": {
+         "stringValue": "Escalations"
+        }
+       }
+      ],
+      "connector": {
+       "targetReference": "Update_Case"
+      },
+      "faultConnector": {
+       "targetReference": "Send_Failure_Email"
+      },
+      "storeOutputAutomatically": true
+     }
+    ],
+    "recordUpdates": [
+     {
+      "name": "Update_Case",
+      "label": "Update case",
+      "locationX": 110,
+      "locationY": 110,
+      "object": "Case",
+      "inputAssignments": [
+       {
+        "field": "OwnerId",
+        "value": {
+         "elementReference": "Queue_Id"
+        }
+       }
+      ],
+      "filters": [
+       {
+        "field": "Id",
+        "operator": "EqualTo",
+        "value": {
+         "elementReference": "$Record.Id"
+        }
+       }
+      ],
+      "connector": {
+       "targetReference": "Create_Task"
+      },
+      "faultConnector": {
+       "targetReference": "Send_Failure_Email"
+      }
+     }
+    ],
+    "recordCreates": [
+     {
+      "name": "Create_Task",
+      "label": "Create task",
+      "locationX": 110,
+      "locationY": 110,
+      "object": "Task",
+      "inputAssignments": [
+       {
+        "field": "Subject",
+        "value": {
+         "stringValue": "Call the customer"
+        }
+       },
+       {
+        "field": "WhatId",
+        "value": {
+         "elementReference": "$Record.Id"
+        }
+       }
+      ],
+      "storeOutputAutomatically": false
+     }
+    ],
+    "formulas": [
+     {
+      "name": "Queue_Id",
+      "dataType": "String",
+      "expression": "IF({!$Record.Priority} = \"High\", \"00G5g00000AbCdEEAV\", \"00G5g00000XyZ12EAF\")"
+     }
+    ],
+    "textTemplates": [
+     {
+      "name": "Note_Text",
+      "isViewedAsPlainText": true,
+      "text": "Moved to the queue 00G5g00000AbCdE for {!$Record.CaseNumber}."
+     }
+    ],
+    "actionCalls": [
+     {
+      "name": "Send_Failure_Email",
+      "label": "Send failure email",
+      "locationX": 110,
+      "locationY": 110,
+      "actionName": "emailSimple",
+      "actionType": "emailSimple",
+      "inputParameters": [
+       {
+        "name": "emailAddresses",
+        "value": {
+         "stringValue": "support-admin@example.com"
+        }
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "def": {
+    "DurableId": "300000000000003AAA",
+    "Id": "300000000000003AAA",
+    "ApiName": "Set_Defaults_Before_Save",
+    "Label": "Set defaults before save",
+    "ProcessType": "AutoLaunchedFlow",
+    "TriggerType": "RecordBeforeSave",
+    "TriggerObjectOrEventLabel": "Opportunity",
+    "RecordTriggerType": "CreateAndUpdate",
+    "IsActive": true,
+    "ActiveVersionId": "301000000000003AAA",
+    "LatestVersionId": "301000000000003AAA",
+    "NamespacePrefix": null,
+    "ManageableState": "unmanaged",
+    "TriggerOrder": null,
+    "LastModifiedDate": "2026-11-02T09:30:00.000+0000",
+    "HasAsyncAfterCommitPath": false,
+    "TriggerObjectOrEvent": {
+     "QualifiedApiName": "Opportunity"
+    }
+   },
+   "metadata": {
+    "apiVersion": 66,
+    "label": "Set defaults before save",
+    "description": "Sets the stage and the close date on a new opportunity.",
+    "processType": "AutoLaunchedFlow",
+    "status": "Active",
+    "start": {
+     "locationX": 100,
+     "locationY": 100,
+     "object": "Opportunity",
+     "triggerType": "RecordBeforeSave",
+     "recordTriggerType": "CreateAndUpdate",
+     "connector": {
+      "targetReference": "Get_Default"
+     }
+    },
+    "recordLookups": [
+     {
+      "name": "Get_Default",
+      "label": "Get default",
+      "locationX": 110,
+      "locationY": 110,
+      "object": "Account",
+      "getFirstRecordOnly": true,
+      "filters": [
+       {
+        "field": "Name",
+        "operator": "EqualTo",
+        "value": {
+         "stringValue": "Default Account"
+        }
+       }
+      ],
+      "connector": {
+       "targetReference": "Set_Stage"
+      },
+      "storeOutputAutomatically": true
+     }
+    ],
+    "assignments": [
+     {
+      "name": "Set_Stage",
+      "label": "Set stage",
+      "locationX": 110,
+      "locationY": 110,
+      "assignmentItems": [
+       {
+        "assignToReference": "$Record.StageName",
+        "operator": "Assign",
+        "value": {
+         "stringValue": "Prospecting"
+        }
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "def": {
+    "DurableId": "300000000000004AAA",
+    "Id": "300000000000004AAA",
+    "ApiName": "Clean_Screen_Flow",
+    "Label": "Clean screen flow",
+    "ProcessType": "Flow",
+    "TriggerType": null,
+    "TriggerObjectOrEventLabel": null,
+    "RecordTriggerType": null,
+    "IsActive": true,
+    "ActiveVersionId": "301000000000004AAA",
+    "LatestVersionId": "301000000000004AAA",
+    "NamespacePrefix": null,
+    "ManageableState": "unmanaged",
+    "TriggerOrder": null,
+    "LastModifiedDate": "2026-11-02T09:30:00.000+0000",
+    "HasAsyncAfterCommitPath": false
+   },
+   "metadata": {
+    "apiVersion": 67,
+    "label": "Clean screen flow",
+    "description": "Lets a rep log a call. Owned by Sales Ops.",
+    "processType": "Flow",
+    "status": "Active",
+    "processMetadataValues": [
+     {
+      "name": "BuilderType",
+      "value": {
+       "stringValue": "LightningFlowBuilder"
+      }
+     },
+     {
+      "name": "CanvasMode",
+      "value": {
+       "stringValue": "AUTO_LAYOUT_CANVAS"
+      }
+     },
+     {
+      "name": "OriginalFlowId",
+      "value": {
+       "stringValue": "3015g00000AbCdEAAV"
+      }
+     }
+    ],
+    "start": {
+     "locationX": 100,
+     "locationY": 100,
+     "connector": {
+      "targetReference": "Ask_Details"
+     }
+    },
+    "screens": [
+     {
+      "name": "Ask_Details",
+      "label": "Ask details",
+      "locationX": 110,
+      "locationY": 110,
+      "allowBack": true,
+      "allowFinish": true,
+      "fields": [
+       {
+        "name": "Call_Notes",
+        "fieldType": "LargeTextArea",
+        "fieldText": "Notes",
+        "isRequired": true
+       },
+       {
+        "name": "Intro",
+        "fieldType": "DisplayText",
+        "fieldText": "Fill in the call notes."
+       }
+      ],
+      "connector": {
+       "targetReference": "Save_Call"
+      }
+     },
+     {
+      "name": "Show_Error",
+      "label": "Show error",
+      "locationX": 110,
+      "locationY": 110,
+      "allowBack": false,
+      "allowFinish": true,
+      "fields": [
+       {
+        "name": "Err",
+        "fieldType": "DisplayText",
+        "fieldText": "Something went wrong. {!$Flow.FaultMessage}"
+       }
+      ]
+     },
+     {
+      "name": "Done",
+      "label": "Done",
+      "locationX": 110,
+      "locationY": 110,
+      "allowBack": false,
+      "allowFinish": true,
+      "fields": [
+       {
+        "name": "Thanks",
+        "fieldType": "DisplayText",
+        "fieldText": "Saved."
+       }
+      ]
+     }
+    ],
+    "recordCreates": [
+     {
+      "name": "Save_Call",
+      "label": "Save call",
+      "locationX": 110,
+      "locationY": 110,
+      "object": "Task",
+      "inputAssignments": [
+       {
+        "field": "Description",
+        "value": {
+         "elementReference": "Call_Notes"
+        }
+       },
+       {
+        "field": "Subject",
+        "value": {
+         "stringValue": "Call 202612131530000"
+        }
+       },
+       {
+        "field": "Type",
+        "value": {
+         "stringValue": "ABC123def456GHI"
+        }
+       }
+      ],
+      "faultConnector": {
+       "targetReference": "Show_Error"
+      },
+      "connector": {
+       "targetReference": "Done"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "def": {
+    "DurableId": "300000000000005AAA",
+    "Id": "300000000000005AAA",
+    "ApiName": "Legacy_Welcome",
+    "Label": "Legacy welcome",
+    "ProcessType": "Flow",
+    "TriggerType": null,
+    "TriggerObjectOrEventLabel": null,
+    "RecordTriggerType": null,
+    "IsActive": true,
+    "ActiveVersionId": "301000000000005AAA",
+    "LatestVersionId": "301000000000005AAA",
+    "NamespacePrefix": null,
+    "ManageableState": "unmanaged",
+    "TriggerOrder": null,
+    "LastModifiedDate": "2026-11-02T09:30:00.000+0000",
+    "HasAsyncAfterCommitPath": false
+   },
+   "metadata": {
+    "apiVersion": 45,
+    "label": "Legacy welcome",
+    "description": "Welcome screen from 2018.",
+    "processType": "Flow",
+    "status": "Active",
+    "start": {
+     "locationX": 100,
+     "locationY": 100,
+     "connector": {
+      "targetReference": "Hello"
+     }
+    },
+    "screens": [
+     {
+      "name": "Hello",
+      "label": "Hello",
+      "locationX": 110,
+      "locationY": 110,
+      "allowBack": false,
+      "allowFinish": true,
+      "fields": [
+       {
+        "name": "Hi",
+        "fieldType": "DisplayText",
+        "fieldText": "Welcome."
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "def": {
+    "DurableId": "300000000000006AAA",
+    "Id": "300000000000006AAA",
+    "ApiName": "Retry_Update",
+    "Label": "Retry update",
+    "ProcessType": "AutoLaunchedFlow",
+    "TriggerType": null,
+    "TriggerObjectOrEventLabel": null,
+    "RecordTriggerType": null,
+    "IsActive": true,
+    "ActiveVersionId": "301000000000006AAA",
+    "LatestVersionId": "301000000000006AAA",
+    "NamespacePrefix": null,
+    "ManageableState": "unmanaged",
+    "TriggerOrder": null,
+    "LastModifiedDate": "2026-11-02T09:30:00.000+0000",
+    "HasAsyncAfterCommitPath": false
+   },
+   "metadata": {
+    "apiVersion": 62,
+    "label": "Retry update",
+    "description": "Tries an update again up to three times.",
+    "processType": "AutoLaunchedFlow",
+    "status": "Active",
+    "start": {
+     "locationX": 100,
+     "locationY": 100,
+     "connector": {
+      "targetReference": "Try_Update"
+     }
+    },
+    "recordUpdates": [
+     {
+      "name": "Try_Update",
+      "label": "Try update",
+      "locationX": 110,
+      "locationY": 110,
+      "object": "Account",
+      "inputAssignments": [
+       {
+        "field": "Description",
+        "value": {
+         "stringValue": "retry"
+        }
+       }
+      ],
+      "filters": [
+       {
+        "field": "Id",
+        "operator": "EqualTo",
+        "value": {
+         "elementReference": "RecordId"
+        }
+       }
+      ],
+      "faultConnector": {
+       "targetReference": "Check_Retry"
+      }
+     }
+    ],
+    "decisions": [
+     {
+      "name": "Check_Retry",
+      "label": "Check retry",
+      "locationX": 110,
+      "locationY": 110,
+      "defaultConnector": {
+       "targetReference": "Give_Up"
+      },
+      "defaultConnectorLabel": "Stop",
+      "rules": [
+       {
+        "name": "Again",
+        "label": "Try again",
+        "conditionLogic": "and",
+        "conditions": [
+         {
+          "leftValueReference": "Attempts",
+          "operator": "LessThan",
+          "rightValue": {
+           "numberValue": 3
+          }
+         }
+        ],
+        "connector": {
+         "isGoTo": true,
+         "targetReference": "Try_Update"
+        }
+       }
+      ]
+     }
+    ],
+    "assignments": [
+     {
+      "name": "Give_Up",
+      "label": "Give up",
+      "locationX": 110,
+      "locationY": 110,
+      "assignmentItems": [
+       {
+        "assignToReference": "Failed",
+        "operator": "Assign",
+        "value": {
+         "booleanValue": true
+        }
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "def": {
+    "DurableId": "300000000000007AAA",
+    "Id": "300000000000007AAA",
+    "ApiName": "Big_Cleanup_Flow",
+    "Label": "Big cleanup flow",
+    "ProcessType": "AutoLaunchedFlow",
+    "TriggerType": null,
+    "TriggerObjectOrEventLabel": null,
+    "RecordTriggerType": null,
+    "IsActive": true,
+    "ActiveVersionId": "301000000000007AAA",
+    "LatestVersionId": "301000000000007AAA",
+    "NamespacePrefix": null,
+    "ManageableState": "unmanaged",
+    "TriggerOrder": null,
+    "LastModifiedDate": "2026-11-02T09:30:00.000+0000",
+    "HasAsyncAfterCommitPath": false
+   },
+   "metadata": {
+    "apiVersion": 59,
+    "label": "Big cleanup flow",
+    "description": "",
+    "processType": "AutoLaunchedFlow",
+    "status": "Active",
+    "start": {
+     "locationX": 100,
+     "locationY": 100,
+     "connector": {
+      "targetReference": "Update_Step_1"
+     }
+    },
+    "recordUpdates": [
+     {
+      "name": "Update_Step_1",
+      "label": "Update step 1",
+      "locationX": 110,
+      "locationY": 110,
+      "object": "Account",
+      "inputAssignments": [
+       {
+        "field": "Description",
+        "value": {
+         "stringValue": "Step 1"
+        }
+       }
+      ],
+      "filters": [
+       {
+        "field": "Id",
+        "operator": "EqualTo",
+        "value": {
+         "elementReference": "RecordId"
+        }
+       }
+      ],
+      "connector": {
+       "targetReference": "Update_Step_2"
+      }
+     },
+     {
+      "name": "Update_Step_2",
+      "label": "Update step 2",
+      "locationX": 110,
+      "locationY": 110,
+      "object": "Account",
+      "inputAssignments": [
+       {
+        "field": "Description",
+        "value": {
+         "stringValue": "Step 2"
+        }
+       }
+      ],
+      "filters": [
+       {
+        "field": "Id",
+        "operator": "EqualTo",
+        "value": {
+         "elementReference": "RecordId"
+        }
+       }
+      ],
+      "connector": {
+       "targetReference": "Update_Step_3"
+      }
+     },
+     {
+      "name": "Update_Step_3",
+      "label": "Update step 3",
+      "locationX": 110,
+      "locationY": 110,
+      "object": "Account",
+      "inputAssignments": [
+       {
+        "field": "Description",
+        "value": {
+         "stringValue": "Step 3"
+        }
+       }
+      ],
+      "filters": [
+       {
+        "field": "Id",
+        "operator": "EqualTo",
+        "value": {
+         "elementReference": "RecordId"
+        }
+       }
+      ],
+      "connector": {
+       "targetReference": "Update_Step_4"
+      }
+     },
+     {
+      "name": "Update_Step_4",
+      "label": "Update step 4",
+      "locationX": 110,
+      "locationY": 110,
+      "object": "Account",
+      "inputAssignments": [
+       {
+        "field": "Description",
+        "value": {
+         "stringValue": "Step 4"
+        }
+       }
+      ],
+      "filters": [
+       {
+        "field": "Id",
+        "operator": "EqualTo",
+        "value": {
+         "elementReference": "RecordId"
+        }
+       }
+      ],
+      "connector": {
+       "targetReference": "Update_Step_5"
+      }
+     },
+     {
+      "name": "Update_Step_5",
+      "label": "Update step 5",
+      "locationX": 110,
+      "locationY": 110,
+      "object": "Account",
+      "inputAssignments": [
+       {
+        "field": "Description",
+        "value": {
+         "stringValue": "Step 5"
+        }
+       }
+      ],
+      "filters": [
+       {
+        "field": "Id",
+        "operator": "EqualTo",
+        "value": {
+         "elementReference": "RecordId"
+        }
+       }
+      ],
+      "connector": {
+       "targetReference": "Update_Step_6"
+      }
+     },
+     {
+      "name": "Update_Step_6",
+      "label": "Update step 6",
+      "locationX": 110,
+      "locationY": 110,
+      "object": "Account",
+      "inputAssignments": [
+       {
+        "field": "Description",
+        "value": {
+         "stringValue": "Step 6"
+        }
+       }
+      ],
+      "filters": [
+       {
+        "field": "Id",
+        "operator": "EqualTo",
+        "value": {
+         "elementReference": "RecordId"
+        }
+       }
+      ],
+      "connector": {
+       "targetReference": "Update_Step_7"
+      }
+     },
+     {
+      "name": "Update_Step_7",
+      "label": "Update step 7",
+      "locationX": 110,
+      "locationY": 110,
+      "object": "Account",
+      "inputAssignments": [
+       {
+        "field": "Description",
+        "value": {
+         "stringValue": "Step 7"
+        }
+       }
+      ],
+      "filters": [
+       {
+        "field": "Id",
+        "operator": "EqualTo",
+        "value": {
+         "elementReference": "RecordId"
+        }
+       }
+      ],
+      "connector": {
+       "targetReference": "Update_Step_8"
+      }
+     },
+     {
+      "name": "Update_Step_8",
+      "label": "Update step 8",
+      "locationX": 110,
+      "locationY": 110,
+      "object": "Account",
+      "inputAssignments": [
+       {
+        "field": "Description",
+        "value": {
+         "stringValue": "Step 8"
+        }
+       }
+      ],
+      "filters": [
+       {
+        "field": "Id",
+        "operator": "EqualTo",
+        "value": {
+         "elementReference": "RecordId"
+        }
+       }
+      ],
+      "connector": {
+       "targetReference": "Update_Step_9"
+      }
+     },
+     {
+      "name": "Update_Step_9",
+      "label": "Update step 9",
+      "locationX": 110,
+      "locationY": 110,
+      "object": "Account",
+      "inputAssignments": [
+       {
+        "field": "Description",
+        "value": {
+         "stringValue": "Step 9"
+        }
+       }
+      ],
+      "filters": [
+       {
+        "field": "Id",
+        "operator": "EqualTo",
+        "value": {
+         "elementReference": "RecordId"
+        }
+       }
+      ],
+      "connector": {
+       "targetReference": "Update_Step_10"
+      }
+     },
+     {
+      "name": "Update_Step_10",
+      "label": "Update step 10",
+      "locationX": 110,
+      "locationY": 110,
+      "object": "Account",
+      "inputAssignments": [
+       {
+        "field": "Description",
+        "value": {
+         "stringValue": "Step 10"
+        }
+       }
+      ],
+      "filters": [
+       {
+        "field": "Id",
+        "operator": "EqualTo",
+        "value": {
+         "elementReference": "RecordId"
+        }
+       }
+      ],
+      "connector": {
+       "targetReference": "Update_Step_11"
+      }
+     },
+     {
+      "name": "Update_Step_11",
+      "label": "Update step 11",
+      "locationX": 110,
+      "locationY": 110,
+      "object": "Account",
+      "inputAssignments": [
+       {
+        "field": "Description",
+        "value": {
+         "stringValue": "Step 11"
+        }
+       }
+      ],
+      "filters": [
+       {
+        "field": "Id",
+        "operator": "EqualTo",
+        "value": {
+         "elementReference": "RecordId"
+        }
+       }
+      ],
+      "connector": {
+       "targetReference": "Update_Step_12"
+      }
+     },
+     {
+      "name": "Update_Step_12",
+      "label": "Update step 12",
+      "locationX": 110,
+      "locationY": 110,
+      "object": "Account",
+      "inputAssignments": [
+       {
+        "field": "Description",
+        "value": {
+         "stringValue": "Step 12"
+        }
+       }
+      ],
+      "filters": [
+       {
+        "field": "Id",
+        "operator": "EqualTo",
+        "value": {
+         "elementReference": "RecordId"
+        }
+       }
+      ],
+      "connector": {
+       "targetReference": "Update_Step_13"
+      }
+     },
+     {
+      "name": "Update_Step_13",
+      "label": "Update step 13",
+      "locationX": 110,
+      "locationY": 110,
+      "object": "Account",
+      "inputAssignments": [
+       {
+        "field": "Description",
+        "value": {
+         "stringValue": "Step 13"
+        }
+       }
+      ],
+      "filters": [
+       {
+        "field": "Id",
+        "operator": "EqualTo",
+        "value": {
+         "elementReference": "RecordId"
+        }
+       }
+      ],
+      "connector": {
+       "targetReference": "Update_Step_14"
+      }
+     },
+     {
+      "name": "Update_Step_14",
+      "label": "Update step 14",
+      "locationX": 110,
+      "locationY": 110,
+      "object": "Account",
+      "inputAssignments": [
+       {
+        "field": "Description",
+        "value": {
+         "stringValue": "Step 14"
+        }
+       }
+      ],
+      "filters": [
+       {
+        "field": "Id",
+        "operator": "EqualTo",
+        "value": {
+         "elementReference": "RecordId"
+        }
+       }
+      ],
+      "connector": {
+       "targetReference": "Update_Step_15"
+      }
+     },
+     {
+      "name": "Update_Step_15",
+      "label": "Update step 15",
+      "locationX": 110,
+      "locationY": 110,
+      "object": "Account",
+      "inputAssignments": [
+       {
+        "field": "Description",
+        "value": {
+         "stringValue": "Step 15"
+        }
+       }
+      ],
+      "filters": [
+       {
+        "field": "Id",
+        "operator": "EqualTo",
+        "value": {
+         "elementReference": "RecordId"
+        }
+       }
+      ],
+      "connector": {
+       "targetReference": "Update_Step_16"
+      }
+     },
+     {
+      "name": "Update_Step_16",
+      "label": "Update step 16",
+      "locationX": 110,
+      "locationY": 110,
+      "object": "Account",
+      "inputAssignments": [
+       {
+        "field": "Description",
+        "value": {
+         "stringValue": "Step 16"
+        }
+       }
+      ],
+      "filters": [
+       {
+        "field": "Id",
+        "operator": "EqualTo",
+        "value": {
+         "elementReference": "RecordId"
+        }
+       }
+      ],
+      "connector": {
+       "targetReference": "Update_Step_17"
+      }
+     },
+     {
+      "name": "Update_Step_17",
+      "label": "Update step 17",
+      "locationX": 110,
+      "locationY": 110,
+      "object": "Account",
+      "inputAssignments": [
+       {
+        "field": "Description",
+        "value": {
+         "stringValue": "Step 17"
+        }
+       }
+      ],
+      "filters": [
+       {
+        "field": "Id",
+        "operator": "EqualTo",
+        "value": {
+         "elementReference": "RecordId"
+        }
+       }
+      ],
+      "connector": {
+       "targetReference": "Update_Step_18"
+      }
+     },
+     {
+      "name": "Update_Step_18",
+      "label": "Update step 18",
+      "locationX": 110,
+      "locationY": 110,
+      "object": "Account",
+      "inputAssignments": [
+       {
+        "field": "Description",
+        "value": {
+         "stringValue": "Step 18"
+        }
+       }
+      ],
+      "filters": [
+       {
+        "field": "Id",
+        "operator": "EqualTo",
+        "value": {
+         "elementReference": "RecordId"
+        }
+       }
+      ],
+      "connector": {
+       "targetReference": "Update_Step_19"
+      }
+     },
+     {
+      "name": "Update_Step_19",
+      "label": "Update step 19",
+      "locationX": 110,
+      "locationY": 110,
+      "object": "Account",
+      "inputAssignments": [
+       {
+        "field": "Description",
+        "value": {
+         "stringValue": "Step 19"
+        }
+       }
+      ],
+      "filters": [
+       {
+        "field": "Id",
+        "operator": "EqualTo",
+        "value": {
+         "elementReference": "RecordId"
+        }
+       }
+      ],
+      "connector": {
+       "targetReference": "Update_Step_20"
+      }
+     },
+     {
+      "name": "Update_Step_20",
+      "label": "Update step 20",
+      "locationX": 110,
+      "locationY": 110,
+      "object": "Account",
+      "inputAssignments": [
+       {
+        "field": "Description",
+        "value": {
+         "stringValue": "Step 20"
+        }
+       }
+      ],
+      "filters": [
+       {
+        "field": "Id",
+        "operator": "EqualTo",
+        "value": {
+         "elementReference": "RecordId"
+        }
+       }
+      ],
+      "connector": {
+       "targetReference": "Update_Step_21"
+      }
+     },
+     {
+      "name": "Update_Step_21",
+      "label": "Update step 21",
+      "locationX": 110,
+      "locationY": 110,
+      "object": "Account",
+      "inputAssignments": [
+       {
+        "field": "Description",
+        "value": {
+         "stringValue": "Step 21"
+        }
+       }
+      ],
+      "filters": [
+       {
+        "field": "Id",
+        "operator": "EqualTo",
+        "value": {
+         "elementReference": "RecordId"
+        }
+       }
+      ],
+      "connector": {
+       "targetReference": "Update_Step_22"
+      }
+     },
+     {
+      "name": "Update_Step_22",
+      "label": "Update step 22",
+      "locationX": 110,
+      "locationY": 110,
+      "object": "Account",
+      "inputAssignments": [
+       {
+        "field": "Description",
+        "value": {
+         "stringValue": "Step 22"
+        }
+       }
+      ],
+      "filters": [
+       {
+        "field": "Id",
+        "operator": "EqualTo",
+        "value": {
+         "elementReference": "RecordId"
+        }
+       }
+      ],
+      "connector": {
+       "targetReference": "Update_Step_23"
+      }
+     },
+     {
+      "name": "Update_Step_23",
+      "label": "Update step 23",
+      "locationX": 110,
+      "locationY": 110,
+      "object": "Account",
+      "inputAssignments": [
+       {
+        "field": "Description",
+        "value": {
+         "stringValue": "Step 23"
+        }
+       }
+      ],
+      "filters": [
+       {
+        "field": "Id",
+        "operator": "EqualTo",
+        "value": {
+         "elementReference": "RecordId"
+        }
+       }
+      ],
+      "connector": {
+       "targetReference": "Update_Step_24"
+      }
+     },
+     {
+      "name": "Update_Step_24",
+      "label": "Update step 24",
+      "locationX": 110,
+      "locationY": 110,
+      "object": "Account",
+      "inputAssignments": [
+       {
+        "field": "Description",
+        "value": {
+         "stringValue": "Step 24"
+        }
+       }
+      ],
+      "filters": [
+       {
+        "field": "Id",
+        "operator": "EqualTo",
+        "value": {
+         "elementReference": "RecordId"
+        }
+       }
+      ],
+      "connector": {
+       "targetReference": "Update_Step_25"
+      }
+     },
+     {
+      "name": "Update_Step_25",
+      "label": "Update step 25",
+      "locationX": 110,
+      "locationY": 110,
+      "object": "Account",
+      "inputAssignments": [
+       {
+        "field": "Description",
+        "value": {
+         "stringValue": "Step 25"
+        }
+       }
+      ],
+      "filters": [
+       {
+        "field": "Id",
+        "operator": "EqualTo",
+        "value": {
+         "elementReference": "RecordId"
+        }
+       }
+      ],
+      "connector": {
+       "targetReference": "Update_Step_26"
+      }
+     },
+     {
+      "name": "Update_Step_26",
+      "label": "Update step 26",
+      "locationX": 110,
+      "locationY": 110,
+      "object": "Account",
+      "inputAssignments": [
+       {
+        "field": "Description",
+        "value": {
+         "stringValue": "Step 26"
+        }
+       }
+      ],
+      "filters": [
+       {
+        "field": "Id",
+        "operator": "EqualTo",
+        "value": {
+         "elementReference": "RecordId"
+        }
+       }
+      ],
+      "connector": {
+       "targetReference": "Update_Step_27"
+      }
+     },
+     {
+      "name": "Update_Step_27",
+      "label": "Update step 27",
+      "locationX": 110,
+      "locationY": 110,
+      "object": "Account",
+      "inputAssignments": [
+       {
+        "field": "Description",
+        "value": {
+         "stringValue": "Step 27"
+        }
+       }
+      ],
+      "filters": [
+       {
+        "field": "Id",
+        "operator": "EqualTo",
+        "value": {
+         "elementReference": "RecordId"
+        }
+       }
+      ],
+      "connector": {
+       "targetReference": "Update_Step_28"
+      }
+     },
+     {
+      "name": "Update_Step_28",
+      "label": "Update step 28",
+      "locationX": 110,
+      "locationY": 110,
+      "object": "Account",
+      "inputAssignments": [
+       {
+        "field": "Description",
+        "value": {
+         "stringValue": "Step 28"
+        }
+       }
+      ],
+      "filters": [
+       {
+        "field": "Id",
+        "operator": "EqualTo",
+        "value": {
+         "elementReference": "RecordId"
+        }
+       }
+      ],
+      "connector": {
+       "targetReference": "Update_Step_29"
+      }
+     },
+     {
+      "name": "Update_Step_29",
+      "label": "Update step 29",
+      "locationX": 110,
+      "locationY": 110,
+      "object": "Account",
+      "inputAssignments": [
+       {
+        "field": "Description",
+        "value": {
+         "stringValue": "Step 29"
+        }
+       }
+      ],
+      "filters": [
+       {
+        "field": "Id",
+        "operator": "EqualTo",
+        "value": {
+         "elementReference": "RecordId"
+        }
+       }
+      ],
+      "connector": {
+       "targetReference": "Update_Step_30"
+      }
+     },
+     {
+      "name": "Update_Step_30",
+      "label": "Update step 30",
+      "locationX": 110,
+      "locationY": 110,
+      "object": "Account",
+      "inputAssignments": [
+       {
+        "field": "Description",
+        "value": {
+         "stringValue": "Step 30"
+        }
+       }
+      ],
+      "filters": [
+       {
+        "field": "Id",
+        "operator": "EqualTo",
+        "value": {
+         "elementReference": "RecordId"
+        }
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "def": {
+    "DurableId": "300000000000008AAA",
+    "Id": "300000000000008AAA",
+    "ApiName": "Inactive_Draft_Flow",
+    "Label": "Inactive draft flow",
+    "ProcessType": "AutoLaunchedFlow",
+    "TriggerType": null,
+    "TriggerObjectOrEventLabel": null,
+    "RecordTriggerType": null,
+    "IsActive": false,
+    "ActiveVersionId": null,
+    "LatestVersionId": "301000000000008AAA",
+    "NamespacePrefix": null,
+    "ManageableState": "unmanaged",
+    "TriggerOrder": null,
+    "LastModifiedDate": "2026-11-02T09:30:00.000+0000",
+    "HasAsyncAfterCommitPath": false
+   },
+   "metadata": {
+    "apiVersion": 55,
+    "label": "Inactive draft flow",
+    "description": "",
+    "processType": "AutoLaunchedFlow",
+    "status": "Draft",
+    "start": {
+     "locationX": 100,
+     "locationY": 100,
+     "connector": {
+      "targetReference": "Get_One"
+     }
+    },
+    "recordLookups": [
+     {
+      "name": "Get_One",
+      "label": "Get one",
+      "locationX": 110,
+      "locationY": 110,
+      "object": "Contact",
+      "getFirstRecordOnly": true,
+      "filters": [
+       {
+        "field": "Email",
+        "operator": "EqualTo",
+        "value": {
+         "stringValue": "a@example.com"
+        }
+       }
+      ],
+      "storeOutputAutomatically": true
+     }
+    ]
+   }
+  },
+  {
+   "def": {
+    "DurableId": "300000000000009AAA",
+    "Id": "300000000000009AAA",
+    "ApiName": "Welcome_Series",
+    "Label": "Welcome series",
+    "ProcessType": "AutoLaunchedFlow",
+    "TriggerType": null,
+    "TriggerObjectOrEventLabel": null,
+    "RecordTriggerType": null,
+    "IsActive": true,
+    "ActiveVersionId": "MktCloud__Welcome-1",
+    "LatestVersionId": "MktCloud__Welcome-1",
+    "NamespacePrefix": "mkt",
+    "ManageableState": "installed",
+    "TriggerOrder": null,
+    "LastModifiedDate": "2026-11-02T09:30:00.000+0000",
+    "HasAsyncAfterCommitPath": false
+   },
+   "metadata": null
+  },
+  {
+   "def": {
+    "DurableId": "300000000000010AAA",
+    "Id": "300000000000010AAA",
+    "ApiName": "Order_Sync",
+    "Label": "Order sync",
+    "ProcessType": "AutoLaunchedFlow",
+    "TriggerType": null,
+    "TriggerObjectOrEventLabel": null,
+    "RecordTriggerType": null,
+    "IsActive": true,
+    "ActiveVersionId": "301000000000010AAA",
+    "LatestVersionId": "301000000000010AAA",
+    "NamespacePrefix": "ordx",
+    "ManageableState": "installed",
+    "TriggerOrder": null,
+    "LastModifiedDate": "2026-11-02T09:30:00.000+0000",
+    "HasAsyncAfterCommitPath": false
+   },
+   "metadata": null
+  },
+  {
+   "def": {
+    "DurableId": "300000000000011AAA",
+    "Id": "300000000000011AAA",
+    "ApiName": "Broken_Read_Flow",
+    "Label": "Broken read flow",
+    "ProcessType": "AutoLaunchedFlow",
+    "TriggerType": null,
+    "TriggerObjectOrEventLabel": null,
+    "RecordTriggerType": null,
+    "IsActive": true,
+    "ActiveVersionId": "301000000000011AAA",
+    "LatestVersionId": "301000000000011AAA",
+    "NamespacePrefix": null,
+    "ManageableState": "unmanaged",
+    "TriggerOrder": null,
+    "LastModifiedDate": "2026-11-02T09:30:00.000+0000",
+    "HasAsyncAfterCommitPath": false
+   },
+   "metadata": null,
+   "readError": {
+    "status": 500,
+    "message": "An unexpected error occurred (demo). ErrorId: 1234567890-9",
+    "errorCode": "UNKNOWN_EXCEPTION"
+   }
+  },
+  {
+   "def": {
+    "DurableId": "300000000000012AAA",
+    "Id": "300000000000012AAA",
+    "ApiName": "Empty_Contents_Flow",
+    "Label": "Empty contents flow",
+    "ProcessType": "AutoLaunchedFlow",
+    "TriggerType": null,
+    "TriggerObjectOrEventLabel": null,
+    "RecordTriggerType": null,
+    "IsActive": true,
+    "ActiveVersionId": "301000000000012AAA",
+    "LatestVersionId": "301000000000012AAA",
+    "NamespacePrefix": null,
+    "ManageableState": "unmanaged",
+    "TriggerOrder": null,
+    "LastModifiedDate": "2026-11-02T09:30:00.000+0000",
+    "HasAsyncAfterCommitPath": false
+   },
+   "metadata": null
+  },
+  {
+   "def": {
+    "DurableId": "300000000000013AAA",
+    "Id": "300000000000013AAA",
+    "ApiName": "Opp_Stage_Builder",
+    "Label": "Opportunity stage process",
+    "ProcessType": "Workflow",
+    "TriggerType": "RecordAfterSave",
+    "TriggerObjectOrEventLabel": "Opportunity",
+    "RecordTriggerType": "Update",
+    "IsActive": true,
+    "ActiveVersionId": "301000000000013AAA",
+    "LatestVersionId": "301000000000013AAA",
+    "NamespacePrefix": null,
+    "ManageableState": "unmanaged",
+    "TriggerOrder": null,
+    "LastModifiedDate": "2026-11-02T09:30:00.000+0000",
+    "HasAsyncAfterCommitPath": false,
+    "TriggerObjectOrEvent": {
+     "QualifiedApiName": "Opportunity"
+    }
+   },
+   "metadata": {
+    "apiVersion": 49,
+    "label": "Opportunity stage process",
+    "description": "",
+    "processType": "Workflow",
+    "status": "Active",
+    "start": {
+     "locationX": 100,
+     "locationY": 100,
+     "object": "Opportunity",
+     "connector": {
+      "targetReference": "Stage_Check"
+     }
+    },
+    "decisions": [
+     {
+      "name": "Stage_Check",
+      "label": "Stage check",
+      "locationX": 110,
+      "locationY": 110,
+      "rules": [
+       {
+        "name": "Won",
+        "label": "Won",
+        "conditionLogic": "and",
+        "conditions": [
+         {
+          "leftValueReference": "myVariable_current.StageName",
+          "operator": "EqualTo",
+          "rightValue": {
+           "stringValue": "Closed Won"
+          }
+         }
+        ],
+        "connector": {
+         "targetReference": "Send_Note"
+        }
+       }
+      ]
+     }
+    ],
+    "actionCalls": [
+     {
+      "name": "Send_Note",
+      "label": "Send note",
+      "locationX": 110,
+      "locationY": 110,
+      "actionName": "chatterPost",
+      "actionType": "chatterPost",
+      "inputParameters": [
+       {
+        "name": "text",
+        "value": {
+         "stringValue": "Closed won!"
+        }
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "def": {
+    "DurableId": "300000000000014AAA",
+    "Id": "300000000000014AAA",
+    "ApiName": "Create_Tasks_Loop",
+    "Label": "Create tasks for each item",
+    "ProcessType": "AutoLaunchedFlow",
+    "TriggerType": null,
+    "TriggerObjectOrEventLabel": null,
+    "RecordTriggerType": null,
+    "IsActive": true,
+    "ActiveVersionId": "301000000000014AAA",
+    "LatestVersionId": "301000000000014AAA",
+    "NamespacePrefix": null,
+    "ManageableState": "unmanaged",
+    "TriggerOrder": null,
+    "LastModifiedDate": "2026-11-02T09:30:00.000+0000",
+    "HasAsyncAfterCommitPath": false
+   },
+   "metadata": {
+    "apiVersion": 66,
+    "label": "Create tasks for each item",
+    "description": "Creates a task for every item that needs a follow up.",
+    "processType": "AutoLaunchedFlow",
+    "status": "Active",
+    "start": {
+     "locationX": 100,
+     "locationY": 100,
+     "connector": {
+      "targetReference": "Each_Item"
+     }
+    },
+    "loops": [
+     {
+      "name": "Each_Item",
+      "label": "Each item",
+      "locationX": 110,
+      "locationY": 110,
+      "collectionReference": "Items",
+      "iterationOrder": "Asc",
+      "nextValueConnector": {
+       "targetReference": "Needs_Task"
+      },
+      "noMoreValuesConnector": {
+       "targetReference": "Delete_Old"
+      }
+     }
+    ],
+    "decisions": [
+     {
+      "name": "Needs_Task",
+      "label": "Needs task",
+      "locationX": 110,
+      "locationY": 110,
+      "defaultConnector": {
+       "targetReference": "Each_Item"
+      },
+      "defaultConnectorLabel": "No",
+      "rules": [
+       {
+        "name": "Yes",
+        "label": "Needs a task",
+        "conditionLogic": "and",
+        "conditions": [
+         {
+          "leftValueReference": "Each_Item.NeedsTask",
+          "operator": "EqualTo",
+          "rightValue": {
+           "booleanValue": true
+          }
+         }
+        ],
+        "connector": {
+         "targetReference": "Get_Owner"
+        }
+       }
+      ]
+     }
+    ],
+    "recordLookups": [
+     {
+      "name": "Get_Owner",
+      "label": "Get owner",
+      "locationX": 110,
+      "locationY": 110,
+      "object": "User",
+      "getFirstRecordOnly": true,
+      "filters": [
+       {
+        "field": "Id",
+        "operator": "EqualTo",
+        "value": {
+         "elementReference": "Each_Item.OwnerId"
+        }
+       }
+      ],
+      "connector": {
+       "targetReference": "Create_Item_Task"
+      },
+      "faultConnector": {
+       "targetReference": "Stop_Here"
+      },
+      "storeOutputAutomatically": true
+     }
+    ],
+    "recordCreates": [
+     {
+      "name": "Create_Item_Task",
+      "label": "Create item task",
+      "locationX": 110,
+      "locationY": 110,
+      "object": "Task",
+      "inputAssignments": [
+       {
+        "field": "Subject",
+        "value": {
+         "stringValue": "Follow up"
+        }
+       }
+      ],
+      "connector": {
+       "targetReference": "Each_Item"
+      },
+      "faultConnector": {
+       "targetReference": "Log_Error"
+      }
+     },
+     {
+      "name": "Log_Error",
+      "label": "Log error",
+      "locationX": 110,
+      "locationY": 110,
+      "object": "Task",
+      "inputAssignments": [
+       {
+        "field": "Subject",
+        "value": {
+         "stringValue": "Item failed"
+        }
+       }
+      ],
+      "faultConnector": {
+       "targetReference": "Stop_Here"
+      }
+     }
+    ],
+    "recordDeletes": [
+     {
+      "name": "Delete_Old",
+      "label": "Delete old",
+      "locationX": 110,
+      "locationY": 110,
+      "object": "Task",
+      "filters": [
+       {
+        "field": "Subject",
+        "operator": "EqualTo",
+        "value": {
+         "stringValue": "Old"
+        }
+       }
+      ],
+      "faultConnector": {
+       "targetReference": "Stop_Here"
+      }
+     }
+    ],
+    "assignments": [
+     {
+      "name": "Stop_Here",
+      "label": "Stop here",
+      "locationX": 110,
+      "locationY": 110,
+      "assignmentItems": [
+       {
+        "assignToReference": "Failed",
+        "operator": "Assign",
+        "value": {
+         "booleanValue": true
+        }
+       }
+      ]
+     }
+    ],
+    "variables": [
+     {
+      "name": "Items",
+      "dataType": "SObject",
+      "objectType": "Case",
+      "isCollection": true,
+      "isInput": true,
+      "isOutput": false
+     }
+    ]
+   }
+  }
+ ]
+}

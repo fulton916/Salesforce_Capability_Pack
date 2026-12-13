@@ -1,0 +1,90 @@
+<!doctype html>
+<!-- Copyright (c) 2026 Sean R Fulton. All rights reserved. No permission is granted to use, copy, modify,
+     or distribute this software without written permission. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Check a flow for common problems</title>
+<link rel="stylesheet" href="../../shared/pack.css">
+<link rel="stylesheet" href="flow-check.css">
+</head>
+<body>
+<header class="top">
+  <h1>Check a flow for common problems</h1>
+  <div class="org" id="org">Not connected</div>
+  <div class="feedback-links" id="feedback" aria-label="Feedback"></div>
+</header>
+
+<main>
+  <section class="panel" id="demoHints" hidden>
+    <h2 class="step">Things to try in this demo</h2>
+    <ul class="demo-hints" id="demoHintList"></ul>
+  </section>
+
+  <section class="panel" id="pickPanel">
+    <h2 class="step">Which flow?</h2>
+    <p class="hint">Pick one flow, or check every active flow. The page looks inside each flow for risky steps and tells you which step, why it matters and what to do. It only reads: it never changes a flow.</p>
+    <div class="field">
+      <label class="pick-label" for="flowSearch">Find a flow</label>
+      <input type="search" id="flowSearch" autocomplete="off" placeholder="Part of the name, for example case or sync" disabled>
+    </div>
+    <p class="hint" id="flowCount" role="status"></p>
+    <ul class="flowlist" id="flowList" aria-label="Flows"></ul>
+    <p class="more" id="flowMore" hidden><button id="flowMoreBtn" type="button"></button></p>
+    <div class="chosenrow">
+      <span class="chosenlabel">Chosen:</span>
+      <span id="chosen" role="status">no flow yet</span>
+    </div>
+    <div class="actions">
+      <button id="checkOne" class="primary" disabled>Check this flow</button>
+      <button id="checkAll" disabled>Check all active flows</button>
+      <button id="stop" hidden>Stop</button>
+    </div>
+    <p id="progress" role="status"></p>
+    <div id="error" class="error" role="alert" hidden></div>
+    <details class="how" id="rules">
+      <summary>What this page checks, and what it does not</summary>
+      <ol id="ruleList"></ol>
+      <p class="hint">Not checked:</p>
+      <ul id="notList"></ul>
+    </details>
+  </section>
+
+  <section id="results" hidden>
+    <div class="panel">
+      <div class="alert partial" id="problemBox" role="alert" hidden>
+        <p id="problemLine"></p>
+        <ul id="problemList"></ul>
+      </div>
+      <p class="statusline" id="summary" role="status"></p>
+      <p class="hint" id="orderNote"></p>
+
+      <div class="filters">
+        <div class="field">
+          <label class="pick-label" for="checkFilter">Show problems of this kind</label>
+          <select id="checkFilter"></select>
+        </div>
+        <div class="field grow">
+          <label class="pick-label" for="textFilter">Search the flows with problems</label>
+          <input type="search" id="textFilter" autocomplete="off" placeholder="Part of a flow name">
+        </div>
+      </div>
+      <div class="actionrow">
+        <button id="csv" class="primary">Download all results (CSV for Excel)</button>
+        <span class="hint" id="csvNote"></span>
+      </div>
+
+      <p id="shownLine" class="statusline" role="status"></p>
+      <div id="problemFlows"></div>
+      <p class="more" id="flowsMore" hidden><button id="flowsMoreBtn" type="button"></button></p>
+
+      <div id="otherGroups"></div>
+    </div>
+  </section>
+
+  <p class="footer">This page only reads your org (it never changes anything and saves nothing). It finds common risks; a flow with no problems found here can still have other problems, so keep testing flows in a sandbox.</p>
+</main>
+<script type="module" src="flow-check.js"></script>
+</body>
+</html>

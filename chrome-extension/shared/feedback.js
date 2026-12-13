@@ -34,6 +34,7 @@ export const FEEDBACK_TOOLS = {
   query: "Run a query (SOQL) (extension)",
   import: "Import or update records (extension)",
   recent: "What changed recently, with package.xml (extension)",
+  flowcheck: "Check a flow for common problems (extension)",
   menu: "Extension menu / other",
 };
 
