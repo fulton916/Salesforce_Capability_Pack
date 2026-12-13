@@ -14,7 +14,7 @@ import { neededFields } from "./record-access-rules.js";
 import { readMetadata } from "../../shared/metadata-read.js";
 import { describeFacts } from "../../shared/criteria.js";
 import { SHARING_FIELD_TYPES, usableFields, readFieldValues } from "../../shared/criteria-read.js";
-import { parseSharingRules, criteriaFields, fromGroupNames } from "./record-access-sharing.js";
+import { parseSharingRules, criteriaFields, fromGroupNames, openRecalcs, RECALC_ACTIONS } from "./record-access-sharing.js";
 
 const ID_CHUNK = 200;
 const MAX_DEPTH = 10; // levels of groups inside groups
@@ -739,6 +739,22 @@ export async function readRecordAccess(rawApi, ctx, users, { progress = () => {}
         o.warnings.push(`Sharing rules for ${obj}: ${e?.message || e}`);
       }
     }));
+    // Is Salesforce still recalculating sharing? One SELECT on the Setup Audit Trail (last 24 hours), never kept for the page session
+    // (the answer changes). Only when a route can use it, i.e. some rules were read. A failure leaves `read: false`.
+    if (objects.some((obj) => sharing.rules[obj].read)) {
+      sharing.recalc = { read: false, error: "", open: [] };
+      try {
+        const since = new Date(Date.now() - 24 * 3600 * 1000).toISOString();
+        const { records } = await api.query(
+          `SELECT Action, Display, CreatedDate FROM SetupAuditTrail WHERE CreatedDate >= ${since} AND Action IN (${list(RECALC_ACTIONS)}) ORDER BY CreatedDate DESC LIMIT 200`
+        );
+        sharing.recalc.open = openRecalcs(records.map((x) => ({ action: x.Action, display: x.Display, created: x.CreatedDate })));
+        sharing.recalc.read = true;
+      } catch (e) {
+        sharing.recalc.error = e?.message || String(e);
+        o.warnings.push(`Setup Audit Trail (sharing recalculation): ${sharing.recalc.error}`);
+      }
+    }
     for (const obj of objects) {
       const items = sharing.rules[obj].items;
       const recordId = obj === objectApi ? rec.id : rec.accountId;
