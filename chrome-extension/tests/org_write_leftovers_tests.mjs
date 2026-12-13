@@ -374,7 +374,7 @@ export async function run(test) {
       const section = pm.slice(pm.indexOf("## Guardrails"), pm.indexOf("## Testing the extension"));
       assert.ok(/CLAUDE\.md/.test(section) && !/read-only (against the org )?unless/.test(section), "project-manager.md points to the root CLAUDE.md guardrails");
     }
-    const ext = read("CLAUDE.md");
+    const ext = read("docs", "tools", "record-access.md");
     assert.ok(!/It is the only place a request method is set \(/.test(ext) && /apart from the fixed saves in `shared\/org-write\.js`/.test(ext));
     const readme = read("README.md");
     assert.match(readme, /anything else gets 405 \(except the change panel's saves, and only when the server was started with `--allow-changes`/);

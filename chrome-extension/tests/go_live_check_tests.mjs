@@ -1344,7 +1344,7 @@ export async function run(test) {
     const html = read(ext("tools", "go-live-check", "go-live-check.html"));
     assert.ok(!/generated number/.test(html), "the rule is in the not-compared list, not in the intro");
     assert.ok(NOT_COMPARED.some((t) => /name ends in a generated number[^.]*matched by the name without that number, and only when the rest of the name is the same/.test(t)));
-    const doc = read(ext("CLAUDE.md"));
+    const doc = read(ext("docs", "tools", "go-live-check.md"));
     assert.match(doc, /generated number/);
     assert.match(doc, /counts[^.]*never pair/i);
   });

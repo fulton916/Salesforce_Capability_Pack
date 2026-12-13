@@ -682,7 +682,7 @@ export async function run(test) {
     assert.ok(/if \(saving\) status = \[SWITCHED_OFF_SAVING_NOTE\]/.test(src), "off while saving: the pending list and the panel stay");
     assert.ok(/off = !allowed/.test(src) && /OFF_AFTER_SAVE_NOTE/.test(src.slice(src.indexOf("async function finished"))), "the result of a save that ended with the switch off is told, saved or not");
     assert.ok(/allowed \? "" : OFF_AFTER_SAVE_NOTE/.test(src), "the read after a save with the switch off still says the change was saved");
-    for (const f of ["README.md", "CLAUDE.md"]) assert.ok(!/nothing can be sent\. Nothing is stored|editing was closed and nothing was sent/.test(read(ext(f))), `${f} does not claim nothing was sent`);
+    for (const f of ["README.md", "CLAUDE.md", ...readdirSync(ext("docs", "tools")).map((n) => `docs/tools/${n}`)]) assert.ok(!/nothing can be sent\. Nothing is stored|editing was closed and nothing was sent/.test(read(ext(f))), `${f} does not claim nothing was sent`);
   });
 
   await test("record-fields edit: once the switch is on again, no panel or sentence about 'turned off' is left; an editor open during a save is locked, not lost", () => {

@@ -326,9 +326,9 @@ export async function run(test) {
   });
 
   await test("create: the files of the tool say it can create, and no longer say it only updates", () => {
-    const text = ["README.md", "CLAUDE.md"].map(read).join("\n");
+    const text = ["README.md", "CLAUDE.md", "docs/tools/import-records.md"].map(read).join("\n");
     assert.ok(!/creating records comes later|never creates records yet|cannot create records yet|updates only/i.test(text + read("tools/import-records/import-records.html") + read("shared/tool-list.js")));
-    assert.match(read("README.md"), /Create new records/); assert.match(read("CLAUDE.md"), /Create mode/);
+    assert.match(read("README.md"), /Create new records/); assert.match(read("docs/tools/import-records.md"), /Create mode/);
   });
   await test("create: sentences run together get one full stop at the cause, never two", () => {
     assert.equal(endSentence("Failed to fetch"), "Failed to fetch.");

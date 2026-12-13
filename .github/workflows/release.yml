@@ -41,7 +41,7 @@ jobs:
       - name: Build the zip
         shell: bash
         run: |
-          # manifest.json goes at the zip's root. tests/ and dev/ are not loaded by the extension
+          # manifest.json goes at the zip's root. tests/, dev/ and docs/ are not loaded by the extension
           # (the pages use shared/ and samples/, which stay in). Chrome refuses names starting with "_".
           # The zip is built from a staging copy so shared/livereload.js can be replaced by a no-op:
           # the release never asks for the dev server, so the browser logs no failed request.
@@ -55,7 +55,7 @@ jobs:
           export async function startLiveReload() {}
           STUB
           (cd stage && zip -r -X ../salesforce-capability-pack-extension.zip . \
-            -x "tests/*" "dev/*" "*/__pycache__/*" "__pycache__/*" "node_modules/*" ".DS_Store")
+            -x "tests/*" "dev/*" "docs/*" "*/__pycache__/*" "__pycache__/*" "node_modules/*" ".DS_Store")
           unzip -l salesforce-capability-pack-extension.zip
       - name: Create or update the release
         shell: bash
