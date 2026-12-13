@@ -35,6 +35,7 @@ export const FEEDBACK_TOOLS = {
   import: "Import or update records (extension)",
   recent: "What changed recently, with package.xml (extension)",
   flowcheck: "Check a flow for common problems (extension)",
+  compare: "Compare one flow, class or rule between two orgs (extension)",
   menu: "Extension menu / other",
 };
 

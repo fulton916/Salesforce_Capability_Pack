@@ -1,0 +1,1199 @@
+{
+ "schema": "sf-compare-component-demo/1",
+ "_note": "Made-up orgs, classes, flows and rules for ?demo=1 of Compare one flow, class or rule between two orgs and for the tests. Every name, Id and address is invented.",
+ "versions": [
+  "66.0",
+  "67.0"
+ ],
+ "orgs": [
+  {
+   "id": "00DDEMOPRD00001",
+   "name": "Example Production",
+   "host": "example-prod.invalid",
+   "isSandbox": false,
+   "edition": "Enterprise Edition",
+   "trial": false,
+   "classes": [
+    {
+     "name": "Invoice_Totals",
+     "namespace": "",
+     "apiVersion": 60,
+     "status": "Active",
+     "body": [
+      "public with sharing class Invoice_Totals {",
+      "    // Adds up the lines of an invoice and returns the total.",
+      "    public static final Decimal TAX_RATE = 0.20;",
+      "",
+      "    public static Decimal total(List<Invoice_Line__c> lines) {",
+      "        Decimal sum = 0;",
+      "        for (Invoice_Line__c l : lines) {",
+      "            sum += l.Quantity__c * l.Unit_Price__c;",
+      "        }",
+      "        return sum;",
+      "    }",
+      "",
+      "    public static Decimal withTax(Decimal net) {",
+      "        return net + (net * TAX_RATE);",
+      "    }",
+      "",
+      "    public static String describe(Invoice__c inv) {",
+      "        String text = 'Invoice ' + inv.Name;",
+      "        if (inv.Status__c != null) {",
+      "            text += ' (' + inv.Status__c + ')';",
+      "        }",
+      "        return text;",
+      "    }",
+      "",
+      "    public static Boolean isOverdue(Invoice__c inv) {",
+      "        return inv.Due_Date__c != null && inv.Due_Date__c < Date.today();",
+      "    }",
+      "",
+      "    public static void markPaid(List<Invoice__c> invoices) {",
+      "        for (Invoice__c inv : invoices) {",
+      "            inv.Status__c = 'Paid';",
+      "        }",
+      "    }",
+      "",
+      "    public static Integer countOpen(List<Invoice__c> invoices) {",
+      "        Integer n = 0;",
+      "        for (Invoice__c inv : invoices) {",
+      "            if (inv.Status__c != 'Paid') {",
+      "                n++;",
+      "            }",
+      "        }",
+      "        return n;",
+      "    }",
+      "",
+      "    public static Decimal average(List<Invoice__c> invoices) {",
+      "        if (invoices.isEmpty()) {",
+      "            return 0;",
+      "        }",
+      "        Decimal sum = 0;",
+      "        for (Invoice__c inv : invoices) {",
+      "            sum += inv.Amount__c;",
+      "        }",
+      "        return sum / invoices.size();",
+      "    }",
+      "}"
+     ]
+    },
+    {
+     "name": "Account_Helper",
+     "namespace": "",
+     "apiVersion": 60,
+     "status": "Active",
+     "body": [
+      "public with sharing class Account_Helper {",
+      "    public static String shortName(Account a) {",
+      "        return a.Name.length() > 20 ? a.Name.substring(0, 20) : a.Name;",
+      "    }",
+      "",
+      "    public static Boolean isLarge(Account a) {",
+      "        return a.NumberOfEmployees != null && a.NumberOfEmployees > 500;",
+      "    }",
+      "}"
+     ]
+    },
+    {
+     "name": "Billing_Engine",
+     "namespace": "acme",
+     "apiVersion": 58,
+     "status": "Active",
+     "body": [
+      "(hidden)"
+     ]
+    },
+    {
+     "name": "Legacy_Export",
+     "namespace": "",
+     "apiVersion": 52,
+     "status": "Active",
+     "body": [
+      "public class Legacy_Export {",
+      "    public static void run() {",
+      "        System.debug('Legacy');",
+      "    }",
+      "}"
+     ],
+     "readError": {
+      "status": 403,
+      "message": "INSUFFICIENT_ACCESS: this user may not read this class (made up)",
+      "errorCode": "INSUFFICIENT_ACCESS"
+     }
+    }
+   ],
+   "triggers": [
+    {
+     "name": "Account_Trigger",
+     "namespace": "",
+     "object": "Account",
+     "apiVersion": 60,
+     "status": "Active",
+     "events": [
+      "before insert",
+      "before update"
+     ],
+     "body": [
+      "trigger Account_Trigger on Account (before insert, before update) {",
+      "    for (Account a : Trigger.new) {",
+      "        if (a.Rating == null) {",
+      "            a.Rating = 'Warm';",
+      "        }",
+      "    }",
+      "}"
+     ]
+    },
+    {
+     "name": "Contact_Audit",
+     "namespace": "",
+     "object": "Contact",
+     "apiVersion": 60,
+     "status": "Active",
+     "events": [
+      "after update"
+     ],
+     "body": [
+      "trigger Contact_Audit on Contact (after update) {",
+      "    for (Contact c : Trigger.new) {",
+      "        System.debug('Contact changed: ' + c.Id);",
+      "    }",
+      "}"
+     ]
+    }
+   ],
+   "flows": [
+    {
+     "apiName": "Update_Account_Rating",
+     "label": "Update Account Rating",
+     "namespace": "",
+     "managed": false,
+     "activeVersionId": "301DEMOP0213103AAA",
+     "latestVersionId": "301DEMOP0213103AAA",
+     "isActive": true,
+     "versions": [
+      {
+       "id": "301DEMOP0213103AAA",
+       "number": 3,
+       "status": "Active",
+       "metadata": {
+        "apiVersion": 66,
+        "label": "Update Account Rating",
+        "processType": "AutoLaunchedFlow",
+        "status": "Active",
+        "description": "Made-up flow for the demo.",
+        "start": {
+         "locationX": 50,
+         "locationY": 0,
+         "connector": {
+          "targetReference": "Get_Account"
+         }
+        },
+        "recordLookups": [
+         {
+          "name": "Get_Account",
+          "label": "Get Account",
+          "locationX": 176,
+          "locationY": 134,
+          "object": "Account",
+          "filterLogic": "and",
+          "filters": [
+           {
+            "field": "Id",
+            "operator": "EqualTo",
+            "value": {
+             "elementReference": "recordId"
+            }
+           }
+          ],
+          "connector": {
+           "targetReference": "Check_Rating"
+          },
+          "getFirstRecordOnly": true
+         }
+        ],
+        "decisions": [
+         {
+          "name": "Check_Rating",
+          "label": "Check Rating",
+          "locationX": 176,
+          "locationY": 254,
+          "defaultConnectorLabel": "Other",
+          "rules": [
+           {
+            "name": "Is_Hot",
+            "label": "Is Hot",
+            "conditionLogic": "and",
+            "conditions": [
+             {
+              "leftValueReference": "Get_Account.Rating",
+              "operator": "EqualTo",
+              "rightValue": {
+               "stringValue": "Hot"
+              }
+             }
+            ],
+            "connector": {
+             "targetReference": "Notify_Owner"
+            }
+           }
+          ]
+         }
+        ],
+        "actionCalls": [
+         {
+          "name": "Notify_Owner",
+          "label": "Notify Owner",
+          "locationX": 50,
+          "locationY": 374,
+          "actionName": "emailSimple",
+          "actionType": "emailSimple",
+          "inputParameters": [
+           {
+            "name": "emailSubject",
+            "value": {
+             "stringValue": "Hot account"
+            }
+           }
+          ]
+         }
+        ],
+        "variables": [
+         {
+          "name": "recordId",
+          "dataType": "String",
+          "isInput": true,
+          "isOutput": false,
+          "isCollection": false
+         }
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "apiName": "Lead_Routing",
+     "label": "Lead Routing",
+     "namespace": "",
+     "managed": false,
+     "activeVersionId": "301DEMOP0121305AAA",
+     "latestVersionId": "301DEMOP0121305AAA",
+     "isActive": true,
+     "versions": [
+      {
+       "id": "301DEMOP0121305AAA",
+       "number": 5,
+       "status": "Active",
+       "metadata": {
+        "apiVersion": 66,
+        "label": "Lead Routing",
+        "processType": "AutoLaunchedFlow",
+        "status": "Active",
+        "description": "Made-up flow for the demo.",
+        "start": {
+         "locationX": 50,
+         "locationY": 0,
+         "connector": {
+          "targetReference": "Get_Account"
+         }
+        },
+        "recordLookups": [
+         {
+          "name": "Get_Account",
+          "label": "Get Account",
+          "locationX": 176,
+          "locationY": 134,
+          "object": "Account",
+          "filterLogic": "and",
+          "filters": [
+           {
+            "field": "Id",
+            "operator": "EqualTo",
+            "value": {
+             "elementReference": "recordId"
+            }
+           }
+          ],
+          "connector": {
+           "targetReference": "Check_Rating"
+          },
+          "getFirstRecordOnly": true
+         }
+        ],
+        "decisions": [
+         {
+          "name": "Check_Rating",
+          "label": "Check Rating",
+          "locationX": 176,
+          "locationY": 254,
+          "defaultConnectorLabel": "Other",
+          "rules": [
+           {
+            "name": "Is_Hot",
+            "label": "Is Hot",
+            "conditionLogic": "and",
+            "conditions": [
+             {
+              "leftValueReference": "Get_Account.Rating",
+              "operator": "EqualTo",
+              "rightValue": {
+               "stringValue": "Hot"
+              }
+             }
+            ],
+            "connector": {
+             "targetReference": "Notify_Owner"
+            }
+           }
+          ]
+         }
+        ],
+        "actionCalls": [
+         {
+          "name": "Notify_Owner",
+          "label": "Notify Owner",
+          "locationX": 50,
+          "locationY": 374,
+          "actionName": "emailSimple",
+          "actionType": "emailSimple",
+          "inputParameters": [
+           {
+            "name": "emailSubject",
+            "value": {
+             "stringValue": "Hot account"
+            }
+           }
+          ]
+         }
+        ],
+        "variables": [
+         {
+          "name": "recordId",
+          "dataType": "String",
+          "isInput": true,
+          "isOutput": false,
+          "isCollection": false
+         }
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "apiName": "Case_Escalation",
+     "label": "Case Escalation",
+     "namespace": "",
+     "managed": false,
+     "latestVersionId": "301DEMOP0150203AAA",
+     "isActive": false,
+     "versions": [
+      {
+       "id": "301DEMOP0150203AAA",
+       "number": 3,
+       "status": "Draft",
+       "metadata": {
+        "apiVersion": 66,
+        "label": "Case Escalation",
+        "processType": "AutoLaunchedFlow",
+        "status": "Active",
+        "description": "Made-up flow for the demo.",
+        "start": {
+         "locationX": 50,
+         "locationY": 0,
+         "connector": {
+          "targetReference": "Get_Account"
+         }
+        },
+        "recordLookups": [
+         {
+          "name": "Get_Account",
+          "label": "Get Account",
+          "locationX": 176,
+          "locationY": 134,
+          "object": "Account",
+          "filterLogic": "and",
+          "filters": [
+           {
+            "field": "Id",
+            "operator": "EqualTo",
+            "value": {
+             "elementReference": "recordId"
+            }
+           }
+          ],
+          "connector": {
+           "targetReference": "Check_Rating"
+          },
+          "getFirstRecordOnly": true
+         }
+        ],
+        "decisions": [
+         {
+          "name": "Check_Rating",
+          "label": "Check Rating",
+          "locationX": 176,
+          "locationY": 254,
+          "defaultConnectorLabel": "Other",
+          "rules": [
+           {
+            "name": "Is_Hot",
+            "label": "Is Hot",
+            "conditionLogic": "and",
+            "conditions": [
+             {
+              "leftValueReference": "Get_Account.Rating",
+              "operator": "EqualTo",
+              "rightValue": {
+               "stringValue": "Hot"
+              }
+             }
+            ],
+            "connector": {
+             "targetReference": "Notify_Owner"
+            }
+           }
+          ]
+         }
+        ],
+        "actionCalls": [
+         {
+          "name": "Notify_Owner",
+          "label": "Notify Owner",
+          "locationX": 50,
+          "locationY": 374,
+          "actionName": "emailSimple",
+          "actionType": "emailSimple",
+          "inputParameters": [
+           {
+            "name": "emailSubject",
+            "value": {
+             "stringValue": "Hot account"
+            }
+           }
+          ]
+         }
+        ],
+        "variables": [
+         {
+          "name": "recordId",
+          "dataType": "String",
+          "isInput": true,
+          "isOutput": false,
+          "isCollection": false
+         }
+        ]
+       }
+      }
+     ]
+    }
+   ],
+   "rules": [
+    {
+     "object": "Opportunity",
+     "name": "Require_Amount",
+     "namespace": "",
+     "active": true,
+     "description": "Amount is needed once a deal is past Prospecting.",
+     "errorMessage": "Enter an amount.",
+     "errorDisplayField": "Amount",
+     "errorConditionFormula": "AND(NOT(ISPICKVAL(StageName, 'Prospecting')), ISBLANK(Amount))"
+    },
+    {
+     "object": "Contact",
+     "name": "Require_Phone",
+     "namespace": "",
+     "active": true,
+     "description": "Contacts need a phone number.",
+     "errorMessage": "Add a phone number.",
+     "errorDisplayField": "Phone",
+     "errorConditionFormula": "ISBLANK(Phone)"
+    },
+    {
+     "object": "Account",
+     "name": "Require_Industry",
+     "namespace": "",
+     "active": true,
+     "description": "Industry is needed on every account.",
+     "errorMessage": "Pick an industry.",
+     "errorDisplayField": "Industry",
+     "errorConditionFormula": "ISBLANK(TEXT(Industry))"
+    },
+    {
+     "object": "Account",
+     "name": "Require_Phone",
+     "namespace": "",
+     "active": true,
+     "description": "Accounts need a phone number.",
+     "errorMessage": "Add a phone number.",
+     "errorDisplayField": "Phone",
+     "errorConditionFormula": "ISBLANK(Phone)"
+    }
+   ]
+  },
+  {
+   "id": "00DDEMOSBX00002",
+   "name": "Example Sandbox",
+   "host": "example-sandbox.invalid",
+   "isSandbox": true,
+   "edition": "Enterprise Edition",
+   "trial": false,
+   "classes": [
+    {
+     "name": "Invoice_Totals",
+     "namespace": "",
+     "apiVersion": 61,
+     "status": "Active",
+     "body": [
+      "public with sharing class Invoice_Totals {",
+      "    // Adds up the lines of an invoice and returns the total.",
+      "    public static final Decimal TAX_RATE = 0.21;",
+      "",
+      "    public static Decimal total(List<Invoice_Line__c> lines) {",
+      "        Decimal sum = 0;",
+      "        for (Invoice_Line__c l : lines) {",
+      "            sum += l.Quantity__c * l.Unit_Price__c;",
+      "        }",
+      "        return sum;",
+      "    }",
+      "",
+      "    public static Decimal withTax(Decimal net) {",
+      "        return (net + (net * TAX_RATE)).setScale(2);",
+      "    }",
+      "",
+      "    public static String describe(Invoice__c inv) {",
+      "        String text = 'Invoice ' + inv.Name;",
+      "        if (inv.Status__c != null) {",
+      "            text += ' (' + inv.Status__c + ')';",
+      "        }",
+      "        return text;",
+      "    }",
+      "",
+      "    public static String currencyLabel(Invoice__c inv) {",
+      "        return inv.CurrencyIsoCode;",
+      "    }",
+      "",
+      "    public static Boolean isOverdue(Invoice__c inv) {",
+      "        return inv.Due_Date__c != null && inv.Due_Date__c < Date.today();",
+      "    }",
+      "",
+      "        Integer n = 0;",
+      "        for (Invoice__c inv : invoices) {",
+      "            if (inv.Status__c != 'Paid') {",
+      "                n++;",
+      "            }",
+      "        }",
+      "        return n;",
+      "    }",
+      "",
+      "    public static Decimal average(List<Invoice__c> invoices) {",
+      "        if (invoices.isEmpty()) {",
+      "            return 0;",
+      "        }",
+      "        Decimal sum = 0;",
+      "        for (Invoice__c inv : invoices) {",
+      "            sum += inv.Amount__c;",
+      "        }",
+      "        return sum / invoices.size();",
+      "    }",
+      "}"
+     ]
+    },
+    {
+     "name": "Account_Helper",
+     "namespace": "",
+     "apiVersion": 60,
+     "status": "Active",
+     "body": [
+      "public with sharing class Account_Helper {",
+      "    public static String shortName(Account a) {",
+      "        return a.Name.length() > 20 ? a.Name.substring(0, 20) : a.Name;",
+      "    }",
+      "",
+      "    public static Boolean isLarge(Account a) {",
+      "        return a.NumberOfEmployees != null && a.NumberOfEmployees > 500;",
+      "    }",
+      "}"
+     ]
+    },
+    {
+     "name": "Sandbox_Only_Class",
+     "namespace": "",
+     "apiVersion": 61,
+     "status": "Active",
+     "body": [
+      "public class Sandbox_Only_Class {",
+      "    // Work in progress: not deployed yet.",
+      "    public static void run() {",
+      "        System.debug('Sandbox only');",
+      "    }",
+      "}"
+     ]
+    },
+    {
+     "name": "Billing_Engine",
+     "namespace": "acme",
+     "apiVersion": 58,
+     "status": "Active",
+     "body": [
+      "(hidden)"
+     ]
+    },
+    {
+     "name": "Legacy_Export",
+     "namespace": "",
+     "apiVersion": 52,
+     "status": "Active",
+     "body": [
+      "public class Legacy_Export {",
+      "    public static void run() {",
+      "        System.debug('Legacy');",
+      "    }",
+      "}"
+     ]
+    }
+   ],
+   "triggers": [
+    {
+     "name": "Account_Trigger",
+     "namespace": "",
+     "object": "Account",
+     "apiVersion": 60,
+     "status": "Active",
+     "events": [
+      "before insert",
+      "before update",
+      "after update"
+     ],
+     "body": [
+      "trigger Account_Trigger on Account (before insert, before update) {",
+      "    for (Account a : Trigger.new) {",
+      "        if (a.Rating == null) {",
+      "            a.Rating = 'Warm';",
+      "        }",
+      "    }",
+      "}"
+     ]
+    },
+    {
+     "name": "Contact_Audit",
+     "namespace": "",
+     "object": "Contact",
+     "apiVersion": 60,
+     "status": "Active",
+     "events": [
+      "after update"
+     ],
+     "body": [
+      "trigger Contact_Audit on Contact (after update) {",
+      "    for (Contact c : Trigger.new) {",
+      "        System.debug('Contact changed: ' + c.Id);",
+      "    }",
+      "}"
+     ]
+    }
+   ],
+   "flows": [
+    {
+     "apiName": "Update_Account_Rating",
+     "label": "Update Account Rating",
+     "namespace": "",
+     "managed": false,
+     "activeVersionId": "301DEMOS0213103AAA",
+     "latestVersionId": "301DEMOS0213103AAA",
+     "isActive": true,
+     "versions": [
+      {
+       "id": "301DEMOS0213103AAA",
+       "number": 3,
+       "status": "Active",
+       "metadata": {
+        "apiVersion": 66,
+        "label": "Update Account Rating",
+        "processType": "AutoLaunchedFlow",
+        "status": "Active",
+        "description": "Made-up flow for the demo.",
+        "start": {
+         "locationX": 90,
+         "locationY": 0,
+         "connector": {
+          "targetReference": "Get_Account"
+         }
+        },
+        "recordLookups": [
+         {
+          "name": "Get_Account",
+          "label": "Get Account",
+          "locationX": 216,
+          "locationY": 134,
+          "object": "Account",
+          "filterLogic": "and",
+          "filters": [
+           {
+            "field": "Id",
+            "operator": "EqualTo",
+            "value": {
+             "elementReference": "recordId"
+            }
+           }
+          ],
+          "connector": {
+           "targetReference": "Check_Rating"
+          },
+          "getFirstRecordOnly": true
+         }
+        ],
+        "decisions": [
+         {
+          "name": "Check_Rating",
+          "label": "Check Rating",
+          "locationX": 216,
+          "locationY": 254,
+          "defaultConnectorLabel": "Other",
+          "rules": [
+           {
+            "name": "Is_Hot",
+            "label": "Is Hot",
+            "conditionLogic": "and",
+            "conditions": [
+             {
+              "leftValueReference": "Get_Account.Rating",
+              "operator": "EqualTo",
+              "rightValue": {
+               "stringValue": "Hot"
+              }
+             }
+            ],
+            "connector": {
+             "targetReference": "Notify_Owner"
+            }
+           }
+          ]
+         }
+        ],
+        "actionCalls": [
+         {
+          "name": "Notify_Owner",
+          "label": "Notify Owner",
+          "locationX": 90,
+          "locationY": 374,
+          "actionName": "emailSimple",
+          "actionType": "emailSimple",
+          "inputParameters": [
+           {
+            "name": "emailSubject",
+            "value": {
+             "stringValue": "Hot account"
+            }
+           }
+          ]
+         }
+        ],
+        "variables": [
+         {
+          "name": "recordId",
+          "dataType": "String",
+          "isInput": true,
+          "isOutput": false,
+          "isCollection": false
+         }
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "apiName": "Lead_Routing",
+     "label": "Lead Routing",
+     "namespace": "",
+     "managed": false,
+     "activeVersionId": "301DEMOS0121306AAA",
+     "latestVersionId": "301DEMOS0121306AAA",
+     "isActive": true,
+     "versions": [
+      {
+       "id": "301DEMOS0121306AAA",
+       "number": 6,
+       "status": "Active",
+       "metadata": {
+        "apiVersion": 66,
+        "label": "Lead Routing",
+        "processType": "AutoLaunchedFlow",
+        "status": "Active",
+        "description": "Made-up flow for the demo.",
+        "start": {
+         "locationX": 50,
+         "locationY": 0,
+         "connector": {
+          "targetReference": "Get_Account"
+         }
+        },
+        "recordLookups": [
+         {
+          "name": "Get_Account",
+          "label": "Get Account",
+          "locationX": 176,
+          "locationY": 134,
+          "object": "Account",
+          "filterLogic": "and",
+          "filters": [
+           {
+            "field": "Id",
+            "operator": "EqualTo",
+            "value": {
+             "elementReference": "recordId"
+            }
+           }
+          ],
+          "connector": {
+           "targetReference": "Check_Rating"
+          },
+          "getFirstRecordOnly": true
+         }
+        ],
+        "decisions": [
+         {
+          "name": "Check_Rating",
+          "label": "Check Rating",
+          "locationX": 176,
+          "locationY": 254,
+          "defaultConnectorLabel": "Other",
+          "rules": [
+           {
+            "name": "Is_Hot",
+            "label": "Is Hot",
+            "conditionLogic": "and",
+            "conditions": [
+             {
+              "leftValueReference": "Get_Account.Rating",
+              "operator": "EqualTo",
+              "rightValue": {
+               "stringValue": "Hot"
+              }
+             }
+            ],
+            "connector": {
+             "targetReference": "Notify_Owner"
+            }
+           },
+           {
+            "name": "Is_Cold",
+            "label": "Is Cold",
+            "conditionLogic": "and",
+            "conditions": [
+             {
+              "leftValueReference": "Get_Account.Rating",
+              "operator": "EqualTo",
+              "rightValue": {
+               "stringValue": "Cold"
+              }
+             }
+            ],
+            "connector": {
+             "targetReference": "Notify_Owner"
+            }
+           }
+          ]
+         }
+        ],
+        "actionCalls": [
+         {
+          "name": "Notify_Owner",
+          "label": "Notify Owner",
+          "locationX": 50,
+          "locationY": 374,
+          "actionName": "emailSimple",
+          "actionType": "emailSimple",
+          "inputParameters": [
+           {
+            "name": "emailSubject",
+            "value": {
+             "stringValue": "Hot account needs a call today"
+            }
+           }
+          ]
+         }
+        ],
+        "variables": [
+         {
+          "name": "recordId",
+          "dataType": "String",
+          "isInput": true,
+          "isOutput": false,
+          "isCollection": false
+         }
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "apiName": "Case_Escalation",
+     "label": "Case Escalation",
+     "namespace": "",
+     "managed": false,
+     "activeVersionId": "301DEMOS0150204AAA",
+     "latestVersionId": "301DEMOS0150204AAA",
+     "isActive": true,
+     "versions": [
+      {
+       "id": "301DEMOS0150204AAA",
+       "number": 4,
+       "status": "Active",
+       "metadata": {
+        "apiVersion": 66,
+        "label": "Case Escalation",
+        "processType": "AutoLaunchedFlow",
+        "status": "Active",
+        "description": "Made-up flow for the demo.",
+        "start": {
+         "locationX": 50,
+         "locationY": 0,
+         "connector": {
+          "targetReference": "Get_Account"
+         }
+        },
+        "recordLookups": [
+         {
+          "name": "Get_Account",
+          "label": "Get Account",
+          "locationX": 176,
+          "locationY": 134,
+          "object": "Account",
+          "filterLogic": "and",
+          "filters": [
+           {
+            "field": "Id",
+            "operator": "EqualTo",
+            "value": {
+             "elementReference": "recordId"
+            }
+           }
+          ],
+          "connector": {
+           "targetReference": "Check_Rating"
+          },
+          "getFirstRecordOnly": true
+         }
+        ],
+        "decisions": [
+         {
+          "name": "Check_Rating",
+          "label": "Check Rating",
+          "locationX": 176,
+          "locationY": 254,
+          "defaultConnectorLabel": "Other",
+          "rules": [
+           {
+            "name": "Is_Hot",
+            "label": "Is Hot",
+            "conditionLogic": "and",
+            "conditions": [
+             {
+              "leftValueReference": "Get_Account.Rating",
+              "operator": "EqualTo",
+              "rightValue": {
+               "stringValue": "Hot"
+              }
+             }
+            ],
+            "connector": {
+             "targetReference": "Notify_Owner"
+            }
+           }
+          ]
+         }
+        ],
+        "actionCalls": [
+         {
+          "name": "Notify_Owner",
+          "label": "Notify Owner",
+          "locationX": 50,
+          "locationY": 374,
+          "actionName": "emailSimple",
+          "actionType": "emailSimple",
+          "inputParameters": [
+           {
+            "name": "emailSubject",
+            "value": {
+             "stringValue": "Hot account"
+            }
+           }
+          ]
+         }
+        ],
+        "variables": [
+         {
+          "name": "recordId",
+          "dataType": "String",
+          "isInput": true,
+          "isOutput": false,
+          "isCollection": false
+         }
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "apiName": "Sandbox_Only_Flow",
+     "label": "Sandbox Only Flow",
+     "namespace": "",
+     "managed": false,
+     "activeVersionId": "301DEMOS0173501AAA",
+     "latestVersionId": "301DEMOS0173501AAA",
+     "isActive": true,
+     "versions": [
+      {
+       "id": "301DEMOS0173501AAA",
+       "number": 1,
+       "status": "Active",
+       "metadata": {
+        "apiVersion": 66,
+        "label": "Sandbox Only Flow",
+        "processType": "AutoLaunchedFlow",
+        "status": "Active",
+        "description": "Made-up flow for the demo.",
+        "start": {
+         "locationX": 50,
+         "locationY": 0,
+         "connector": {
+          "targetReference": "Get_Account"
+         }
+        },
+        "recordLookups": [
+         {
+          "name": "Get_Account",
+          "label": "Get Account",
+          "locationX": 176,
+          "locationY": 134,
+          "object": "Account",
+          "filterLogic": "and",
+          "filters": [
+           {
+            "field": "Id",
+            "operator": "EqualTo",
+            "value": {
+             "elementReference": "recordId"
+            }
+           }
+          ],
+          "connector": {
+           "targetReference": "Check_Rating"
+          },
+          "getFirstRecordOnly": true
+         }
+        ],
+        "decisions": [
+         {
+          "name": "Check_Rating",
+          "label": "Check Rating",
+          "locationX": 176,
+          "locationY": 254,
+          "defaultConnectorLabel": "Other",
+          "rules": [
+           {
+            "name": "Is_Hot",
+            "label": "Is Hot",
+            "conditionLogic": "and",
+            "conditions": [
+             {
+              "leftValueReference": "Get_Account.Rating",
+              "operator": "EqualTo",
+              "rightValue": {
+               "stringValue": "Hot"
+              }
+             }
+            ],
+            "connector": {
+             "targetReference": "Notify_Owner"
+            }
+           }
+          ]
+         }
+        ],
+        "actionCalls": [
+         {
+          "name": "Notify_Owner",
+          "label": "Notify Owner",
+          "locationX": 50,
+          "locationY": 374,
+          "actionName": "emailSimple",
+          "actionType": "emailSimple",
+          "inputParameters": [
+           {
+            "name": "emailSubject",
+            "value": {
+             "stringValue": "Hot account"
+            }
+           }
+          ]
+         }
+        ],
+        "variables": [
+         {
+          "name": "recordId",
+          "dataType": "String",
+          "isInput": true,
+          "isOutput": false,
+          "isCollection": false
+         }
+        ]
+       }
+      }
+     ]
+    }
+   ],
+   "rules": [
+    {
+     "object": "Opportunity",
+     "name": "Require_Amount",
+     "namespace": "",
+     "active": true,
+     "description": "Amount is needed once a deal is past Prospecting.",
+     "errorMessage": "Enter an amount.",
+     "errorDisplayField": "Amount",
+     "errorConditionFormula": "AND(NOT(ISPICKVAL(StageName, 'Prospecting')), ISBLANK(Amount))"
+    },
+    {
+     "object": "Contact",
+     "name": "Require_Phone",
+     "namespace": "",
+     "active": true,
+     "description": "Contacts need a phone number.",
+     "errorMessage": "Add a phone number for this contact.",
+     "errorDisplayField": "Phone",
+     "errorConditionFormula": "ISBLANK(Phone)"
+    },
+    {
+     "object": "Account",
+     "name": "Require_Industry",
+     "namespace": "",
+     "active": true,
+     "description": "Industry is needed on every account.",
+     "errorMessage": "Please pick an industry before saving.",
+     "errorDisplayField": "Industry",
+     "errorConditionFormula": "OR(ISBLANK(TEXT(Industry)), TEXT(Industry) = 'Other')"
+    },
+    {
+     "object": "Account",
+     "name": "Require_Phone",
+     "namespace": "",
+     "active": true,
+     "description": "Accounts need a phone number.",
+     "errorMessage": "Add a phone number.",
+     "errorDisplayField": "Phone",
+     "errorConditionFormula": "ISBLANK(Phone)"
+    },
+    {
+     "object": "Contact",
+     "name": "Require_Email",
+     "namespace": "",
+     "active": false,
+     "description": "Switched off while the import runs.",
+     "errorMessage": "Add an email.",
+     "errorDisplayField": "Email",
+     "errorConditionFormula": "ISBLANK(Email)"
+    }
+   ]
+  }
+ ]
+}
