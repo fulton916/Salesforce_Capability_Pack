@@ -828,7 +828,8 @@ push it by policy.
 - For Will this email be delivered?, access to see DKIM keys, Authorized Email Domains, org-wide addresses, users, flows and email alerts (View Setup and Configuration is normal). A list you cannot read is named on the page, and no domain is then called "not verified".
 - For Search the Setup Audit Trail, View Setup and Configuration (the same permission Setup's audit trail page needs).
 - To name Apex classes and pages: read access to them is normal with View Setup. Items it cannot
-  name are kept by Id with a note at the top.
+  name (some apps, custom permissions and connected apps are listed by no source) are kept by Id. In one org they are
+  compared by Id; when you compare two different orgs they are left out and a note says how many on each side.
 
 ## How to use
 

@@ -10,7 +10,7 @@
 
 import {
   compareSnapshots, filterRows, shownRows, narrowOptions, HIGH_RISK_DOES, FLAG_LABELS, SECTION_TITLES, nameList, VIEW_ONLY,
-  NARROW_SETS, NARROW_MUTED, MUTED_GROUP, MUTED_LEGACY, versionNumber,
+  NARROW_SETS, NARROW_MUTED, MUTED_GROUP, MUTED_LEGACY, versionNumber, realWarnings, unnamedNotes,
 } from "./compare-groups-logic.js";
 import { comesFrom, sourcesState, sourcesNote, setChoices } from "./compare-groups-sources.js";
 import { searchWords } from "../../shared/pick.js";
@@ -122,7 +122,8 @@ export function oneNotes(s) {
     push("warn", `This saved file was made by an earlier copy of this tool, which did not see the newest Salesforce permissions, so some access may be missing. To fix this, read the ${W.one} again from its org and save its file again.`);
   }
   if (kind === "profile") push("info", PROFILE_NOT_COMPARED);
-  for (const w of (s.warnings || []).filter((x) => !/^Not up to date/.test(x))) push("warn", `${w}${/^Could not/.test(w) ? " These results may be incomplete. Try again." : ""}`);
+  for (const w of realWarnings(s)) push("warn", `${w}${/^Could not/.test(w) ? " These results may be incomplete. Try again." : ""}`);
+  for (const n of unnamedNotes("same", [[s, ""]])) push(n.level, n.text);
   const n = s.muting?.effective?.nothingToTake;
   if (n) push("info", `The muting permission set has ${plural(n, "more item")}, but ${n === 1 ? "it removes" : "they remove"} nothing, so ${n === 1 ? "it is" : "they are"} not listed.`);
   const src = sourcesNote(s);
