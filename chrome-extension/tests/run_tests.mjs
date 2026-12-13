@@ -92,6 +92,13 @@ const TEST_FILES = [
   "release_tests.mjs",
   "version_tests.mjs",
 ];
+const onDisk = readdirSync(here).filter((f) => f.endsWith("_tests.mjs") && f !== "run_tests.mjs").sort();
+const missing = onDisk.filter((f) => !TEST_FILES.includes(f));
+const gone = TEST_FILES.filter((f) => !onDisk.includes(f));
+if (missing.length || gone.length) {
+  console.log(`TEST_FILES does not match tests/: not in the list: ${missing.join(", ") || "none"}; listed but missing: ${gone.join(", ") || "none"}.`);
+  process.exit(1);
+}
 const words = process.argv.slice(2).map((w) => w.toLowerCase());
 const unknown = words.filter((w) => !TEST_FILES.some((f) => f.includes(w)));
 if (unknown.length) {
@@ -102,7 +109,7 @@ const chosen = words.length ? TEST_FILES.filter((f) => words.some((w) => f.inclu
 for (const f of chosen) await (await import(`./${f}`)).run(test);
 if (words.length) {
   console.log(`\nRan ${chosen.length} of ${TEST_FILES.length} test files (${chosen.join(", ")}).`);
-  console.log("Skipped: the checks written in run_tests.mjs itself, including the no-innerHTML, no-storage and no-write guards. The full run and CI include them.");
+  console.log("Skipped: the checks written in run_tests.mjs itself, including the layout guards (no HTML insertion, no storage, no remote code, no cross-tool imports). The full run and CI include them.");
   console.log(failures.length ? `${failures.length} FAILED, ${passed} passed` : `All ${passed} checks passed.`);
   process.exit(failures.length ? 1 : 0);
 }
