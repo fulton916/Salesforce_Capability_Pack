@@ -2,6 +2,7 @@
 // or distribute this software without written permission.
 
 // Offline tests. No org, no browser, no npm install:  node tests/run_tests.mjs
+// One tool's tests only:  node tests/run_tests.mjs <word> [<word>...]   (see TEST_FILES below)
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -32,59 +33,79 @@ async function test(name, fn) {
   }
 }
 
-await (await import("./user_access_tests.mjs")).run(test);
-await (await import("./compare_groups_tests.mjs")).run(test);
-await (await import("./compare_groups_one_tests.mjs")).run(test);
-await (await import("./compare_groups_followup_tests.mjs")).run(test);
-await (await import("./compare_kinds_tests.mjs")).run(test);
-await (await import("./compare_unnamed_tests.mjs")).run(test);
-await (await import("./eac_tests.mjs")).run(test);
-await (await import("./user_access_cross_org_tests.mjs")).run(test);
-await (await import("./feedback_tests.mjs")).run(test);
-await (await import("./hierarchy_tests.mjs")).run(test);
-await (await import("./metadata_read_tests.mjs")).run(test);
-await (await import("./org_write_tests.mjs")).run(test);
-await (await import("./org_write_hardening_tests.mjs")).run(test);
-await (await import("./org_write_leftovers_tests.mjs")).run(test);
-await (await import("./org_write_complete_reads_tests.mjs")).run(test);
-await (await import("./record_access_tests.mjs")).run(test);
-await (await import("./flow_usage_tests.mjs")).run(test);
-await (await import("./page_details_tests.mjs")).run(test);
-await (await import("./error_tracer_tests.mjs")).run(test);
-await (await import("./who_grants_tests.mjs")).run(test);
-await (await import("./login_check_tests.mjs")).run(test);
-await (await import("./email_check_tests.mjs")).run(test);
-await (await import("./leaver_check_tests.mjs")).run(test);
-await (await import("./record_fields_tests.mjs")).run(test);
-await (await import("./record_fields_edit_tests.mjs")).run(test);
-await (await import("./record_fields_longtext_tests.mjs")).run(test);
-await (await import("./who_has_tests.mjs")).run(test);
-await (await import("./audit_trail_tests.mjs")).run(test);
-await (await import("./what_broke_tests.mjs")).run(test);
-await (await import("./what_broke_sections_tests.mjs")).run(test);
-await (await import("./what_broke_final_tests.mjs")).run(test);
-await (await import("./case_routing_tests.mjs")).run(test);
-await (await import("./query_tests.mjs")).run(test);
-await (await import("./login_check_change_tests.mjs")).run(test);
-await (await import("./eac_add_tests.mjs")).run(test);
-await (await import("./eac_add_followup_tests.mjs")).run(test);
-await (await import("./eac_complete_lists_tests.mjs")).run(test);
-await (await import("./eac_add_access_tests.mjs")).run(test);
-await (await import("./eac_gaps_tests.mjs")).run(test);
-await (await import("./import_records_tests.mjs")).run(test);
-await (await import("./import_records_create_tests.mjs")).run(test);
-await (await import("./import_records_ids_tests.mjs")).run(test);
-await (await import("./recent_changes_tests.mjs")).run(test);
-await (await import("./field_list_tests.mjs")).run(test);
-await (await import("./field_list_counts_tests.mjs")).run(test);
-await (await import("./field_list_tidy_tests.mjs")).run(test);
-await (await import("./flow_check_tests.mjs")).run(test);
-await (await import("./go_live_check_tests.mjs")).run(test);
-await (await import("./compare_component_tests.mjs")).run(test);
-await (await import("./settings_tests.mjs")).run(test);
-await (await import("./dev_server_tests.mjs")).run(test);
-await (await import("./release_tests.mjs")).run(test);
-await (await import("./version_tests.mjs")).run(test);
+// The test files, in run order. A new tool's test file goes in this list.
+// `node tests/run_tests.mjs <word> [<word>...]` runs only the files whose name contains one of the words
+// (for example `eac` or `field_list`) and skips the checks written below in this file. With no word, it runs
+// everything. CI always runs everything.
+const TEST_FILES = [
+  "user_access_tests.mjs",
+  "compare_groups_tests.mjs",
+  "compare_groups_one_tests.mjs",
+  "compare_groups_followup_tests.mjs",
+  "compare_kinds_tests.mjs",
+  "compare_unnamed_tests.mjs",
+  "eac_tests.mjs",
+  "user_access_cross_org_tests.mjs",
+  "feedback_tests.mjs",
+  "hierarchy_tests.mjs",
+  "metadata_read_tests.mjs",
+  "org_write_tests.mjs",
+  "org_write_hardening_tests.mjs",
+  "org_write_leftovers_tests.mjs",
+  "org_write_complete_reads_tests.mjs",
+  "record_access_tests.mjs",
+  "flow_usage_tests.mjs",
+  "page_details_tests.mjs",
+  "error_tracer_tests.mjs",
+  "who_grants_tests.mjs",
+  "login_check_tests.mjs",
+  "email_check_tests.mjs",
+  "leaver_check_tests.mjs",
+  "record_fields_tests.mjs",
+  "record_fields_edit_tests.mjs",
+  "record_fields_longtext_tests.mjs",
+  "who_has_tests.mjs",
+  "audit_trail_tests.mjs",
+  "what_broke_tests.mjs",
+  "what_broke_sections_tests.mjs",
+  "what_broke_final_tests.mjs",
+  "case_routing_tests.mjs",
+  "query_tests.mjs",
+  "login_check_change_tests.mjs",
+  "eac_add_tests.mjs",
+  "eac_add_followup_tests.mjs",
+  "eac_complete_lists_tests.mjs",
+  "eac_add_access_tests.mjs",
+  "eac_gaps_tests.mjs",
+  "import_records_tests.mjs",
+  "import_records_create_tests.mjs",
+  "import_records_ids_tests.mjs",
+  "recent_changes_tests.mjs",
+  "field_list_tests.mjs",
+  "field_list_counts_tests.mjs",
+  "field_list_tidy_tests.mjs",
+  "flow_check_tests.mjs",
+  "go_live_check_tests.mjs",
+  "compare_component_tests.mjs",
+  "settings_tests.mjs",
+  "dev_server_tests.mjs",
+  "release_tests.mjs",
+  "version_tests.mjs",
+];
+const words = process.argv.slice(2).map((w) => w.toLowerCase());
+const unknown = words.filter((w) => !TEST_FILES.some((f) => f.includes(w)));
+if (unknown.length) {
+  console.log(`No test file name contains: ${unknown.join(", ")}. The test files are:\n  ${TEST_FILES.join("\n  ")}`);
+  process.exit(1);
+}
+const chosen = words.length ? TEST_FILES.filter((f) => words.some((w) => f.includes(w))) : TEST_FILES;
+for (const f of chosen) await (await import(`./${f}`)).run(test);
+if (words.length) {
+  console.log(`\nRan ${chosen.length} of ${TEST_FILES.length} test files (${chosen.join(", ")}).`);
+  console.log("Skipped: the checks written in run_tests.mjs itself, including the no-innerHTML, no-storage and no-write guards. The full run and CI include them.");
+  console.log(failures.length ? `${failures.length} FAILED, ${passed} passed` : `All ${passed} checks passed.`);
+  process.exit(failures.length ? 1 : 0);
+}
 
 // ---------- fakes ----------
 
@@ -1534,5 +1555,6 @@ await test("compare: failing to list the groups is not reported as a failed conn
   assert.match(connectFailureText("list", Object.assign(new Error("expired"), { status: 401 })), /^Could not connect/, "an expired session is a connection problem");
 });
 
+console.log(`\nRan ${TEST_FILES.length} of ${TEST_FILES.length} test files, plus the checks in run_tests.mjs.`);
 console.log(failures.length ? `\n${failures.length} FAILED, ${passed} passed` : `\nAll ${passed} checks passed.`);
 process.exit(failures.length ? 1 : 0);
