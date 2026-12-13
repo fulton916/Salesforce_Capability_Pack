@@ -120,10 +120,11 @@ The tiny path has no separate tester, no bar loop and needs no issue:
       the work waits for the user's answer.
       If the user says "wait" or "don't merge X" in the chat, that wins.
       After merging, tell the user in one line what merged.
-   6. After the merge, update the local main checkout so the unpacked Chrome extension picks it
-      up: `git -C <main checkout> pull --ff-only` (the first folder in `git worktree list`). If it
-      has uncommitted changes, do not update it; tell the user why instead. Tell the user to click
-      Reload on the extension when the manifest changed.
+   6. After the merge, do not update the main project folder yourself. A worktree session may not
+      run git outside its worktree. The Project Command Center fast-forwards the main folder
+      automatically and only logs an update it cannot make. Say in your report: "the Command
+      Center will update the main folder". When the manifest changed, also tell the user to click
+      Reload on the extension once the main folder is updated.
    7. If the user wants to try a change in Chrome before merging, point them at the branch's own
       `chrome-extension` folder (Load unpacked).
 
