@@ -2,7 +2,7 @@
 // or distribute this software without written permission.
 
 // The made-up org for ?demo=1: a stand-in for fetch that answers the same GET requests the page sends (the version list, the
-// list of objects, an object's describe and the FieldDefinition query), so the real reader runs on invented data.
+// list of objects, an object's describe, the FieldDefinition query and the COUNT queries), so the real reader runs on invented data.
 // Every name, label and value here is made up. Pure: no browser, no network.
 
 export const DEMO_ORG = { name: "Demo org (made up)", host: "demo.invalid" };
@@ -10,14 +10,34 @@ export const DEMO_ORG = { name: "Demo org (made up)", host: "demo.invalid" };
 const reply = (status, body) => ({ ok: status >= 200 && status < 300, status, text: async () => JSON.stringify(body) });
 const fail = (status, message, errorCode) => reply(status, [{ message, errorCode }]);
 
+/** How long a count query takes in the demo, so the Stop button can be tried. Tests set `ms` to 0. */
+export const DEMO_DELAY = { ms: 350 };
+const wait = (ms) => (ms > 0 ? new Promise((r) => setTimeout(r, ms)) : Promise.resolve());
+
 /** A field as an object's describe lists it (only what the page reads, plus the usual neighbours). */
 function F(name, label, type, o = {}) {
-  return {
+  const f = {
     name, label, type, length: 0, precision: 0, scale: 0, digits: 0, custom: /__c$/.test(name), nillable: true, createable: true, updateable: true,
     defaultedOnCreate: false, defaultValue: null, defaultValueFormula: null, calculated: false, calculatedFormula: null, autoNumber: false,
     unique: false, externalId: false, inlineHelpText: null, picklistValues: [], referenceTo: [], controllerName: null, dependentPicklist: false,
     restrictedPicklist: false, cascadeDelete: false, extraTypeInfo: null, compoundFieldName: null, ...o,
   };
+  if (o.aggregatable === undefined) f.aggregatable = canAggregate(f);
+  if (o.filterable === undefined) f.filterable = canFilter(f);
+  return f;
+}
+/** What Salesforce's describe says about COUNT (checked in a real org): not for a checkbox, multi-select picklist, whole address or geolocation,
+ *  file data, encrypted text, rich text or long text. */
+function canAggregate(f) {
+  if (["boolean", "multipicklist", "address", "location", "base64", "encryptedstring", "anyType", "complexvalue"].includes(f.type)) return false;
+  if (f.type === "textarea" && (f.extraTypeInfo === "richtextarea" || f.length > 255)) return false;
+  return true;
+}
+/** What Salesforce's describe says about filtering (checked in a real org): not for long text, rich text, file data, encrypted text or a geolocation. */
+function canFilter(f) {
+  if (["base64", "encryptedstring", "anyType", "complexvalue", "location"].includes(f.type)) return false;
+  if (f.type === "textarea" && (f.extraTypeInfo === "richtextarea" || f.length > 255)) return false;
+  return true;
 }
 const text = (name, label, length, o = {}) => F(name, label, "string", { length, ...o });
 const pick = (name, label, values, o = {}) => F(name, label, "picklist", { picklistValues: values.map((v) => (typeof v === "string" ? { label: v, value: v, active: true, defaultValue: false } : { active: true, defaultValue: false, ...v })), ...o });
@@ -56,6 +76,11 @@ const ACCOUNT = [
   pick("Region__c", "Region", ["North", "South", "East", "West"], { controllerName: "BillingCountryCode", dependentPicklist: true }),
   F("Primary_Contact__c", "Primary Contact", "reference", { referenceTo: ["Contact"], length: 18, custom: true, cascadeDelete: true, nillable: false }),
   F("Linked_Records__c", "Linked Record", "reference", { referenceTo: ["Contact", "Lead", "Account"], length: 18, custom: true }),
+  F("Is_VIP__c", "VIP", "boolean", { nillable: false, defaultedOnCreate: true, defaultValue: false }),
+  F("Do_Not_Call__c", "Do Not Call", "boolean", { nillable: false, defaultedOnCreate: true, defaultValue: false }),
+  F("Legacy_Flag__c", "Legacy Flag", "boolean", { nillable: false, defaultedOnCreate: true, defaultValue: false }),
+  F("Is_Hidden_Flag__c", "Hidden Flag", "boolean", { nillable: false, defaultedOnCreate: true, defaultValue: false, filterable: false }),
+  F("Interests__c", "Interests", "multipicklist", { picklistValues: ["Golf", "Sailing", "Opera"].map((v) => ({ label: v, value: v, active: true, defaultValue: false })) }),
   F("Site_Location__c", "Site Location", "location", { custom: true, createable: true }),
   F("Site_Location__Latitude__s", "Site Location (Latitude)", "double", { custom: true, precision: 18, scale: 15, compoundFieldName: "Site_Location__c" }),
 ];
@@ -75,6 +100,7 @@ const CASE = [
   pick("Product_Area__c", "Product Area", ["Billing", "Login", "Mobile", "Reports"], { inlineHelpText: "Pick the area the customer named, not the one you think it is." }),
   F("Customer_Notes__c", "Customer Notes", "textarea", { length: 131072, extraTypeInfo: "richtextarea" }),
   F("Escalation_Contact__c", "Escalation Contact", "email", { length: 80 }),
+  F("Reviewed__c", "Reviewed", "boolean", { nillable: false, defaultedOnCreate: true, defaultValue: false }),
 ];
 
 const INVOICE = [
@@ -83,6 +109,16 @@ const INVOICE = [
   F("Amount__c", "Amount", "currency", { precision: 16, scale: 2, nillable: false }),
   F("Due_On__c", "Due On", "date"),
   pick("Stage__c", "Stage", ["Draft", "Sent", "Paid"]),
+];
+
+const EVENT_LOG = [
+  sys("Id", "Record ID", "id", { length: 18 }),
+  text("Name", "Event Name", 80, { nillable: false }),
+  pick("Level__c", "Level", ["Info", "Warning", "Error"]),
+  text("Source__c", "Source", 60),
+  F("Occurred__c", "Occurred", "datetime"),
+  F("Is_Test__c", "Test Entry", "boolean", { nillable: false, defaultedOnCreate: true, defaultValue: false }),
+  F("Message__c", "Message", "textarea", { length: 32768, extraTypeInfo: "plaintextarea" }),
 ];
 
 const BROKEN_DEFS = [
@@ -109,6 +145,7 @@ const SPECIAL = {
   Big_Demo__c: { label: "Big Demo Object", fields: bigFields() },
   Support_Ticket__c: { label: "Support Ticket", fields: BROKEN_DEFS, definitionsFail: true },
   Archive_Entry__c: { label: "Archive Entry", describeFails: true },
+  Event_Log__c: { label: "Event Log", fields: EVENT_LOG, countTimesOut: true },
 };
 const PLAIN = ["Contact", "Lead", "Opportunity", "Task", "Event", "User", "Product2", "Campaign", "Contract", "Order", "Asset", "Quote", "Document", "Note"];
 
@@ -157,6 +194,60 @@ function definitionRows(name, fields) {
   return rows;
 }
 
+
+// ---------- the counts ----------
+
+/** How many records each object has (all the demo user can see). The other objects have 200. */
+const TOTALS = { Account: 5000, Case: 40000, Invoice__c: 0, Big_Demo__c: 90000, Support_Ticket__c: 120 };
+/** Chosen counts, so the page shows every case: all, almost all, less than 1%, none at all. */
+const FILLED = {
+  "Account.Id": 5000, "Account.Name": 5000, "Account.Type": 4100, "Account.Industry": 3200, "Account.AnnualRevenue": 1204, "Account.Phone": 4985,
+  "Account.Website": 49, "Account.Customer_Since__c": 3, "Account.Legacy_Code__c": 0, "Account.Review_Note__c": 0, "Account.Contract_Ref__c": 5000,
+  "Account.IsPartner": 310, "Account.Is_VIP__c": 4, "Account.Do_Not_Call__c": 0, "Account.Legacy_Flag__c": 0, "Account.Interests__c": 87,
+  "Case.IsClosed": 31000, "Case.Subject": 39000, "Case.Priority": 20000, "Case.Product_Area__c": 15, "Case.Resolution_Hours__c": 0,
+};
+/** Fields the demo org refuses to count although the description says they can be (the reason is then told for that field only). */
+const REFUSED = new Set(["Case.Escalation_Contact__c"]);
+/** Fields the demo org refuses to filter on, although the description says they can be (a field-only refusal in the one-by-one questions). */
+const REFUSED_FILTER = new Set(["Case.Reviewed__c"]);
+
+const hash = (t) => { let h = 7; for (const c of t) h = (h * 31 + c.charCodeAt(0)) >>> 0; return h; };
+function filledOf(obj, field, total) {
+  const k = `${obj}.${field}`;
+  if (k in FILLED) return FILLED[k];
+  if (field === "Id" || field === "Name") return total;
+  return Math.floor((total * (hash(k) % 101)) / 100);
+}
+const aliasCount = /COUNT\(([A-Za-z0-9_]+)\) (c\d+)/g;
+
+/** The three kinds of COUNT query the page sends; null for anything else. */
+async function countAnswer(q) {
+  await wait(DEMO_DELAY.ms);
+  const t = /^SELECT COUNT\(\) FROM ([A-Za-z0-9_]+)$/.exec(q);
+  const f = /^SELECT ((?:COUNT\([A-Za-z0-9_]+\) c\d+(?:, )?)+) FROM ([A-Za-z0-9_]+)$/.exec(q);
+  const one = /^SELECT COUNT\(\) FROM ([A-Za-z0-9_]+) WHERE ([A-Za-z0-9_]+) (= true|!= null)$/.exec(q);
+  const obj = t ? t[1] : f ? f[2] : one ? one[1] : "";
+  const s = SPECIAL[obj];
+  if (s?.countTimesOut) return fail(500, "Your query request was running for too long. (demo)", "QUERY_TIMEOUT");
+  const total = TOTALS[obj] ?? 200;
+  if (t) return reply(200, { totalSize: total, done: true, records: [] });
+  const fields = s ? (s.fields || []) : plainFields(obj);
+  if (one) {
+    const d = fields.find((x) => x.name === one[2]);
+    if (!d) return fail(400, `\nSELECT COUNT() FROM ${obj} WHERE ${one[2]} ${one[3]}\n             ^\nERROR at Row:1:Column:14\nInvalid field: '${one[2]}'`, "INVALID_FIELD");
+    if (!d.filterable || REFUSED_FILTER.has(`${obj}.${one[2]}`)) return fail(400, `\nSELECT COUNT() FROM ${obj} WHERE ${one[2]} ${one[3]}\n             ^\nERROR at Row:1:Column:14\nNo such column '${one[2]}' on entity '${obj}'.`, "INVALID_FIELD");
+    return reply(200, { totalSize: filledOf(obj, one[2], total), done: true, records: [] });
+  }
+  const row = { attributes: { type: "AggregateResult" } };
+  for (const m of f[1].matchAll(aliasCount)) {
+    const d = fields.find((x) => x.name === m[1]);
+    if (!d) return fail(400, `\nSELECT COUNT(${m[1]}) c FROM ${obj}\n             ^\nERROR at Row:1:Column:14\nInvalid field: '${m[1]}'`, "INVALID_FIELD");
+    if (!d.aggregatable || REFUSED.has(`${obj}.${m[1]}`)) return fail(400, `\nSELECT COUNT(${m[1]}) c FROM ${obj}\n             ^\nERROR at Row:1:Column:14\nfield ${m[1]} does not support aggregate operator COUNT`, "MALFORMED_QUERY");
+    row[m[2]] = filledOf(obj, m[1], total);
+  }
+  return reply(200, { totalSize: 1, done: true, records: [row] });
+}
+
 /** A stand-in for fetch. `base` is where the page thinks the org is; any path under /services/data/ is understood. */
 export function demoFetch(url) {
   const u = new URL(url, "https://demo.invalid");
@@ -175,6 +266,7 @@ export function demoFetch(url) {
   }
   if (rest === "/query/") {
     const q = decodeURIComponent(String(u.searchParams.get("q") || "").replace(/\+/g, " "));
+    if (/^SELECT COUNT/.test(q)) return countAnswer(q);
     const mm = /FROM FieldDefinition WHERE EntityDefinition\.QualifiedApiName = '([A-Za-z0-9_]+)'/.exec(q);
     if (!mm) return Promise.resolve(fail(400, "The demo answers only the field definition query.", "INVALID_QUERY"));
     const s = SPECIAL[mm[1]];
