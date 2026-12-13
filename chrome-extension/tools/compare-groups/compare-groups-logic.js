@@ -373,6 +373,83 @@ function setupLabel(e) {
   return clean(e.label) || humanize(e.name);
 }
 
+
+// ---------- setup items that could not be named (kept by Id, which differs between orgs) ----------
+
+/** "different": both orgs known and not the same. "same": both known and equal. "unknown": an old file or demo with no org Id. */
+export function orgRelation(a, b) {
+  const x = a?.org?.id;
+  const y = b?.org?.id;
+  if (!x || !y) return "unknown";
+  return String(x).slice(0, 15) === String(y).slice(0, 15) ? "same" : "different";
+}
+
+/** A name read that failed at read time (older files kept this in `warnings` with the same text for "not listed" and "refused"). */
+const OLD_UNNAMED_WARNING = /could not be named in this org, so (?:it is|they are) listed by Id, which differs between orgs\.(?: \((.*)\))?$/;
+const NOT_READ_BY_DESIGN = "this tool does not read names for this kind of item";
+
+/**
+ * Warnings of a group that stay warnings. An older file's "could not be named ... listed by Id" is only one when its own reason
+ * is an error; "listed by Id" alone is now said by the comparison's own note (below), not as "may be incomplete".
+ */
+export function realWarnings(s) {
+  return (s.warnings || []).filter((x) => {
+    if (/^Not up to date/.test(x)) return false;
+    const m = OLD_UNNAMED_WARNING.exec(x);
+    return !m || (m[1] && m[1] !== NOT_READ_BY_DESIGN);
+  });
+}
+
+const lowerKind = (t) => (/^(Apex|Visualforce)\b/.test(t) ? t : t.charAt(0).toLowerCase() + t.slice(1));
+const nounOf = (typeLabel, n) => `${lowerKind(typeLabel)}${n === 1 ? "" : "s"}`;
+
+/** How many setup items of this group are kept by Id, per kind: { "<type label>": n } (the access it gives and what muting removes). */
+export function unnamedCounts(s) {
+  const out = {};
+  const add = (entries) => {
+    for (const e of Object.values(entries || {})) if (e && e.byId) out[e.typeLabel || humanize(e.type || "")] = (out[e.typeLabel || humanize(e.type || "")] || 0) + 1;
+  };
+  add(s.setupAccess);
+  add(s.muting?.effective?.setupAccess);
+  return out;
+}
+
+/** A copy of the group without the items that were kept by Id (what a comparison across orgs uses). */
+function withoutUnnamed(s) {
+  const keep = (entries) => Object.fromEntries(Object.entries(entries || {}).filter(([, e]) => !(e && e.byId)));
+  const out = { ...s, setupAccess: keep(s.setupAccess) };
+  if (s.muting?.effective?.setupAccess) out.muting = { ...s.muting, effective: { ...s.muting.effective, setupAccess: keep(s.muting.effective.setupAccess) } };
+  return out;
+}
+
+/**
+ * The notes about items that could not be named, as [{ level: "info", text }]. Across orgs they are not compared (their Ids differ
+ * between orgs); in one org (or when the org is not recorded) they are compared by Id. `sides` is [[group, name], ...].
+ */
+export function unnamedNotes(relation, sides) {
+  const counts = sides.map(([s]) => unnamedCounts(s));
+  const kinds = [...new Set(counts.flatMap((c) => Object.keys(c)))].sort();
+  const out = [];
+  for (const k of kinds) {
+    const parts = sides.map(([, name], i) => ({ name, n: counts[i][k] || 0 })).filter((p) => p.n);
+    const total = parts.reduce((t, p) => t + p.n, 0);
+    const first = parts[0].n;
+    const list = parts.length === 1
+      ? `${first} ${nounOf(k, first)} in ${parts[0].name}`
+      : `${first} ${nounOf(k, first)} in ${parts[0].name} and ${parts[1].n} in ${parts[1].name}`;
+    if (sides.length === 1) {
+      out.push({ level: "info", text: `${first} ${nounOf(k, first)} could not be named, so ${first === 1 ? "it is" : "they are"} shown by Id.` });
+    } else if (relation === "different") {
+      out.push({ level: "info", text: `${list} could not be named, so ${total === 1 ? "it was" : "they were"} not compared.` });
+    } else if (relation === "same") {
+      out.push({ level: "info", text: `${list} could not be named, so ${total === 1 ? "it is" : "they are"} compared by Id (the same org gives the same Ids).` });
+    } else {
+      out.push({ level: "info", text: `${list} could not be named, so ${total === 1 ? "it is" : "they are"} compared by Id. If the two come from different orgs, these can show as differences that are not real.` });
+    }
+  }
+  return out;
+}
+
 const isCustomPermission = (e) => e && e.type === "CustomPermission";
 
 /** One row per setup item. Custom permissions have their own list (`wantCustom`); everything else stays in "Apps and other access". */
@@ -966,8 +1043,9 @@ function highlights(a, b, sections, kind = "group") {
       }
     }
     // Older reads put their own "Not up to date" warning here; the note above says it, so it is not said twice.
-    for (const w of (s.warnings || []).filter((x) => !/^Not up to date/.test(x))) push("note", "warn", `${name}: ${w}${/^Could not/.test(w) ? " These results may be incomplete. Try Compare again." : ""}`);
+    for (const w of realWarnings(s)) push("note", "warn", `${name}: ${w}${/^Could not/.test(w) ? " These results may be incomplete. Try Compare again." : ""}`);
   }
+  for (const n of unnamedNotes(orgRelation(a, b), [[a, A], [b, B]])) push("note", n.level, n.text);
   return out;
 }
 
@@ -1000,13 +1078,16 @@ export function compareSnapshots(a, b) {
   if (kindOf(b) !== kind) throw new Error(pageTexts(kind).kindClash(b.kind, a.kind));
   const labels = { ...(b.objectLabels || {}), ...(a.objectLabels || {}) };
   const fieldLabels = { ...(b.fieldLabels || {}), ...(a.fieldLabels || {}) };
+  // Items kept by Id have a different Id in every org, so across two orgs they cannot be matched and are left out (the notes say how many).
+  const across = orgRelation(a, b) === "different";
+  const [ca, cb] = across ? [withoutUnnamed(a), withoutUnnamed(b)] : [a, b];
   const sections = {
-    components: compareComponents(a, b, labels, fieldLabels),
+    components: compareComponents(ca, cb, labels, fieldLabels),
     userPermissions: compareUserPermissions(a, b),
-    customPermissions: compareSetup(a, b, true),
+    customPermissions: compareSetup(ca, cb, true),
     objectPermissions: compareObjects(a, b, labels),
     fieldPermissions: compareFields(a, b, labels, fieldLabels),
-    setupAccess: compareSetup(a, b, false),
+    setupAccess: compareSetup(ca, cb, false),
     tabs: compareTabs(a, b, labels),
   };
   attachSources(sections, a, b);
