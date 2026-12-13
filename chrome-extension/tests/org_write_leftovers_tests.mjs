@@ -363,10 +363,16 @@ export async function run(test) {
     const html = read("settings.html");
     const section = html.slice(html.indexOf('id="allow-section"'), html.indexOf("</section>", html.indexOf('id="allow-section"')));
     assert.ok(!/tools that offer a fix can change records/i.test(section) && /Tools that offer a change to records can save it only while this is on/.test(section));
-    for (const f of ["../CLAUDE.md", "../.claude/agents/project-manager.md"]) {
-      const text = readFileSync(path.join(here, "..", f), "utf-8");
+    {
+      const text = readFileSync(path.join(here, "..", "../CLAUDE.md"), "utf-8");
       const line = text.split("\n").find((l) => /^- `chrome-extension`.*Allow changes to Salesforce/.test(l));
-      assert.ok(line && /Tools that offer a change can save it only while the person has turned on/.test(line) && !/read-only (against the org )?unless/.test(line), f);
+      assert.ok(line && /Tools that offer a change can save it only while the person has turned on/.test(line) && !/read-only (against the org )?unless/.test(line), "CLAUDE.md");
+    }
+    {
+      // The guardrails live once, in the root CLAUDE.md; the manager file only points to them.
+      const pm = readFileSync(path.join(here, "..", "../.claude/agents/project-manager.md"), "utf-8");
+      const section = pm.slice(pm.indexOf("## Guardrails"), pm.indexOf("## Testing the extension"));
+      assert.ok(/CLAUDE\.md/.test(section) && !/read-only (against the org )?unless/.test(section), "project-manager.md points to the root CLAUDE.md guardrails");
     }
     const ext = read("CLAUDE.md");
     assert.ok(!/It is the only place a request method is set \(/.test(ext) && /apart from the fixed saves in `shared\/org-write\.js`/.test(ext));

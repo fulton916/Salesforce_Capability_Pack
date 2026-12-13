@@ -31,8 +31,10 @@ unsure, or the work grows past tiny, use the full path.
 
 The tiny path has no separate tester, no bar loop and needs no issue:
 1. Do step 1, then brief one developer: the change, the files, what done looks like. They
-   make the change and run that package's offline tests (for files outside a package, the
-   `chrome-extension` tests, which read the root docs).
+   make the change and run the tests for what changed in that package. For files outside a
+   package (the root docs), they run only the `chrome-extension` tests that read those docs
+   (`node tests/run_tests.mjs settings` and `node tests/run_tests.mjs leftovers`), not the whole
+   suite.
 2. Read the whole diff and approve it as in step 6.
 3. Do steps 7 to 9. Green CI and the stop-and-ask list apply as always.
 
@@ -108,13 +110,15 @@ The tiny path has no separate tester, no bar loop and needs no issue:
       for each small bug fixed with it. Then it says what changed, what was tested and what was
       not, in plain words. It ends with the attribution line the session provides.
    3. Run `git fetch origin` first. If main has moved since the branch started, merge
-      origin/main into the branch, run the tests again (the full offline suite, once, right after
-      the last merge of main; while fixing, only the tests for the changed area), and push. If the
-      merge conflicts, a developer resolves it and a tester rechecks before the push, on either
-      path. Then wait until the pull request's CI run is green. If it fails, fix it on the branch
-      first.
+      origin/main into the branch and push. Do not run the offline suite locally after the merge:
+      the pull request's CI tests the branch merged with latest main, so CI is the full run. Run
+      tests locally again only if the merge had conflicts, or main changed files this branch also
+      changed (then only the tests for those files). If the merge conflicts, a developer resolves
+      it and a tester rechecks before the push, on either path. That recheck runs only the tests
+      for the files the conflict touched, not the full suite again. Then wait until the pull request's
+      CI run is green. If it fails, fix it on the branch first.
    4. Merge it yourself, without asking the user, once you approved it (step 6), the branch is up
-      to date and re-tested, and CI is green. Run `gh pr merge <number> --squash`. One exception:
+      to date and CI (the full run) is green. Run `gh pr merge <number> --squash`. One exception:
       use `--merge` when another unmerged branch already contains this branch's commits, because a
       squash would make that branch conflict.
       Never ask the user to open GitHub, click anything there or pass messages between chats;
@@ -192,17 +196,8 @@ The bar-and-pick loop is adapted from gauntlet-loop (github.com/robonuggets/gaun
 
 ## Guardrails (reject any change that breaks these)
 
-- Tools that touch an org stay read-only by default. Anything that writes needs a dry run, an
-  explicit flag and a confirmation, as the existing packages do.
-- `chrome-extension`: read-only, except where a tool offers a change (the tools are listed in the repo `CLAUDE.md`). Tools that offer a change can save it only while the person has turned on "Allow changes to Salesforce" in Settings (off by default). The only code that sends a change is `shared/org-write.js`: a preview and a typed confirmation first, two fixed requests, never a delete. Users are never changed, except by the two named actions `unfreezeUser` and `unlockUser` (one user, true to false, on the login check page). People can be added to one Einstein Activity Capture configuration by the named action `addToEacConfiguration` (create only, up to 200, never a move or a remove; not tried in a real org yet). Live tests of changes only in a throwaway Developer Edition org the user named. Org data never inserted as HTML; no remote code;
-  the session id is never stored; items matched across orgs by API name, not Id.
-- No real org data, credentials, tokens, user lists or snapshots in the repo. Examples and
-  fixtures are synthetic.
-- `sf-user-password-reset` is the one package whose `run` writes (it clicks Reset Password in Setup). Its safeguards stay: read-only preflight, `--dry-run`, `--confirm N`, `--prod`, the list fingerprint, the username check on every page, the stop after 3 failures, resume. No one runs `run` without the user's go-ahead for that plan and count.
-- Each package stays self-contained: no imports across package folders.
-- Every package's offline tests pass before a commit (`python tests/run_tests.py`, or
-  `node tests/run_tests.mjs` for chrome-extension). Python packages need `openpyxl`.
-- Tester runs against a live org are read-only and only on the org the user named.
+The guardrails live in the root `CLAUDE.md`, section "Guardrails". Read them there; they are not
+repeated here.
 
 ## Testing the extension without reloading Chrome
 
