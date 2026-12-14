@@ -452,6 +452,71 @@ export async function run(test) {
     assert.equal(name("/lightning/o/Account/list"), null);
   });
 
+  await test("snapshot: the 54 added Setup pages have their Salesforce names", () => {
+    const pairs = `SecuritySession: Session Settings
+SecurityPolicies: Password Policies
+NetworkAccess: Network Access
+LoginAccessPolicies: Login Access Policies
+SecurityRemoteProxy: Remote Site Settings
+CorsWhitelistEntries: CORS
+CertificatesAndKeysManagement: Certificate and Key Management
+AuthProviders: Auth Providers
+SingleSignOn: Single Sign-On Settings
+OrgDomain: My Domain
+IdentityVerification: Identity Verification
+FileTypeSetting: File Upload and Download Security
+CustomPermissions: Custom Permissions
+UserManagementSettings: User Management Settings
+LoginFlow: Login Flows
+ApprovalProcesses: Approval Processes
+WorkflowRules: Workflow Rules
+WorkflowEmails: Email Alerts
+WorkflowFieldUpdates: Field Updates
+WorkflowSettings: Process Automation Settings
+CustomNotifications: Custom Notifications
+DuplicateRules: Duplicate Rules
+MatchingRules: Matching Rules
+LeadRules: Lead Assignment Rules
+CaseRules: Case Assignment Rules
+CaseEscRules: Escalation Rules
+EmailToCase: Email-to-Case
+BusinessHours: Business Hours
+Holiday: Holidays
+ForecastFiscalYear: Fiscal Year
+LanguageSettings: Language Settings
+LabelWorkbenchSetup: Translation Language Settings
+LabelWorkbenchTranslate: Translate
+LabelWorkbenchOverride: Override
+LabelWorkbenchExport: Export
+LabelWorkbenchImport: Import
+OrgWideEmailAddresses: Organization-Wide Addresses
+CommunicationTemplatesEmail: Classic Email Templates
+EmailLogFiles: Email Log Files
+TestEmailDeliverability: Test Deliverability
+NavigationMenus: App Manager
+FlexiPageList: Lightning App Builder
+GlobalActions: Global Actions
+Picklists: Picklist Value Sets
+EventObjects: Platform Events
+CustomReportTypeLightning: Report Types
+ApexPages: Visualforce Pages
+LightningComponentBundles: Lightning Components
+ApexTestQueue: Application Test Execution
+DataManagementDataImporter: Data Import Wizard
+DataManagementExport: Data Export
+CompanyResourceDisk: Storage Usage
+ManageExternalClientApplication: External Client App Manager
+ApexExceptionEmail: Apex Exception Email`.split("\n").map((l) => l.split(": "));
+    assert.equal(pairs.length, 54);
+    for (const [seg, want] of pairs) {
+      assert.equal(setupDisplayName(parsePageUrl(`/lightning/setup/${seg}/home`)), want, seg);
+    }
+  });
+
+  await test("snapshot: the tab title wins over a built-in name", () => {
+    assert.equal(setupDisplayName(parsePageUrl("/lightning/setup/SecuritySession/home"), "My Own Title"), "My Own Title");
+  });
+
   await test("snapshot: tab titles are cleaned and generic ones rejected", () => {
     assert.equal(cleanTabTitle("Company Information | Salesforce"), "Company Information");
     assert.equal(cleanTabTitle("Company Information ~ Salesforce - Developer Edition"), "Company Information");
