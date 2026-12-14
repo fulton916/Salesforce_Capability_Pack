@@ -328,13 +328,14 @@ What it reads: `ApexLog` (one `SELECT` for the list, newest 100, and one `GET` o
 
 Known limits: Salesforce keeps logs only for a limited time (system debug logs about 24 hours) and cuts
 off very large logs (the part after the cut, which may hold the error, is missing). Seeing other
-people's logs may need extra permission in the org. Some flow and validation messages are read from the
-documented log layout and have not been checked against every org's logs. Nothing is kept after you
+people's logs may need extra permission in the org. Flow and validation messages were checked on 5 real logs
+in a developer org (2026-12-14), not against every org's logs. A validation rule that blocks a save shows its name but no
+message, because the log has none. Nothing is kept after you
 close the page.
 
 Try it: `python dev/dev_server.py --no-org`, then open
 <http://127.0.0.1:8765/tools/error-tracer/error-tracer.html?demo=1> (five made-up logs: a trigger error, a
-validation rule, a failed flow, a clean log and a cut-off one). Not checked against a real org's logs.
+validation rule, a failed flow, a clean log and a cut-off one). Checked on 5 real logs from a developer org (a failed flow and a validation rule that blocks a save); not checked: handled errors or partial coverage in a real org's log, very large logs.
 
 ## Run a query (SOQL)
 
@@ -1226,8 +1227,13 @@ the extension makes that is not a plain GET: it is a fixed SOAP `readMetadata` r
 when the record or its account has a sharing-rule row. It needs a permission an admin usually has ("Modify Metadata Through
 Metadata API Functions" or "Modify All Data", plus API access; not checked for every permission set). Without it the page
 works as before, shows "a sharing rule" and a note "Sharing rules for Account could not be read (...)". Rules are kept in page
-memory only. Not seen in a real org yet: owner rules ("shared from" a role or group), territory rules, guest rules and the
-`includes` operator; the shapes follow Salesforce's documentation.
+memory only. Seen live in a developer org (2026-12-14) and right: owner rules shared from a role, a role and its subordinates or a public
+group, to a role or group; criteria rules with not equal, less than, greater than and starts with, contains, and filters like
+"1 AND 2", "1 OR 2" and "1 AND (2 OR 3)"; a criteria rule shared to a territory and the territories below it; the role-above
+route for Cases; and a user without Metadata API rights, who gets the note and "a sharing rule". Cannot exist: the `includes`
+operator (Salesforce refuses any sharing rule on a multi-select picklist field) and owner rules from a territory (refused in an
+org with Enterprise Territory Management). Seen live and not handled yet: guest user sharing rules (RowCause `GuestRule`); the
+page says it found no route. An unreadable rule field is not named, and a blank number gives "may match" (issue #228).
 
 Not covered, and the page does not say it cannot exist: Experience Cloud sharing sets.
 
@@ -1308,8 +1314,8 @@ Why can a user see this record?:
   All, no object Read), the mismatch with Salesforce's answer both ways, the two-user difference, the
   plain-text export, the record Id from Lightning, Classic and console addresses, and the reads against
   a faked org. The demo page was checked in Chrome (`?demo=1`, one and two users).
-- NOT checked against a live org: the real field names of the share tables, which RowCauses really
-  appear, the territory association field values, how `PermissionSetAssignment` lists permission set
+- Seen live in a developer org (2026-12-14): the RowCauses Owner, Rule, ImplicitParent, Territory2AssociationManual and GuestRule.
+- NOT checked against a live org: the real field names of the share tables, how `PermissionSetAssignment` lists permission set
   group components, and the group queries on a large org. The sandbox checks above covered only the fixes listed there.
 
 Search the Setup Audit Trail:
@@ -1319,7 +1325,10 @@ Search the Setup Audit Trail:
 - Not checked: a real click on the Salesforce Capability Pack button in your own Chrome (the toolbar path was checked in Playwright's Chromium against a sandbox on 2026-12-05), Excel itself, a live person search (made to them, both), the 1,000,000 limit in a real org.
 
 Not tested:
-- Muted apps, pages and code (no muting permission set in that org mutes any).
+- Two open problems (issue #226), found when muted apps, pages, code and custom permissions were checked live in a developer org
+  (a muted app, Apex class, Visualforce page and custom permission are listed correctly under Removed by muting, and the tabs,
+  counts, CSV and report agree): a false "No permissions were found for this group" warning on groups that give only apps, code or
+  custom permissions, and muted classes and pages called "App or other access" in Removed by muting.
 - Your own Chrome with a real click on the Salesforce Capability Pack button. The toolbar path was checked in
   Playwright's Chromium against a sandbox on 2026-12-05 (opened by script, not a mouse click).
 - Opening the CSV in Excel.
