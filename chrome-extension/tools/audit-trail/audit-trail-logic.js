@@ -25,7 +25,7 @@ export const HIDDEN_USER = "A user you can't see";
 export const PAGE_ROWS = 200;
 export const COPY_LIMIT = 100;
 export const MAX_HELD = 1000000; // the most changes the page holds in memory; at this number the search stops and says so
-export const SEARCH_HINT = 'Type words in any order. Use "quotes" for an exact phrase. Put a minus sign before a word to leave it out, for example -login.';
+export const SEARCH_HINT = 'Type words in any order; changes with the words together come first. Use "quotes" for an exact phrase. Put a minus sign before a word to leave it out, for example -login.';
 
 /**
  * The types of change in the "Type of change" box. Salesforce applies the type itself, with `Action LIKE` for each
@@ -222,6 +222,57 @@ export function entryMatches(parsed, e) {
   return true;
 }
 
+// ---------- words together, in order (ranking only: it never changes what matches) ----------
+
+/** True when the character at `i` is a separator: not a letter or digit, and not the line break that parts two recorded fields. */
+function isSepAt(h, i) {
+  const c = h.charCodeAt(i);
+  if (c === 10) return false;
+  if (c >= 48 && c <= 57) return false;
+  if (c >= 97 && c <= 122) return false;
+  if (c < 128) return true;
+  return !/[\p{L}\p{N}]/u.test(h[i]);
+}
+
+/** Do terms[i..] follow, in order, from position `pos` with only separators between? */
+function followsFrom(h, terms, i, pos) {
+  if (i === terms.length) return true;
+  const t = terms[i];
+  for (let q = pos; ; q++) {
+    if (h.startsWith(t, q) && followsFrom(h, terms, i + 1, q + t.length)) return true;
+    if (q >= h.length || !isSepAt(h, q)) return false;
+  }
+}
+
+/** Are all the words in this lower-case text together and in the order typed (only separators between)? */
+export function wordsTogether(terms, h) {
+  const t0 = terms[0];
+  let at = h.indexOf(t0);
+  while (at !== -1) {
+    if (followsFrom(h, terms, 1, at + t0.length)) return true;
+    at = h.indexOf(t0, at + 1);
+  }
+  return false;
+}
+
+/** Does the search rank? Only with two or more words to find (a quoted phrase is one word). */
+export const ranksWords = (parsed) => parsed.include.length >= 2;
+
+/** For a change that matches: are the words together, in order, in its text or in one recorded field? (Id alternates are ignored.) */
+export function entryTogether(parsed, e) {
+  // The line break between two recorded fields is not a separator, so a run of words never crosses it.
+  return wordsTogether(parsed.include, e.dl) || wordsTogether(parsed.include, e.meta.hay);
+}
+
+/** The line under the status: how many changes have the words together (listed first). "" when nothing is ranked. */
+export function rankNote(together, apart) {
+  if (!together) return "";
+  if (!apart && together === 1) return "The 1 change has the words together, in this order.";
+  if (!apart) return `All ${nf(together)} have the words together, in this order.`;
+  return `${nf(together)} ${together === 1 ? "has" : "have"} the words together, in this order, and ${together === 1 ? "is" : "are"} listed first.`;
+}
+export const APART_LABEL = "Words apart";
+
 /** Cut `text` into [{text, hit}] so the page can mark what was searched for (it builds nodes; never HTML). */
 export function highlightParts(text, parsed) {
   const s = String(text ?? "");
@@ -329,8 +380,14 @@ const passes = (f, key) => (f.inc.size === 0 || f.inc.has(key)) && !f.exc.has(ke
  * `shown` and `counts`. `counts[facet]` is a Map key -> number of changes that pass everything EXCEPT that list, so each
  * list shows what choosing one of its options would give. The page feeds it a slice at a time; `runFilters` feeds it all.
  */
-export function createTally(filters) {
+export function createTally(filters, { rank = true } = {}) {
   const parsed = parseSearch(filters.search);
+  // With two or more words the matching changes are split in two: the words together and in order, then the words apart
+  // (each keeps the order they came in). `shown` is the two joined; `groups` gives the two lists.
+  const ranked = rank && ranksWords(parsed);
+  const together = [];
+  const apart = [];
+  let joined = null;
   const { section, kind, person } = filters;
   const counts = { section: new Map(), kind: new Map(), person: new Map(), kindCodes: new Map() }; // kindCodes: shown name -> the codes seen under it
   const shown = [];
@@ -338,7 +395,13 @@ export function createTally(filters) {
   const hasWords = parsed.include.length > 0 || parsed.exclude.length > 0;
   const { delegateOnly, packageOnly } = filters;
   return {
-    shown, counts, parsed,
+    counts, parsed,
+    get shown() {
+      if (!ranked) return shown;
+      if (!joined || joined.length !== together.length + apart.length) joined = together.concat(apart);
+      return joined;
+    },
+    get groups() { return ranked ? { together, apart } : null; },
     add(e) {
       if (hasWords && !entryMatches(parsed, e)) return;
       if (delegateOnly && !e.delegate) return;
@@ -354,16 +417,16 @@ export function createTally(filters) {
         cs.add(e.action);
       }
       if (a && b) bump(counts.person, e.userId);
-      if (a && b && c) shown.push(e);
+      if (a && b && c) { if (ranked) (entryTogether(parsed, e) ? together : apart).push(e); else shown.push(e); }
     },
   };
 }
 
 /** Apply the words, the three lists and the two ticks in one pass. Returns {shown, counts}; `shown` keeps the order of `entries`. */
-export function runFilters(entries, filters) {
-  const t = createTally(filters);
+export function runFilters(entries, filters, opts) {
+  const t = createTally(filters, opts);
   for (let i = 0; i < entries.length; i++) t.add(entries[i]);
-  return { shown: t.shown, counts: t.counts };
+  return { shown: t.shown, counts: t.counts, groups: t.groups };
 }
 
 /**
@@ -727,6 +790,18 @@ export function topEntries(list, key, dir, k) {
     if (best.length >= k) { worst = best[best.length - 1]; worstKey = get(worst); }
   }
   return best;
+}
+
+/** `sortEntries` for a ranked search: the words together first, then the words apart, each in the chosen order. */
+export function sortRanked(groups, key = "when", dir = "desc") {
+  return sortEntries(groups.together, key, dir).concat(sortEntries(groups.apart, key, dir));
+}
+
+/** `topEntries` for a ranked search: equal to `sortRanked(...).slice(0, k)`, and each group keeps its own quick way. */
+export function topRanked(groups, key, dir, k) {
+  const first = topEntries(groups.together, key, dir, k);
+  if (first.length >= k) return first;
+  return first.concat(topEntries(groups.apart, key, dir, k - first.length));
 }
 
 /** The oldest and newest moment among the changes (loops, no spread). */

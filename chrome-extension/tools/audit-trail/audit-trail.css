@@ -64,6 +64,8 @@ ul.opts li .code { display: none; }
 #table th:nth-child(3) { width: 130px; }
 #table th:nth-child(5) { width: 170px; }
 #table td { overflow-wrap: anywhere; }
+tr.rankrow td { padding: 6px 8px; font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); background: var(--raised); border-top: 2px solid var(--line); }
+#rankNote { margin: 0 0 12px; }
 tr.entry { cursor: pointer; }
 tr.entry:hover td { background: var(--raised); }
 tr.entry.open td { background: var(--accent-bg); }

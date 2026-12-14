@@ -17,6 +17,7 @@ import {
   HIDDEN_USER, CSV_HEADER_WITH_HOW, CHOICE_LABELS, STALE_TEXT, SEARCH_LIMIT_NOTE, HOW_MAKER, HOW_DELEGATE, HOW_NAME_ONLY, HOW_NAME_ALSO,
   idAlternates, hiddenLabel, whoLabel, personWords, id15, coverageFits, readFor, personMatcher, matchMadeTo, madeBy, personView, viewOne, contextLines,
   isUserId, periodBounds, soqlDate, formatLocal, formatUtc, parseSfDate, kindLabel, entryFromRecord,
+  wordsTogether, entryTogether, ranksWords, rankNote, APART_LABEL, sortRanked, topRanked, SEARCH_HINT,
   parseSearch, searchMatches, entryMatches, highlightParts, emptyFilters, buildPeople, createPeople, runFilters, createTally, facetOptions, facetCountText, toggleChoice, hasFilters, filterChips, removeChip, clearFilters,
   sortEntries, topEntries, timeSpan, partialNote, allCheckedText, statusLine, emptyText, progressText, ticketText, shownText, csvRows, copyWithFallback, demoRecords, demoManyRecords, demoApi, matchCounts, matchBreakdown, readingStatusLine, chooseFocus,
   continuationStart, buildCoverage, coverageWords, widerSearches, choiceName, earlierChoiceText, MAX_HELD,
@@ -2066,6 +2067,155 @@ ${x.meta.hay}`;
     assert.ok(sameIds(pipe.shown, runFilters(list, f).shown));
     // the texts are shared, not copied for each change
     assert.ok(list[1].meta === list[2521].meta, "changes of one kind, area and person share one description");
+  });
+
+  // ===== ranking: the words together, in order, come first =====
+
+  const rk = (display, o = {}, i = 0) => entryFromRecord(rec(i + 1, new Date(Date.parse("2026-11-25T12:00:00Z") - i * 1000).toISOString().replace(/\.\d{3}Z$/, "Z"), { Display: display, ...o }), i);
+  const rankSet = (texts) => texts.map((t, i) => rk(t, {}, i));
+  const matchedBefore = (list, q) => { const p = parseSearch(q); return list.filter((e) => entryMatches(p, e)); };
+
+  await test("audit: ranking: together means in the order typed with only separators between; the matched set is unchanged", () => {
+    const texts = ["Sales User", "Sales_User", "Sales - User", "Sales Cloud User", "User Sales", "Zsales userx", "Sales\nUser", "sales, then a user"];
+    const list = rankSet(texts);
+    const p = parseSearch("sales user");
+    const together = list.filter((e) => entryMatches(p, e) && entryTogether(p, e)).map((e) => e.display);
+    assert.deepEqual(together, ["Sales User", "Sales_User", "Sales - User", "Zsales userx"]);
+    const r = runFilters(list, Object.assign(emptyFilters(), { search: "sales user" }));
+    assert.deepEqual(r.shown.map((e) => e.display).slice(0, 4), ["Sales User", "Sales_User", "Sales - User", "Zsales userx"]);
+    // same set as the plain match, only the order differs
+    assert.deepEqual(new Set(r.shown), new Set(matchedBefore(list, "sales user")));
+    assert.equal(r.shown.length, matchedBefore(list, "sales user").length);
+    assert.equal(r.groups.together.length + r.groups.apart.length, r.shown.length);
+    // a repeated first word: the later one makes it together
+    assert.ok(wordsTogether(["sales", "user"], "sales cloud, sales user"));
+    assert.ok(!wordsTogether(["sales", "user"], "user sales"));
+    assert.ok(wordsTogether(["a", "b", "c"], "a-b c") && !wordsTogether(["a", "b", "c"], "a-b x c"));
+    assert.ok(wordsTogether(["sales", "user"], "sales —user")); // non-ASCII separators
+  });
+
+  await test("audit: ranking: words in different recorded fields are not together; quoted phrase counts as one; minus words play no part", () => {
+    // person name in one field, area in another: hay joins the fields with a line break
+    const e = rk("Changed something", { CreatedBy: { Name: "Riley", Username: "x@example.com" }, Section: "Quinn Stuff" });
+    assert.ok(entryMatches(parseSearch("riley quinn"), e));
+    assert.ok(!entryTogether(parseSearch("riley quinn"), e), "different fields");
+    const f = rk("Changed Sales User", {}, 1);
+    assert.ok(entryTogether(parseSearch("changed sales user"), f));
+    // a quoted phrase is one unit: "sales user" alone ranks nothing
+    assert.equal(ranksWords(parseSearch('"sales user"')), false);
+    assert.equal(ranksWords(parseSearch("sales")), false);
+    assert.equal(ranksWords(parseSearch("sales -user")), false);
+    assert.equal(ranksWords(parseSearch('"sales user" profile')), true);
+    const list = rankSet(["Profile for Sales User", "Sales User and a Profile", "Profile only", "Sales User login", "Sales User, Profile"]);
+    const r = runFilters(list, Object.assign(emptyFilters(), { search: '"sales user" profile' }));
+    assert.deepEqual(r.shown.map((x) => x.display), ["Sales User, Profile", "Profile for Sales User", "Sales User and a Profile"]);
+    // minus words: the matched set is the same, they do not make or break togetherness
+    const m = runFilters(rankSet(["Sales User x", "Sales Cloud User", "Sales User login"]), Object.assign(emptyFilters(), { search: "sales user -login" }));
+    assert.deepEqual(m.shown.map((x) => x.display), ["Sales User x", "Sales Cloud User"]);
+    // one word and quotes around everything: no groups, plain order
+    for (const q of ["sales", '"sales user"']) assert.equal(runFilters(rankSet(["User Sales", "Sales User"]), Object.assign(emptyFilters(), { search: q })).groups, null);
+    assert.deepEqual(runFilters(rankSet(["A sales", "B sales"]), Object.assign(emptyFilters(), { search: "sales" })).shown.map((x) => x.display), ["A sales", "B sales"]);
+    // an Id typed with a second word: alternates are ignored for together-ness but the match is unchanged
+    assert.match(SEARCH_HINT, /together come first/);
+  });
+
+  await test("audit: ranking: together first, the chosen sort inside each group, sliced equals one pass, topEntries per group equals the full sort", () => {
+    const n = 9000;
+    const list = [];
+    for (let i = 0; i < n; i++) list.push(rk(i % 3 === 0 ? `Sales User ${i}` : i % 3 === 1 ? `User of Sales ${i}` : `Sales Cloud User ${i}`, { CreatedBy: { Name: `P${i % 7}`, Username: `p${i % 7}@example.com` } }, i));
+    const f = Object.assign(emptyFilters(), { search: "sales user" });
+    const one = runFilters(list, f);
+    assert.equal(one.groups.together.length, 3000);
+    assert.equal(one.groups.apart.length, 6000);
+    assert.ok(one.shown.slice(0, 3000).every((e) => /^Sales User /.test(e.display)));
+    assert.ok(one.shown.slice(3000).every((e) => !/^Sales User /.test(e.display)));
+    // sliced pipeline (the list grows) equals one pass
+    let t = 0;
+    const pipe = createPipeline({ now: () => (t += 1) });
+    const growing = [];
+    pipe.setSource(growing);
+    pipe.configure(null, f);
+    for (let from = 0; from < n; from += 3000) { growing.push(...list.slice(from, from + 3000)); pipe.step(3); }
+    pipe.finish();
+    assert.ok(sameIds(pipe.shown, one.shown));
+    assert.ok(sameIds(pipe.groups.together, one.groups.together) && sameIds(pipe.groups.apart, one.groups.apart));
+    // the flow type asks for no ranking
+    const p2 = createPipeline();
+    p2.setSource(list);
+    p2.configure(null, f, { rank: false });
+    p2.finish();
+    assert.equal(p2.groups, null);
+    assert.ok(sameIds(p2.shown, list.filter((e) => entryMatches(parseSearch("sales user"), e))));
+    // every sort, both directions, several sizes: topRanked equals sortRanked cut, and equals each group sorted then joined
+    for (const key of ["when", "who", "section", "what", "kind"]) for (const dir of ["asc", "desc"]) {
+      const full = sortRanked(one.groups, key, dir);
+      assert.ok(sameIds(full, sortEntries(one.groups.together, key, dir).concat(sortEntries(one.groups.apart, key, dir))));
+      for (const k of [1, 40, 200, 3000, 3001, 5000, 9000, 20000]) assert.ok(sameIds(topRanked(one.groups, key, dir, k), full.slice(0, k)), `${key} ${dir} ${k}`);
+    }
+    // When order newest first: each group already in When order, so the answer is the start of the joined list
+    assert.ok(sameIds(topRanked(one.groups, "when", "desc", 200), one.shown.slice(0, 200)));
+    // the When shortcut works per group: no more comparisons than a plain scan (group of 3000 is under the 4000 limit, so use a big group)
+    const big = [];
+    for (let i = 0; i < 20000; i++) big.push(rk(i % 2 ? `Sales User ${i}` : `User Sales ${i}`, {}, i));
+    const g = runFilters(big, f).groups;
+    let calls = 0;
+    const orig = Array.prototype.sort;
+    Array.prototype.sort = function (...a) { calls += this.length; return orig.apply(this, a); };
+    try { topRanked(g, "when", "desc", 200); } finally { Array.prototype.sort = orig; }
+    assert.ok(calls < 1000, `the When shortcut was not used per group (${calls} items sorted)`);
+  });
+
+  await test("audit: ranking: the note says it in plain words only when it applies", () => {
+    assert.equal(rankNote(12, 30), "12 have the words together, in this order, and are listed first.");
+    assert.equal(rankNote(1, 5), "1 has the words together, in this order, and is listed first.");
+    assert.equal(rankNote(1200, 0), "All 1,200 have the words together, in this order.");
+    assert.equal(rankNote(1, 0), "The 1 change has the words together, in this order.");
+    assert.equal(rankNote(2, 0), "All 2 have the words together, in this order.");
+    assert.equal(rankNote(0, 9), "");
+    assert.equal(APART_LABEL, "Words apart");
+    const page = read(ext("tools/audit-trail/audit-trail.js"));
+    assert.ok(!/innerHTML/.test(page.slice(page.indexOf("rankrow") - 200, page.indexOf("rankrow") + 200)));
+  });
+
+  await test("audit: ranking: 250,000 changes held, a 2-word search is ranked in short slices and quickly, equal to one pass", () => {
+    const list = bigList(250000);
+    let ticks = 0;
+    const pipe = createPipeline({ now: () => (ticks += 1) });
+    pipe.setSource(list);
+    const f = emptyFilters();
+    f.search = "changed field";   // together in every change
+    pipe.configure(null, f);
+    let slices = 0;
+    let worst = 0;
+    const t1 = Date.now();
+    for (;;) {
+      const s = Date.now();
+      const done = pipe.step(20);
+      worst = Math.max(worst, Date.now() - s);
+      slices++;
+      if (done) break;
+    }
+    const PER_SLICE = 20 * 256 + 256;
+    assert.ok(slices >= Math.ceil(250000 / PER_SLICE) && slices <= 250000 / 256 + 2, `${slices} slices`);
+    assert.ok(worst < 500, `a slice took ${worst} ms`);
+    const one = runFilters(list, f);
+    assert.ok(sameIds(pipe.shown, one.shown));
+    assert.equal(one.groups.together.length, 250000);
+    // a mixed case: some together, some apart
+    f.search = "quinn riley";
+    pipe.configure(null, f);
+    for (;;) { if (pipe.step(20)) break; }
+    const g = pipe.groups;
+    assert.ok(g.together.length > 0 && g.apart.length > 0, "both groups have changes");
+    assert.ok(g.together.every((e) => /quinn\W+riley/i.test(e.display)));
+    assert.equal(g.together.length + g.apart.length, matchedBefore(list, "quinn riley").length);
+    // ordering the first page of each sort within a wide margin
+    const t2 = Date.now();
+    topRanked(g, "when", "desc", 200); topRanked(g, "who", "asc", 200);
+    const total = Date.now() - t1;
+    assert.ok(Date.now() - t2 < 2000, "ranking the first page is quick (wide margin)");
+    assert.ok(total < 5000, `the 250,000 search and ranking took ${total} ms (wide margin for a busy machine)`);
+    console.log(`       (250,000 changes: ranked search in ${slices} slices, longest ${worst} ms, all ${total} ms)`);
   });
 
   // ===== wording: honest in every status, and plain =====

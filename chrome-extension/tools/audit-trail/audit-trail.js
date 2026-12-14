@@ -12,7 +12,7 @@ import {
   PERIODS, DEFAULT_PERIOD, CHANGE_TYPES, DEFAULT_TYPE, typeOf, FLOWS_TIP, PAGE_ROWS, FACETS, FACET_TITLES, SEARCH_HINT, NO_SECTION, NO_USER, CHOICES, CHOICE_LABELS,
   PERSON_FACET_HINT, SEARCH_LIMIT_NOTE, STALE_TEXT, ANOTHER_USER_TAG, MAX_HELD, STOPPING_TEXT, buildCoverage, coverageWords, continuationStart, widerSearches, choiceName, earlierChoiceText,
   coverageFits, readFor, personWords, whoLabel, id15, periodBounds, timeZoneName, formatLocal, formatUtc, highlightParts, emptyFilters, facetOptions, facetCountText,
-  toggleChoice, hasFilters, filterChips, removeChip, clearFilters, sortEntries, topEntries, timeSpan, partialNote, statusLine, emptyText, progressText, personEmptied, focusAfterSearch,
+  toggleChoice, hasFilters, filterChips, removeChip, clearFilters, sortEntries, topEntries, sortRanked, topRanked, rankNote, APART_LABEL, timeSpan, partialNote, statusLine, emptyText, progressText, personEmptied, focusAfterSearch,
   BY_HINT, KEEP_DAYS, clearLabel, readLineText, ticketText, shownText, csvRows, matchCounts, readingStatusLine, matchBreakdown, chooseFocus, copyWithFallback, demoRecords, demoManyRecords, demoApi,
 } from "./audit-trail-logic.js";
 import {
@@ -67,6 +67,7 @@ const state = {
   control: null, run: 0, reading: false, readQuery: null, readSig: "", was: "", asked: null, bounds: null, startedAt: 0, // readQuery, readSig, was: what the changes held were asked for
 
   flow: { key: "", rows: [], outside: [] }, // flow name changes: the changes found inside the period, made again from the changes held when they change
+  groups: null, // {together, apart} when the words box has two or more words: the words together, in order, are listed first
   pipe: createPipeline(),
   filters: emptyFilters(), shown: [], base: [], rows: [], people: new Map(), counts: null, parsed: { include: [], exclude: [] },
   sort: { key: "when", dir: "desc" }, drawn: PAGE_ROWS, openSeq: null,
@@ -292,7 +293,7 @@ function refilter() {
   $("#resultBody").hidden = !fits;
   if (!fits) { drawChips(); return; } // never show the old list under a label it does not match
   feed();
-  state.pipe.configure(whoOf(), state.filters);
+  state.pipe.configure(whoOf(), state.filters, { rank: !flowView() });
   pump();
   scheduleRender(false);
 }
@@ -311,11 +312,13 @@ function render() {
   const p = state.pipe;
   const idle = p.idle;
   state.shown = p.shown;
+  state.groups = p.groups;
   state.base = p.base;
   state.people = p.people;
   state.counts = p.counts;
   state.parsed = p.parsed;
-  state.rows = state.sort.key === "when" && state.sort.dir === "desc" ? state.shown.slice(0, state.drawn) : topEntries(state.shown, state.sort.key, state.sort.dir, state.drawn);
+  const whenDesc = state.sort.key === "when" && state.sort.dir === "desc";
+  state.rows = whenDesc ? state.shown.slice(0, state.drawn) : state.groups ? topRanked(state.groups, state.sort.key, state.sort.dir, state.drawn) : topEntries(state.shown, state.sort.key, state.sort.dir, state.drawn);
   drawReadLine();
   drawFlowParts();
   drawPartial();
@@ -397,6 +400,9 @@ function drawStatus(idle) {
   if (state.reading || !idle) status.textContent = flow ? flowReadingLine(state.shown.length) : readingStatusLine(state.shown.length, n, about, who?.choice);
   else if (state.cov) status.textContent = flow ? flowStatusLine({ shown: state.shown.length, total: state.flow.rows.length, checked: n, cov: state.cov, tz: TZ }) : statusLine(state.shown.length, n, state.cov, about, TZ, who?.choice);
   else status.textContent = "";
+  const note = idle && !state.reading && state.groups && !flow ? rankNote(state.groups.together.length, state.groups.apart.length) : "";
+  $("#rankNote").hidden = !note;
+  $("#rankNote").textContent = note;
   $("#clear").hidden = !hasFilters(state.filters);
   $("#clear").textContent = clearLabel(state.filters);
   const none = idle && !state.reading && !!state.cov && state.shown.length === 0;
@@ -524,7 +530,12 @@ const personLabel = (e) => (e.flow ? (e.userId ? state.people.get(e.userId)?.lab
 const ROW_BATCH = 40;
 let tableToken = 0;
 /** What the rows on screen were built from: the same changes, words (for the marks), people (for the names) and open row. */
-const tableKey = () => `${flowView()}|${state.filters.search}|${state.openSeq}`;
+const tableKey = () => `${flowView()}|${state.filters.search}|${state.openSeq}|${boundary()}`;
+/** Where the words-apart rows start in the rows on screen (-1: no boundary to mark). */
+function boundary() {
+  const t = state.groups && !flowView() ? state.groups.together.length : 0;
+  return t > 0 && t < state.rows.length ? t : -1;
+}
 let drawnTable = null;
 function tableIsCurrent() {
   const d = drawnTable;
@@ -548,10 +559,12 @@ function drawTable(firstNew = -1) {
   const body = $("#rows");
   const token = ++tableToken;
   drawnTable = { rows: list, key: tableKey(), people: state.people };
+  const cut = boundary();
   const build = (from, to) => {
     const nodes = [];
     for (let i = from; i < to; i++) {
       const e = list[i];
+      if (i === cut) nodes.push(el("tr", { class: "rankrow" }, el("td", { colspan: "5", text: APART_LABEL })));
       nodes.push(e.flow ? flowTableRow(e) : entryRow(e));
       if (e.seq === state.openSeq) nodes.push(e.flow ? flowDetailRow(e) : detailRow(e));
     }
@@ -693,12 +706,12 @@ function exportReady() {
   if (!state.ctx || (!state.reading && !state.cov)) return false;
   if (!coverageFits(state.cover, state.filters.who)) return false;
   feed();
-  state.pipe.configure(whoOf(), state.filters);
+  state.pipe.configure(whoOf(), state.filters, { rank: !flowView() });
   state.pipe.finish();
   render();
   return true;
 }
-const exportList = () => (state.sort.key === "when" && state.sort.dir === "desc" ? state.shown : sortEntries(state.shown, state.sort.key, state.sort.dir));
+const exportList = () => (state.sort.key === "when" && state.sort.dir === "desc" ? state.shown : state.groups ? sortRanked(state.groups, state.sort.key, state.sort.dir) : sortEntries(state.shown, state.sort.key, state.sort.dir));
 
 $("#copyShown").addEventListener("click", async () => {
   if (!exportReady()) return;
