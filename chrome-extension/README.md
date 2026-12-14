@@ -4,7 +4,7 @@
 
 A Chrome extension with tools that only read your org by default: **Compare profiles, permission sets or groups**, **User access summary and
 comparison**, **What broke since yesterday?**, **Einstein Activity Capture (email and calendar)**, **Territory & role hierarchy**, **Why can a user see this record?**, **All fields of this record**, **Where is it used?**, **Field list for Excel**,
-**Page details for a ticket**, **Error Tracer: read a debug log**, **Where does a user get this permission?**, **Who has this permission?**, **Why can't this user log in?**, **What breaks if this person leaves?**, **Will this email be delivered?** and
+**Page details for a ticket**, **Error Tracer: read a debug log**, **Where does a user get this permission?**, **Why can't this user see this field?**, **Who has this permission?**, **Why can't this user log in?**, **What breaks if this person leaves?**, **Will this email be delivered?** and
 **Search the Setup Audit Trail**, **Why does this case have this owner?** and **Did everything reach production?**. The developer tools, **Run a query (SOQL)**, **Import or update records**, **What changed recently, with package.xml**, **Check a flow for common problems** and **Compare one flow, class or rule between two orgs**, are off until you turn on "Show developer tools in the menu" in Settings.
 
 It works in any org you can log in to. It uses the Salesforce login you already have in the
@@ -57,6 +57,9 @@ Error Tracer: read a debug log:
 Where does a user get this permission?:
 - Does this user get Delete on Account (or View Setup, or Edit on a field), and from which profile, permission set or group?
 - Which permission set inside a group gives it, and did a muting permission set take it away?
+
+Why can't this user see this field?:
+- A user says "I can't see this field on the record page": is it object access, field access, the record type, the page layout or the Lightning page that hides it, and which one comes first?
 
 Why can't this user log in?:
 - A user says "I can't log in": is the user inactive, frozen or locked out, was the last attempt refused for login hours, IP address, a wrong password, an unfinished verification or single sign-on, and what should I do?
@@ -521,6 +524,27 @@ Not checked in this version: permission set licenses, sharing, and access to Ape
 Try it: `python dev/dev_server.py --no-org`, then open
 <http://127.0.0.1:8765/tools/who-grants/who-grants.html?demo=1>. The demo has a made-up org with three users (one inactive) and a list of things to try at the top of the page. Checked read-only in a developer org through the dev server: the lists (system permissions, objects, fields), a profile, a directly assigned set, a group with a muting permission set, a session-based set, an expiry date and access from View All Fields. Checked again after a fix for asking about Modify All Data, View All Data or View All Fields (Global), for a test user and an administrator in a developer org: system permissions, object levels and fields all matched a separate query. Not checked in a real org: a group that is not Updated, an expired or revoked assignment, an inactive user, and View All Data or Modify All Data covering an object. Checked by a tester on 2026-11-24 in real Chromium 141 with a made-up org: the real toolbar popup (opened with `chrome.action.openPopup`, not a physical click), the cookie session lookup, all 8 menu entries, the answer pages, the real Windows clipboard, the Setup link opening, Settings on and off, that nothing is stored, and the 401 and no-cookie messages. Checked from the toolbar in Playwright's Chromium against a sandbox on 2026-12-05. Still not checked: your own Chrome with a real click on the toolbar button. If the page cannot connect (no session cookie, expired session, org not reachable), it hides the two steps and shows only what to do (log in to the org in this browser, then reload this page); a raw error text is only ever shown under the folded Technical details.
 
+## Why can't this user see this field?
+
+Use it when someone says "I can't see this field" and you need to know **which one thing hides it**. Pick a user, an object, a record type (or none) and a field. The page then checks, in this order:
+
+1. **Object access**: can the user read records of the object at all?
+2. **Field access**: can the user read the field? This is field-level security, worked out after the profile, permission sets, permission set groups and muting.
+3. **Record type**: can the user use the record type? This matters for new records; existing records of that type still use its layout.
+4. **Page layout**: is the field on the page layout assigned to the user's profile for that record type?
+5. **Lightning record page**: does the page use the page layout or place its fields itself (Dynamic Forms), is the field on it, and is there a visibility rule on it?
+
+The headline names the first thing that hides the field. Every check is then listed with one of these results: **Shows it**, **Hides it**, **Not sure** (could not be read, with the reason), **Depends** (a visibility rule that depends on the record's values) or **Does not apply**.
+
+Limits, stated plainly:
+- Salesforce does not let the tool read the org-wide default Lightning record page. When the user's app has no assignment for that object, the page says "Not sure", unless every record page of that object uses the page layout.
+- The user's app is the one they used last. They may use others, where the answer can differ.
+- Record types that come from permission sets may show "Not sure".
+- Where the access comes from (which profile, permission set or group) is answered by **Where does a user get this permission?**.
+
+It only reads; nothing in Salesforce is changed. Try it without an org: `python dev/dev_server.py --no-org`, then open
+<http://127.0.0.1:8765/tools/field-visibility/field-visibility.html?demo=1>.
+
 ## Why can't this user log in?
 
 Use it when a user says "I can't log in". It reads the user's record, lock state, Login History, Verification History and
@@ -851,7 +875,7 @@ push it by policy.
    **Page details for a ticket** ("Copy who you are, which org and which page, to paste into a
    ticket"), **Error Tracer: read a debug log** ("See what failed, where and for which user, from a
    debug log") and **Where does a user get this permission?** ("Find every profile, permission set and group that
-   gives a user one permission"), **Who has this permission?** ("List every active user who has one permission, and
+   gives a user one permission"), **Why can't this user see this field?** ("Pick a user, an object, a record type and a field, and find the one thing that hides it: object access, field access, record type, page layout or Lightning page"), **Who has this permission?** ("List every active user who has one permission, and
    how each one gets it"), **Why can't this user log in?** ("Find out why a user cannot sign in (inactive, frozen, locked, login hours, IP address, verification) and what to do"), **What breaks if this person leaves?** ("Before you deactivate someone, list what stops working (scheduled jobs, dashboards, integrations, approvals) and what needs a new owner"), **Will this email be delivered?** ("Find the sender addresses Salesforce will not send from because their domain is not verified, and the flows and email alerts that use them") and **Search the Setup Audit Trail** ("Find who changed what in Setup, without
    downloading a file") and **Why does this case have this owner?** ("Find out why a case went to its owner or queue: owner history, assignment rule, flows and Omni-Channel"), and **Did everything reach production?** ("After a go-live, compare two orgs and list the flows, validation rules, scheduled jobs and custom fields that did not arrive or arrived switched off"). On any other tab the buttons are greyed out; go to a Salesforce tab and click the icon again.
    The record button reads the record Id from the address of the tab. On a Salesforce tab with no
@@ -1361,7 +1385,7 @@ one again, or press **Show all tools**, to bring it back. Each change saves at o
 **Change the order.** The menu lists the tools in the order Settings shows them. Moves stay inside a group: a developer tool moves only among developer tools, and the first and last tool of each group have that arrow switched off. Press the up or down arrow beside a tool to move it
 one place (the arrow stays under your keyboard focus, so you can press it again), or drag a row to a new place. The default order is:
 Compare profiles, permission sets or groups, User access summary and comparison, What broke since yesterday?, Territory & role hierarchy, Did everything reach production?, Why can a user see this record?, All fields of this record,
-Where is it used?, Field list for Excel, Where does a user get this permission?, Who has this permission?, Why can't this user log in?, What breaks if this person leaves?, Will this email be delivered?, Search the Setup Audit Trail, Why does this case have this owner?,
+Where is it used?, Field list for Excel, Where does a user get this permission?, Why can't this user see this field?, Who has this permission?, Why can't this user log in?, What breaks if this person leaves?, Will this email be delivered?, Search the Setup Audit Trail, Why does this case have this owner?,
 Einstein Activity Capture (email and calendar), Page details for a ticket, Error Tracer: read a debug log. The developer group holds: Run a query (SOQL), Import or update records, What changed recently, with package.xml, Check a flow for common problems and Compare one flow, class or rule between two orgs. **Put tools back in the default order** returns both groups to it and does not change which tools are on
 or off. Tools you have turned off still show in Settings, so you can move them and turn them back on.
 
@@ -1501,6 +1525,10 @@ Each tool has its own folder under `tools/`: `<tool>.html/.js/.css` is the page,
 | `tools/error-tracer/error-tracer-read.js` | Reads the log list (one `SELECT` on `ApexLog`) and one log's body (`GET`). GET only; never touches a trace flag or debug level |
 | `tools/who-grants/who-grants.*` | The "Where does a user get this permission?" page (html, js, extra css on top of `shared/pack.css` and `shared/user-picker.css`) |
 | `tools/who-grants/who-grants-logic.js` | Turns what was read into the answer: places, muting, implied access, session and expired assignments, the copy text, the pick lists. Pure, no browser APIs |
+| `tools/field-visibility/field-visibility.*` | The "Why can't this user see this field?" page (html, js, extra css on top of `shared/pack.css` and `shared/user-picker.css`) |
+| `tools/field-visibility/field-visibility-logic.js` | Turns what was read into five checks (object, field access, record type, page layout, Lightning page), the headline that names the first one that hides the field, the plain wording and the copy text. Pure, no browser APIs |
+| `tools/field-visibility/field-visibility-read.js` | The reads for the user, object, field access, record type, layout and Lightning page (GET and `SELECT` only, REST and Tooling); each part fails on its own and becomes "Not sure" |
+| `tools/field-visibility/field-visibility-demo-org.js` | The made-up org behind `?demo=1` (three invented users), answering the same reads behind a real `SfApi` |
 | `tools/login-check/login-check.*` | The "Why can't this user log in?" page (html, js, extra css on top of `shared/pack.css` and `shared/user-picker.css`) |
 | `tools/login-check/login-check-logic.js` | Plain words for sign-in statuses, the headline order, login hours and IP ranges, the passkey rule, the copy text and the demo's made-up org. Pure, no browser APIs |
 | `tools/login-check/login-check-read.js` | The queries (`SELECT` only) for the user, lock state, Login History, Verification History, assignments, the org time zone and one profile's Tooling `Metadata`; each part fails on its own |
@@ -1564,11 +1592,11 @@ Each tool has its own folder under `tools/`: `<tool>.html/.js/.css` is the page,
 | `tools/compare-groups/compare-groups-logic.js` | Compares two snapshots; plain-language labels; CSV export. Pure, no browser APIs |
 | `shared/feedback.js` | Builds the GitHub new-issue link (tool, version, browser only). Pure, no browser APIs |
 | `shared/roles-read.js` | `readRoles`: the role list (portal roles left out), used by the hierarchy and record-access pages |
-| `shared/users-read.js` | `searchUsers`: the user search used by the user-access, record-access and who-grants pages |
+| `shared/users-read.js` | `searchUsers`: the user search used by the user-access, record-access, who-grants and field-visibility pages |
 | `shared/users-logic.js` | `matchUsers`: the user search for the demos. Pure |
 | `shared/recordid.js` | `recordIdFromUrl`, `looksLikeId`: find a record Id in an address or pasted text. Pure |
 | `shared/pageurl.js` | `cleanUrl`: keeps only the path and list view name of a page address. Pure |
-| `shared/user-picker.css` | The user list, inactive tag and error details styles used by the user-access, record-access and who-grants pages |
+| `shared/user-picker.css` | The user list, inactive tag and error details styles used by the user-access, record-access, who-grants and field-visibility pages |
 | `shared/pick.js` | Matching for the group search box |
 | `shared/livereload.js` | Reloads the page on file changes while the dev server runs (unpacked copies only; the release zip gets a no-op version) |
 | `dev/dev_server.py` | Local dev server: pages, read-only org proxy through the `sf` CLI login, live reload |

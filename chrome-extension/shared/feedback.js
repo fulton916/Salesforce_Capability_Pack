@@ -24,6 +24,7 @@ export const FEEDBACK_TOOLS = {
   snapshot: "Page details for a ticket (extension)",
   errors: "Error Tracer: read a debug log (extension)",
   grants: "Where does a user get this permission? (extension)",
+  fieldvis: "Why can't this user see this field? (extension)",
   login: "Why can't this user log in? (extension)",
   leaver: "What breaks if this person leaves? (extension)",
   has: "Who has this permission? (extension)",
