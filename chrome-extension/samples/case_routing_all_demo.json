@@ -1,0 +1,118 @@
+{
+  "schema": "sf-case-routing-all/1",
+  "rules": {
+    "listRead": true,
+    "listError": "",
+    "rules": [
+      { "name": "Support Routing", "active": true },
+      { "name": "Old Routing", "active": false },
+      { "name": "Draft Rule", "active": false }
+    ],
+    "entriesRead": true,
+    "entriesError": "",
+    "parsed": [
+      {
+        "name": "Old Routing",
+        "active": false,
+        "entries": [
+          { "n": 1, "criteria": [{ "field": "Case.Origin", "op": "equals", "value": "Email" }], "booleanFilter": "", "formula": "", "assignedTo": "old_queue", "assignedToType": "Queue", "template": "" }
+        ]
+      },
+      {
+        "name": "Support Routing",
+        "active": true,
+        "entries": [
+          { "n": 1, "criteria": [{ "field": "Case.Priority", "op": "equals", "value": "Critical" }], "booleanFilter": "", "formula": "", "assignedTo": "support_queue_b", "assignedToType": "Queue", "template": "unfiled$public/Critical_Case_Assigned" },
+          { "n": 2, "criteria": [], "booleanFilter": "", "formula": "AND(ISPICKVAL(Origin, \"Web\"),\nAccount.VIP__c = TRUE)", "assignedTo": "casey.agent@example.com", "assignedToType": "User", "template": "" },
+          {
+            "n": 3,
+            "criteria": [
+              { "field": "Case.Origin", "op": "equals", "value": "Web" },
+              { "field": "Case.Type", "op": "equals", "value": "Problem" },
+              { "field": "Case.Type", "op": "equals", "value": "Question" }
+            ],
+            "booleanFilter": "1 AND (2 OR 3)", "formula": "", "assignedTo": "support_queue_a", "assignedToType": "Queue", "template": "unfiled$public/Web_Case_Assigned"
+          },
+          { "n": 4, "criteria": [{ "field": "Case.Origin", "op": "equals", "value": "Phone" }], "booleanFilter": "", "formula": "", "assignedTo": "sam.sample@example.com", "assignedToType": "User", "template": "" },
+          { "n": 5, "criteria": [{ "field": "Case.Subject", "op": "contains", "value": "Refund" }], "booleanFilter": "", "formula": "", "assignedTo": "refunds_queue", "assignedToType": "Queue", "template": "" }
+        ]
+      },
+      { "name": "Draft Rule", "active": false, "entries": [] }
+    ],
+    "describe": {
+      "fields": {
+        "priority": { "name": "Priority", "label": "Priority", "type": "picklist", "picklist": [{ "value": "High", "label": "High" }, { "value": "Critical", "label": "Critical" }] },
+        "origin": { "name": "Origin", "label": "Case Origin", "type": "picklist", "picklist": [{ "value": "Web", "label": "Web" }, { "value": "Phone", "label": "Phone" }, { "value": "Email", "label": "Email" }] },
+        "type": { "name": "Type", "label": "Case Type", "type": "picklist", "picklist": [{ "value": "Problem", "label": "Problem" }, { "value": "Question", "label": "Question" }] },
+        "subject": { "name": "Subject", "label": "Subject", "type": "string", "picklist": [] }
+      },
+      "recordTypes": []
+    },
+    "assignees": {
+      "users": {
+        "sam.sample@example.com": { "id": "005000000000002AAA", "name": "Sam Sample", "active": true },
+        "casey.agent@example.com": { "id": "005000000000003AAA", "name": "Casey Agent", "active": false }
+      },
+      "queues": {
+        "support_queue_a": { "id": "00G000000000001AAA", "name": "Support Queue A" },
+        "support_queue_b": { "id": "00G000000000002AAA", "name": "Support Queue B" },
+        "old_queue": { "id": "00G000000000004AAA", "name": "Old Queue" }
+      }
+    }
+  },
+  "flows": {
+    "read": true,
+    "error": "",
+    "scanned": 3,
+    "limit": 4,
+    "eligible": 6,
+    "otherObject": 0,
+    "otherActive": 9,
+    "capped": true,
+    "ownerNames": {
+      "00G000000000005": { "name": "Escalations Queue", "kind": "Queue" },
+      "00G000000000001": { "name": "Support Queue A", "kind": "Queue" }
+    },
+    "notOpened": [
+      { "label": "Case triage process", "apiName": "Case_Triage_Process", "isProcess": true },
+      { "label": "Case escalation helper", "apiName": "Case_Escalation_Helper" }
+    ],
+    "unreadable": [{ "label": "Packaged routing flow", "apiName": "Packaged_Routing_Flow" }],
+    "items": [
+      {
+        "label": "Case: route VIP customers", "apiName": "Case_Route_VIP", "processType": "AutoLaunchedFlow", "triggerType": "RecordBeforeSave", "recordTriggerType": "Create",
+        "isProcess": false, "processTrigger": "",
+        "sets": [{ "text": "Assignment 'Pick the VIP queue': sets OwnerId (written as $Record.OwnerId)", "owner": [{ "text": "", "ids": ["00G000000000005AAA"] }] }], "possible": []
+      },
+      {
+        "label": "Case: route by region", "apiName": "Case_Route_By_Region", "processType": "AutoLaunchedFlow", "triggerType": "RecordBeforeSave", "recordTriggerType": "Create",
+        "isProcess": false, "processTrigger": "",
+        "sets": [{ "text": "Assignment 'Pick the regional queue': sets OwnerId (written as $Record.OwnerId)", "owner": [{ "text": "the value of variable varQueueId", "ids": ["00G000000000001AAA"] }] }], "possible": []
+      },
+      {
+        "label": "Case: save after review", "apiName": "Case_Save_After_Review", "processType": "AutoLaunchedFlow", "triggerType": "RecordAfterSave", "recordTriggerType": "Update",
+        "isProcess": false, "processTrigger": "",
+        "sets": [], "possible": [{ "text": "Update records 'Save the case': saves a whole Case record, so it may set this field" }]
+      }
+    ]
+  },
+  "omni": {
+    "available": true,
+    "read": true,
+    "error": "",
+    "configs": [
+      { "id": "0Bx000000000001AAA", "apiName": "Chat_Routing", "label": "Chat routing", "model": "MostAvailable", "priority": 1, "weight": 4.5, "percentage": null, "pushTimeout": 15, "overflowId": "", "overflow": null },
+      { "id": "0Bx000000000002AAA", "apiName": "Email_Backlog", "label": "Email backlog", "model": "LeastActive", "priority": 2, "weight": null, "percentage": 25, "pushTimeout": 30, "overflowId": "005000000000002AAA", "overflow": { "name": "Sam Sample", "kind": "user" } }
+    ],
+    "queuesRead": true,
+    "queuesError": "",
+    "queues": [
+      { "id": "00G000000000001AAA", "apiName": "support_queue_a", "name": "Support Queue A", "configId": "0Bx000000000001AAA", "takesCases": true },
+      { "id": "00G000000000002AAA", "apiName": "support_queue_b", "name": "Support Queue B", "configId": "0Bx000000000002AAA", "takesCases": false },
+      { "id": "00G000000000005AAA", "apiName": "escalations_queue", "name": "Escalations Queue", "configId": "", "takesCases": true }
+    ],
+    "caseQueuesRead": true,
+    "caseQueuesError": ""
+  },
+  "warnings": []
+}
