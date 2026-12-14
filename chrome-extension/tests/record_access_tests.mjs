@@ -3037,7 +3037,7 @@ export async function run(test) {
     assert.equal(openRecalcs([aud(S, "Initiated sharing rule recalculation: Account", at(14, 5)), aud(SC, "Completed Case Criteria Rule recalculation: Account", at(14, 6))]).length, 1);
     // single rule: key is the rule's name
     const single = openRecalcs([aud(SS, "Initiated Case Criteria Rule recalculation: Smart Order Case Sharing", at(14, 5)), aud(SS, "Initiated Case Owner Rule recalculation: Other Rule", at(14, 6)), aud(SC, "Completed Case Owner Rule recalculation: Other Rule", at(14, 7))]);
-    assert.deepEqual(single, [{ kind: "rule", what: "Smart Order Case Sharing", plain: true, started: at(14, 5) }]);
+    assert.deepEqual(single, [{ kind: "rule", what: "Smart Order Case Sharing", plain: true, ruleObject: "Case", started: at(14, 5) }]);
     // no colon: the family alone is the key; a completion with no start is ignored; an earlier completion does not close a later start
     assert.deepEqual(openRecalcs([aud(S, "Initiated sharing rule recalculation", at(14, 5))]).map((o) => o.what), [""]);
     assert.deepEqual(openRecalcs([aud(S, "Initiated sharing rule recalculation", at(14, 5)), aud(C, "Completed sharing rule recalculation", at(14, 6))]), []);
@@ -3105,15 +3105,16 @@ export async function run(test) {
     const names = { objectNames: ["Account"], ruleNames: ["Rule A", "A"] };
     assert.equal(recalcsForRoute(o1.open, names).length, 1);
     assert.equal(recalcsForRoute(o2.open, names).length, 1, "by API name");
-    assert.equal(recalcsForRoute(o3.open, names).length, 0);
-    assert.equal(recalcsForRoute(o1.open, { objectNames: ["Account"], ruleNames: [] }).length, 0);
+    assert.equal(recalcsForRoute(o3.open, names).length, 1, "its own text names the route's object (issue 217)");
+    assert.equal(recalcsForRoute(o3.open, { objectNames: ["Case"], ruleNames: ["Rule A"] }).length, 0, "another object and not a rule read");
+    assert.equal(recalcsForRoute(o1.open, { objectNames: ["Account"], ruleNames: [] }).length, 1);
     // the route's own rules: a ruled-out candidate counts too
     assert.equal(recalcsForRoute(o3.open, { objectNames: [], ruleNames: ["Not Considered"] }).length, 1);
     // end to end: two rules fit, the open single-rule recalculation names one of them (label, then API name) or something else
     const two = [ownerRule("A", "Rule A", side("role", "UK_Rep"), TO_EMEA), ownerRule("B", "Rule B", side("roleAndSubordinates", "Sales_Director"), TO_EMEA)];
     assert.match(outcome(rc(SS, "Initiated Account Criteria Rule recalculation: Rule A"), two).steps[1], /^Salesforce started recalculating the sharing rule 'Rule A' at 14:05 today/);
     assert.match(outcome(rc(SS, "Initiated Account Criteria Rule recalculation: B"), two).steps[1], /^Salesforce started recalculating the sharing rule 'B' at 14:05 today/);
-    assert.equal(outcome(rc(SS, "Initiated Account Criteria Rule recalculation: Elsewhere"), two).steps[1], GENERIC);
+    assert.equal(outcome(rc(SS, "Initiated Case Criteria Rule recalculation: Elsewhere"), two).steps[1], GENERIC, "another object, name not read");
     // can't tell: no colon, or another language
     const noColon = outcome(rc(S, "Initiated sharing rule recalculation"));
     const de = outcome(rc(S, "Neuberechnung der Freigaberegel gestartet: Konto"));
@@ -3128,6 +3129,38 @@ export async function run(test) {
     assert.equal(recalcsForRoute(openRecalcs([aud(S, "Initiated sharing rule recalculation: Account", at(14, 5))]), acct).length, 1);
     assert.equal(recalcsForRoute(openRecalcs([aud(S, "Initiated sharing rule recalculation: Case", at(14, 5))]), acct).length, 0);
     assert.deepEqual(recalcsForRoute(undefined), []);
+  });
+
+  await test("recalculation (issue 217): a deleted or renamed rule's recalculation counts by the object in its own text", () => {
+    const SS = "recalcSingleSharingRuleStart";
+    const todayAt = (h, m) => new Date(_d.getFullYear(), _d.getMonth(), _d.getDate(), h, m, 0).toISOString();
+    const rc = (display) => ({ read: true, error: "", open: openRecalcs([aud(SS, display, todayAt(14, 5))]) });
+    const GENERIC = "The rule or the record may have changed since this share was made, or Salesforce may still be updating its shares.";
+    const objOf = (d) => openRecalcs([aud(SS, d, at(14, 5))])[0].ruleObject;
+    // the parse
+    assert.equal(objOf("Initiated Account Criteria Rule recalculation: X"), "Account");
+    assert.equal(objOf("Initiated Case Owner Rule recalculation: X"), "Case");
+    assert.equal(objOf("Initiated Account Territory Rule recalculation: X"), "Account");
+    assert.equal(objOf("Initiated Account Plan Criteria Rule recalculation: X"), "Account Plan");
+    assert.equal(objOf("Initiated Guest User Sharing Rule recalculation: X"), "");
+    const acct = { objectNames: ["Account"], ruleNames: ["Rule A"] };
+    const n = (d, r = acct) => recalcsForRoute(openRecalcs([aud(SS, d, at(14, 5))]), r);
+    // same object, name not read (deleted rule): counted, sure
+    assert.deepEqual(n("Initiated Account Criteria Rule recalculation: Gone").map((o) => o.unsure), [false]);
+    assert.equal(n("Initiated Account Owner Rule recalculation: Gone").length, 1);
+    assert.equal(n("Initiated account criteria rule recalculation: Gone").length, 1, "case ignored");
+    // other object, name not read: dropped; "Account Plan" is not Account
+    assert.equal(n("Initiated Case Criteria Rule recalculation: Gone").length, 0);
+    assert.equal(n("Initiated Account Plan Criteria Rule recalculation: Gone").length, 0);
+    // other object but the name is a rule the route read: still counts
+    assert.equal(n("Initiated Case Criteria Rule recalculation: Rule A").length, 1);
+    // guest form, unknown name: kept as unsure; known name: sure
+    assert.deepEqual(n("Initiated Guest User Sharing Rule recalculation: Gone").map((o) => o.unsure), [true]);
+    assert.deepEqual(n("Initiated Guest User Sharing Rule recalculation: Rule A").map((o) => o.unsure), [false]);
+    // end to end through the "no rule fits" path
+    assert.match(stepsAt(ruleFor(rc("Initiated Account Criteria Rule recalculation: Gone"), [])).steps[2], /^Salesforce started recalculating the sharing rule 'Gone' at 14:05 today/);
+    assert.equal(stepsAt(ruleFor(rc("Initiated Account Plan Criteria Rule recalculation: Gone"), [])).steps[2], GENERIC);
+    assert.match(stepsAt(ruleFor(rc("Initiated Guest User Sharing Rule recalculation: Gone"), [])).steps[2], /the page could not tell whether it concerns Account sharing rules/);
   });
 
   await test("recalculation: a clean single match or a may-match never gets the sentence", () => {

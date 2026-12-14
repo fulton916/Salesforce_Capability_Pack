@@ -215,7 +215,7 @@ export function openRecalcs(rows) {
     const what = i >= 0 ? disp.slice(i + 2).trim() : "";
     const key = `${info.family}|${what}`;
     const plain = !!what && (info.family === "object" ? /^Initiated sharing rule recalculation: /.test(disp) : /^Initiated .+ Rule recalculation: /i.test(disp));
-    if (info.start) starts.push({ key, kind: info.family, what, plain, started: r.created, t });
+    if (info.start) starts.push({ key, kind: info.family, what, plain, ruleObject: info.family === "rule" ? recalcRuleObject(disp) : "", started: r.created, t });
     else done.set(key, Math.max(done.get(key) ?? -Infinity, t));
   }
   const seen = new Set();
@@ -223,15 +223,23 @@ export function openRecalcs(rows) {
   for (const s of starts.sort((a, b) => a.t - b.t)) {
     if ((done.get(s.key) ?? -Infinity) >= s.t || seen.has(s.key)) continue;
     seen.add(s.key);
-    open.push({ kind: s.kind, what: s.what, plain: s.plain, started: s.started });
+    open.push({ kind: s.kind, what: s.what, plain: s.plain, ...(s.kind === "rule" ? { ruleObject: s.ruleObject } : {}), started: s.started });
   }
   return open;
 }
 
+/** The object label in "Initiated <Object> <Criteria|Owner|Territory> Rule recalculation: <rule>"; "" for the guest form or anything else. */
+export function recalcRuleObject(display) {
+  const m = /^Initiated (.+?) (?:Criteria|Owner|Territory) Rule recalculation: /i.exec(String(display || ""));
+  return m ? m[1].trim() : "";
+}
+
 /** Keeps the open recalculations that concern the route: a whole-object one whose object is in `objectNames` (labels or API names),
- *  a single-rule one whose rule name is in `ruleNames` (labels or API names of the rules the route looked at); case and spaces ignored.
- *  An entry the page cannot place (no name after the colon, or not the known English wording: `plain === false`) is kept with
- *  `unsure: true`. A known-wording entry for another object or rule is dropped. */
+ *  a single-rule one whose rule name is in `ruleNames` (labels or API names of the rules the route looked at) or whose own text
+ *  names the route's object (`ruleObject`; a deleted or renamed rule is no longer read); case and spaces ignored.
+ *  An entry the page cannot place (no name after the colon, or not the known English wording: `plain === false`, or a single-rule
+ *  entry with no object in its text, like the guest form, and a name that is not a rule read) is kept with `unsure: true`.
+ *  A known-wording entry for another object or rule is dropped. */
 export function recalcsForRoute(open, { objectNames = [], ruleNames = [] } = {}) {
   const norm = (s) => String(s ?? "").trim().toLowerCase();
   const objs = new Set(objectNames.map(norm).filter(Boolean));
@@ -239,7 +247,12 @@ export function recalcsForRoute(open, { objectNames = [], ruleNames = [] } = {})
   const out = [];
   for (const o of open || []) {
     if (!o.what || o.plain === false) { out.push({ ...o, unsure: true }); continue; }
-    if ((o.kind === "rule" ? rules : objs).has(norm(o.what))) out.push({ ...o, unsure: false });
+    if (o.kind === "rule") {
+      // a deleted, renamed or moved rule is no longer read, so its own text naming the route's object counts too
+      const ro = norm(o.ruleObject);
+      if (rules.has(norm(o.what)) || (ro && objs.has(ro))) out.push({ ...o, unsure: false });
+      else if (!ro) out.push({ ...o, unsure: true });
+    } else if (objs.has(norm(o.what))) out.push({ ...o, unsure: false });
   }
   return out;
 }
