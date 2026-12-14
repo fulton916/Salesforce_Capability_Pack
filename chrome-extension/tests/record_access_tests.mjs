@@ -3011,6 +3011,9 @@ export async function run(test) {
   const at = (h, m, sec = 0, day = 13) => new Date(2026, 11, day, h, m, sec).toISOString();
   const aud = (action, display, created) => ({ action, display, created });
   const OPEN1 = { read: true, error: "", open: [{ kind: "object", what: "Account", started: at(14, 5) }] };
+  // explain() has no clock argument, so its tests need a recalculation that started at 14:05 on the real current local day
+  const _d = new Date();
+  const OPEN_TODAY = { read: true, error: "", open: [{ kind: "object", what: "Account", started: new Date(_d.getFullYear(), _d.getMonth(), _d.getDate(), 14, 5, 0).toISOString() }] };
   const ruleFor = (recalc, items) => ruleFacts({ ...rulesFor("Account", items), recalc });
   const stepsAt = (f) => { const res = explain(f); return { steps: res.users[0].routes[0].steps, notes: res.notes }; };
   const NOTE_UNREAD = "The Setup Audit Trail could not be read, so the page did not check whether a sharing recalculation is still running.";
@@ -3063,27 +3066,27 @@ export async function run(test) {
   await test("recalculation: an open one replaces the generic sentence on each uncertain outcome, in the same place", () => {
     const eq = [{ field: "Region__c", op: "equals", value: "East" }];
     const desc = { fields: { region__c: { name: "Region__c", label: "Region", type: "string", picklist: [] } }, recordTypes: [] };
-    const none = stepsAt(ruleFor(OPEN1, [])).steps;
+    const none = stepsAt(ruleFor(OPEN_TODAY, [])).steps;
     assert.equal(none[2], SENT1); assert.equal(hints(none), 0);
     assert.match(none[1], /^No sharing rules were found for Account/);
-    const owner = stepsAt(ruleFor(OPEN1, [ownerRule("O", "Other", side("role", "UK_Rep"), side("group", "UK_Sales"))])).steps;
+    const owner = stepsAt(ruleFor(OPEN_TODAY, [ownerRule("O", "Other", side("role", "UK_Rep"), side("group", "UK_Sales"))])).steps;
     assert.equal(owner[2], SENT1);
-    const lvl = stepsAt(ruleFor(OPEN1, [ownerRule("E", "Edit rule", side("role", "UK_Rep"), TO_EMEA, "Edit")])).steps;
+    const lvl = stepsAt(ruleFor(OPEN_TODAY, [ownerRule("E", "Edit rule", side("role", "UK_Rep"), TO_EMEA, "Edit")])).steps;
     assert.ok(lvl.includes(SENT1) && hints(lvl) === 0);
-    const crit = stepsAt({ ...ruleFor(OPEN1, [critRule("C", "Criteria C", TO_EMEA, eq)]), sharing: { ...rulesFor("Account", [critRule("C", "Criteria C", TO_EMEA, eq)]), recalc: OPEN1, values: { Account: { Region__c: "West" } }, describes: { Account: desc } } }).steps;
+    const crit = stepsAt({ ...ruleFor(OPEN_TODAY, [critRule("C", "Criteria C", TO_EMEA, eq)]), sharing: { ...rulesFor("Account", [critRule("C", "Criteria C", TO_EMEA, eq)]), recalc: OPEN_TODAY, values: { Account: { Region__c: "West" } }, describes: { Account: desc } } }).steps;
     assert.ok(crit.includes(SENT1) && hints(crit) === 0, "the one rule says the record does not match");
-    const two = stepsAt(ruleFor(OPEN1, [ownerRule("A", "Rule A", side("role", "UK_Rep"), TO_EMEA), ownerRule("B", "Rule B", side("roleAndSubordinates", "Sales_Director"), TO_EMEA)])).steps;
+    const two = stepsAt(ruleFor(OPEN_TODAY, [ownerRule("A", "Rule A", side("role", "UK_Rep"), TO_EMEA), ownerRule("B", "Rule B", side("roleAndSubordinates", "Sales_Director"), TO_EMEA)])).steps;
     assert.equal(two[1], SENT1, "several fit: same position as the generic sentence");
     assert.ok(!two[0].includes("catching up"), "never in the headline");
     // the copied text carries it
-    assert.match(toPlainText(explain(ruleFor(OPEN1, []))), /Salesforce started recalculating sharing rules for Account at 14:05 today/);
+    assert.match(toPlainText(explain(ruleFor(OPEN_TODAY, []))), /Salesforce started recalculating sharing rules for Account at 14:05 today/);
   });
 
   await test("recalculation: a clean single match or a may-match never gets the sentence", () => {
-    const clean = stepsAt(ruleFor(OPEN1, [ownerRule("UK", "UK to EMEA", side("role", "UK_Rep"), TO_EMEA)]));
+    const clean = stepsAt(ruleFor(OPEN_TODAY, [ownerRule("UK", "UK to EMEA", side("role", "UK_Rep"), TO_EMEA)]));
     assert.ok(!clean.steps.join("|").includes("catching up") && !clean.steps.join("|").includes("Audit Trail"));
     assert.ok(!clean.notes.includes(NOTE_UNREAD));
-    const may = stepsAt(ruleFor(OPEN1, [ownerRule("T", "Terr", side("territory", "North"), TO_EMEA)]));
+    const may = stepsAt(ruleFor(OPEN_TODAY, [ownerRule("T", "Terr", side("territory", "North"), TO_EMEA)]));
     assert.ok(!may.steps.join("|").includes("catching up"));
   });
 
