@@ -1,10 +1,11 @@
 // Copyright (c) 2026 Sean R Fulton. All rights reserved. No permission is granted to use, copy, modify,
 // or distribute this software without written permission.
 
-// Error Tracer: the org reads. Read-only: a list of debug logs (one SELECT on ApexLog) and one log's
-// text (a GET). Nothing here creates or changes anything in the org; the page only reads logs that
+// Error Tracer: the org reads. Read-only: a list of debug logs (one SELECT on ApexLog), one log's
+// text (a GET) and, for a validation rule whose message the log lacks, one SELECT on ValidationRule
+// (a GET query, the rule's error message and where it shows). Nothing here creates or changes anything in the org; the page only reads logs that
 // already exist, and the steps for turning one on are done by the person in Setup.
-import { isLogId } from "./error-tracer-logic.js";
+import { isLogId, isRuleId } from "./error-tracer-logic.js";
 
 export const LIST_LIMIT = 100;
 
@@ -69,4 +70,23 @@ export async function readLogBody(api, id) {
   } catch (e) {
     throw plainProblem(e, "this log");
   }
+}
+
+/**
+ * The error messages of validation rules, from their setup in the org. One read-only query for all the Ids
+ * (Ids that are not a rule Id are dropped before the query). Never throws: a failure comes back as `error`
+ * (Salesforce's text) so the page can still show the log. Returns `{rules, error}`; `rules` is keyed by the
+ * first 15 characters of the Id, each `{message, displayField}`.
+ */
+export async function readRuleMessages(api, ids) {
+  const good = [...new Set((ids || []).filter(isRuleId))];
+  const out = { rules: {}, error: "" };
+  if (!good.length) return out;
+  try {
+    const { records } = await api.query(`SELECT Id, ErrorMessage, ErrorDisplayField FROM ValidationRule WHERE Id IN (${good.map((i) => `'${i}'`).join(", ")})`, { tooling: true });
+    for (const r of records) if (r && r.Id) out.rules[String(r.Id).slice(0, 15)] = { message: r.ErrorMessage || "", displayField: r.ErrorDisplayField || "" };
+  } catch (e) {
+    out.error = String(e?.detail || e?.message || e || "");
+  }
+  return out;
 }

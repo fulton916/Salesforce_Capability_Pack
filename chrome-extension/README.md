@@ -323,19 +323,20 @@ recorded at a level high enough; Notes say what to change in Setup (so "no flow 
 
 If Salesforce turns a request away because the org has used up its daily API request limit (Error Tracer, Search the Setup Audit Trail and Page details for a ticket), the page says: "Salesforce turned this request away because the org has used up its daily API request limit. This is not a missing permission. Try again later, or ask your Salesforce admin to check API usage."
 
-What it reads: `ApexLog` (one `SELECT` for the list, newest 100, and one `GET` of a log's body). GET and
+A validation rule's error message is not in the log. When a log blames a rule and gives no message, the page looks the rule up once (one read-only query on `ValidationRule` for all the rules in the log) and shows the message "from its setup in the org (not from this log)", with where it shows (for example "Shown at: Top of Page"); this is in the Copy text too. If the lookup does not work (no access, the rule was deleted), the card says the log does not include the message and that it could not be looked up in the org either, and Notes hold Salesforce's text. The log still shows. The **Result** of a log is the log's own status: a save blocked by a rule still says Success, so when the status is Success and the log has a problem that was not handled, the Result says "Success (the log ran to the end; this does not mean the save worked: see the problem below)", on the page and in the Copy text. The list column stays as it is.
+
+What it reads: `ApexLog` (one `SELECT` for the list, newest 100, and one `GET` of a log's body), and `ValidationRule` (one `SELECT` through the Tooling API, only for the rules a log blames that have no message in it). GET and
 `SELECT` only. It never creates or changes a trace flag, a debug level or anything else.
 
 Known limits: Salesforce keeps logs only for a limited time (system debug logs about 24 hours) and cuts
 off very large logs (the part after the cut, which may hold the error, is missing). Seeing other
 people's logs may need extra permission in the org. Flow and validation messages were checked on 5 real logs
-in a developer org (2026-12-14), not against every org's logs. A validation rule that blocks a save shows its name but no
-message, because the log has none. Nothing is kept after you
+in a developer org (2026-12-14), not against every org's logs. A validation rule that blocks a save shows its name and, from the org's setup, its message (the log has none); the lookup needs permission to read validation rules. Nothing is kept after you
 close the page.
 
 Try it: `python dev/dev_server.py --no-org`, then open
-<http://127.0.0.1:8780/tools/error-tracer/error-tracer.html?demo=1> (five made-up logs: a trigger error, a
-validation rule, a failed flow, a clean log and a cut-off one). Checked on 5 real logs from a developer org (a failed flow and a validation rule that blocks a save); not checked: handled errors or partial coverage in a real org's log, very large logs.
+<http://127.0.0.1:8780/tools/error-tracer/error-tracer.html?demo=1> (seven made-up logs: a trigger error, a
+validation rule, a failed flow, a clean log, a cut-off one and two validation-rule blocks with no message in the log, one looked up from a made-up rule table and one that cannot be looked up). Checked on 5 real logs from a developer org (a failed flow and a validation rule that blocks a save); not checked: handled errors or partial coverage in a real org's log, very large logs.
 
 ## Run a query (SOQL)
 
@@ -1470,7 +1471,7 @@ Open <http://127.0.0.1:8780/tools/compare-groups/compare-groups.html?demo=1> (tw
 or <http://127.0.0.1:8780/tools/user-access/user-access.html?demo=1> (two made-up users) or
 <http://127.0.0.1:8780/tools/record-access/record-access.html?demo=1> (a made-up account and two made-up users) or
 <http://127.0.0.1:8780/tools/record-fields/record-fields.html?demo=1> (a made-up account with every kind of value) or
-<http://127.0.0.1:8780/tools/error-tracer/error-tracer.html?demo=1> (five made-up debug logs) or
+<http://127.0.0.1:8780/tools/error-tracer/error-tracer.html?demo=1> (seven made-up debug logs) or
 <http://127.0.0.1:8780/tools/who-grants/who-grants.html?demo=1> (a made-up org and three users) or
 <http://127.0.0.1:8780/tools/audit-trail/audit-trail.html?demo=1> (518 made-up audit trail changes).
 
@@ -1549,7 +1550,7 @@ Each tool has its own folder under `tools/`: `<tool>.html/.js/.css` is the page,
 | `tools/flow-usage/flow-usage-places-read.js` | Reads those places from Salesforce's dependency list (Tooling `MetadataComponentDependency`, `SELECT` only) |
 | `tools/error-tracer/error-tracer.*` | The Error Tracer: read a debug log page (html, js, extra css on top of `shared/pack.css`) |
 | `tools/error-tracer/error-tracer-logic.js` | Reads one debug log text in a single pass into plain findings (what failed, where, which rule or flow step, notes); Copy text. Pure, no browser APIs |
-| `tools/error-tracer/error-tracer-read.js` | Reads the log list (one `SELECT` on `ApexLog`) and one log's body (`GET`). GET only; never touches a trace flag or debug level |
+| `tools/error-tracer/error-tracer-read.js` | Reads the log list (one `SELECT` on `ApexLog`), one log's body (`GET`) and the error messages of the validation rules a log blames (one `SELECT` on `ValidationRule`, Tooling API). GET only; never touches a trace flag or debug level |
 | `tools/who-grants/who-grants.*` | The "Where does a user get this permission?" page (html, js, extra css on top of `shared/pack.css` and `shared/user-picker.css`) |
 | `tools/who-grants/who-grants-logic.js` | Turns what was read into the answer: places, muting, implied access, session and expired assignments, the copy text, the pick lists. Pure, no browser APIs |
 | `tools/field-visibility/field-visibility.*` | The "Why can't this user see this field?" page (html, js, extra css on top of `shared/pack.css` and `shared/user-picker.css`) |
@@ -1630,7 +1631,7 @@ Each tool has its own folder under `tools/`: `<tool>.html/.js/.css` is the page,
 | `shared/pick.js` | Matching for the group search box |
 | `shared/livereload.js` | Reloads the page on file changes while the dev server runs (unpacked copies only; the release zip gets a no-op version) |
 | `dev/dev_server.py` | Local dev server: pages, read-only org proxy through the `sf` CLI login, live reload |
-| `samples/` | Two synthetic snapshots, two synthetic users, a synthetic record with two users for the record demo, and a synthetic territory model set and role list, each with made-up users (example.com addresses), plus a synthetic set of flows (`flow_usage.json`), five made-up debug logs (`error_tracer_demo.json`) and a made-up org for the permission lookup (`who_grants_demo.json`), for the demos and the tests (the hierarchy and flow samples are written by hand, not by `make_samples.py`) |
+| `samples/` | Two synthetic snapshots, two synthetic users, a synthetic record with two users for the record demo, and a synthetic territory model set and role list, each with made-up users (example.com addresses), plus a synthetic set of flows (`flow_usage.json`), seven made-up debug logs and a made-up rule table (`error_tracer_demo.json`) and a made-up org for the permission lookup (`who_grants_demo.json`), for the demos and the tests (the hierarchy and flow samples are written by hand, not by `make_samples.py`) |
 | `tests/` | Offline tests and the sample generator. `org_write_tests.mjs` and `org_write_hardening_tests.mjs` test the switch, `shared/org-write.js` and the downloads, and scan every source file for a way to send; `dev_server_tests.mjs` runs `dev_server_write_check.py` (the dev server's `--allow-changes`) |
 
 ## License

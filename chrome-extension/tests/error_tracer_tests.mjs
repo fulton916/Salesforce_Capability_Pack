@@ -13,9 +13,9 @@ import { FEEDBACK_TOOLS } from "../shared/feedback.js";
 import {
   analyzeLog, CATEGORIES, explainSaveError, frameWords, isLogId, rawAround, summaryText, flowPointer,
   whatRan, statusWords, filterLogs, userChoices, humanSize, elapsedWords, whenText,
-  stripLinkTags, parseValidationFormula, detailLines,
+  stripLinkTags, parseValidationFormula, detailLines, isRuleId, ruleIdsToLookUp, applyRuleMessages, resultWords,
 } from "../tools/error-tracer/error-tracer-logic.js";
-import { readLogList, readLogBody, ReadProblem, listNote, LIST_LIMIT, REQUEST_LIMIT_TEXT } from "../tools/error-tracer/error-tracer-read.js";
+import { readLogList, readLogBody, readRuleMessages, ReadProblem, listNote, LIST_LIMIT, REQUEST_LIMIT_TEXT } from "../tools/error-tracer/error-tracer-read.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const ext = (...p) => path.join(here, "..", ...p);
@@ -165,7 +165,8 @@ export async function run(test) {
     await readLogList(api);
     await readLogBody(api, "07L000000000001AAA");
     await api.getText(`/services/data/v${API_VERSION}/sobjects/ApexLog/07L000000000001AAA/Body`);
-    assert.equal(f.calls.length, 3);
+    await readRuleMessages(api, ["03d000000000001"]);
+    assert.equal(f.calls.length, 4);
     for (const c of f.calls) assert.ok(!c.opts.method && !c.opts.body);
   });
 
@@ -972,5 +973,120 @@ export async function run(test) {
     const f = analyzeLog(hit.body.join("\n")).findings[0];
     assert.ok(f.formula && f.formulaValues);
     assert.match(f.message, /does not include/);
+  });
+
+  // ---- issue 239: the rule's message from the org, and the Success note ----
+  const RULE_LOG = (id, extra = []) => mk(t(30, "CODE_UNIT_STARTED|[EXTERNAL]|Validation:ZZ_Rec__c:a01000000000001"), t(31, `VALIDATION_RULE|${id}|ZZ_Not_Negative`),
+    t(32, "VALIDATION_FORMULA|Amt__c < 0|Amt__c=-5.0"), ...extra, t(33, "VALIDATION_FAIL"), t(34, "CODE_UNIT_FINISHED|Validation:ZZ_Rec__c:a01000000000001"));
+  const ruleApi = (handler) => {
+    const f = recordingFetch(handler);
+    return { f, api: new SfApi({ apiHost: "x", sessionId: "S", fetchImpl: f }) };
+  };
+  const rulesReply = (records) => textRes(JSON.stringify({ done: true, totalSize: records.length, records }));
+
+  await test("errors 239: rule Ids are checked strictly", () => {
+    for (const ok of ["03d000000000001", "03d000000000001AAA", "03daj00000DxTsv", "03daj00000DxTsvAAF"]) assert.ok(isRuleId(ok), ok);
+    for (const bad of ["", null, undefined, 3, "03d00000000000", "03d0000000000011", "03d000000000001AA", "001000000000001", "03d000000000001' OR Id!=''", "03d000000000001 ", "03d00000000000-", "03d000000000001AAA)"]) assert.ok(!isRuleId(bad), String(bad));
+  });
+
+  await test("errors 239: one GET query for all good Ids; bad Ids never reach the SOQL", async () => {
+    const { f, api } = ruleApi((u) => {
+      assert.match(u.pathname, /tooling\/query\/$/);
+      const q = u.searchParams.get("q");
+      assert.match(q, /^SELECT Id, ErrorMessage, ErrorDisplayField FROM ValidationRule WHERE Id IN \('03d000000000001', '03d000000000002AAA'\)$/);
+      return rulesReply([{ Id: "03d000000000001AAA", ErrorMessage: "No.", ErrorDisplayField: "Top of Page" }]);
+    });
+    const r = await readRuleMessages(api, ["03d000000000001", "03d000000000001", "x' OR 1=1", "03d000000000002AAA", "001000000000001", null]);
+    assert.equal(f.calls.length, 1);
+    assert.deepEqual(r, { rules: { "03d000000000001": { message: "No.", displayField: "Top of Page" } }, error: "" });
+    for (const c of f.calls) assert.ok(!c.opts.method && !c.opts.body);
+  });
+
+  await test("errors 239: no good Id means no request; a failed read comes back as error, never thrown", async () => {
+    const none = ruleApi(() => assert.fail("a request was made"));
+    assert.deepEqual(await readRuleMessages(none.api, ["bad", ""]), { rules: {}, error: "" });
+    assert.deepEqual(await readRuleMessages(none.api, []), { rules: {}, error: "" });
+    const failing = new SfApi({ apiHost: "x", sessionId: "S", fetchImpl: async () => ({ ok: false, status: 403, text: async () => JSON.stringify([{ message: "no access to ValidationRule", errorCode: "INSUFFICIENT_ACCESS" }]) }) });
+    const r = await readRuleMessages(failing, ["03d000000000001"]);
+    assert.deepEqual(r.rules, {});
+    assert.match(r.error, /no access to ValidationRule/);
+  });
+
+  await test("errors 239: only a validation finding with a rule Id and no message needs a lookup", () => {
+    assert.deepEqual(ruleIdsToLookUp(analyzeLog(RULE_LOG("03d000000000001"))), ["03d000000000001"]);
+    const withMsg = analyzeLog(RULE_LOG("03d000000000001", [t(32, "VALIDATION_ERROR|Amount cannot be negative.")]));
+    assert.deepEqual(ruleIdsToLookUp(withMsg), []);
+    assert.deepEqual(ruleIdsToLookUp(analyzeLog(mk(t(5, "FATAL_ERROR|System.NullPointerException: x")))), []);
+    const two = analyzeLog(mk(t(1, "VALIDATION_RULE|03d000000000001|A"), t(2, "VALIDATION_FAIL"), t(3, "VALIDATION_RULE|03d000000000001|A"), t(4, "VALIDATION_FAIL"), t(5, "VALIDATION_RULE|03d000000000002|B"), t(6, "VALIDATION_FAIL")));
+    assert.deepEqual(ruleIdsToLookUp(two), ["03d000000000001", "03d000000000002"]);
+  });
+
+  await test("errors 239: a found message is shown with the org label, where it shows, and in the Copy text; matches 15 and 18 characters", () => {
+    for (const logId of ["03d000000000001", "03d000000000001AAA"]) {
+      const a = analyzeLog(RULE_LOG(logId));
+      applyRuleMessages(a, { rules: { "03d000000000001": { message: "Amount cannot be negative.", displayField: "Top of Page" } }, error: "" });
+      const f = a.findings[0];
+      assert.ok(f.message.includes("The rule\u2019s error message, from its setup in the org (not from this log): \u201cAmount cannot be negative.\u201d"), f.message);
+      assert.ok(!f.message.includes("does not include"));
+      assert.ok(detailLines(f).includes("Shown at: Top of Page"));
+      const txt = summaryText(a);
+      assert.ok(txt.includes("from its setup in the org (not from this log)") && txt.includes("Shown at: Top of Page"));
+    }
+  });
+
+  await test("errors 239: a message without a final stop gets one after the quote; no display field means no Shown at line", () => {
+    const a = analyzeLog(RULE_LOG("03d000000000001"));
+    applyRuleMessages(a, { rules: { "03d000000000001": { message: "Fix the amount", displayField: "" } }, error: "" });
+    assert.ok(a.findings[0].message.endsWith("\u201cFix the amount\u201d."), a.findings[0].message);
+    assert.ok(!detailLines(a.findings[0]).some((d) => /Shown at/.test(d)));
+  });
+
+  await test("errors 239: a failed lookup keeps the #229 wording, says it could not be looked up, and keeps Salesforce's text in Notes", () => {
+    for (const result of [{ rules: {}, error: "INSUFFICIENT_ACCESS: no access" }, { rules: {}, error: "" }]) {
+      const a = analyzeLog(RULE_LOG("03d000000000001"));
+      applyRuleMessages(a, result);
+      const f = a.findings[0];
+      assert.ok(f.message.includes("The log does not include the rule\u2019s error message."), f.message);
+      assert.ok(f.message.endsWith("It could not be looked up in the org either."), f.message);
+      assert.ok(!f.message.includes("not from this log"));
+      assert.equal(a.notes.some((n) => /INSUFFICIENT_ACCESS: no access/.test(n)), !!result.error);
+      assert.deepEqual(ruleIdsToLookUp(a), [], "not looked up twice");
+    }
+  });
+
+  await test("errors 239: a finding whose message came from the log is not changed", () => {
+    const a = analyzeLog(RULE_LOG("03d000000000001", [t(32, "VALIDATION_ERROR|Amount cannot be negative.")]));
+    const before = a.findings[0].message;
+    applyRuleMessages(a, { rules: { "03d000000000001": { message: "Other text", displayField: "Top of Page" } }, error: "" });
+    assert.equal(a.findings[0].message, before);
+    assert.ok(!detailLines(a.findings[0]).some((d) => /Shown at/.test(d)));
+  });
+
+  await test("errors 239: the Success note appears only with Success and a problem that was not handled", () => {
+    const bad = analyzeLog(RULE_LOG("03d000000000001"));
+    const note = resultWords("Success", bad);
+    assert.match(note, /^Success \(the log ran to the end; this does not mean the save worked: see the problem below\)$/);
+    assert.match(summaryText(bad, { status: "Success" }), /Result: Success \(the log ran to the end/);
+    const clean = analyzeLog(mk(t(5, "USER_DEBUG|[1]|DEBUG|hello")));
+    assert.equal(resultWords("Success", clean), "Success");
+    assert.match(summaryText(clean, { status: "Success" }), /Result: Success$/m);
+    assert.equal(resultWords("System.DmlException: boom", bad), "System.DmlException: boom");
+    const handled = analyzeLog(mk(t(5, "EXCEPTION_THROWN|[3]|System.QueryException: List has no rows")));
+    assert.ok(handled.findings.every((f) => f.handled));
+    assert.equal(resultWords("Success", handled), "Success");
+  });
+
+  await test("errors 239: the demo has a looked-up rule, a failed lookup and the Success note", () => {
+    const d = demo();
+    assert.equal(d.rules["03d000000000010"].message, "Amount cannot be negative.");
+    const log = (n) => d.logs.find((l) => l.id === `07L00000000000${n}AAA`);
+    const a7 = analyzeLog(log(7).body.join("\n"));
+    assert.deepEqual(ruleIdsToLookUp(a7), ["03d000000000010"]);
+    applyRuleMessages(a7, { rules: { "03d000000000010": d.rules["03d000000000010"] }, error: "" });
+    assert.match(a7.findings[0].message, /Amount cannot be negative/);
+    const a6 = analyzeLog(log(6).body.join("\n"));
+    assert.ok(!d.rules[ruleIdsToLookUp(a6)[0]], "log 6's rule is not in the table");
+    const js = read(ext("tools/error-tracer/error-tracer.js"));
+    for (const s of ["readRuleMessages", "ruleIdsToLookUp", "applyRuleMessages", "resultWords"]) assert.ok(js.includes(s), s);
   });
 }
