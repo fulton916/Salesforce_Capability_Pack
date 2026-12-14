@@ -538,9 +538,11 @@ The headline names the first thing that hides the field. Every check is then lis
 
 Limits, stated plainly:
 - Salesforce does not let the tool read the org-wide default Lightning record page. When the user's app has no assignment for that object, the page says "Not sure", unless every record page of that object uses the page layout.
-- The user's app is the one they used last. They may use others, where the answer can differ.
+- The user's app is the one they used last. They may use others, where the answer can differ. This and the "large screens only" limit are also written under the Lightning page check itself.
 - Record types that come from permission sets may show "Not sure".
 - Where the access comes from (which profile, permission set or group) is answered by **Where does a user get this permission?**.
+
+The object and field boxes find a match in the label or in the API name (so a field whose label is in another language can be found by typing its API name); label matches are listed first.
 
 It only reads; nothing in Salesforce is changed. Try it without an org: `python dev/dev_server.py --no-org`, then open
 <http://127.0.0.1:8765/tools/field-visibility/field-visibility.html?demo=1>.

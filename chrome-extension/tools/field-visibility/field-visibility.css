@@ -32,6 +32,7 @@
 .check.depends .state, .check.unsure .state { color: var(--warn); }
 .check.na .state { color: var(--muted); }
 .check p { margin: 6px 0 0; font-size: 14px; overflow-wrap: anywhere; }
+.check p.check-note { font-size: 13px; color: var(--muted); }
 .check ul { margin: 6px 0 0; padding-left: 20px; font-size: 14px; overflow-wrap: anywhere; }
 #todo { margin: 0; padding-left: 20px; max-width: 900px; }
 #todo li { margin: 6px 0; overflow-wrap: anywhere; }
