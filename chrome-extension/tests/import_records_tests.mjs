@@ -781,9 +781,14 @@ export async function run(test) {
     const t0 = Date.now(), api = demoApi({ slow: 60, fast: true, origin: "http://x.test" });
     await api.get("/sobjects/");
     assert.ok(Date.now() - t0 >= 55, "a read waits");
-    const t1 = Date.now(), quick = demoApi({ fast: true, origin: "http://x.test" });
-    await quick.get("/sobjects/");
-    assert.ok(Date.now() - t1 < 50);
+    // Count timers instead of reading the clock: a loaded machine can be slow, but only a demo that really waits sets a timer.
+    const realSetTimeout = globalThis.setTimeout, waits = [];
+    globalThis.setTimeout = (fn, ms, ...rest) => { if (ms > 0) waits.push(ms); return realSetTimeout(fn, ms, ...rest); };
+    try {
+      const quick = demoApi({ fast: true, origin: "http://x.test" });
+      await quick.get("/sobjects/");
+    } finally { globalThis.setTimeout = realSetTimeout; }
+    assert.deepEqual(waits, [], "a fast read sets no timer");
     const demo = read("tools/import-records/import-records-demo.js"), html = read("tools/import-records/import-records.html"), page = read("tools/import-records/import-records.js");
     assert.ok(/slowsave > 0\) await new Promise\(\(r\) => setTimeout\(r, slowsave\)\)/.test(demo) && /slow=1500/.test(demo) && /slowsave=2500/.test(demo));
     assert.ok(/slow=1500/.test(html) && /slowsave=2500/.test(html) && /params\.get\("slow"\)/.test(page) && /params\.get\("slowsave"\)/.test(page));
