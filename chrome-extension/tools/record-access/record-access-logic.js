@@ -134,6 +134,7 @@ export function causeInfo(code, objectApi) {
     case "Owner": return { kind: "owner", phrase: "Owned" };
     case "Manual": return { kind: "manual", phrase: "Shared manually" };
     case "Rule": return { kind: "rule", phrase: "Shared by a sharing rule" };
+    case "GuestRule": return { kind: "rule", phrase: "Shared by a guest user sharing rule" };
     case "Team": return { kind: "team", phrase: `Shared through the ${TEAM_WORD[objectApi] || "record team"}` };
     case "ImplicitChild": return { kind: "implicit", phrase: "Shared implicitly", why: "through access to a child record of this record" };
     case "ImplicitParent": return { kind: "implicit", phrase: "Shared implicitly", why: "through access to a related record (the parent of this record)" };
@@ -240,6 +241,7 @@ export function groupLabel(g, ctx) {
     case "Territory": return `territory '${n}'`;
     case "TerritoryAndSubordinates": return `territory '${n}' and the territories below it`;
     case "Organization": return "all internal users";
+    case "GuestUserGroup": return `the guest user of site '${n}'`;
     default: return `group '${n}' (type ${g.type})`;
   }
 }
@@ -252,7 +254,7 @@ function ruleTarget(g, ctx) {
   if (/^Role/.test(g.type)) { const a = ctx.roles.get(k(g.relatedId))?.apiName; return a ? { type: g.type, name: a } : null; }
   if (/^Territory/.test(g.type)) { const t = ctx.terrs.get(k(g.relatedId)); return t?.apiName ? { type: g.type, name: t.apiName, model: t.modelApi || "" } : null; }
   if (g.type === "Organization") return { type: g.type, name: "" };
-  if (g.type === "Regular" || g.type === "Queue") return g.developerName ? { type: g.type, name: g.developerName } : null;
+  if (g.type === "Regular" || g.type === "Queue" || g.type === "GuestUserGroup") return g.developerName ? { type: g.type, name: g.developerName } : null;
   return null;
 }
 
@@ -269,7 +271,7 @@ function ruleMatch(row, target, sc, ctx, toLabel) {
   const ow = sc ? ctx.facts.account?.owner : { kind: ctx.rec.ownerKind, id: ctx.rec.ownerId, roleId: ctx.rec.ownerRoleId, name: ctx.rec.ownerName };
   const owner = ow ? { kind: ow.kind || "user", id: ow.id, roleId: ow.roleId || null, name: ow.name || "", groupDev: ow.kind === "queue" ? ctx.groups.get(k(ow.id))?.developerName : null } : null;
   const env = {
-    owner, values: sh.values?.[objApi], describe: sh.describes?.[objApi], fromGroups: sh.fromGroups || {}, recordWord: sc ? "account" : "record",
+    owner, values: sh.values?.[objApi], unreadable: sh.unreadable?.[objApi] || [], describe: sh.describes?.[objApi], fromGroups: sh.fromGroups || {}, recordWord: sc ? "account" : "record",
     roleApi, roleChain: (id) => [k(id), ...above(ctx.roles, id)],
     nameOf: (type, api) => {
       const low = (/^Territory/.test(type) ? terrBare(api) : api).toLowerCase();
@@ -312,6 +314,7 @@ function computeReach(u, ctx) {
     else if (g.type === "Territory" && terrChain.get(rel) === rel) add(gk, { kind: "territory", territoryId: rel });
     else if (g.type === "TerritoryAndSubordinates" && terrChain.has(rel)) add(gk, { kind: "territory", territoryId: terrChain.get(rel) });
     else if (g.type === "Organization" && isInternal(u)) add(gk, { kind: "organization" });
+    else if (g.type === "GuestUserGroup" && rel === k(u.id)) add(gk, { kind: "guest" }); // a site's guest user is in the group named for them
   }
   const parents = new Map(); // member key -> [group key]
   for (const e of u.memberOf || []) {
@@ -350,6 +353,7 @@ function chainSteps(gk, u, name, via, ctx) {
     const rel = k(sg.relatedId);
     steps.push(rel === v.territoryId ? `${name} is assigned to territory '${ctx.terrName(rel)}'` : `${name} is assigned to territory '${ctx.terrName(v.territoryId)}', which is below '${ctx.terrName(rel)}'`);
   } else if (v.kind === "organization") steps.push(`${name} is an internal user`);
+  else if (v.kind === "guest") steps.push(`${name} is the guest user of site '${groupName(sg, ctx)}'`);
   return steps;
 }
 

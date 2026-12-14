@@ -1229,7 +1229,7 @@ wording, says "no matching rule found" and, on its own line, why and where to lo
 same group at another access level is listed too, never hidden. When several rules fit, none fits, or the one rule that fits says the record does not match, one more line says "The rule or the record may have changed since this share was made, or Salesforce may still be updating its shares." (once per route, also in the copied text; never on a clean single match or a "may match"). On those same outcomes the page also looks in the Setup Audit Trail (last 24 hours, one read) for a sharing recalculation that started and has no finish yet. If it finds one, that line is replaced by a specific one, for example "Salesforce started recalculating sharing rules for Account at 14:05 today and the Setup Audit Trail shows no finish yet, so its shares may still be catching up." Only recalculations for this record's object (or the account's), including its rules (also a rule that was deleted or renamed), or for the sharing rules the page looked at count. When the page cannot tell which one an entry is for, it still shows the line and says it could not tell. If the Audit Trail cannot be read, the old line stays and a note says so. Rules store picklist values by label and record types by name,
 and territories as "model.territory"; the page maps these through the object's field list and says "does not match" only when
 it is certain, otherwise "may match". Anything that cannot be
-worked out (a date compared by size, a territory owner, a group inside a group, a guest rule) is "may match" or "not
+worked out (a date compared by size, a territory owner, a group inside a group) is "may match" or "not
 checked", never stated as fact. This works for the record's own sharing rows and for the account's rows.
 The rules come from Salesforce's Metadata API, read only (type SharingRules; it changes nothing). This is the one request
 the extension makes that is not a plain GET: it is a fixed SOAP `readMetadata` request, only for allow-listed types, and only
@@ -1241,8 +1241,9 @@ group, to a role or group; criteria rules with not equal, less than, greater tha
 "1 AND 2", "1 OR 2" and "1 AND (2 OR 3)"; a criteria rule shared to a territory and the territories below it; the role-above
 route for Cases; and a user without Metadata API rights, who gets the note and "a sharing rule". Cannot exist: the `includes`
 operator (Salesforce refuses any sharing rule on a multi-select picklist field) and owner rules from a territory (refused in an
-org with Enterprise Territory Management). Seen live and not handled yet: guest user sharing rules (RowCause `GuestRule`); the
-page says it found no route. An unreadable rule field is not named, and a blank number gives "may match" (issue #228).
+org with Enterprise Territory Management). Guest user sharing rules (RowCause `GuestRule`) are explained like criteria rules: the site's guest user's route names the rule
+and says whether the record matches its criteria. A rule field you cannot read is named ("You cannot read the field ..."), and a blank
+number does not meet a "less than" or "greater than" rule.
 
 Not covered, and the page does not say it cannot exist: Experience Cloud sharing sets.
 

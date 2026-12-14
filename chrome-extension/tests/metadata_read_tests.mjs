@@ -151,7 +151,8 @@ export async function run(test) {
     assert.equal(terr.kind, "territory");
     assert.equal(terr.to[0].type, "TerritoryAndSubordinates");
     assert.equal(guest.kind, "guest");
-    assert.equal(guest.to[0].type, "other");
+    assert.equal(guest.to[0].type, "GuestUserGroup");
+    assert.equal(guest.to[0].name, "Site_Guest");
     // an answer for a name that does not exist, and one for an object with no rules
     assert.deepEqual(parseMetadataAnswer(WRAP('<records xsi:nil="true"/>'), 200), []);
     assert.deepEqual(parseSharingRules(parseMetadataAnswer(WRAP("<records xsi:type=\"SharingRules\"><fullName>Task</fullName></records>"), 200)), []);
