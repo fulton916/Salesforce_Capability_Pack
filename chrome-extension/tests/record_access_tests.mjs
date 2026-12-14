@@ -11,7 +11,8 @@ import path from "node:path";
 import { SfApi, SalesforceError } from "../shared/sfconn.js";
 import { recordIdFromUrl } from "../shared/recordid.js";
 import { looksLikeId, to18, explain, toPlainText, sfLabelFor, causeInfo, owdText, sfLevel, shareLevel, exactFirst, givesText } from "../tools/record-access/record-access-logic.js";
-import { terrBare, openRecalcs, recalcSentence, recalcWhen, recalcsForRoute } from "../tools/record-access/record-access-sharing.js";
+import { checkCriteria } from "../shared/criteria.js";
+import { terrBare, parseSharingRules, openRecalcs, recalcSentence, recalcWhen, recalcsForRoute } from "../tools/record-access/record-access-sharing.js";
 import { parseCriteria, checkRule, neededFields } from "../tools/record-access/record-access-rules.js";
 import { readRecordContext, readRecordAccess, readMemberRoles, readUserById, withRetry, withLimit, createReadCache, clearRecordFacts, MAX_IN_FLIGHT } from "../tools/record-access/record-access-read.js";
 
@@ -2587,7 +2588,7 @@ export async function run(test) {
   // ---------- which sharing rule? (issue 26) ----------
 
   const API = { [ID.top]: "Sales_Director", [ID.mid]: "UK_Manager", [ID.low]: "UK_Rep", [ID.other]: "France_Rep" };
-  const side = (tag, name) => ({ tag, name, type: { group: "Regular", role: "Role", roleAndSubordinates: "RoleAndSubordinates", roleAndSubordinatesInternal: "RoleAndSubordinatesInternal", territory: "Territory", territoryAndSubordinates: "TerritoryAndSubordinates", guestUser: "other" }[tag] });
+  const side = (tag, name) => ({ tag, name, type: { group: "Regular", role: "Role", roleAndSubordinates: "RoleAndSubordinates", roleAndSubordinatesInternal: "RoleAndSubordinatesInternal", territory: "Territory", territoryAndSubordinates: "TerritoryAndSubordinates", guestUser: "GuestUserGroup" }[tag] ?? "other" });
   const ownerRule = (devName, label, from, to, level = "Read", account = null) => ({ kind: "owner", devName, label, description: "", level, account, from: [from], to: [to], criteria: [], booleanFilter: "" });
   const critRule = (devName, label, to, criteria, level = "Read", booleanFilter = "", account = null) => ({ kind: "criteria", devName, label, description: "", level, account, from: [], to: [to], criteria, booleanFilter });
   const rulesFor = (obj, items, over = {}) => ({ rules: { [obj]: { read: true, error: "", items, ...over } }, values: {}, fromGroups: {} });
@@ -2735,13 +2736,120 @@ export async function run(test) {
     assert.equal(none[0], "Shared by a sharing rule with public group 'EMEA Sales' (no matching rule found)");
     assert.equal(none[1], "1 sharing rule read for Account, none shares with this group at this level. Look in Setup > Sharing Settings, under the Account sharing rules");
     assert.match(stepsOf(ruleFacts(rulesFor("Account", [])))[1], /^No sharing rules were found for Account/);
+    // a guest rule can never make a "Rule" row, so it is not listed as "not checked" there; a rule for another kind of group still is
     const guest = { kind: "guest", devName: "GR", label: "Guest rule", description: "", level: "Read", account: null, from: [], to: [side("guestUser", "Site_Guest")], criteria: [], booleanFilter: "" };
     const g = stepsOf(ruleFacts(rulesFor("Account", [guest])));
     assert.match(g[0], /no matching rule found/);
-    assert.match(g[3], /^Not checked: rule 'Guest rule' shares with guest users/);
+    assert.ok(!g.some((x) => /Not checked|guest/i.test(x)), g.join(" | "));
+    const mgr = { ...guest, kind: "owner", devName: "MR", label: "Manager rule", to: [side("managers", "")], from: [side("role", "UK_Rep")] };
+    assert.ok(stepsOf(ruleFacts(rulesFor("Account", [mgr]))).some((x) => /^Not checked: rule 'Manager rule' shares with managers, a kind of group this page does not match/.test(x)));
     // an Apex or manual row is never a rule
     const f = ruleFacts(rulesFor("Account", []), { shares: { available: true, rows: [{ who: ID.gEmea, level: "Read", cause: "Manual" }] } });
     assert.equal(stepsOf(f)[0], "Shared manually with public group 'EMEA Sales'");
+  });
+
+  // ---------- guest user sharing rules, an unreadable rule field, a blank number (issue 228) ----------
+
+  const GUEST_CRIT = [{ field: "ZZ_Code__c", op: "startsWith", value: "ZZGUEST" }];
+  const guestRule = (over = {}) => ({ kind: "guest", devName: "ZZ_Guest_Rule", label: "ZZ Guest Rule", description: "", level: "Read", account: null, from: [], to: [side("guestUser", "ZZ_Share_Site")], criteria: GUEST_CRIT, booleanFilter: "", ...over });
+  const ZZ_DESC = { fields: { zz_code__c: { name: "ZZ_Code__c", label: "ZZ Code", type: "string", picklist: [] }, zz_score__c: { name: "ZZ_Score__c", label: "ZZ Score", type: "double", picklist: [] } }, recordTypes: [] };
+  const ID_GUEST = "005000000000009AAA", ID_GGUEST = "00G000000000009AAA";
+  /** A record shared with a site's guest user by a guest rule (cause GuestRule, Read); the viewer is that guest user. */
+  const guestFacts = (sharing, over = {}) => facts({
+    shares: { available: true, rows: [{ who: ID.maria, level: "All", cause: "Owner" }, { who: ID_GGUEST, level: "Read", cause: "GuestRule" }] },
+    groups: [grpDev(ID_GGUEST, "GuestUserGroup", "ZZ_Share_Site", "ZZ_Share_Site", ID_GUEST)],
+    users: [user(ID_GUEST, "ZZ Share Site Site Guest User", { sf: SF_VIEW, userType: "Guest" })],
+    sharing, ...over,
+  });
+
+  await test("guest rules: the guest user's route names the guest rule, says its criteria match, and agrees with Salesforce (Read)", () => {
+    const f = guestFacts({ ...rulesFor("Account", [guestRule(), ownerRule("O", "Other", side("role", "UK_Rep"), TO_EMEA)]), values: { Account: { ZZ_Code__c: "ZZGUEST-1" } }, describes: { Account: ZZ_DESC } });
+    const res = explain(f);
+    const u = res.users[0];
+    const route = u.routes.find((r) => /guest/i.test(r.steps[0]));
+    assert.ok(route, JSON.stringify(u.routes.map((r) => r.steps)));
+    assert.equal(route.steps[0], "Shared by sharing rule 'ZZ Guest Rule': accounts where ZZ Code starts with ZZGUEST are shared with the guest user of site 'ZZ_Share_Site' (Read only)");
+    assert.equal(route.steps[1], "The record matches the rule's criteria (ZZ Code starts with ZZGUEST)");
+    assert.equal(route.steps[2], "ZZ Share Site Site Guest User is the guest user of site 'ZZ_Share_Site'");
+    assert.equal(route.access, "view");
+    assert.ok(!JSON.stringify(res).includes("does not match what Salesforce says"));
+    assert.ok(!route.steps.some((x) => /Not checked/.test(x)));
+    // the record does not match the criteria: the rule is ruled out, the headline says no rule found
+    const no = guestFacts({ ...rulesFor("Account", [guestRule()]), values: { Account: { ZZ_Code__c: "OTHER" } }, describes: { Account: ZZ_DESC } });
+    assert.match(explain(no).users[0].routes.find((r) => /guest/i.test(r.steps[0])).steps[0], /^Shared by a sharing rule with the guest user of site 'ZZ_Share_Site' \(no matching rule found\)/);
+    // a guest rule of another site does not fit this guest user
+    const other = guestFacts({ ...rulesFor("Account", [guestRule({ to: [side("guestUser", "ZZ_Other_Site")] })]), values: { Account: { ZZ_Code__c: "ZZGUEST-1" } }, describes: { Account: ZZ_DESC } });
+    assert.match(explain(other).users[0].routes.find((r) => /guest/i.test(r.steps[0])).steps[0], /no matching rule found/);
+    // causeInfo knows the cause
+    assert.deepEqual(causeInfo("GuestRule", "Account"), { kind: "rule", phrase: "Shared by a guest user sharing rule" });
+  });
+
+  await test("guest rules: a guest rule is read from the metadata (guestUser = the site's name) and never fits a Rule row", () => {
+    const node = (name, text = "", children = []) => ({ name, text, children });
+    const xmlRule = node("sharingGuestRules", "", [
+      node("fullName", "ZZ_Guest_Rule"), node("accessLevel", "Read"), node("label", "ZZ Guest Rule"),
+      node("sharedTo", "", [node("guestUser", "ZZ_Share_Site")]),
+      node("criteriaItems", "", [node("field", "ZZ_Code__c"), node("operation", "startsWith"), node("value", "ZZGUEST")]),
+    ]);
+    const [r] = parseSharingRules([node("records", "", [xmlRule])]);
+    assert.equal(r.kind, "guest");
+    assert.deepEqual(r.to, [{ tag: "guestUser", type: "GuestUserGroup", name: "ZZ_Share_Site" }]);
+    assert.deepEqual(r.criteria, GUEST_CRIT);
+    // Alice (not a guest) on an account with a Rule row: the guest rule is neither matched nor "not checked"
+    const st = stepsOf(ruleFacts(rulesFor("Account", [r, ownerRule("A", "Rule A", side("role", "UK_Rep"), TO_EMEA)])));
+    assert.match(st[0], /^Shared by sharing rule 'Rule A'/);
+    assert.ok(!st.some((x) => /Not checked|guest|ZZ Guest Rule/.test(x)), st.join(" | "));
+  });
+
+  await test("sharing rules: a rule field the viewer cannot read is named in words, with its label when known", () => {
+    const crit = [{ field: "ZZ_Score__c", op: "equals", value: "5" }];
+    const f = (describes) => ruleFacts({ ...rulesFor("Account", [critRule("C", "Criteria C", TO_EMEA, crit)]), values: { Account: {} }, unreadable: { Account: ["ZZ_Score__c"] }, describes: { Account: describes } });
+    const withLabel = stepsOf(f(ZZ_DESC));
+    assert.match(withLabel[1], /so it may match\. You cannot read the field 'ZZ Score' \(no field access, or a type of field that rules cannot be checked on\), so the page cannot say whether the record matches it$/);
+    const bare = stepsOf(f({ fields: {}, recordTypes: [] }));
+    assert.match(bare[1], /You cannot read the field 'ZZ_Score__c' \(/);
+    // a field the viewer can read is not blamed; an unreadable field no rule here uses is not named
+    const other = stepsOf(ruleFacts({ ...rulesFor("Account", [critRule("C", "Criteria C", TO_EMEA, crit)]), values: { Account: {} }, unreadable: { Account: ["ZZ_Other__c"] } }));
+    assert.ok(!other.some((x) => /You cannot read/.test(x)));
+  });
+
+  await test("sharing rules: the reader notes the criteria fields the viewer cannot read, and a GuestRule row makes it read the rules", async () => {
+    const xml = (inner) => `<?xml version="1.0"?><soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns="http://soap.sforce.com/2006/04/metadata"><soapenv:Body><readMetadataResponse><result><records><fullName>Account</fullName>${inner}</records></result></readMetadataResponse></soapenv:Body></soapenv:Envelope>`;
+    const rule = "<sharingGuestRules><fullName>ZZ_Guest_Rule</fullName><accessLevel>Read</accessLevel><label>ZZ Guest Rule</label><sharedTo><guestUser>ZZ_Share_Site</guestUser></sharedTo><criteriaItems><field>Name</field><operation>startsWith</operation><value>Con</value></criteriaItems><criteriaItems><field>ZZ_Score__c</field><operation>lessThan</operation><value>10</value></criteriaItems></sharingGuestRules>";
+    const o = fakeOrg({ meta: newMeta(xml(rule)) });
+    const orig = o.api.fetch;
+    // only a GuestRule row (no Rule row) on the account
+    o.api.fetch = async (u, op) => (/FROM AccountShare/.test(decodeURIComponent(u)) ? { ok: true, status: 200, text: async () => JSON.stringify({ done: true, totalSize: 2, records: [{ UserOrGroupId: ID.maria, AccountAccessLevel: "All", RowCause: "Owner" }, { UserOrGroupId: ID.gEmea, AccountAccessLevel: "Read", RowCause: "GuestRule" }] }) } : orig(u, op));
+    const f = await readRecordAccess(o.api, await readRecordContext(o.api, ID.rec), [{ id: ID.alice, name: "Alice Smith" }]);
+    assert.equal(o.meta.calls.length, 1, "a GuestRule row alone makes the page read the rules");
+    assert.equal(f.sharing.rules.Account.items[0].kind, "guest");
+    assert.deepEqual(f.sharing.values.Account, { Name: "Contoso (sample)" }, "the guest rule's readable field is read");
+    assert.deepEqual(f.sharing.unreadable.Account, ["ZZ_Score__c"], "ZZ_Score__c is not in the describe: named as unreadable");
+  });
+
+  await test("criteria: a blank number gives 'no' for less than / greater than only when asked; case routing keeps 'maybe'", () => {
+    const rule = (op, value = "10") => ({ criteria: [{ field: "ZZ_Score__c", op, value }], booleanFilter: "" });
+    const state = (op, v, opts, desc = ZZ_DESC) => checkCriteria(rule(op), { ZZ_Score__c: v }, desc, opts).state;
+    const on = { blankNumberIsNo: true };
+    for (const op of ["lessThan", "greaterThan"]) {
+      assert.equal(state(op, null, on), "no", `${op} on a blank number, opted in`);
+      assert.equal(state(op, null), "maybe", `${op} on a blank number, default (case routing)`);
+      assert.equal(state(op, null, {}), "maybe");
+    }
+    for (const op of ["lessOrEqual", "greaterOrEqual"]) assert.equal(state(op, null, on), "maybe", `${op} stays maybe`);
+    assert.equal(state("lessThan", "5", on), "yes", "a real number still compares");
+    assert.equal(state("greaterThan", "5", on), "no");
+    assert.equal(state("lessThan", undefined, on), "maybe", "a field that was not read is still maybe");
+    assert.equal(state("lessThan", null, on, { fields: {}, recordTypes: [] }), "maybe", "no describe: the type is unknown");
+    const text = { fields: { zz_score__c: { name: "ZZ_Score__c", label: "S", type: "string", picklist: [] } }, recordTypes: [] };
+    assert.equal(state("lessThan", null, on, text), "maybe", "a blank text is not a number");
+    const date = { fields: { zz_score__c: { name: "ZZ_Score__c", label: "S", type: "date", picklist: [] } }, recordTypes: [] };
+    assert.equal(state("lessThan", null, on, date), "maybe", "dates stay as they were");
+    // the record access page turns it on for a rule: a blank score rules the rule out
+    const lt = critRule("LT", "Less than 10", TO_EMEA, [{ field: "ZZ_Score__c", op: "lessThan", value: "10" }]);
+    const st = stepsOf(ruleFacts({ ...rulesFor("Account", [lt]), values: { Account: { ZZ_Score__c: null } }, describes: { Account: ZZ_DESC } }));
+    assert.equal(st[0], "Shared by a sharing rule with public group 'EMEA Sales' (no matching rule found)");
+    assert.ok(st.some((x) => /^Ruled out: |does not match the rule's criteria/.test(x)), st.join(" | "));
   });
 
   await test("sharing rules: the 'may have changed' sentence shows once on the uncertain outcomes only, not on a clean match or a may-match", () => {
