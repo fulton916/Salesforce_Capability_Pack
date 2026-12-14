@@ -1058,7 +1058,7 @@ export async function run(test) {
     assert.deepEqual(o.configs.map((c) => c.label), ['Email, "backlog"', "Chat routing", "Unused"].sort((a, b) => a.localeCompare(b)));
     const chat = o.configs.find((c) => c.label === "Chat routing");
     assert.deepEqual([chat.modelText, chat.priority, chat.capacityText, chat.timeoutText, chat.overflow], ["Most available", 1, "4.5 capacity units per item", "15 seconds", "none"]);
-    assert.deepEqual(chat.queues, [{ name: "Support Queue A", shownName: "Support Queue A", api: chat.queues[0].api, takesCases: true, takesText: "takes Cases" }]);
+    assert.deepEqual(chat.queues.map(({ hay, ...q }) => q), [{ name: "Support Queue A", shownName: "Support Queue A", api: chat.queues[0].api, takesCases: true, takesText: "takes Cases" }]);
     const email = o.configs.find((c) => c.api === "Email_Backlog");
     assert.equal(email.modelText, "NewModelX", "an unknown model is shown as given");
     assert.equal(email.capacityText, "25% of an agent's capacity per item");
@@ -1104,6 +1104,49 @@ export async function run(test) {
       for (const other of ["rules", "flows", "omni"].filter((x) => x !== part)) assert.notEqual(v[other].state, "unread", `${other} is unaffected by ${part}`);
       assert.equal(v[part].state, "unread");
     }
+  });
+
+  await test("all rules page: a search that fits a configuration only through its queues shows and exports only those queue lines (X of Y)", async () => {
+    const mk = (i, n, cfg) => ({ name: `Team ${n}`, apiName: `Team_${n}_Q`, configId: cfg, takesCases: i % 2 === 0 });
+    const names = ["Alpha", "Billing East", "Charlie", "Delta", "Echo", "Billing West"];
+    const facts = { omni: { available: true, read: true, queuesRead: true, caseQueuesRead: true,
+      configs: [{ id: "0Q0000000000001", label: "Live Chat", apiName: "Live_Chat", model: "LeastActive", priority: 1 }, { id: "0Q0000000000002", label: "Empty Config", apiName: "Empty_Config", model: "MostAvailable", priority: 2 }],
+      queues: names.map((n, i) => mk(i, n, "0Q0000000000001")) } };
+    const view = allView(facts);
+    const cfg = (v, api) => v.omni.configs.find((c) => c.api === api);
+    const csvQueues = (v) => csvRows(v).filter((r) => r[CSV_HEADER.indexOf("Section")] === "Omni-Channel routing");
+    // queue name: narrows, view says X of Y, CSV Note says so
+    const byName = filterAll(view, "billing");
+    assert.equal(byName.omni.configs.length, 1);
+    assert.deepEqual(cfg(byName, "Live_Chat").queues.map((q) => q.name), ["Team Billing East", "Team Billing West"]);
+    assert.deepEqual([cfg(byName, "Live_Chat").queuesShown, cfg(byName, "Live_Chat").queuesTotal], [2, 6]);
+    const rows = csvQueues(byName);
+    assert.equal(rows.length, 2);
+    assert.ok(rows.every((r) => r[NOTE_COL] === "Search kept 2 of 6 queues of this configuration"));
+    assert.equal(rows[0][CSV_HEADER.indexOf("Routing model")], "Least active", "configuration fields stay on the row");
+    // API name: same
+    const byApi = filterAll(view, "team_echo_q");
+    assert.deepEqual(cfg(byApi, "Live_Chat").queues.map((q) => q.name), ["Team Echo"]);
+    assert.equal(csvQueues(byApi)[0][NOTE_COL], "Search kept 1 of 6 queues of this configuration");
+    // configuration label: all queues, no note
+    const byLabel = filterAll(view, "live chat");
+    assert.equal(cfg(byLabel, "Live_Chat").queues.length, 6);
+    assert.ok(csvQueues(byLabel).every((r) => r[NOTE_COL] === ""));
+    // mixed words: config word + queue word
+    const mixed = filterAll(view, "live chat billing west");
+    assert.deepEqual(cfg(mixed, "Live_Chat").queues.map((q) => q.name), ["Team Billing West"]);
+    // a word that fits no queue and not the configuration drops the configuration
+    assert.equal(filterAll(view, "billing zzzz").omni.configs.length, 0);
+    assert.equal(filterAll(view, "live chat zzzz").omni.configs.length, 0);
+    // a configuration with no queues matches only on its own text
+    assert.equal(cfg(filterAll(view, "empty config"), "Empty_Config").queues.length, 0);
+    assert.equal(filterAll(view, "billing").omni.configs.some((c) => c.api === "Empty_Config"), false);
+    // empty search: unchanged, every queue, no note
+    const none = filterAll(view, "");
+    assert.equal(none.omni.configs.length, 2);
+    assert.equal(cfg(none, "Live_Chat").queues.length, 6);
+    assert.ok(csvQueues(none).filter((r) => r[CSV_HEADER.indexOf("Queue")]).every((r) => r[NOTE_COL] === ""));
+    assert.equal(byName.omni.countText, "Showing 1 of 2 routing configurations and 0 of 0 queues without one");
   });
 
   await test("all rules page: the search narrows all three lists by any visible text, any case, every word, with counts", async () => {

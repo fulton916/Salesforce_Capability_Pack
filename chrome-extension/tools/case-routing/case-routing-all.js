@@ -163,7 +163,7 @@ function drawOmni(o) {
         el("dt", { text: "Capacity" }), el("dd", { text: c.capacityText }),
         el("dt", { text: "Push timeout" }), el("dd", { text: c.timeoutText }),
         el("dt", { text: "Overflow assignee" }), el("dd", { text: c.overflow })),
-      c.queues.length ? el("div", {}, el("div", { class: "hint", text: "Queues that use it" }), ...c.queues.map((q) => el("div", { class: "qline", text: `${q.shownName}: ${q.takesText}` })))
+      c.queues.length ? el("div", {}, el("div", { class: "hint", text: c.queuesShown < c.queuesTotal ? `Queues that use it (${c.queuesShown} of ${c.queuesTotal}, only those that fit your search)` : "Queues that use it" }), ...c.queues.map((q) => el("div", { class: "qline", text: `${q.shownName}: ${q.takesText}` })))
         : el("div", { class: "hint", text: "No queue uses this configuration." })))));
   }
   if (o.totalNoConfig) {
@@ -185,7 +185,7 @@ function render() {
   $("#rules").replaceChildren(...drawRules(shown.rules).filter(Boolean));
   $("#flows").replaceChildren(...drawFlows(shown.flows).filter(Boolean));
   $("#omni").replaceChildren(...drawOmni(shown.omni).filter(Boolean));
-  $("#searchNote").textContent = shown.query.trim() ? "Only what fits every word you typed is shown, and only that goes into the CSV file. The note on how many flows were looked inside, and the flows left out, always go into the file. The words active and inactive match the status of a rule or flow, or the same word anywhere in its text (such as an inactive user); for a queue or routing configuration they match its text." : "Type words to narrow all three lists. Every word has to appear in an item, in any order.";
+  $("#searchNote").textContent = shown.query.trim() ? "Only what fits every word you typed is shown, and only that goes into the CSV file. The note on how many flows were looked inside, and the flows left out, always go into the file. The words active and inactive match the status of a rule or flow, or the same word anywhere in its text (such as an inactive user); for a queue or routing configuration they match its text. A routing configuration that fits only through some of its queues is shown with just those queues." : "Type words to narrow all three lists. Every word has to appear in an item, in any order.";
 }
 
 let typing = null;
