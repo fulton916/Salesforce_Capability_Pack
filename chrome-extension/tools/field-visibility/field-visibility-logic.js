@@ -29,18 +29,19 @@ export class PlainError extends Error {
 
 // ---------- the pick lists ----------
 
-/** Items whose label or API name match every typed word, best first: label starts with the text, a label word starts with it, then any other match. */
+/** Items whose label or API name match every typed word, best first: label starts with the text, a label word starts with it, label contains the text, every word is in the label, and last the ones found only through the API name. */
 export function matchList(items, text, limit = 100) {
   const words = lc(text).split(/\s+/).filter(Boolean);
   const all = items.map((it) => ({ it, label: lc(it.label), api: lc(it.api) }));
   const hits = all.filter((x) => words.every((w) => x.label.includes(w) || x.api.includes(w)));
   const rank = (x) => {
     const t = words.join(" ");
-    if (!t) return 3;
+    if (!t) return 0;
     if (x.label.startsWith(t)) return 0;
     if (words.every((w) => x.label.split(/[\s_]+/).some((p) => p.startsWith(w)))) return 1;
     if (x.label.includes(t)) return 2;
-    return 3;
+    if (words.every((w) => x.label.includes(w))) return 3;
+    return 4; // found only through the API name (for example a label in another language)
   };
   hits.sort((a, b) => rank(a) - rank(b) || a.label.localeCompare(b.label));
   return { items: hits.slice(0, limit).map((x) => x.it), total: hits.length };
@@ -516,8 +517,10 @@ export function analyze(facts) {
   const tech = technicalDetails(facts);
   const notes = [];
   if (facts.user?.isActive === false) notes.push(`${u} is not an active user, so they cannot sign in at all.`);
-  if (page.mode === "known" || page.mode === "unknown") notes.push("The Lightning page is worked out from the app the user used last. They may use other apps, which can have other pages.");
-  if (page.mode !== "unreadable") notes.push("Only the page for large screens (a desktop browser) is checked, not the phone or tablet page.");
+  // These two belong to the Lightning page check, so they sit on that row (and under it in the copy text), not in Notes.
+  checks.page.notes = [];
+  if (page.mode === "known" || page.mode === "unknown") checks.page.notes.push("The Lightning page is worked out from the app the user used last. They may use other apps, which can have other pages.");
+  if (page.mode !== "unreadable") checks.page.notes.push("Only the page for large screens (a desktop browser) is checked, not the phone or tablet page.");
   return { answer, headline, checks: ordered, todo, notes, tech, firstKey: first?.key || null, pageMode: page.mode };
 }
 
@@ -547,6 +550,7 @@ export function copyText(result, facts, { orgName = "", when = "" } = {}) {
   result.checks.forEach((c, i) => {
     lines.push(`${i + 1}. ${c.title}  [${STATE_WORDS[c.state]}]`, `   ${c.text}`);
     for (const l of c.lines) lines.push(`   - ${l}`);
+    for (const n of c.notes || []) lines.push(`   Note: ${n}`);
   });
   if (result.todo.length) { lines.push("", "What to change:"); for (const t of result.todo) lines.push(`- ${t}`); }
   if (result.notes.length) { lines.push("", "Notes:"); for (const n of result.notes) lines.push(`- ${n}`); }

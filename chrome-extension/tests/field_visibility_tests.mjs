@@ -346,10 +346,38 @@ export async function run(test) {
       allLayoutNone: { candidates: { state: "read", list: [] }, app: { state: "none" } },
       standard: { candidates: { state: "read", list: [pg([], true)] }, app: { state: "read", label: "App", source: "appDefault", type: "Default", content: "" } },
     };
-    for (const [mode, pages] of Object.entries(cases)) assert.ok(analyze({ ...base, pages }).notes.some((n) => note.test(n)), `note in mode ${mode}`);
+    const appNote = /worked out from the app the user used last/;
+    for (const [mode, pages] of Object.entries(cases)) {
+      const r = analyze({ ...base, pages });
+      const pn = r.checks[4].notes;
+      assert.ok(pn.some((n) => note.test(n)), `desktop note on the page check in mode ${mode}`);
+      assert.equal(pn.some((n) => appNote.test(n)), mode === "known" || mode === "unknown", `app note only where the app is used, mode ${mode}`);
+      assert.ok(!r.notes.some((n) => note.test(n) || appNote.test(n)), "not repeated in Notes");
+      const text = copyText(r, { user: base.user, object: base.object, field: base.field }, {});
+      assert.equal(text.split("Only the page for large screens").length - 1, 1, `copy text has the desktop note once, mode ${mode}`);
+      assert.equal(text.split("worked out from the app the user used last").length - 1, pn.length === 2 ? 1 : 0);
+    }
     const r = analyze({ ...base, pages: { candidates: { state: "unreadable", why: "x" }, app: { state: "none" } } });
     assert.equal(r.checks[4].state, "unsure");
-    assert.ok(!r.notes.some((n) => note.test(n)), "no page check was made, so no note");
+    assert.deepEqual(r.checks[4].notes, [], "no page check was made, so no notes");
+    assert.ok(!copyText(r, { user: base.user, object: base.object, field: base.field }, {}).includes("large screens"));
+  });
+
+  await test("field visibility: the pick list finds an API name when the label is different, and ranks label matches first", () => {
+    const items = [
+      { api: "SFTL_Market_Unit__c", label: "Unité de marché" },
+      { api: "Other__c", label: "Unit Market Notes" },
+      { api: "Market_Plan__c", label: "Market Unit Plan" },
+      { api: "Z__c", label: "Market" },
+    ];
+    assert.deepEqual(matchList(items, "SFTL_Market_Unit__c").items.map((x) => x.api), ["SFTL_Market_Unit__c"]);
+    assert.deepEqual(matchList(items, "market_unit").items.map((x) => x.api), ["SFTL_Market_Unit__c"]);
+    // "unit market": Other__c's label has every word but not as a phrase, so it ranks before the API-only hit
+    const r = matchList(items, "market unit").items.map((x) => x.api);
+    assert.deepEqual(r, ["Market_Plan__c", "Other__c", "SFTL_Market_Unit__c"].filter((a) => r.includes(a)));
+    assert.equal(r[r.length - 1], "SFTL_Market_Unit__c", "API-only match last");
+    assert.equal(matchList(items, "plan market").items.at(-1).api, "Market_Plan__c", "label match kept");
+    assert.equal(matchList(items, "market").items[0].api, "Z__c");
   });
 
   await test("field visibility: a check that only fails because object access is missing says so and does not add a second cause", async () => {

@@ -109,7 +109,7 @@ async function pickObject(o) {
     const d = await readObjectDetails(state.api, o.api);
     if (token !== state.objRun) return;
     state.details = d;
-    combos.field.disable(false, "Search for the field by name");
+    combos.field.disable(false, "Search for the field by label or API name");
     const select = $("#rtSelect");
     if (d.recordTypes.length) {
       select.replaceChildren(el("option", { value: "", text: "Choose a record type" }), ...d.recordTypes.map((r) => el("option", { value: r.id, text: r.isActive ? r.name : `${r.name} (inactive)` })));
@@ -168,9 +168,11 @@ function renderResult() {
   $("#checks").replaceChildren(...r.checks.map((c, i) => el("li", { class: `check ${c.state}` },
     el("h3", {}, `${i + 1}. ${c.title}`, el("span", { class: "state", text: STATE_WORDS[c.state] })),
     el("p", { text: c.text }),
-    c.lines.length ? el("ul", {}, c.lines.map((l) => el("li", { text: l }))) : null)));
+    c.lines.length ? el("ul", {}, c.lines.map((l) => el("li", { text: l }))) : null,
+    ...(c.notes || []).map((n) => el("p", { class: "check-note", text: n })))));
   $("#todoPanel").hidden = !r.todo.length;
   $("#todo").replaceChildren(...r.todo.map((t) => el("li", { text: t })));
+  $("#notesPanel").hidden = !r.notes.length && !r.tech.length;
   $("#notesTitle").textContent = `Notes (${r.notes.length})`;
   $("#notes").replaceChildren(...r.notes.map((n) => el("li", { text: n })));
   $("#techPanel").hidden = !r.tech.length;
