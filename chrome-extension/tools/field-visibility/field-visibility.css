@@ -1,0 +1,39 @@
+/* Copyright (c) 2026 Sean R Fulton. All rights reserved. No permission is granted to use, copy, modify,
+   or distribute this software without written permission. */
+/* Additions for the "Why can't this user see this field?" page. pack.css and user-picker.css (shared) come first. */
+.field { margin: 12px 0; max-width: 560px; }
+.field .combo input { width: 100%; }
+#rtSelect { padding: 8px 12px; font-size: 15px; min-width: 260px; max-width: 100%; }
+.psg-list li.none { color: var(--muted); cursor: default; }
+.psg-list .dev.api { font: 12px var(--mono); }
+.demo-hints { margin: 0; padding-left: 20px; font-size: 14px; }
+.demo-hints li { margin: 4px 0; }
+
+.hero { text-align: left; }
+.headline { font-size: 20px; font-weight: 600; margin: 0; overflow-wrap: anywhere; text-align: left; max-width: 900px; }
+.headline.hidden { color: var(--risk); }
+.headline.visible { color: var(--good); }
+.headline.unsure { color: var(--text); padding-left: 12px; border-left: 3px dashed var(--muted); }
+.resultactions { display: flex; gap: 12px; align-items: center; justify-content: flex-start; margin-top: 12px; }
+#copied { color: var(--good); font-size: 14px; }
+#copyFallback { margin-top: 12px; text-align: left; }
+#copyFallback textarea { width: 100%; font: 13px var(--mono); }
+
+.checks { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
+.check { display: block; border: 1px solid var(--line); border-left: 3px solid var(--muted); border-radius: var(--radius); padding: 8px 12px; }
+.check.shows { border-left-color: var(--good); }
+.check.hides { border-left-color: var(--risk); }
+.check.depends, .check.unsure { border-left-style: dashed; border-left-color: var(--warn); }
+.check.na { opacity: .85; }
+.check h3 { display: block; margin: 0; font-size: 16px; overflow-wrap: anywhere; }
+.check .state { display: inline-block; margin-left: 8px; font-size: 12px; font-weight: 600; padding: 0 8px; line-height: 20px; border: 1px solid currentColor; border-radius: var(--radius); }
+.check.shows .state { color: var(--good); }
+.check.hides .state { color: var(--risk); }
+.check.depends .state, .check.unsure .state { color: var(--warn); }
+.check.na .state { color: var(--muted); }
+.check p { margin: 6px 0 0; font-size: 14px; overflow-wrap: anywhere; }
+.check ul { margin: 6px 0 0; padding-left: 20px; font-size: 14px; overflow-wrap: anywhere; }
+#todo { margin: 0; padding-left: 20px; max-width: 900px; }
+#todo li { margin: 6px 0; overflow-wrap: anywhere; }
+details.notes details.tech { margin-top: 12px; font-size: 12px; }
+details.notes details.tech div { font-family: var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; margin-top: 4px; }
