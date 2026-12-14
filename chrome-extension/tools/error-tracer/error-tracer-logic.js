@@ -123,6 +123,44 @@ export function frameWords(frame) {
   return `${name}, line ${line}`;
 }
 
+/** Salesforce messages can carry a raw link tag. Keep the link text, drop the tag and the address. Text in, text out. */
+export function stripLinkTags(text) {
+  return String(text == null ? "" : text).replace(/<a\b[^>]*>([\s\S]*?)<\/a\s*>/gi, "$1");
+}
+
+/**
+ * Read the text of a VALIDATION_FORMULA event ("formula|Field=value, Field2=value"). Loose, never throws.
+ * A formula can hold "||" and run over several lines; the values come after the last single "|".
+ * When the split is unclear, the whole text is the formula.
+ */
+export function parseValidationFormula(text) {
+  const all = String(text == null ? "" : text);
+  let at = -1;
+  for (let i = all.length - 1; i >= 0; i--) {
+    if (all[i] === "|" && all[i - 1] !== "|" && all[i + 1] !== "|") { at = i; break; }
+  }
+  if (at > 0) {
+    const values = collapse(all.slice(at + 1));
+    const formula = collapse(all.slice(0, at));
+    if (formula && /^[\w.]+\s*=/.test(values)) return { formula, values };
+  }
+  return { formula: collapse(all), values: "" };
+}
+
+/** Extra lines for a card and the Copy text: the record, the rule's formula and the values it ran with. */
+export function detailLines(f) {
+  const out = [];
+  const id = f.recordId || (f.save && f.save.recordId) || null;
+  const obj = f.object || f.unitObject || "";
+  if (id) out.push(`Record: ${id}${obj ? ` (${obj})` : ""}`);
+  else if (f.recordNew) out.push(`Record: a new record that was not saved yet${obj ? ` (${obj})` : ""}`);
+  if (f.formula) out.push(`Rule formula: ${f.formula}`);
+  if (f.formulaValues) out.push(`Values when it ran: ${f.formulaValues}`);
+  return out;
+}
+
+const NO_RULE_MESSAGE = " The log does not include the rule\u2019s error message.";
+
 /** Split an error text into its message and the stack-trace frames. */
 function splitFrames(text) {
   const frames = [];
@@ -248,7 +286,7 @@ export function analyzeLog(text, meta = {}) {
           if (f.line == null) f.line = e.line;
           if (!f.dml) f.dml = e.dml;
           if (!f.unitObject) f.unitObject = e.unitObject;
-          if (!f.rule && e.rule) { f.rule = e.rule; f.object = e.object; f.recordId = e.recordId; }
+          if (!f.rule && e.rule) { f.rule = e.rule; f.object = e.object; f.recordId = e.recordId; f.recordNew = e.recordNew; f.formula = e.formula; f.formulaValues = e.formulaValues; }
           if (e.kind === "validation" && f.kind === "save") f.kind = "validation";
           f.start = Math.min(f.start, e.start);
           f.count = Math.max(f.count, 1);
@@ -263,7 +301,7 @@ export function analyzeLog(text, meta = {}) {
         if (v.absorbed || v.linked) continue;
         if (!v.rawMessage || collapse(save.message) === collapse(v.rawMessage)) {
           v.linked = true; v.absorbed = true;
-          f.rule = v.rule; f.object = v.object; f.recordId = v.recordId; f.kind = "validation";
+          f.rule = v.rule; f.object = v.object; f.recordId = v.recordId; f.recordNew = v.recordNew; f.formula = v.formula; f.formulaValues = v.formulaValues; f.kind = "validation";
           f.start = Math.min(f.start, v.start);
           break;
         }
@@ -295,23 +333,23 @@ export function analyzeLog(text, meta = {}) {
     if (f.kind === "limit") {
       const hint = (LIMIT_HINTS.find(([re]) => re.test(f.rawMessage)) || [])[1] || "The code went over a limit Salesforce sets for one request.";
       f.title = "A Salesforce limit was hit";
-      f.message = `${hint} Salesforce said: ${quoted(f.rawMessage.replace(/^System\.LimitException:\s*/, ""))}`;
+      f.message = stripLinkTags(`${hint} Salesforce said: ${quoted(f.rawMessage.replace(/^System\.LimitException:\s*/, ""))}`);
     } else if (f.kind === "validation" && f.save) {
       f.title = f.handled ? "A validation rule stopped a save" : "A validation rule stopped the save";
       if (!f.object && f.dml && f.dml.type) f.object = f.dml.type;
       if (!f.object && f.unitObject) f.object = f.unitObject;
-      f.message = `${f.rule ? `The rule \u201c${f.rule}\u201d` : "A validation rule"} refused the save${f.object ? ` of ${aKind(f.object)} record` : ""}${f.save.message ? `. The message was: \u201c${f.save.message}\u201d` : ""}${f.save.fields ? ` (field: ${f.save.fields})` : ""}${!f.save.fields && f.save.message && ENDS_STOP.test(f.save.message) ? "" : "."}`;
+      f.message = stripLinkTags(`${f.rule ? `The rule \u201c${f.rule}\u201d` : "A validation rule"} refused the save${f.object ? ` of ${aKind(f.object)} record` : ""}${f.save.message ? `. The message was: \u201c${f.save.message}\u201d` : ""}${f.save.fields ? ` (field: ${f.save.fields})` : ""}${!f.save.fields && f.save.message && ENDS_STOP.test(f.save.message) ? "" : "."}${f.save.message ? "" : NO_RULE_MESSAGE}`);
     } else if (f.kind === "save") {
       f.title = f.handled ? "A save failed" : "A save failed";
       const unitWhat = !what && f.unitObject && f.save && f.save.code === "FIELD_CUSTOM_VALIDATION_EXCEPTION" ? aKind(f.unitObject) : "";
       if (unitWhat) f.object = f.unitObject;
-      f.message = `${what ? `Saving ${what} failed. ` : unitWhat ? `Saving ${unitWhat} record failed. ` : ""}${f.save ? f.save.plain : `Salesforce said: ${quoted(f.rawMessage)}`}`;
+      f.message = stripLinkTags(`${what ? `Saving ${what} failed. ` : unitWhat ? `Saving ${unitWhat} record failed. ` : ""}${f.save ? f.save.plain : `Salesforce said: ${quoted(f.rawMessage)}`}`);
     } else {
       const cls = /^([A-Za-z_][\w.]*(?:Exception|Error)):\s*([\s\S]*)$/.exec(f.rawMessage);
       const short = cls ? cls[1].split(".").pop() : "";
       const hint = EXCEPTION_HINTS[short];
       f.title = f.handled ? "An error was raised in Apex" : "Apex code stopped with an error";
-      f.message = `${hint || (f.handled ? "The code raised an error." : "The code stopped with an error.")} Salesforce said: ${quoted(f.rawMessage)}`;
+      f.message = stripLinkTags(`${hint || (f.handled ? "The code raised an error." : "The code stopped with an error.")} Salesforce said: ${quoted(f.rawMessage)}`);
     }
   }
 
@@ -341,6 +379,14 @@ export function analyzeLog(text, meta = {}) {
       return;
     }
     const f = base(ev, "flow", fault);
+    // The flow unit's text goes back to the generic words when its interview ends, so a step error in the
+    // bulk phase would lose the flow's name. Name the flow only in the innermost flow unit.
+    if (flowName) {
+      const lo = Math.max(0, st.stack.length - 6);
+      for (let i = st.stack.length - 1; i >= lo; i--) {
+        if (st.stack[i].kind === "flow") { f.steps[i - lo] = `flow ${flowName}`; break; }
+      }
+    }
     f.rawMessage = message;
     f.flow = flowName || null;
     f.element = element;
@@ -357,7 +403,7 @@ export function analyzeLog(text, meta = {}) {
     f.title = f.handled ? "A flow step failed (the flow has a path for failures)" : "A flow failed";
     const nm = f.flow ? `The flow \u201c${f.flow}\u201d` : "A flow";
     const at = f.element ? ` at the step \u201c${f.element}\u201d${f.elementType ? ` (${words(f.elementType.replace(/^Flow/, ""))})` : ""}` : "";
-    f.message = `${nm} failed${at}. ${f.save ? f.save.plain : `Salesforce said: ${quoted(f.rawMessage)}`}`;
+    f.message = stripLinkTags(`${nm} failed${at}. ${f.save ? f.save.plain : `Salesforce said: ${quoted(f.rawMessage)}`}`);
   f.where = f.flow ? `Flow ${f.flow}${f.element ? `, step ${f.element}` : ""}` : (f.steps.length ? f.steps[f.steps.length - 1] : "");
     if (f.flow) f.flowPointer = flowPointer(f.flow);
   }
@@ -403,6 +449,14 @@ export function analyzeLog(text, meta = {}) {
         st.lastVal = null;
         break;
       }
+      case "VALIDATION_FORMULA": {
+        st.seen.add("VALIDATION");
+        try {
+          const r = parseValidationFormula(ev.extra ? `${ev.rest}\n${ev.extra.join("\n")}` : ev.rest);
+          if (st.rule) { st.rule.formula = r.formula; st.rule.values = r.values; }
+        } catch { /* read loosely */ }
+        break;
+      }
       case "VALIDATION_ERROR": {
         const msg = collapse(ev.extra ? `${ev.rest}\n${ev.extra.join("\n")}` : ev.rest);
         if (st.lastVal && !st.lastVal.rawMessage) { st.lastVal.rawMessage = msg; finishValidation(st.lastVal); }
@@ -418,6 +472,9 @@ export function analyzeLog(text, meta = {}) {
         f.ruleId = st.rule ? st.rule.id : null;
         f.object = (unit && unit.object) || (st.dml && st.dml.type) || null;
         f.recordId = unit && unit.recordId && unit.recordId !== "new" ? unit.recordId : null;
+        f.recordNew = !!(unit && unit.recordId === "new");
+        f.formula = (st.rule && st.rule.formula) || null;
+        f.formulaValues = (st.rule && st.rule.values) || null;
         f.rawMessage = st.pendingValMsg || "";
         st.pendingValMsg = null;
         const kept = add(f);
@@ -457,7 +514,7 @@ export function analyzeLog(text, meta = {}) {
 
   function finishValidation(f) {
     f.title = "A validation rule stopped the save";
-    f.message = `${f.rule ? `The rule \u201c${f.rule}\u201d` : "A validation rule"} refused the save${f.object ? ` of ${aKind(f.object)} record` : ""}${f.rawMessage ? `. The message was: \u201c${f.rawMessage}\u201d` : ""}${f.rawMessage && ENDS_STOP.test(f.rawMessage) ? "" : "."}`;
+    f.message = stripLinkTags(`${f.rule ? `The rule \u201c${f.rule}\u201d` : "A validation rule"} refused the save${f.object ? ` of ${aKind(f.object)} record` : ""}${f.rawMessage ? `. The message was: \u201c${f.rawMessage}\u201d` : ""}${f.rawMessage && ENDS_STOP.test(f.rawMessage) ? "" : "."}${f.rawMessage ? "" : NO_RULE_MESSAGE}`);
     f.where = `Validation rule ${f.rule || "(name not in the log)"}${f.object ? ` on ${f.object}` : ""}`;
   }
 
@@ -656,6 +713,7 @@ export function summaryText(analysis, meta = {}) {
     out.push(`${f.number}. ${f.title}`);
     out.push(`   ${f.message}`);
     if (f.where) out.push(`   Where: ${f.where}`);
+    for (const d of detailLines(f)) out.push(`   ${d}`);
     if (f.steps && f.steps.length) out.push(`   Running at the time: ${f.steps.join(" > ")}`);
     if (Number.isFinite(f.elapsedMs)) out.push(`   When: ${elapsedWords(f.elapsedMs)}`);
     if (f.count > 1) out.push(`   Raised ${f.count} times.`);
