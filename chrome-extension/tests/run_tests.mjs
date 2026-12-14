@@ -890,7 +890,7 @@ await test("filterRows and CSV follow differences-only and search", () => {
   assert.ok(s.length > 1 && s.slice(1).every((r) => /Annual/.test(r[2])));
   assert.ok(toRows(R, null, { diffOnly: true }).slice(1).every((r) => r[0] === "Summary" || r[4] !== "Same"));
   const kinds = toRows(R, "components").filter((r) => r[1] === "Removed by muting").map((r) => r[9]);
-  assert.ok(kinds.length && kinds.every((k) => ["Object", "Field", "System permission", "Custom permission", "Tab", "App or other access"].includes(k)), kinds.join());
+  assert.ok(kinds.length && kinds.every((k) => ["Object", "Field", "System permission", "Custom permission", "Tab", "App or other access", "Apex class", "Visualforce page", "App", "Connected app"].includes(k)), kinds.join());
 });
 
 await test("search treats punctuation as a separator", () => {

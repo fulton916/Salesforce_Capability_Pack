@@ -931,13 +931,13 @@ function summaryItemCell(r) {
  * "No access" where rights or settings are shown. `mark` ({ side, tint, extra, bold }) tints the cell of the group that has extra
  * (never the only sign: the Difference column says it too) and, for Objects and Fields, prints the extra rights in bold.
  */
-function access(v, sub = "", none = NO, mark = null, from = null) {
+function access(v, sub = "", none = NO, mark = null, from = null, noneSub = "") {
   const extra = sub ? el("span", { class: "sub", text: ` · ${sub}` }) : null;
   const src = fromLine(from);
   const tint = mark?.tint ? ` x-${mark.side}` : "";
   const bold = (text) => (mark?.tint && mark.bold ? el("span", { class: `xr xr-${mark.side}`, text }) : text);
   if (v === null || v === false || v === undefined || (Array.isArray(v) && !v.length) || v === "No access") {
-    return el("td", { class: `no${tint}`, text: none });
+    return el("td", { class: `no${tint}` }, none, noneSub ? el("span", { class: "sub", text: ` · ${noneSub}` }) : null);
   }
   if (v === true) return el("td", { class: `yes${tint}` }, YES, src);
   if (Array.isArray(v)) {
@@ -1017,7 +1017,7 @@ function columns(part) {
     case "fieldPermissions": // grouped under object headers, so no Object column
       return { head: [h("item", "Field"), headA, headB, diff], row: (r) => [itemCell(r), access(r.a, "", NONE, markOf(r, "a", true), r.aFrom), access(r.b, "", NONE, markOf(r, "b", true), r.bFrom), diffTd(r)] };
     case "setupAccess":
-      return { head: [h("type", "Type"), h("item", "Name"), headA, headB, diff], row: (r) => [el("td", { class: "grp", text: r.group }), itemCell(r), access(r.a, "", NO, markOf(r, "a"), r.aFrom), access(r.b, "", NO, markOf(r, "b"), r.bFrom), diffTd(r)] };
+      return { head: [h("type", "Type"), h("item", "Name"), headA, headB, diff], row: (r) => [el("td", { class: "grp", text: r.group }), itemCell(r), access(r.a, "", NO, markOf(r, "a"), r.aFrom, r.aSub), access(r.b, "", NO, markOf(r, "b"), r.bFrom, r.bSub), diffTd(r)] };
     case "components":
       if (part === "muted") {
         const may = (side) => (legacy[side] ? "not confirmed, older saved file" : "");
@@ -1027,7 +1027,7 @@ function columns(part) {
     default:
       return state.tab === "tabs"
         ? { head: [h("item", "Tab"), headA, headB, diff], row: (r) => [itemCell(r), access(r.a, "", NONE, markOf(r, "a"), r.aFrom), access(r.b, "", NONE, markOf(r, "b"), r.bFrom), diffTd(r)] }
-        : { head: [h("item", state.tab === "customPermissions" ? "Custom permission" : "Permission"), headA, headB, diff], row: (r) => [itemCell(r), access(r.a, "", NO, markOf(r, "a"), r.aFrom), access(r.b, "", NO, markOf(r, "b"), r.bFrom), diffTd(r)] };
+        : { head: [h("item", state.tab === "customPermissions" ? "Custom permission" : "Permission"), headA, headB, diff], row: (r) => [itemCell(r), access(r.a, "", NO, markOf(r, "a"), r.aFrom, r.aSub), access(r.b, "", NO, markOf(r, "b"), r.bFrom, r.bSub), diffTd(r)] };
   }
 }
 

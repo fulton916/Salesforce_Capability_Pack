@@ -437,7 +437,7 @@ export async function run(test) {
     const res = compareSnapshots(a, SB);
     const rows = res.sections.components.filter((r) => r.part === "muted" && r.key === "Shared_Name");
     assert.equal(rows.length, 2);
-    assert.deepEqual(rows.map((r) => r.kind).sort(), ["App or other access", "Custom permission"]);
+    assert.deepEqual(rows.map((r) => r.kind).sort(), ["Apex class", "Custom permission"]);
     assert.deepEqual(rows.map((r) => r.sKey).sort(), ["ApexClass|Shared_Name", "CustomPermission|Shared_Name"]);
     const one = oneGroup(a).sections.components.filter((r) => r.part === "muted" && r.key === "Shared_Name");
     assert.equal(one.length, 2);
