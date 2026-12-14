@@ -81,13 +81,14 @@ export function rulesView(facts) {
       const a = assigneeWords(e, r.assignees);
       return {
         n: e.n, words: w.words, formula: w.formula, assignee: a.text, kind: a.kind, found: a.found, template: e.template || "",
+        status: x.active ? "active" : "inactive",
         hay: searchable(x.name, x.active ? "Active" : "Inactive", `entry ${e.n}`, w.words, w.formula, a.text, a.kind, e.template),
       };
     });
     const emptyText = !x.entriesKnown
       ? `The entries could not be read${r.entriesError ? ` (${r.entriesError})` : ""}. Open the rule in Setup > Case Assignment Rules.`
       : entries.length ? "" : "This rule has no entries, so it assigns nothing.";
-    return { name: x.name, active: x.active, statusText: x.active ? "Active" : "Inactive", entries, emptyText, hay: searchable(x.name, x.active ? "Active" : "Inactive") };
+    return { name: x.name, active: x.active, statusText: x.active ? "Active" : "Inactive", entries, emptyText, status: x.active ? "active" : "inactive", hay: searchable(x.name, x.active ? "Active" : "Inactive") };
   });
   // The active rule first, then the others by name; entries keep the order Salesforce checks them in.
   rules.sort((a, b) => (a.active === b.active ? a.name.localeCompare(b.name) : a.active ? -1 : 1));
@@ -130,7 +131,7 @@ export function flowsAllView(facts) {
     const steps = [...(it.sets || []).map((s) => ({ ...stepParts(s.text), may: false, owner: s.owner ? ownerWords(s.owner, f.ownerNames) : "" })), ...(it.possible || []).map((s) => ({ ...stepParts(s.text), may: true }))];
     const trigger = flowTriggerWords(it);
     const name = it.label || it.apiName;
-    return { name, api: it.apiName, trigger, steps, hay: searchable(name, it.apiName, trigger, ...steps.flatMap((s) => [s.step, s.what, s.owner])) };
+    return { name, api: it.apiName, trigger, steps, status: "active", hay: searchable(name, it.apiName, "Active", trigger, ...steps.flatMap((s) => [s.step, s.what, s.owner])) };
   });
   const unreadable = (f.unreadable || []).map((u) => ({ label: u.label || u.apiName, api: u.apiName, isProcess: !!u.isProcess, why: "it could not be opened (for example a flow from an installed package)" }));
   const notOpened = (f.notOpened || []).map((u) => ({ label: u.label || u.apiName, api: u.apiName, isProcess: !!u.isProcess, why: `the page opens at most ${f.limit ?? "a fixed number of"} flows and this one was over that limit` }));
@@ -163,17 +164,21 @@ export function omniAllView(facts) {
   const queues = o.queuesRead === false ? [] : o.queues || [];
   if (o.queuesRead === false) notes.push(`The queues could not be read${o.queuesError ? ` (${o.queuesError})` : ""}, so the queues of each configuration are not shown.`);
   if (o.caseQueuesRead === false) notes.push(`Which queues take Cases could not be read${o.caseQueuesError ? ` (${o.caseQueuesError})` : ""}, so the lists do not say it.`);
+  // A label used by more than one queue is shown with the API name, so the queues can be told apart.
+  const labelCount = new Map();
+  for (const q of queues) { const k = lc(q.name || q.apiName); labelCount.set(k, (labelCount.get(k) || 0) + 1); }
+  const shownName = (q) => { const n = q.name || q.apiName; return q.apiName && labelCount.get(lc(n)) > 1 ? `${n} (${q.apiName})` : n; };
   const takes = (q) => (q.takesCases === true ? "takes Cases" : q.takesCases === false ? "does not take Cases" : "Cases: not known");
   const configs = (o.configs || []).map((c) => {
-    const qs = queues.filter((q) => q.configId && String(q.configId).slice(0, 15) === String(c.id).slice(0, 15)).map((q) => ({ name: q.name || q.apiName, takesCases: q.takesCases, takesText: takes(q) }))
+    const qs = queues.filter((q) => q.configId && String(q.configId).slice(0, 15) === String(c.id).slice(0, 15)).map((q) => ({ name: q.name || q.apiName, shownName: shownName(q), api: q.apiName || "", takesCases: q.takesCases, takesText: takes(q) }))
       .sort((a, b) => a.name.localeCompare(b.name));
     const overflow = c.overflow ? `${c.overflow.name || c.overflowId}${c.overflow.kind ? ` (${c.overflow.kind})` : ""}` : c.overflowId ? `${c.overflowId} (not found)` : "none";
     const x = { label: c.label || c.apiName, api: c.apiName, modelText: modelWords(c.model), priority: c.priority ?? "not set", capacityText: capacityWords(c.weight, c.percentage), timeoutText: timeoutWords(c.pushTimeout), overflow, queues: qs };
-    x.hay = searchable(x.label, x.api, x.modelText, c.model, `priority ${x.priority}`, x.capacityText, x.timeoutText, overflow, ...qs.map((q) => `${q.name} ${q.takesText}`));
+    x.hay = searchable(x.label, x.api, x.modelText, c.model, `priority ${x.priority}`, x.capacityText, x.timeoutText, overflow, ...qs.map((q) => `${q.name} ${q.api} ${q.takesText}`));
     return x;
   }).sort((a, b) => a.label.localeCompare(b.label));
   const noConfig = o.caseQueuesRead === false || o.queuesRead === false ? [] : queues.filter((q) => !q.configId && q.takesCases === true)
-    .map((q) => ({ name: q.name || q.apiName, api: q.apiName, hay: searchable(q.name, q.apiName, "takes Cases", "no routing configuration") })).sort((a, b) => a.name.localeCompare(b.name));
+    .map((q) => ({ name: q.name || q.apiName, shownName: shownName(q), api: q.apiName, hay: searchable(q.name, q.apiName, "takes Cases", "no routing configuration") })).sort((a, b) => a.name.localeCompare(b.name));
   const header = configs.length
     ? `${plural(configs.length, "routing configuration", "routing configurations")}. ${noConfig.length ? `${plural(noConfig.length, "queue that takes Cases has", "queues that take Cases have")} no routing configuration.` : "Every queue that takes Cases has a routing configuration."}`
     : `Omni-Channel is on, but this org has no routing configurations.${noConfig.length ? ` ${plural(noConfig.length, "queue that takes Cases has", "queues that take Cases have")} none.` : ""}`;
@@ -190,7 +195,16 @@ export function allView(facts) {
 // ---------- search ----------
 
 const terms = (q) => lc(q).split(/\s+/).filter(Boolean);
-const fits = (hay, ts) => ts.every((t) => hay.includes(t));
+const STATUS_WORDS = new Set(["active", "inactive"]);
+const hasWord = (hay, w) => new RegExp(`(?<![\\p{L}\\p{N}_])${w}(?![\\p{L}\\p{N}_])`, "u").test(hay);
+/** Every word must fit. For an item with a status (a rule, one of its entries, a flow) the words "active" and "inactive" fit when the status
+ *  equals the word OR the item's text contains the word as a WHOLE word (not next to a letter, digit or underscore). So "active" does not
+ *  find an inactive rule just because its text says "Inactive", but "inactive" finds an entry that assigns to "Name (inactive user)", or a
+ *  rule or flow named "Inactive ...". The other side of that: an inactive rule whose criteria text has the whole word "Active" (a value
+ *  "Active") is shown by "active"; that is accepted. An item with no status (a routing configuration, its queue line, or a queue) uses the
+ *  normal substring match, so a queue is never hidden by its own name ("active support" finds "Active Support Queue"). Any other word is
+ *  a substring of the item's text. */
+const fits = (item, ts) => ts.every((t) => (STATUS_WORDS.has(t) && item.status ? item.status === t || hasWord(item.hay, t) : item.hay.includes(t)));
 
 /** The view with only what fits the search words (every word must appear somewhere in the item, any case). Counts say "showing X of Y".
  *  An empty search returns everything. */
@@ -198,19 +212,20 @@ export function filterAll(view, query) {
   const ts = terms(query);
   const r = view.rules;
   const rules = ts.length
-    ? r.rules.filter((x) => x.entries.length ? x.entries.some((e) => fits(e.hay, ts)) : fits(x.hay, ts)).map((x) => ({ ...x, entries: x.entries.filter((e) => fits(e.hay, ts)) }))
+    ? r.rules.filter((x) => x.entries.length ? x.entries.some((e) => fits(e, ts)) : fits(x, ts)).map((x) => ({ ...x, entries: x.entries.filter((e) => fits(e, ts)) }))
     : r.rules;
   const f = view.flows;
-  const items = ts.length ? f.items.filter((i) => fits(i.hay, ts)) : f.items;
+  const items = ts.length ? f.items.filter((i) => fits(i, ts)) : f.items;
   const o = view.omni;
-  const configs = ts.length ? o.configs.filter((c) => fits(c.hay, ts)) : o.configs;
-  const noConfig = ts.length ? o.noConfig.filter((q) => fits(q.hay, ts)) : o.noConfig;
+  const configs = ts.length ? o.configs.filter((c) => fits(c, ts)) : o.configs;
+  const noConfig = ts.length ? o.noConfig.filter((q) => fits(q, ts)) : o.noConfig;
+  const noConfigText = ts.length ? `${noConfig.length} of ${o.totalNoConfig}` : String(o.totalNoConfig);
   const shownEntries = rules.reduce((n, x) => n + x.entries.length, 0);
   return {
     query: String(query || ""),
     rules: { ...r, rules, shown: shownEntries, countText: r.state === "found" ? `Showing ${shownEntries} of ${plural(r.total, "entry", "entries")}` : "" },
     flows: { ...f, items, shown: items.length, countText: f.state === "found" || f.state === "none" ? `Showing ${items.length} of ${plural(f.total, "flow", "flows")}` : "" },
-    omni: { ...o, configs, noConfig, shown: configs.length + noConfig.length, countText: o.state === "found" ? `Showing ${configs.length} of ${plural(o.totalConfigs, "routing configuration", "routing configurations")} and ${noConfig.length} of ${plural(o.totalNoConfig, "queue without one", "queues without one")}` : "" },
+    omni: { ...o, query: String(query || ""), configs, noConfig, noConfigText, shown: configs.length + noConfig.length, countText: o.state === "found" ? `Showing ${configs.length} of ${plural(o.totalConfigs, "routing configuration", "routing configurations")} and ${noConfig.length} of ${plural(o.totalNoConfig, "queue without one", "queues without one")}` : "" },
   };
 }
 
@@ -218,7 +233,7 @@ export function filterAll(view, query) {
 
 export const CSV_HEADER = [
   "Section", "Rule, flow or configuration", "Status", "Entry", "When it applies or runs", "Assigns to", "Assignee type", "Email template",
-  "Flow step", "What the step does", "Sets owner to", "Routing model", "Priority", "Capacity", "Push timeout", "Overflow assignee", "Queue", "Queue takes Cases", "Note",
+  "Flow step", "What the step does", "Sets owner to", "Routing model", "Priority", "Capacity", "Push timeout", "Overflow assignee", "Queue", "Queue API name", "Queue takes Cases", "Note",
 ];
 export const SECTION_RULES = "Case assignment rule entry";
 export const SECTION_FLOWS = "Flow that sets the case owner";
@@ -255,8 +270,8 @@ export function csvRows(shown) {
   for (const c of o.configs || []) {
     const base = { Section: SECTION_OMNI, "Rule, flow or configuration": c.label, "Routing model": c.modelText, Priority: c.priority, Capacity: c.capacityText, "Push timeout": c.timeoutText, "Overflow assignee": c.overflow };
     if (!c.queues.length) rows.push(row({ ...base, Note: "No queue uses this configuration" }));
-    for (const q of c.queues) rows.push(row({ ...base, Queue: q.name, "Queue takes Cases": q.takesCases === true ? "Yes" : q.takesCases === false ? "No" : "Not known" }));
+    for (const q of c.queues) rows.push(row({ ...base, Queue: q.name, "Queue API name": q.api, "Queue takes Cases": q.takesCases === true ? "Yes" : q.takesCases === false ? "No" : "Not known" }));
   }
-  for (const q of o.noConfig || []) rows.push(row({ Section: SECTION_OMNI, "Rule, flow or configuration": "(no routing configuration)", Queue: q.name, "Queue takes Cases": "Yes", Note: "Queue takes Cases but has no routing configuration" }));
+  for (const q of o.noConfig || []) rows.push(row({ Section: SECTION_OMNI, "Rule, flow or configuration": "(no routing configuration)", Queue: q.name, "Queue API name": q.api, "Queue takes Cases": "Yes", Note: "Queue takes Cases but has no routing configuration" }));
   return rows;
 }

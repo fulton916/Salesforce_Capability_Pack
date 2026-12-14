@@ -63,9 +63,9 @@
   "flows": {
     "read": true,
     "error": "",
-    "scanned": 3,
+    "scanned": 4,
     "limit": 4,
-    "eligible": 6,
+    "eligible": 7,
     "otherObject": 0,
     "otherActive": 9,
     "capped": true,
@@ -90,6 +90,11 @@
         "sets": [{ "text": "Assignment 'Pick the regional queue': sets OwnerId (written as $Record.OwnerId)", "owner": [{ "text": "the value of variable varQueueId", "ids": ["00G000000000001AAA"] }] }], "possible": []
       },
       {
+        "label": "Case: route by country", "apiName": "Case_Route_By_Country", "processType": "AutoLaunchedFlow", "triggerType": "RecordBeforeSave", "recordTriggerType": "Create",
+        "isProcess": false, "processTrigger": "",
+        "sets": [{ "text": "Assignment 'Assign the country queue': sets OwnerId (written as $Record.OwnerId)", "owner": [{ "text": "the Id of the record found by the Get Records step “Get Queue for Country”: a queue or group (Group) whose DeveloperName equals the value of Get Country Mapping (Country_Queue_Mapping__mdt) field Queue_Developer_Name__c", "ids": [] }] }], "possible": []
+      },
+      {
         "label": "Case: save after review", "apiName": "Case_Save_After_Review", "processType": "AutoLaunchedFlow", "triggerType": "RecordAfterSave", "recordTriggerType": "Update",
         "isProcess": false, "processTrigger": "",
         "sets": [], "possible": [{ "text": "Update records 'Save the case': saves a whole Case record, so it may set this field" }]
@@ -109,7 +114,10 @@
     "queues": [
       { "id": "00G000000000001AAA", "apiName": "support_queue_a", "name": "Support Queue A", "configId": "0Bx000000000001AAA", "takesCases": true },
       { "id": "00G000000000002AAA", "apiName": "support_queue_b", "name": "Support Queue B", "configId": "0Bx000000000002AAA", "takesCases": false },
-      { "id": "00G000000000005AAA", "apiName": "escalations_queue", "name": "Escalations Queue", "configId": "", "takesCases": true }
+      { "id": "00G000000000005AAA", "apiName": "escalations_queue", "name": "Escalations Queue", "configId": "", "takesCases": true },
+      { "id": "00G000000000011AAA", "apiName": "service_queue_de", "name": "Service Queue", "configId": "", "takesCases": true },
+      { "id": "00G000000000012AAA", "apiName": "service_queue_fr", "name": "Service Queue", "configId": "", "takesCases": true },
+      { "id": "00G000000000013AAA", "apiName": "support_queue_a_legacy", "name": "Support Queue A", "configId": "0Bx000000000001AAA", "takesCases": true }
     ],
     "caseQueuesRead": true,
     "caseQueuesError": ""

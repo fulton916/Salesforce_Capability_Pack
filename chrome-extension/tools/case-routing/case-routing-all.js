@@ -30,7 +30,7 @@ function el(tag, attrs = {}, ...children) {
   return n;
 }
 
-const state = { api: null, view: null, shown: null, flowCache: new Map() };
+const state = { api: null, view: null, shown: null, flowCache: new Map(), noConfigOpen: false };
 
 const carry = carryQuery(params);
 $("#oneCase").href = `case-routing.html${carry ? `?${carry}` : ""}`;
@@ -163,12 +163,17 @@ function drawOmni(o) {
         el("dt", { text: "Capacity" }), el("dd", { text: c.capacityText }),
         el("dt", { text: "Push timeout" }), el("dd", { text: c.timeoutText }),
         el("dt", { text: "Overflow assignee" }), el("dd", { text: c.overflow })),
-      c.queues.length ? el("div", {}, el("div", { class: "hint", text: "Queues that use it" }), ...c.queues.map((q) => el("div", { class: "qline", text: `${q.name}: ${q.takesText}` })))
+      c.queues.length ? el("div", {}, el("div", { class: "hint", text: "Queues that use it" }), ...c.queues.map((q) => el("div", { class: "qline", text: `${q.shownName}: ${q.takesText}` })))
         : el("div", { class: "hint", text: "No queue uses this configuration." })))));
   }
-  if (o.noConfig.length) {
-    nodes.push(el("h3", { text: "Queues that take Cases but have no routing configuration" }));
-    nodes.push(el("ul", { class: "omnilist" }, o.noConfig.map((q) => el("li", { text: q.name }))));
+  if (o.totalNoConfig) {
+    // Folded by default (the list can be long). A search opens it; a hand-opened list stays open when the page is drawn again.
+    const searching = !!o.query.trim();
+    const box = el("details", { class: "leftout", open: searching || state.noConfigOpen },
+      el("summary", { text: `Queues that take Cases but have no routing configuration (${o.noConfigText})` }),
+      o.noConfig.length ? el("ul", { class: "omnilist" }, o.noConfig.map((q) => el("li", { text: q.shownName }))) : el("p", { class: "hint", text: "None of them fit the words you typed." }));
+    box.addEventListener("toggle", () => { if (!$("#search").value.trim()) state.noConfigOpen = box.open; });
+    nodes.push(box);
   }
   for (const n of o.notes) nodes.push(el("p", { class: "hint", text: n }));
   return nodes;
@@ -180,7 +185,7 @@ function render() {
   $("#rules").replaceChildren(...drawRules(shown.rules).filter(Boolean));
   $("#flows").replaceChildren(...drawFlows(shown.flows).filter(Boolean));
   $("#omni").replaceChildren(...drawOmni(shown.omni).filter(Boolean));
-  $("#searchNote").textContent = shown.query.trim() ? "Only what fits every word you typed is shown, and only that goes into the CSV file." : "Type words to narrow all three lists. Every word has to appear in an item, in any order.";
+  $("#searchNote").textContent = shown.query.trim() ? "Only what fits every word you typed is shown, and only that goes into the CSV file. The note on how many flows were looked inside, and the flows left out, always go into the file. The words active and inactive match the status of a rule or flow, or the same word anywhere in its text (such as an inactive user); for a queue or routing configuration they match its text." : "Type words to narrow all three lists. Every word has to appear in an item, in any order.";
 }
 
 let typing = null;
