@@ -19,7 +19,7 @@ takes a pasted link or Id, which is also how the dev server is used).
   default; throws plain `Error`s) and `readRecordAccess(api, ctx, users)` (everything else; each area fails
   softly into `notes` / `warnings`). SELECT, COUNT and describe only.
 - `tools/record-access/record-access.js` — the page. `?host=`, `?dev=1`, `?demo=1`, plus `&record=`. Demo:
-  `http://127.0.0.1:8765/tools/record-access/record-access.html?demo=1` (`samples/record_access_demo.json`, made up).
+  `http://127.0.0.1:8780/tools/record-access/record-access.html?demo=1` (`samples/record_access_demo.json`, made up).
 - `tools/record-access/record-access-rules.js` — pure, tested: restriction and scoping rules. `parseCriteria(text, forUser)` (one or more
   `field op value` joined by AND, or all by OR; ops = != < <= > >=; value a quoted text, number, true/false/null or `$User.Field`; anything
   else, such as parentheses, IN, LIKE, mixed AND/OR, `Owner.Name` paths, is "too complex" and gives `ok: false` with a reason),

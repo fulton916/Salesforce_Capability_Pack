@@ -32,10 +32,11 @@ the result.
    edge cases the tests miss: empty input, very large orgs (thousands of fields), namespaced
    names, missing permissions, a group whose Status is not Updated.
 3. **The extension UI** (when the change touches `chrome-extension/`):
-   - Start your own dev server on a free port, for example 8766 or higher, unless the brief gives
-     one: `python chrome-extension/dev/dev_server.py --no-org --port 8766` (sample data), or
+   - Start your own dev server on a free port, for example 8781 or higher, unless the brief gives
+     one: `python chrome-extension/dev/dev_server.py --no-org --port 8781` (sample data), or
      `--target-org <alias>` only if the manager names an org. Stop only the server you started.
-     Never kill another process on 8765; another agent may be using it.
+     Never kill another process; another agent may be using it.
+     Ports 8765 (Project Command Center dashboard), 5173, 8766 and 8767 belong to other programs: never start a server on them. Before starting the dev server, check the port is free (`netstat -ano | grep :<port>`) and pass `--port` with another one if it is not. Never stop a process you did not start.
    - Open `http://127.0.0.1:<port>/tools/compare-groups/compare-groups.html?demo=1` (or `?dev=1` for the live org) in the
      browser pane. Use the page as a non-technical admin would: pick two groups with the search
      box, compare, open each tab, search, switch "Only differences / Everything", download.

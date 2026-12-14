@@ -126,4 +126,4 @@ CI (`.github/workflows/tests.yml`) runs every package's offline tests on each pu
 Python packages on Ubuntu with 3.10 and 3.12, plus Windows with 3.12 (UTF-8 mode off), all packages in each job; `chrome-extension` on Node 20. No org or secrets needed.
 
 Extension dev server: `python chrome-extension/dev/dev_server.py --no-org`, then
-`http://127.0.0.1:8765/tools/compare-groups/compare-groups.html?demo=1` (or `--target-org <alias>` with `?dev=1`).
+`http://127.0.0.1:8780/tools/compare-groups/compare-groups.html?demo=1` (or `--target-org <alias>` with `?dev=1`).

@@ -31,6 +31,29 @@ export async function run(test) {
     assert.ok(js.includes("setInterval") && js.includes("/__version"));
   });
 
+  await test("release: live reload target does not depend on the dev server port", async () => {
+    const { liveReloadTarget } = await import("../shared/livereload.js");
+    assert.equal(liveReloadTarget({ protocol: "http:", hostname: "127.0.0.1", port: "8771", unpacked: false }), "/__version");
+    assert.equal(liveReloadTarget({ protocol: "http:", hostname: "localhost", port: "9000", unpacked: true }), "/__version");
+    assert.equal(liveReloadTarget({ protocol: "chrome-extension:", hostname: "abc", port: "", unpacked: true }), "http://127.0.0.1:8780/__version");
+    assert.equal(liveReloadTarget({ protocol: "chrome-extension:", hostname: "abc", port: "", unpacked: false }), null);
+    assert.equal(liveReloadTarget({ protocol: "https:", hostname: "example.com", port: "", unpacked: false }), null);
+  });
+
+  await test("release: no file of the extension names port 8765 except to say it is the dashboard's", async () => {
+    const { readdirSync, statSync } = await import("node:fs");
+    const bad = [];
+    const walk = (d) => { for (const n of readdirSync(d)) {
+      if (n === "tests" || n === "node_modules" || n === ".git") continue;
+      const f = path.join(d, n);
+      if (statSync(f).isDirectory()) walk(f);
+      else if (/\.(js|mjs|py|md|html|json|css|yml)$/.test(n)) read(f).split("\n").forEach((l, i) => { if (l.includes("8765") && !/dashboard/i.test(l)) bad.push(`${f}:${i + 1}`); });
+    } };
+    walk(ext());
+    assert.deepEqual(bad, []);
+    assert.match(read(ext("dev/dev_server.py")), /"--port", type=int, default=8780/);
+  });
+
   await test("manifest: permissions are cookies, tabs and storage (no activeTab)", () => {
     const m = JSON.parse(read(ext("manifest.json")));
     assert.deepEqual(m.permissions, ["cookies", "tabs", "storage"]);

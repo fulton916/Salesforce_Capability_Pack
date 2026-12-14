@@ -33,7 +33,7 @@ CSV export with the tree in the cells. Links `shared/pack.css` and adds `hierarc
   list items. Show users: each row has a `.people` block filled in place (no re-render, no org call) when the
   field or the inactive box changes; users are cached per tree in a `WeakMap`, memory only; a failed user
   read is kept on the entry and shown as a message about users only (raw text in Notes). `?host=`, `?dev=1`, `?demo=1` as elsewhere. Demo:
-  `http://127.0.0.1:8765/tools/hierarchy/hierarchy.html?demo=1`.
+  `http://127.0.0.1:8780/tools/hierarchy/hierarchy.html?demo=1`.
 - Samples: `samples/hierarchy_territories.json`, `hierarchy_roles.json` (made-up, written
   by hand; `make_samples.py` does not rebuild them). Each has made-up users (`users` on the role file and on
   each model: `{id, nodeId, name, username, email, active}`; Ids like `005000000000001AAA`, example.com
