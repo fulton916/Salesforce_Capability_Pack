@@ -19,6 +19,7 @@ import {
 } from "../tools/case-routing/case-routing-logic.js";
 import { toCsv } from "../shared/csv.js";
 import { ALL_SCHEMA, carryQuery, modelWords, capacityWords, timeoutWords, rulesView, flowsAllView, omniAllView, allView, filterAll, csvRows, CSV_HEADER, RULE_ORDER_NOTE } from "../tools/case-routing/case-routing-all-logic.js";
+const NOTE_COL = CSV_HEADER.indexOf("Note");
 import { readAllAssignmentRules, readOmniConfigs, readAllRouting, templatesByRule } from "../tools/case-routing/case-routing-all-read.js";
 import { NO_MATCH_NOTE } from "../tools/case-routing/case-routing-logic.js";
 import { readCase, readOwnerHistory, readAssignmentRule, readEscalationRules, readFlowsSettingOwner, readOmni, readCaseRouting, MAX_FLOWS } from "../tools/case-routing/case-routing-read.js";
@@ -1022,7 +1023,7 @@ export async function run(test) {
     assert.equal(MAX_FLOWS - unreadable + f.leftOut.length, n + 1, "looked inside + left out = all active Case flows");
     // the left-out flows reach the Excel file too
     const rows = csvRows(filterAll(allView(facts), ""));
-    assert.equal(rows.filter((r) => /Not looked inside/.test(r[18])).length, 6);
+    assert.equal(rows.filter((r) => /Not looked inside/.test(r[NOTE_COL])).length, 6);
   });
 
   await test("all rules page: flows that look inside everything say so; a flow list that cannot be read fails alone", async () => {
@@ -1048,7 +1049,7 @@ export async function run(test) {
     assert.deepEqual(o.configs.map((c) => c.label), ['Email, "backlog"', "Chat routing", "Unused"].sort((a, b) => a.localeCompare(b)));
     const chat = o.configs.find((c) => c.label === "Chat routing");
     assert.deepEqual([chat.modelText, chat.priority, chat.capacityText, chat.timeoutText, chat.overflow], ["Most available", 1, "4.5 capacity units per item", "15 seconds", "none"]);
-    assert.deepEqual(chat.queues, [{ name: "Support Queue A", takesCases: true, takesText: "takes Cases" }]);
+    assert.deepEqual(chat.queues, [{ name: "Support Queue A", shownName: "Support Queue A", api: chat.queues[0].api, takesCases: true, takesText: "takes Cases" }]);
     const email = o.configs.find((c) => c.api === "Email_Backlog");
     assert.equal(email.modelText, "NewModelX", "an unknown model is shown as given");
     assert.equal(email.capacityText, "25% of an agent's capacity per item");
@@ -1159,7 +1160,7 @@ export async function run(test) {
     // a section that could not be read gets a row saying so
     const failed = csvRows(allView({ rules: { listRead: false, entriesRead: false, listError: "denied" }, flows: { read: false, error: "no" }, omni: { available: null, read: false, error: "x" } }));
     assert.equal(failed.slice(1).length, 3);
-    assert.ok(failed.slice(1).every((r) => r[18]));
+    assert.ok(failed.slice(1).every((r) => r[NOTE_COL]));
   });
 
   await test("all rules page: only GET and SELECT, plus the one fixed AssignmentRules read; every other request is a GET", async () => {
@@ -1264,7 +1265,7 @@ export async function run(test) {
     const f = flowsAllView(facts);
     assert.match(f.coverage, /may include Process Builder processes on other objects that were not opened/);
     const rows = csvRows(filterAll(allView(facts), ""));
-    const notes = rows.filter((r) => /^Not looked inside/.test(r[18])).map((r) => r[18]);
+    const notes = rows.filter((r) => /^Not looked inside/.test(r[NOTE_COL])).map((r) => r[NOTE_COL]);
     assert.ok(notes.length >= 3);
     assert.ok(notes.every((x) => /^Not looked inside: the page opens at most \d+ flows and this one was over that limit\.$/.test(x) || /^Not looked inside: it could not be opened/.test(x)), notes[0]);
     // no process left unopened: no such sentence
@@ -1284,16 +1285,168 @@ export async function run(test) {
     assert.ok(v.rules.rules[0].entries.some((e) => /logic: 1 AND \(2 OR 3\)/.test(e.words)));
     assert.ok(v.rules.rules[0].entries.some((e) => e.found === false));
     assert.ok(v.rules.rules.some((r) => !r.active && r.entries.length), "an inactive rule with an entry");
-    assert.equal(v.flows.items.length, 3);
-    assert.match(v.flows.coverage, /^Looked inside 3 of 6 active Case flows; 1 could not be looked inside; 2 not opened because of the limit of 4 flows\./);
+    assert.equal(v.flows.items.length, 4);
+    assert.match(v.flows.coverage, /^Looked inside 4 of 7 active Case flows; 1 could not be looked inside; 2 not opened because of the limit of 4 flows\./);
     assert.equal(v.flows.leftOut.length, 3);
     assert.match(v.flows.coverage, /may include Process Builder processes on other objects that were not opened/);
     assert.equal(v.flows.items.find((i) => i.api === "Case_Route_VIP").steps[0].owner, "Queue: Escalations Queue");
     assert.equal(v.flows.items.find((i) => i.api === "Case_Route_By_Region").steps[0].owner, "the value of variable varQueueId (Queue: Support Queue A)");
     assert.equal(v.omni.configs.length, 2);
-    assert.equal(v.omni.noConfig.length, 1);
-    assert.equal(demo.omni.queues.length, 3);
+    assert.equal(v.omni.noConfig.length, 3);
+    assert.equal(demo.omni.queues.length, 6);
+    // the demo shows the Get Records wording, and queues that share a label with their API names
+    assert.match(v.flows.items.find((i) => i.api === "Case_Route_By_Country").steps[0].owner, /^the Id of the record found by the Get Records step “Get Queue for Country”: a queue or group \(Group\) whose DeveloperName equals/);
+    assert.deepEqual(v.omni.noConfig.map((q) => q.shownName), ["Escalations Queue", "Service Queue (service_queue_de)", "Service Queue (service_queue_fr)"]);
+    assert.ok(v.omni.configs.find((c) => c.api === "Chat_Routing").queues.some((q) => q.shownName === "Support Queue A (support_queue_a_legacy)"));
     assert.ok(!JSON.stringify(demo).includes("my.salesforce.com"));
+  });
+
+
+  // ---------- issue 223: page polish ----------
+
+  const GET_QUEUE = { name: "Get_Queue", label: "Get Queue for Owner", object: "Group", filterLogic: "and", getFirstRecordOnly: true, storeOutputAutomatically: true,
+    filters: [{ field: "DeveloperName", operator: "EqualTo", value: { elementReference: "Get_Mapping.Queue_Developer_Name__c" } }] };
+  const GET_MAPPING = { name: "Get_Mapping", label: "Get Mapping Record", object: "Country_Queue__mdt", filters: [], filterLogic: "and" };
+  const lookupFlow = (ref, lookups) => ownerFlow(toOwner({ elementReference: ref }), { recordLookups: lookups });
+
+  await test("owner value: a Get Records step is put in plain words with its object and filters", async () => {
+    const r = await ownerOf(lookupFlow("Get_Queue.Id", [GET_QUEUE, GET_MAPPING]));
+    assert.equal(r.step.owner, "the Id of the record found by the Get Records step “Get Queue for Owner”: a queue or group (Group) whose DeveloperName equals the value of Get Mapping Record (Country_Queue__mdt) field Queue_Developer_Name__c");
+    assert.ok(!/the value of Get_Queue/.test(r.step.owner));
+  });
+
+  await test("owner value: a typed-in DeveloperName says the queue's API name; a typed-in Id is named; a single queue is never claimed otherwise", async () => {
+    const typed = { ...GET_QUEUE, filters: [{ field: "DeveloperName", operator: "EqualTo", value: { stringValue: "Billing_Queue" } }] };
+    assert.equal((await ownerOf(lookupFlow("Get_Queue.Id", [typed]))).step.owner, "the Id of the record found by the Get Records step “Get Queue for Owner”: a queue or group (Group) whose API name is “Billing_Queue”");
+    const byId = { ...GET_QUEUE, filters: [{ field: "Id", operator: "EqualTo", value: { stringValue: Q1 } }] };
+    const r = await ownerOf(lookupFlow("Get_Queue.Id", [byId]));
+    assert.equal(r.step.owner, `the Id of the record found by the Get Records step “Get Queue for Owner”: a queue or group (Group) whose Id equals “${Q1}” (Queue: Support Queue A)`);
+    const other = { ...GET_QUEUE, filters: [{ field: "Name", operator: "Contains", value: { stringValue: "Billing" } }] };
+    assert.match((await ownerOf(lookupFlow("Get_Queue.Id", [other]))).step.owner, /whose Name contains “Billing”$/);
+  });
+
+  await test("owner value: a lookup reached through the variable it stores into, another field than Id, two filters and custom logic", async () => {
+    const stored = { ...GET_QUEUE, name: "Find_Queue", storeOutputAutomatically: false, outputReference: "queueRec" };
+    const r = await ownerOf(lookupFlow("queueRec.Id", [stored, GET_MAPPING]));
+    assert.match(r.step.owner, /^the Id of the record found by the Get Records step “Get Queue for Owner”: a queue or group \(Group\) whose DeveloperName equals the value of Get Mapping Record/);
+    const field = await ownerOf(lookupFlow("Get_Queue.Email", [{ ...GET_QUEUE, object: "User", filters: [{ field: "Username", operator: "EqualTo", value: { stringValue: "a@example.com" } }] }]));
+    assert.equal(field.step.owner, "the field Email of the record found by the Get Records step “Get Queue for Owner”: a record of User whose Username equals “a@example.com”");
+    const two = { ...GET_QUEUE, filterLogic: "or", filters: [{ field: "Type", operator: "EqualTo", value: { stringValue: "Queue" } }, { field: "Name", operator: "StartsWith", value: { stringValue: "Sup" } }] };
+    assert.match((await ownerOf(lookupFlow("Get_Queue.Id", [two]))).step.owner, /whose Type equals “Queue” or Name starts with “Sup”$/);
+    const custom = { ...two, filterLogic: "1 AND (2 OR 3)", filters: [...two.filters, { field: "IsActive", operator: "EqualTo", value: { booleanValue: true } }] };
+    assert.match((await ownerOf(lookupFlow("Get_Queue.Id", [custom]))).step.owner, /\(1\) Type equals “Queue”; \(2\) Name starts with “Sup”; \(3\) IsActive equals true; filter logic as set in the flow: 1 AND \(2 OR 3\)$/);
+    const none = await ownerOf(lookupFlow("Get_Queue.Id", [{ ...GET_QUEUE, filters: [] }]));
+    assert.match(none.step.owner, /a queue or group \(Group\) \(no filter is shown in the flow\)$/);
+  });
+
+  await test("owner value: an unknown shape still falls back to the old wording and never throws", async () => {
+    assert.equal((await ownerOf(lookupFlow("Nobody.Id", [GET_QUEUE]))).step.owner, "the value of Nobody.Id");
+    const odd = await ownerOf(lookupFlow("Get_Queue.Id", [{ name: "Get_Queue", filters: "oops", filterLogic: 5 }]));
+    assert.ok(typeof odd.step.owner === "string" && odd.step.owner.length > 0);
+    assert.equal((await ownerOf(lookupFlow("Get_Queue.Id", [null, 7, "x"]))).step.owner, "the value of Get_Queue.Id");
+  });
+
+  await test("queue labels used twice show the API name on the page lists and in the CSV; the CSV always has a Queue API name column", async () => {
+    const facts = JSON.parse(read("samples/case_routing_all_demo.json"));
+    const view = allView(facts);
+    assert.deepEqual(view.omni.noConfig.map((q) => q.shownName), ["Escalations Queue", "Service Queue (service_queue_de)", "Service Queue (service_queue_fr)"], "a label used once is plain");
+    assert.deepEqual(view.omni.configs.find((c) => c.api === "Chat_Routing").queues.map((q) => q.shownName), ["Support Queue A (support_queue_a)", "Support Queue A (support_queue_a_legacy)"]);
+    assert.ok(CSV_HEADER.includes("Queue API name"));
+    const rows = csvRows(filterAll(view, ""));
+    const qa = CSV_HEADER.indexOf("Queue API name"), qn = CSV_HEADER.indexOf("Queue");
+    const queueRows = rows.slice(1).filter((r) => r[qn]);
+    assert.ok(queueRows.length > 0 && queueRows.every((r) => r[qa]), "every row with a queue has its API name, repeated label or not");
+    assert.ok(queueRows.some((r) => r[qn] === "Escalations Queue" && r[qa] === "escalations_queue"));
+    // search finds a queue by API name in a configuration's queue lines too
+    assert.equal(filterAll(view, "support_queue_a_legacy").omni.configs.length, 1);
+    assert.equal(filterAll(view, "service_queue_fr").omni.noConfig.length, 1);
+  });
+
+  await test("queues without a routing configuration: a searched list says X of Y and shows only the matching queues", () => {
+    const view = allView(JSON.parse(read("samples/case_routing_all_demo.json")));
+    assert.equal(filterAll(view, "").omni.noConfigText, "3");
+    const f = filterAll(view, "service");
+    assert.equal(f.omni.noConfigText, "2 of 3");
+    assert.deepEqual(f.omni.noConfig.map((q) => q.api), ["service_queue_de", "service_queue_fr"]);
+    assert.equal(filterAll(view, "zzzz").omni.noConfigText, "0 of 3");
+    assert.equal(filterAll(view, "zzzz").omni.totalNoConfig, 3, "the total stays so the page can still draw the folded list");
+  });
+
+  await test("queues without a routing configuration: the page folds the list, a search opens it, and a hand-opened list is kept", () => {
+    const js = read("tools/case-routing/case-routing-all.js");
+    assert.match(js, /el\("details", \{ class: "leftout", open: searching \|\| state\.noConfigOpen \}/);
+    assert.match(js, /addEventListener\("toggle"/);
+    assert.match(js, /Queues that take Cases but have no routing configuration \(\$\{o\.noConfigText\}\)/);
+  });
+
+  await test("search: the words active and inactive mean a rule's or flow's status, and other words still match as before", async () => {
+    const { api } = fakeOrg({ ...ALL_OPTS, flowDefs: [FLOW_DEF("A01")], flowMeta: { "301000000A01AAA": META_SETS_OWNER } });
+    const view = allView(await readAllRouting(api, { cache: new Map() }));
+    const names = (f) => f.rules.rules.map((r) => `${r.name}:${r.entries.length}`);
+    const active = filterAll(view, "active");
+    assert.ok(active.rules.rules.length > 0 && active.rules.rules.every((r) => r.active), "only active rules");
+    assert.equal(active.flows.shown, 1, "flows are active");
+    assert.ok(active.omni.configs.every((c) => c.hay.includes("active")), "a routing configuration has no status: it fits by its text only");
+    const inactive = filterAll(view, "inactive");
+    assert.ok(inactive.rules.rules.some((r) => !r.active), "inactive rules show");
+    assert.ok(inactive.rules.rules.filter((r) => r.active).every((r) => r.entries.every((e) => /(^|[^a-z0-9_])inactive([^a-z0-9_]|$)/.test(e.hay))), "an active rule shows only for entries whose text has the whole word inactive");
+    assert.equal(inactive.flows.shown, 0, "no flow is inactive");
+    assert.ok(inactive.rules.rules.some((r) => r.entries.length === 0), "the rule with no entries still shows");
+    assert.ok(inactive.rules.rules.some((r) => r.entries.length > 0), "an inactive rule's entries show");
+    assert.ok(active.rules.shown + inactive.rules.shown >= view.rules.total, `every entry is either active or inactive (${names(active)} / ${names(inactive)})`);
+    assert.equal(filterAll(view, "ACTIVE").flows.shown, 1, "any case");
+    assert.equal(filterAll(view, "active critical").rules.shown, filterAll(view, "critical").rules.rules.filter((r) => r.active).reduce((n, r) => n + r.entries.length, 0), "combined with another word");
+    assert.equal(filterAll(view, "actives").rules.shown, 0, "other words are substrings as before");
+    assert.ok(filterAll(view, "activ").rules.shown > 0, "a part of the word still matches by text");
+    // CSV status of a flow is Active, so the search finds it
+    assert.ok(csvRows(filterAll(view, "active")).some((r) => r[CSV_HEADER.indexOf("Section")] === "Flow that sets the case owner" && r[CSV_HEADER.indexOf("Status")] === "Active"));
+  });
+
+  await test("search: a status word also fits the whole word in an item's text (an inactive user), but never a part of another word", () => {
+    const entry = (hay) => ({ n: 1, hay: hay.toLowerCase(), status: "active" });
+    const rule = (name, active, entries) => ({ name, active, statusText: active ? "Active" : "Inactive", status: active ? "active" : "inactive", entries, hay: `${name} ${active ? "active" : "inactive"}`.toLowerCase() });
+    const rules = [
+      rule("Live Rule", true, [{ ...entry("Live Rule Active entry 1 Casey Agent (inactive user) User") }]),
+      rule("Old Rule", false, [{ ...entry("Old Rule Inactive entry 1 queue x"), status: "inactive" }]),
+      rule("Legacy Rule", false, [{ ...entry("Legacy Rule Inactive entry 1 Status equals Active"), status: "inactive" }]),
+    ];
+    const view = { rules: { rules, total: 3, state: "found" }, flows: { items: [], total: 0, state: "none" }, omni: { configs: [], noConfig: [], totalNoConfig: 0 } };
+    const names = (f) => f.rules.rules.map((r) => r.name);
+    assert.deepEqual(names(filterAll(view, "inactive")), ["Live Rule", "Old Rule", "Legacy Rule"], "inactive finds the (inactive user) entry of an active rule, and the inactive rules");
+    assert.equal(filterAll(view, "inactive").rules.rules[0].entries.length, 1);
+    assert.deepEqual(names(filterAll(view, "active")), ["Live Rule", "Legacy Rule"], "active hides the rule whose text has only Inactive; a whole word Active in criteria still shows (accepted)");
+    assert.deepEqual(names(filterAll(view, "inactive user")), ["Live Rule"], "combined with another word");
+  });
+
+  await test("search: a queue or configuration is never hidden by its own name or text containing active or inactive", () => {
+    const mk = (id, api, model) => ({ id, apiName: api, label: api, model, priority: 1 });
+    const facts = { omni: { available: true, read: true, caseQueuesRead: true, queuesRead: true,
+      configs: [mk("0Bx000000000001AAA", "Cfg_A", "MostAvailable"), mk("0Bx000000000002AAA", "Cfg_B", "LeastActive")],
+      queues: [
+        { name: "Active Support Queue", apiName: "Active_Support_Queue", configId: "0Bx000000000001AAA", takesCases: true },
+        { name: "Active Billing Queue", apiName: "Active_Billing_Queue", takesCases: true },
+        { name: "Other Queue", apiName: "Other_Queue", takesCases: true },
+      ] } };
+    const view = { rules: { rules: [], total: 0, state: "none" }, flows: { items: [], total: 0, state: "none" }, omni: omniAllView(facts) };
+    const r = filterAll(view, "active support");
+    assert.deepEqual(r.omni.configs.map((c) => c.label), ["Cfg_A"], "the configuration whose queue line is named so is found");
+    const r2 = filterAll(view, "active billing");
+    assert.deepEqual(r2.omni.noConfig.map((q) => q.name), ["Active Billing Queue"], "a queue with no configuration is found by its name");
+    assert.deepEqual(filterAll(view, "active").omni.noConfig.map((q) => q.name), ["Active Billing Queue"]);
+    assert.deepEqual(filterAll(view, "active").omni.configs.map((c) => c.label), ["Cfg_A", "Cfg_B"], "queue line name and Least active model both fit");
+    assert.equal(filterAll(view, "inactive").omni.shown, 0);
+  });
+
+  await test("CSV: a search that matches no flow still gives the flow coverage row and the left-out rows; the page hint says so", async () => {
+    const view = allView(JSON.parse(read("samples/case_routing_all_demo.json")));
+    const f = filterAll(view, "casey agent");
+    assert.equal(f.flows.shown, 0);
+    const rows = csvRows(f);
+    const flowRows = rows.filter((r) => r[0] === "Flow that sets the case owner");
+    assert.equal(flowRows.filter((r) => /^Looked inside 4 of 7/.test(r[NOTE_COL])).length, 1, "the coverage row");
+    assert.equal(flowRows.filter((r) => /^Not looked inside/.test(r[NOTE_COL])).length, 3, "the three left out");
+    assert.ok(!flowRows.some((r) => r[CSV_HEADER.indexOf("Flow step")]), "but no flow step rows");
+    assert.match(read("tools/case-routing/case-routing-all.js"), /The note on how many flows were looked inside, and the flows left out, always go into the file\./);
   });
 
   await test("all rules page: the case page links to it with the same host, demo and dev words; the page links back; it needs no menu entry", () => {

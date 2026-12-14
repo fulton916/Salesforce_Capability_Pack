@@ -212,6 +212,63 @@ function ownerValueNodes(meta, elementName) {
   return [];
 }
 
+const OPERATOR_WORDS = { EqualTo: "equals", NotEqualTo: "does not equal", GreaterThan: "is greater than", GreaterThanOrEqualTo: "is at least", LessThan: "is less than", LessThanOrEqualTo: "is at most",
+  Contains: "contains", StartsWith: "starts with", EndsWith: "ends with", IsNull: "is empty", In: "is one of" };
+
+/** A Get Records step found by its name, or by the variable it stores into (outputReference). */
+function findLookup(meta, head) {
+  const all = (meta.recordLookups || []).filter((x) => x && typeof x === "object");
+  return all.find((x) => lowName(x.name) === lowName(head)) || all.find((x) => x.outputReference && lowName(x.outputReference) === lowName(head)) || null;
+}
+const objectWords = (o) => (o === "Group" ? "a queue or group (Group)" : o ? `a record of ${o}` : "a record");
+
+/** One filter in words, and the typed-in Ids it names. A value that is another Get Records step's field is named plainly (one step deep). */
+function filterWords(meta, f, ids) {
+  const field = String(f.field || "a field");
+  const op = OPERATOR_WORDS[f.operator] || String(f.operator || "matches");
+  if (f.operator === "IsNull") return `${field} ${f.value?.booleanValue === false ? "is not empty" : "is empty"}`;
+  const v = f.value || {};
+  let val;
+  if (typeof v.stringValue === "string" && v.stringValue.trim()) {
+    const t = v.stringValue.trim();
+    if (OWNER_ID.test(t) && /^id$/i.test(field)) ids.push(t);
+    val = `“${t}”`;
+  } else if (typeof v.elementReference === "string" && v.elementReference.trim()) {
+    const r = v.elementReference.trim();
+    const dot = r.indexOf(".");
+    const other = dot > 0 ? findLookup(meta, r.slice(0, dot)) : null;
+    val = other ? `the value of ${other.label || other.name} (${other.object || "a record"}) field ${r.slice(dot + 1)}` : `the value of ${r}`;
+  } else if (v.booleanValue !== undefined && v.booleanValue !== null) val = String(v.booleanValue);
+  else if (v.numberValue !== undefined && v.numberValue !== null) val = String(v.numberValue);
+  else val = "a value the flow works out";
+  return `${field} ${op} ${val}`;
+}
+
+/** "<Step>.<Field>" (or "<variable the step stores into>.<Field>") from a Get Records step, in plain words, or null when it is not one. */
+function lookupEntryOf(meta, ref) {
+  const dot = ref.indexOf(".");
+  if (dot <= 0) return null;
+  const step = findLookup(meta, ref.slice(0, dot));
+  if (!step) return null;
+  const field = ref.slice(dot + 1).trim();
+  const ids = [];
+  const filters = (step.filters || []).filter((f) => f && typeof f === "object");
+  const logic = String(step.filterLogic || "and").trim();
+  let cond = "";
+  if (filters.length && !/^no[_ ]?conditions$/i.test(logic)) {
+    const parts = filters.map((f) => filterWords(meta, f, ids));
+    if (/^(and|or)$/i.test(logic)) cond = parts.join(` ${logic.toLowerCase()} `);
+    else cond = `${parts.map((p, i) => `(${i + 1}) ${p}`).join("; ")}; filter logic as set in the flow: ${logic}`;
+    const only = filters.length === 1 ? filters[0] : null;
+    const typed = only && typeof only.value?.stringValue === "string" ? only.value.stringValue.trim() : "";
+    if (step.object === "Group" && only && only.field === "DeveloperName" && only.operator === "EqualTo" && typed) cond = `API name is “${typed}”`;
+  }
+  const what = /^id$/i.test(field) ? "the Id" : `the field ${field}`;
+  const label = step.label || step.name;
+  const where = cond ? `${objectWords(step.object)} whose ${cond}` : `${objectWords(step.object)} (no filter is shown in the flow)`;
+  return { text: `${what} of the record found by the Get Records step “${label}”: ${where}`, ids: uniq(ids) };
+}
+
 /** What one value says, as a list of {text, ids}: `text` is plain words (empty for a typed-in Id), `ids` the user or queue Ids that
  *  can be named. A reference is followed one step (variable, constant, formula, label, a record's field); nothing is evaluated. */
 function ownerEntryOf(meta, value) {
@@ -232,6 +289,8 @@ function ownerEntryOf(meta, value) {
     return { text: `formula ${ref}${expr ? `: ${expr}` : ""}`, ids: uniq(expr.match(ID_IN_TEXT) || []) };
   }
   if (/^\$label\./i.test(ref)) return { text: `custom label ${ref.slice(7)} (its text is not read here)`, ids: [] };
+  const looked = lookupEntryOf(meta, ref);
+  if (looked) return looked;
   const variable = named("variables");
   if (variable) {
     // An Id the flow puts into the variable with a typed-in value, when there is one.
