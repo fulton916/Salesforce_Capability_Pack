@@ -22,7 +22,7 @@ const whoSignature = (w) => (w ? `${w.choice}|${w.person.id}|${w.person.username
 /**
  * `now` gives milliseconds (performance.now in the browser, injectable for tests). Use: `setSource(list)` (the same
  * array while it grows; another array starts over), `configure(who, filters)` after anything changed, then `step(ms)` until it
- * returns true. Results: `base` (the changes about the person, or the whole list), `shown`, `counts`, `people`.
+ * returns true. `configure(who, filters, {rank})`: rank false leaves the order alone. Results: `base` (the changes about the person, or the whole list), `shown`, `counts`, `people`.
  */
 export function createPipeline({ now = () => performance.now() } = {}) {
   let src = [];
@@ -37,6 +37,7 @@ export function createPipeline({ now = () => performance.now() } = {}) {
   let tally = createTally(emptyFilters());
   let doneB = 0;
   let filters = emptyFilters();
+  let rank = true;
 
   const resetA = () => {
     base = who ? [] : src;
@@ -47,7 +48,7 @@ export function createPipeline({ now = () => performance.now() } = {}) {
     resetB();
   };
   const resetB = () => {
-    tally = createTally(filters);
+    tally = createTally(filters, { rank });
     doneB = 0;
   };
 
@@ -55,10 +56,11 @@ export function createPipeline({ now = () => performance.now() } = {}) {
     setSource(list) {
       if (list !== src || list.length < doneA) { src = list; resetA(); }
     },
-    configure(newWho, newFilters) {
+    configure(newWho, newFilters, { rank: newRank = true } = {}) {
       filters = newFilters;
+      rank = newRank;
       const wk = whoSignature(newWho);
-      const fk = filterSignature(newFilters);
+      const fk = filterSignature(newFilters) + (newRank ? "" : "\u0004norank");
       if (wk !== whoKey) { who = newWho; whoKey = wk; filtersKey = fk; resetA(); } else if (fk !== filtersKey) { filtersKey = fk; resetB(); }
     },
     /** Works for about `budgetMs`. Returns true when everything in the list so far is done. */
@@ -96,6 +98,8 @@ export function createPipeline({ now = () => performance.now() } = {}) {
     get idle() { return doneA >= src.length && doneB >= base.length; },
     get base() { return base; },
     get shown() { return tally.shown; },
+    /** {together, apart} when the search has two or more words (the words together come first), else null. */
+    get groups() { return tally.groups; },
     get counts() { return tally.counts; },
     get parsed() { return tally.parsed; },
     /** The people in `base` ({id -> {id, name, username, label}}); built when asked, from the people seen so far. */
