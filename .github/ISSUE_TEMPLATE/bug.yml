@@ -27,6 +27,7 @@ body:
         - Page details for a ticket (extension)
         - Error Tracer: read a debug log (extension)
         - Where does a user get this permission? (extension)
+        - Why can't this user see this field? (extension)
         - Who has this permission? (extension)
         - Search the Setup Audit Trail (extension)
         - Why does this case have this owner? (extension)

@@ -1066,7 +1066,8 @@ export async function run(test) {
 
   await test("who-has: registered right after 'Where does a user get this permission?', as a normal tool, with its feedback label in the code and both issue forms", () => {
     const ids = TOOLS.map((t) => t.id);
-    assert.equal(ids[ids.indexOf("who-grants") + 1], "who-has");
+    assert.ok(ids.indexOf("who-has") > ids.indexOf("who-grants"), "who-has follows who-grants");
+    assert.deepEqual(ids.slice(ids.indexOf("who-grants"), ids.indexOf("who-has") + 1), ["who-grants", "field-visibility", "who-has"], "the permission tools stay together: who-grants, field-visibility, who-has");
     const t = TOOLS.find((x) => x.id === "who-has");
     assert.equal(t.page, "tools/who-has/who-has.html");
     assert.equal(t.title, "Who has this permission?");

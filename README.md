@@ -35,6 +35,7 @@ They use the Salesforce login you already have. They are read-only unless you tu
 - **Page details for a ticket**: copy who you are, which org and which page, to paste into a ticket.
 - **Error Tracer: read a debug log**: see what failed, where and for which user.
 - **Where does a user get this permission?**: find every profile, permission set and group that gives a user one permission.
+- **Why can't this user see this field?**: pick a user, an object, a record type and a field, and find the one thing that hides it (object access, field access, record type, page layout or Lightning page).
 - **Why can't this user log in?**: find out why a user cannot sign in (inactive, frozen, locked, login hours, IP address, verification) and what to do. With "Allow changes to Salesforce" on, it can also unfreeze or unlock that user.
 - **What breaks if this person leaves?**: before you deactivate someone, list what stops working (scheduled jobs, dashboards, integrations, approvals) and what needs a new owner (reports, queues, default owners, flows, open records). It lists what it did not check too.
 - **Who has this permission?**: list every active user who has one permission, and how each one gets it.
