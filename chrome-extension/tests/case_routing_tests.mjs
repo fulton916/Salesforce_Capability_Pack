@@ -17,6 +17,10 @@ import {
   parseCaseInput, caseNumberForms, pairHistory, historyView, parseAssignmentRules, entryFields, caseField, evaluateRule, ruleView,
   parseEscalationRules, escalationView, escalationTies, minutesWords, clockWords, flowTriggerWords, flowsView, omniView, explain, toPlainText, formatUtc, RULE_RUNS_NOTE, isAutomationUser,
 } from "../tools/case-routing/case-routing-logic.js";
+import { toCsv } from "../shared/csv.js";
+import { ALL_SCHEMA, carryQuery, modelWords, capacityWords, timeoutWords, rulesView, flowsAllView, omniAllView, allView, filterAll, csvRows, CSV_HEADER, RULE_ORDER_NOTE } from "../tools/case-routing/case-routing-all-logic.js";
+import { readAllAssignmentRules, readOmniConfigs, readAllRouting, templatesByRule } from "../tools/case-routing/case-routing-all-read.js";
+import { NO_MATCH_NOTE } from "../tools/case-routing/case-routing-logic.js";
 import { readCase, readOwnerHistory, readAssignmentRule, readEscalationRules, readFlowsSettingOwner, readOmni, readCaseRouting, MAX_FLOWS } from "../tools/case-routing/case-routing-read.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -99,6 +103,9 @@ function fakeOrg(o = {}) {
     if (has(/CaseNumber/)) { const m = /Id = '([^']+)'|CaseNumber IN \(([^)]*)\)/.exec(q); const nums = m[2] ? m[2].replace(/'/g, "").split(", ") : null; return D.cases.filter((c) => (m[1] ? c.Id === m[1] : nums.includes(c.CaseNumber))); }
     if (has(/FROM CaseHistory WHERE CaseId/)) return D.history.map((r) => ({ Field: r.field, OldValue: r.oldValue, NewValue: r.newValue, CreatedDate: r.at, CreatedById: r.byId, CreatedBy: { Name: r.by }, DataType: r.dataType }));
     if (has(/FROM CaseHistory WHERE Field IN/)) return D.anyOwnerHistory ? [{ Id: "017000000000001AAA" }] : [];
+    if (D.allQueues && has(/FROM Group WHERE Type = 'Queue'$/)) return D.allQueues;
+    if (D.queueSobject && has(/FROM QueueSobject/)) return D.queueSobject;
+    if (D.qrc && has(/FROM QueueRoutingConfig/)) return D.qrc;
     if (has(/QueueRoutingConfigId/)) return D.queues.filter((x) => q.includes(x.Id)).map((x) => ({ Id: x.Id, Name: x.Name, QueueRoutingConfigId: x.Id === Q1 ? "0Bx000000000001AAA" : null }));
     if (has(/FROM (User|Group) WHERE Id IN/)) return (has(/FROM User/) ? [U1, U2] : [Q1, Q2]).filter((i) => q.includes(i)).map((i) => ({ Id: i, Name: D.names[i] }));
     if (has(/FROM AssignmentRule/)) return D.ruleList;
@@ -918,6 +925,426 @@ export async function run(test) {
     assert.match(cr, /shared\/flow-scan\.js/);
   });
 
+  // ---------- the all-rules page ("See all case routing rules") ----------
+
+  const withTemplate = (xml, t) => xml.replace("</ruleEntry>", `<template>${t}</template></ruleEntry>`);
+  const ALL_RULES_XML = WRAP(
+    '<records xsi:type="AssignmentRules"><fullName>Case</fullName>' +
+    `<assignmentRule><fullName>Support Routing</fullName><active>true</active>${[
+      withTemplate(entryXml("support_queue_b", "Queue", [["Case.Priority", "equals", "Critical"]]), "unfiled$public/Critical_Assigned"),
+      entryXml("casey.agent@example.com", "User", [], "", "AND(ISPICKVAL(Origin, &quot;Web&quot;), Account.VIP__c)"),
+      entryXml("gone_queue", "Queue", [["Case.Origin", "equals", "Web"], ["Case.Type", "equals", "Problem"], ["Case.Type", "equals", "Question"]], "1 AND (2 OR 3)"),
+      entryXml("ghost@example.com", "User", [["Case.Origin", "equals", "Phone"]]),
+    ].join("")}</assignmentRule>` +
+    "<assignmentRule><fullName>Old Routing</fullName><active>false</active></assignmentRule>" +
+    `<assignmentRule><fullName>Zeta, "Quoted" Rule</fullName><active>false</active>${entryXml("sam.sample@example.com", "User", [["Case.Priority", "equals", "High"]])}</assignmentRule></records>`
+  );
+  const QRC = [
+    { Id: "0Bx000000000001AAA", DeveloperName: "Chat_Routing", MasterLabel: "Chat routing", RoutingModel: "MostAvailable", RoutingPriority: 1, CapacityWeight: 4.5, CapacityPercentage: null, PushTimeout: 15, OverflowAssigneeId: null },
+    { Id: "0Bx000000000002AAA", DeveloperName: "Email_Backlog", MasterLabel: "Email, \"backlog\"", RoutingModel: "NewModelX", RoutingPriority: 2, CapacityWeight: null, CapacityPercentage: 25, PushTimeout: null, OverflowAssigneeId: U2 },
+    { Id: "0Bx000000000003AAA", DeveloperName: "Unused_Config", MasterLabel: "Unused", RoutingModel: "LeastActive", RoutingPriority: 3, CapacityWeight: 1, CapacityPercentage: null, PushTimeout: 0, OverflowAssigneeId: null },
+  ];
+  const ALL_QUEUES = [
+    { Id: Q1, DeveloperName: "support_queue_a", Name: "Support Queue A", QueueRoutingConfigId: "0Bx000000000001AAA" },
+    { Id: Q2, DeveloperName: "support_queue_b", Name: "Support Queue B", QueueRoutingConfigId: "0Bx000000000002AAA" },
+    { Id: "00G000000000005AAA", DeveloperName: "escalations", Name: "Escalations Queue", QueueRoutingConfigId: null },
+    { Id: "00G000000000006AAA", DeveloperName: "billing", Name: "Billing Queue", QueueRoutingConfigId: null },
+  ];
+  const ALL_OPTS = { soap: ALL_RULES_XML, qrc: QRC, allQueues: ALL_QUEUES, queueSobject: [{ QueueId: Q1 }, { QueueId: "00G000000000005AAA" }] };
+
+  await test("all rules page: every case rule is listed, the active one first and marked, entries in order with plain criteria and assignees", async () => {
+    const { api } = fakeOrg(ALL_OPTS);
+    const facts = await readAllRouting(api, { cache: new Map() });
+    assert.equal(facts.schema, ALL_SCHEMA);
+    const v = rulesView(facts);
+    assert.equal(v.state, "found");
+    assert.deepEqual(v.rules.map((r) => [r.name, r.statusText]), [["Support Routing", "Active"], ["Old Routing", "Inactive"], ['Zeta, "Quoted" Rule', "Inactive"]]);
+    assert.equal(v.total, 5, "four entries and one more");
+    assert.equal(v.header, "3 case assignment rules (1 active, 2 inactive), 5 entries in all.");
+    assert.equal(v.note, RULE_ORDER_NOTE);
+    assert.ok(v.note.includes(NO_MATCH_NOTE) && /first one that matches decides/.test(v.note));
+    const [e1, e2, e3, e4] = v.rules[0].entries;
+    assert.deepEqual(v.rules[0].entries.map((e) => e.n), [1, 2, 3, 4]);
+    assert.equal(e1.words, "Priority equals Critical");
+    assert.equal(e1.assignee, "Support Queue B");
+    assert.equal(e1.kind, "Queue");
+    assert.equal(e1.template, "unfiled$public/Critical_Assigned");
+    assert.equal(e2.formula, 'AND(ISPICKVAL(Origin, "Web"), Account.VIP__c)', "a formula entry shows its formula as text");
+    assert.match(e2.words, /formula/i);
+    assert.equal(e2.assignee, "Casey Agent (inactive user)");
+    assert.match(e3.words, /Case Origin equals Web; .*Case Type equals Problem; .*Case Type equals Question \(logic: 1 AND \(2 OR 3\)\)/, "labels and the boolean filter");
+    assert.equal(e3.assignee, "gone_queue (not found)", "an unresolved queue is shown as written");
+    assert.equal(e3.found, false);
+    assert.equal(e4.assignee, "ghost@example.com (not found)");
+    assert.equal(e4.kind, "User");
+    const old = v.rules[1];
+    assert.equal(old.entries.length, 0);
+    assert.equal(old.emptyText, "This rule has no entries, so it assigns nothing.");
+    assert.equal(templatesByRule([]).x, undefined);
+  });
+
+  await test("all rules page: when the entries cannot be read the rules are still named, with the reason", async () => {
+    const { api } = fakeOrg({ soap: FAULT("INSUFFICIENT_ACCESS", "no access to rules") });
+    const facts = await readAllRouting(api, { cache: new Map() });
+    const v = rulesView(facts);
+    assert.equal(v.state, "found");
+    assert.deepEqual(v.rules.map((r) => [r.name, r.active]), [["Support Routing", true], ["Old Routing", false]]);
+    assert.match(v.rules[0].emptyText, /^The entries could not be read/);
+    const both = fakeOrg({ soap: FAULT("X", "no"), fail: { "FROM AssignmentRule": failing("denied", "INSUFFICIENT_ACCESS") } });
+    const failedFacts = await readAllRouting(both.api, { cache: new Map() });
+    const failed = rulesView(failedFacts);
+    assert.equal(failed.state, "failed");
+    assert.match(failed.header, /could not be read/);
+    assert.ok(failedFacts.warnings.length >= 2, "the raw text is kept for the technical details");
+  });
+
+  await test("all rules page: a flow list longer than the limit says 'looked inside X of Y' and names what was left out", async () => {
+    const n = MAX_FLOWS + 5;
+    const defs = Array.from({ length: n }, (_, i) => FLOW_DEF(String(i).padStart(3, "0")));
+    defs.push(FLOW_DEF("PKG", { ManageableState: "installed" }));
+    const meta = Object.fromEntries(defs.map((d) => [d.ActiveVersionId, META_NO_OWNER]));
+    meta[defs[0].ActiveVersionId] = META_SETS_OWNER;
+    const { api } = fakeOrg({ flowDefs: defs, flowMeta: meta });
+    const facts = await readAllRouting(api, { cache: new Map() });
+    const f = flowsAllView(facts);
+    assert.equal(facts.flows.eligible, n + 1);
+    assert.equal(f.state, "found");
+    assert.equal(f.items.length, 1);
+    assert.equal(f.items[0].steps[0].step, "Assignment 'Pick the queue'");
+    assert.equal(f.items[0].steps[0].what, "sets OwnerId (written as $Record.OwnerId)");
+    assert.equal(f.items[0].trigger, "Runs before a case is saved, when it is created");
+    const unreadable = f.leftOut.filter((l) => /could not be opened/.test(l.why)).length;
+    const notOpened = f.leftOut.filter((l) => /over that limit/.test(l.why)).length;
+    assert.equal(f.leftOut.length, 6, "every flow left out is named");
+    assert.equal(notOpened, 6 - unreadable);
+    assert.match(f.coverage, new RegExp(`^Looked inside ${MAX_FLOWS - unreadable} of ${n + 1} active Case flows; `));
+    assert.match(f.coverage, new RegExp(`${notOpened} not opened because of the limit of ${MAX_FLOWS} flows`));
+    assert.equal(MAX_FLOWS - unreadable + f.leftOut.length, n + 1, "looked inside + left out = all active Case flows");
+    // the left-out flows reach the Excel file too
+    const rows = csvRows(filterAll(allView(facts), ""));
+    assert.equal(rows.filter((r) => /Not looked inside/.test(r[18])).length, 6);
+  });
+
+  await test("all rules page: flows that look inside everything say so; a flow list that cannot be read fails alone", async () => {
+    const { api } = fakeOrg({ flowDefs: [FLOW_DEF("A01"), FLOW_DEF("B02")], flowMeta: { "301000000A01AAA": META_SETS_OWNER, "301000000B02AAA": META_NO_OWNER } });
+    const f = flowsAllView(await readAllRouting(api, { cache: new Map() }));
+    assert.match(f.coverage, /^Looked inside 2 of 2 active Case flows\.$/);
+    assert.equal(f.leftOut.length, 0);
+    assert.equal(f.header, "1 active flow has a step that sets the case owner.");
+    const bad = fakeOrg({ ...ALL_OPTS, fail: { "FROM FlowDefinitionView": failing("no flow access", "INSUFFICIENT_ACCESS") } });
+    const facts = await readAllRouting(bad.api, { cache: new Map() });
+    const view = allView(facts);
+    assert.equal(view.flows.state, "failed");
+    assert.match(view.flows.header, /could not be read \(no flow access\)/);
+    assert.equal(view.rules.state, "found", "the rules still work");
+    assert.equal(view.omni.state, "found", "Omni-Channel still works");
+  });
+
+  await test("all rules page: Omni-Channel configurations list model, priority, capacity, timeout, overflow and queues; queues with Cases and no configuration are listed", async () => {
+    const { api } = fakeOrg(ALL_OPTS);
+    const facts = await readAllRouting(api, { cache: new Map() });
+    const o = omniAllView(facts);
+    assert.equal(o.state, "found");
+    assert.deepEqual(o.configs.map((c) => c.label), ['Email, "backlog"', "Chat routing", "Unused"].sort((a, b) => a.localeCompare(b)));
+    const chat = o.configs.find((c) => c.label === "Chat routing");
+    assert.deepEqual([chat.modelText, chat.priority, chat.capacityText, chat.timeoutText, chat.overflow], ["Most available", 1, "4.5 capacity units per item", "15 seconds", "none"]);
+    assert.deepEqual(chat.queues, [{ name: "Support Queue A", takesCases: true, takesText: "takes Cases" }]);
+    const email = o.configs.find((c) => c.api === "Email_Backlog");
+    assert.equal(email.modelText, "NewModelX", "an unknown model is shown as given");
+    assert.equal(email.capacityText, "25% of an agent's capacity per item");
+    assert.equal(email.timeoutText, "not set");
+    assert.equal(email.overflow, "Sam Sample (user)");
+    assert.deepEqual(email.queues.map((q) => [q.name, q.takesText]), [["Support Queue B", "does not take Cases"]]);
+    assert.equal(o.configs.find((c) => c.label === "Unused").queues.length, 0);
+    assert.deepEqual(o.noConfig.map((q) => q.name), ["Escalations Queue"], "Billing does not take Cases, so it is not listed");
+    assert.equal(modelWords("LeastActive"), "Least active");
+    assert.equal(modelWords("ExternalRouting"), "External routing");
+    assert.equal(capacityWords(null, null), "not set");
+    assert.equal(timeoutWords(1), "1 second");
+  });
+
+  await test("all rules page: no Omni-Channel says so in one line; a queue read that fails leaves the configurations and says what is missing", async () => {
+    const { api } = fakeOrg({ sobjects: ["Case"] });
+    const off = omniAllView(await readAllRouting(api, { cache: new Map() }));
+    assert.equal(off.state, "off");
+    assert.equal(off.header, "Omni-Channel is not on in this org (its routing configurations are not there).");
+    const noQ = fakeOrg({ ...ALL_OPTS, fail: { "FROM Group WHERE Type = 'Queue'$": failing("no queue access", "INSUFFICIENT_ACCESS") } });
+    const o = omniAllView(await readAllRouting(noQ.api, { cache: new Map() }));
+    assert.equal(o.configs.length, 3);
+    assert.equal(o.noConfig.length, 0);
+    assert.match(o.notes.join(" "), /The queues could not be read \(no queue access\)/);
+    const noCases = fakeOrg({ ...ALL_OPTS, fail: { "FROM QueueSobject": failing("no access", "INSUFFICIENT_ACCESS") } });
+    const o2 = omniAllView(await readAllRouting(noCases.api, { cache: new Map() }));
+    assert.match(o2.notes.join(" "), /Which queues take Cases could not be read/);
+    assert.equal(o2.configs.find((c) => c.api === "Chat_Routing").queues[0].takesText, "Cases: not known");
+    const noCfg = fakeOrg({ ...ALL_OPTS, fail: { "FROM QueueRoutingConfig": failing("denied", "INSUFFICIENT_ACCESS") } });
+    const failedFacts = await readAllRouting(noCfg.api, { cache: new Map() });
+    assert.equal(omniAllView(failedFacts).state, "failed");
+    assert.equal(rulesView(failedFacts).state, "found", "the other sections still work");
+    const unread = omniAllView({});
+    assert.equal(unread.state, "unread");
+  });
+
+  await test("all rules page: each section fails alone, and the view still has the other two", async () => {
+    const { api } = fakeOrg({ ...ALL_OPTS, flowDefs: [FLOW_DEF("A01")], flowMeta: { "301000000A01AAA": META_SETS_OWNER } });
+    const facts = await readAllRouting(api, { cache: new Map() });
+    for (const part of ["rules", "flows", "omni"]) {
+      const broken = { ...facts, [part]: undefined };
+      const v = allView(broken);
+      for (const other of ["rules", "flows", "omni"].filter((x) => x !== part)) assert.notEqual(v[other].state, "unread", `${other} is unaffected by ${part}`);
+      assert.equal(v[part].state, "unread");
+    }
+  });
+
+  await test("all rules page: the search narrows all three lists by any visible text, any case, every word, with counts", async () => {
+    const { api } = fakeOrg({ ...ALL_OPTS, flowDefs: [FLOW_DEF("A01"), FLOW_DEF("B02", { Label: "Flow Other", ApiName: "Other_Flow" })], flowMeta: { "301000000A01AAA": META_SETS_OWNER, "301000000B02AAA": META_SETS_OWNER } });
+    const view = allView(await readAllRouting(api, { cache: new Map() }));
+    const all = filterAll(view, "");
+    assert.equal(all.rules.countText, "Showing 5 of 5 entries");
+    assert.equal(all.flows.countText, "Showing 2 of 2 flows");
+    assert.equal(all.omni.countText, "Showing 3 of 3 routing configurations and 1 of 1 queue without one");
+    const q = filterAll(view, "CASEY agent");
+    assert.equal(q.rules.countText, "Showing 1 of 5 entries");
+    assert.equal(q.rules.rules.length, 1);
+    assert.equal(q.omni.shown, 0);
+    assert.equal(q.flows.countText, "Showing 0 of 2 flows");
+    const dn = filterAll(view, "DOES NOT take cases");
+    assert.equal(dn.omni.configs.length, 1, "the configuration whose queue does not take Cases");
+    assert.equal(dn.omni.configs[0].api, "Email_Backlog");
+    assert.equal(dn.rules.shown, 0);
+    assert.equal(filterAll(view, "other_flow").flows.shown, 1, "a flow by its API name");
+    assert.equal(filterAll(view, "pick the queue").flows.shown, 2, "a flow by its step");
+    assert.equal(filterAll(view, "critical").rules.shown, 1, "criteria words");
+    assert.equal(filterAll(view, "GHOST@example.com").rules.shown, 1, "an assignee as written");
+    assert.equal(filterAll(view, "inactive draft").rules.shown, 0);
+    assert.equal(filterAll(view, "old routing").rules.rules[0].name, "Old Routing", "a rule with no entries is found by name");
+    assert.equal(filterAll(view, "escalations").omni.noConfig.length, 1);
+    assert.equal(filterAll(view, "most available").omni.configs.length, 1);
+    assert.equal(filterAll(view, "zzzz nothing").rules.rules.length, 0);
+    assert.equal(filterAll(view, "   ").rules.shown, 5, "blank words show everything");
+    // staying fast: 2,000 entries filter in well under a second
+    const big = { ...view, rules: { ...view.rules, rules: [{ ...view.rules.rules[0], entries: Array.from({ length: 2000 }, (_, i) => ({ ...view.rules.rules[0].entries[0], n: i + 1, hay: `rule entry ${i} priority queue` })) }], total: 2000 } };
+    const t0 = performance.now();
+    filterAll(big, "queue 19");
+    assert.ok(performance.now() - t0 < 500, `took ${performance.now() - t0} ms`);
+  });
+
+  await test("all rules page: the CSV has plain headers, a Section column first, one row per entry, flow step and configuration with queue, and only what is shown", async () => {
+    const { api } = fakeOrg({ ...ALL_OPTS, flowDefs: [FLOW_DEF("A01")], flowMeta: { "301000000A01AAA": META_SETS_OWNER } });
+    const view = allView(await readAllRouting(api, { cache: new Map() }));
+    const rows = csvRows(filterAll(view, ""));
+    assert.deepEqual(rows[0], CSV_HEADER);
+    assert.equal(rows[0][0], "Section");
+    assert.ok(rows.every((r) => r.length === CSV_HEADER.length));
+    const by = (s) => rows.slice(1).filter((r) => r[0] === s);
+    assert.equal(by("Case assignment rule entry").length, 5 + 1, "five entries and the rule with no entries");
+    assert.equal(by("Flow that sets the case owner").length, 2, "the one step, and the coverage line");
+    assert.equal(by("Omni-Channel routing").length, 3 + 1, "chat/A, email/B, unused (no queue), and the queue with no configuration");
+    const first = by("Case assignment rule entry")[0];
+    assert.deepEqual(first.slice(0, 8), ["Case assignment rule entry", "Support Routing", "Active", 1, "Priority equals Critical", "Support Queue B", "Queue", "unfiled$public/Critical_Assigned"]);
+    const formulaRow = by("Case assignment rule entry")[1];
+    assert.match(formulaRow[4], /^Formula: AND\(ISPICKVAL/);
+    // only what is shown goes into the file
+    const narrowed = csvRows(filterAll(view, "critical"));
+    assert.equal(narrowed.filter((r) => r[0] === "Case assignment rule entry").length, 1);
+    const text = toCsv(rows);
+    assert.ok(text.startsWith("\uFEFFSection,"), "BOM then the header");
+    assert.ok(text.includes('"Zeta, ""Quoted"" Rule"'), "commas and quotes are quoted");
+    assert.ok(text.includes('"Email, ""backlog"""'));
+    assert.ok(text.includes("\r\n"));
+    // a cell that starts like a formula is neutralised
+    const odd = csvRows({ rules: { state: "found", rules: [{ name: "=HYPERLINK(1)", statusText: "Active", entries: [{ n: 1, words: "x", formula: "", assignee: "@a", kind: "User", template: "", found: true }], emptyText: "" }] }, flows: { state: "none", items: [], leftOut: [], coverage: "" }, omni: { state: "off", header: "off", configs: [], noConfig: [] } });
+    const guarded = toCsv(odd);
+    assert.ok(guarded.includes("'=HYPERLINK(1)") && guarded.includes("'@a"));
+    // a section that could not be read gets a row saying so
+    const failed = csvRows(allView({ rules: { listRead: false, entriesRead: false, listError: "denied" }, flows: { read: false, error: "no" }, omni: { available: null, read: false, error: "x" } }));
+    assert.equal(failed.slice(1).length, 3);
+    assert.ok(failed.slice(1).every((r) => r[18]));
+  });
+
+  await test("all rules page: only GET and SELECT, plus the one fixed AssignmentRules read; every other request is a GET", async () => {
+    const { api, log } = fakeOrg({ ...ALL_OPTS, flowDefs: [FLOW_DEF("A01")], flowMeta: { "301000000A01AAA": META_SETS_OWNER } });
+    await readAllRouting(api, { cache: new Map() });
+    const writes = log.filter((l) => l.method !== "GET");
+    assert.equal(writes.length, 1, "only the Metadata read");
+    assert.ok(writes[0].url.includes("/services/Soap/m/"));
+    assert.match(writes[0].body, /<type>AssignmentRules<\/type>/);
+    assert.ok(!/EscalationRules|SharingRules/.test(writes[0].body));
+    for (const l of log.filter((x) => x.method === "GET" && x.url.includes("/query/"))) assert.match(decodeURIComponent(new URL(l.url).searchParams.get("q")), /^SELECT /);
+  });
+
+  // ---------- what a flow step sets the owner to ----------
+
+  const ownerFlow = (items, extra = {}) => ({ processType: "AutoLaunchedFlow", start: { object: "Case", triggerType: "RecordBeforeSave", recordTriggerType: "Create" }, ...extra,
+    assignments: [{ name: "Pick", label: "Pick the owner", assignmentItems: items }] });
+  const toOwner = (value) => [{ assignToReference: "$Record.OwnerId", operator: "Assign", value }];
+  const ownerOf = async (meta, o = {}) => {
+    const { api, log } = fakeOrg({ flowDefs: [FLOW_DEF("A01")], flowMeta: { "301000000A01AAA": meta }, ...o });
+    const facts = await readAllRouting(api, { cache: new Map() });
+    const view = flowsAllView(facts);
+    return { facts, view, log, step: view.items?.[0]?.steps?.[0] };
+  };
+
+  await test("owner value: a typed-in queue Id shows the queue name, a user Id the user name, an unknown Id says not found", async () => {
+    assert.equal((await ownerOf(ownerFlow(toOwner({ stringValue: Q1 })))).step.owner, "Queue: Support Queue A");
+    assert.equal((await ownerOf(ownerFlow(toOwner({ stringValue: U1 })))).step.owner, "User: Alex Example");
+    assert.equal((await ownerOf(ownerFlow(toOwner({ stringValue: "00G000000000099AAA" })))).step.owner, "00G000000000099AAA (not found)");
+    const upd = { processType: "AutoLaunchedFlow", start: { object: "Case", triggerType: "RecordAfterSave", recordTriggerType: "Update" },
+      recordUpdates: [{ name: "Upd", label: "Move it", inputReference: "$Record", inputAssignments: [{ field: "OwnerId", value: { stringValue: Q2 } }] }] };
+    assert.equal((await ownerOf(upd)).step.owner, "Queue: Support Queue B", "a record update that writes OwnerId is read too");
+  });
+
+  await test("owner value: a reference is shown plainly, and a typed-in Id behind a constant, formula or variable is named too", async () => {
+    const withVar = (await ownerOf(ownerFlow(toOwner({ elementReference: "varQueueId" }), { variables: [{ name: "varQueueId", dataType: "String" }] }))).step.owner;
+    assert.equal(withVar, "the value of variable varQueueId");
+    const assigned = ownerFlow(toOwner({ elementReference: "varQueueId" }), { variables: [{ name: "varQueueId", dataType: "String" }] });
+    assigned.assignments.unshift({ name: "Set", label: "Set queue", assignmentItems: [{ assignToReference: "varQueueId", operator: "Assign", value: { stringValue: Q1 } }] });
+    const via = await ownerOf(assigned);
+    assert.equal(via.view.items[0].steps.find((x) => /Pick/.test(x.step)).owner, "the value of variable varQueueId (Queue: Support Queue A)");
+    assert.equal((await ownerOf(ownerFlow(toOwner({ elementReference: "VIP_Queue" }), { constants: [{ name: "VIP_Queue", dataType: "String", value: { stringValue: Q2 } }] }))).step.owner, "constant VIP_Queue (Queue: Support Queue B)");
+    assert.equal((await ownerOf(ownerFlow(toOwner({ elementReference: "VIP_Queue_Formula" }), { formulas: [{ name: "VIP_Queue_Formula", dataType: "String", expression: `IF({!$Record.Priority} = "High", "${Q1}", "${Q2}")` }] }))).step.owner,
+      `formula VIP_Queue_Formula: IF({!$Record.Priority} = "High", "${Q1}", "${Q2}") (Queue: Support Queue A; Queue: Support Queue B)`);
+    assert.equal((await ownerOf(ownerFlow(toOwner({ elementReference: "$Label.Triage_Queue" })))).step.owner, "custom label Triage_Queue (its text is not read here)");
+    assert.equal((await ownerOf(ownerFlow(toOwner({ elementReference: "Get_Rule.OwnerId" })))).step.owner, "the value of Get_Rule.OwnerId");
+  });
+
+  await test("owner value: a value that cannot be worked out says so in plain words", async () => {
+    const upd = { processType: "AutoLaunchedFlow", start: { object: "Case", triggerType: "RecordAfterSave", recordTriggerType: "Update" },
+      recordUpdates: [{ name: "Upd", label: "Move it", inputReference: "$Record", inputAssignments: [{ field: "OwnerId", value: {} }] }] };
+    assert.equal((await ownerOf(upd)).step.owner, "the value is worked out while the flow runs, so this page cannot show it");
+  });
+
+  await test("owner value: reaches the search text and the CSV column, and names are read with SELECT by Id only", async () => {
+    const { facts, view, log } = await ownerOf(ownerFlow(toOwner({ stringValue: Q1 })));
+    assert.equal(filterAll(view.items ? allView(facts) : view, "support queue a").flows.items.length, 1, "searching the queue name finds the flow");
+    assert.equal(filterAll(allView(facts), "queue: support").flows.items.length, 1);
+    assert.equal(filterAll(allView(facts), "no such queue").flows.items.length, 0);
+    const rows = csvRows(filterAll(allView(facts), ""));
+    const col = CSV_HEADER.indexOf("Sets owner to");
+    assert.ok(col > 0);
+    assert.deepEqual(rows.filter((r) => r[0] === "Flow that sets the case owner" && r[col]).map((r) => r[col]), ["Queue: Support Queue A"]);
+    const names = log.filter((l) => /FROM%20(User|Group)%20WHERE%20Id%20IN|FROM\+(User|Group)\+WHERE\+Id\+IN|FROM (User|Group) WHERE Id IN/.test(decodeURIComponent(l.url)));
+    assert.ok(names.length >= 1 && names.every((l) => l.method === "GET"));
+    assert.ok(log.every((l) => l.method === "GET" || l.url.includes("/services/Soap/m/")));
+  });
+
+  await test("owner value: many Ids are looked up in chunks of 100 with no cap", async () => {
+    const ids = Array.from({ length: 230 }, (_, i) => `00G${String(i).padStart(12, "0")}AAA`);
+    const defs = ids.map((_, i) => FLOW_DEF(String(i).padStart(3, "0")));
+    const meta = Object.fromEntries(defs.map((d, i) => [d.ActiveVersionId, ownerFlow(toOwner({ stringValue: ids[i] }))]));
+    const { api, log } = fakeOrg({ flowDefs: defs.slice(0, MAX_FLOWS), flowMeta: meta });
+    const f = await readFlowsSettingOwner(api, { cache: new Map() }, []);
+    const queries = log.filter((l) => /FROM Group WHERE Id IN/.test(decodeURIComponent(l.url).replace(/\+/g, " ")));
+    assert.equal(f.items.length, MAX_FLOWS);
+    assert.equal(queries.length, 1, `${MAX_FLOWS} Ids fit in one chunk`);
+    const { readOwnerNames } = await import("../tools/case-routing/case-routing-read.js");
+    const seen = [];
+    await readOwnerNames({ query: async (q) => { seen.push((q.match(/'/g) || []).length / 2); return { records: [] }; } }, ids, []);
+    assert.deepEqual(seen, [100, 100, 30], "230 Ids, 3 chunks");
+  });
+
+  await test("flows reader: a flow that cannot be scanned is counted once, as not looked inside", async () => {
+    const throws = { processType: "AutoLaunchedFlow", start: { object: "Case", triggerType: "RecordBeforeSave", recordTriggerType: "Create" }, recordUpdates: [{ name: "Bad", label: "Bad", inputAssignments: [null] }] };
+    const { api } = fakeOrg({ flowDefs: [FLOW_DEF("A01"), FLOW_DEF("B02")], flowMeta: { "301000000A01AAA": throws, "301000000B02AAA": META_SETS_OWNER } });
+    const warnings = [];
+    const f = await readFlowsSettingOwner(api, { cache: new Map() }, warnings);
+    assert.equal(f.scanned, 1, "only the flow that was looked inside");
+    assert.deepEqual(f.unreadable.map((u) => u.apiName), ["Flow_A01"]);
+    assert.ok(warnings.some((w) => /Flow_A01/.test(w)));
+    assert.match(flowsAllView({ flows: f }).coverage, /^Looked inside 1 of 2 active Case flows; 1 could not be looked inside\./);
+  });
+
+  await test("all rules page: the coverage line says so when processes were not opened; the CSV note reads naturally", async () => {
+    const n = MAX_FLOWS + 3;
+    const defs = Array.from({ length: n }, (_, i) => i < MAX_FLOWS + 1 ? FLOW_DEF(String(i).padStart(3, "0")) : FLOW_DEF(String(i).padStart(3, "0"), { ProcessType: "Workflow", TriggerType: null, TriggerObjectOrEvent: null, TriggerObjectOrEventLabel: null }));
+    const meta = Object.fromEntries(defs.map((d) => [d.ActiveVersionId, META_NO_OWNER]));
+    const { api } = fakeOrg({ ...ALL_OPTS, flowDefs: defs, flowMeta: meta });
+    const facts = await readAllRouting(api, { cache: new Map() });
+    assert.deepEqual(facts.flows.notOpened.map((x) => x.isProcess), [false, true, true, true].slice(0, facts.flows.notOpened.length));
+    const f = flowsAllView(facts);
+    assert.match(f.coverage, /may include Process Builder processes on other objects that were not opened/);
+    const rows = csvRows(filterAll(allView(facts), ""));
+    const notes = rows.filter((r) => /^Not looked inside/.test(r[18])).map((r) => r[18]);
+    assert.ok(notes.length >= 3);
+    assert.ok(notes.every((x) => /^Not looked inside: the page opens at most \d+ flows and this one was over that limit\.$/.test(x) || /^Not looked inside: it could not be opened/.test(x)), notes[0]);
+    // no process left unopened: no such sentence
+    const { api: api2 } = fakeOrg({ ...ALL_OPTS, flowDefs: [FLOW_DEF("A01")], flowMeta: { "301000000A01AAA": META_NO_OWNER } });
+    assert.doesNotMatch(flowsAllView(await readAllRouting(api2, { cache: new Map() })).coverage, /Process Builder/);
+  });
+
+  await test("all rules page: demo sample matches the page's facts (2+ rules, a formula entry, a boolean filter, an inactive rule, flows X of Y, 2 configs, 3 queues)", () => {
+    const demo = JSON.parse(read("samples/case_routing_all_demo.json"));
+    assert.equal(demo.schema, ALL_SCHEMA);
+    const v = allView(demo);
+    assert.equal(v.rules.state, "found");
+    assert.equal(v.rules.rules[0].name, "Support Routing");
+    assert.equal(v.rules.rules[0].active, true);
+    assert.equal(v.rules.rules[0].entries.length, 5);
+    assert.ok(v.rules.rules[0].entries.some((e) => e.formula));
+    assert.ok(v.rules.rules[0].entries.some((e) => /logic: 1 AND \(2 OR 3\)/.test(e.words)));
+    assert.ok(v.rules.rules[0].entries.some((e) => e.found === false));
+    assert.ok(v.rules.rules.some((r) => !r.active && r.entries.length), "an inactive rule with an entry");
+    assert.equal(v.flows.items.length, 3);
+    assert.match(v.flows.coverage, /^Looked inside 3 of 6 active Case flows; 1 could not be looked inside; 2 not opened because of the limit of 4 flows\./);
+    assert.equal(v.flows.leftOut.length, 3);
+    assert.match(v.flows.coverage, /may include Process Builder processes on other objects that were not opened/);
+    assert.equal(v.flows.items.find((i) => i.api === "Case_Route_VIP").steps[0].owner, "Queue: Escalations Queue");
+    assert.equal(v.flows.items.find((i) => i.api === "Case_Route_By_Region").steps[0].owner, "the value of variable varQueueId (Queue: Support Queue A)");
+    assert.equal(v.omni.configs.length, 2);
+    assert.equal(v.omni.noConfig.length, 1);
+    assert.equal(demo.omni.queues.length, 3);
+    assert.ok(!JSON.stringify(demo).includes("my.salesforce.com"));
+  });
+
+  await test("all rules page: the case page links to it with the same host, demo and dev words; the page links back; it needs no menu entry", () => {
+    assert.equal(carryQuery(new URLSearchParams("host=acme.my.salesforce.com&record=500000000000001AAA")), "host=acme.my.salesforce.com");
+    assert.equal(carryQuery(new URLSearchParams("demo=1")), "demo=1");
+    assert.equal(carryQuery(new URLSearchParams("dev=1&record=x")), "dev=1");
+    assert.equal(carryQuery(new URLSearchParams("")), "");
+    assert.equal(carryQuery(new URLSearchParams("host=a b&demo")), "host=a%20b&demo=1");
+    const html = read("tools/case-routing/case-routing.html");
+    assert.ok(html.includes('id="allLink"') && html.includes("See all case routing rules"));
+    const page = read("tools/case-routing/case-routing.js");
+    assert.ok(page.includes("case-routing-all.html") && page.includes("carryQuery(params)"));
+    const all = read("tools/case-routing/case-routing-all.html");
+    assert.ok(all.includes("<title>All case routing rules</title>") && all.includes('id="feedback"') && all.includes("../../shared/pack.css") && all.includes('id="search"') && all.includes('id="csv"'));
+    assert.match(all, /Download what is shown as a CSV for Excel/);
+    const allJs = read("tools/case-routing/case-routing-all.js");
+    assert.ok(allJs.includes('$("#oneCase").href') && allJs.includes("carryQuery(params)"));
+    const fetches = [...allJs.matchAll(/fetch\(([^)]*)\)/g)].map((m) => m[1]);
+    assert.deepEqual(fetches, ['"../../samples/case_routing_all_demo.json"']);
+    for (const f of ["case-routing-all.html", "case-routing-all.js", "case-routing-all-logic.js", "case-routing-all-read.js", "case-routing-all.css"]) {
+      assert.ok(read("tools/case-routing", f).includes("Copyright (c) 2026 Sean R Fulton. All rights reserved."), `${f} licence comment`);
+    }
+    assert.ok(!TOOLS.some((t) => /case-routing-all/.test(t.page)), "the page has no menu entry of its own");
+  });
+
+  await test("guards: the all-rules files never write, never use innerHTML or storage, set no request method, and every query is a SELECT", () => {
+    const files = ["case-routing-all.js", "case-routing-all.html", "case-routing-all.css", "case-routing-all-logic.js", "case-routing-all-read.js"];
+    for (const f of files) {
+      const t = read("tools/case-routing", f);
+      for (const bad of ["innerHTML", "insertAdjacentHTML", "outerHTML", "localStorage", "sessionStorage", "chrome.storage", "document.write", "eval(", "new Function", "XMLHttpRequest", "sendBeacon"]) assert.ok(!t.includes(bad), `${f} uses ${bad}`);
+      if (/\.js$/.test(f)) {
+        const code = t.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:"'`])\/\/.*$/gm, "$1");
+        assert.ok(!/\bmethod\s*:/.test(code), `${f} sets a request method`);
+        assert.ok(!/["'](POST|PUT|PATCH|DELETE)["']/.test(code), `${f} names a write verb`);
+        assert.ok(!/\b(INSERT|UPSERT|DELETE|UNDELETE)\b|\bUPDATE\s+\w+\s+SET\b/.test(code.replace(/(["'`])(?:(?!\1)[^\\])*\1/gs, (s) => (/\bSELECT\b/.test(s) ? "" : s))), `${f} has a write statement`);
+      }
+      if (f !== "case-routing-all.js") assert.ok(!/fetch\(/.test(t), `${f} calls fetch`);
+    }
+    const reader = read("tools/case-routing/case-routing-all-read.js");
+    const queries = [...reader.matchAll(/api\.query\(\s*[`"']([^`"']{0,12})/g)];
+    assert.ok(queries.length >= 6);
+    for (const m of queries) assert.match(m[1], /^SELECT /, `a query that is not a SELECT: ${m[1]}`);
+    const readMeta = [...reader.matchAll(/readMetadata\(api, "([A-Za-z]+)"/g)].map((m) => m[1]);
+    assert.deepEqual(readMeta, ["AssignmentRules"], "the only Metadata read is the case assignment rules");
+    const page = read("tools/case-routing/case-routing-all.js");
+    assert.ok(!/\.innerText|\.append\(\s*`|\.insertAdjacent/.test(page));
+    assert.ok(!/sessionId/.test(page.replace(/sessionId: "dev"/, "")), "the page never touches the session id");
+    const logic = read("tools/case-routing/case-routing-all-logic.js");
+    assert.ok(!/(^|\n)\s*import .*sfconn|fetch\(|document\.|window\./.test(logic), "the logic is pure");
+  });
+
   // ---------- registration ----------
 
   await test("registered: the tool list, the menu button for a record, the feedback label and the page title agree", () => {
@@ -960,7 +1387,7 @@ export async function run(test) {
     const page = read("tools/case-routing/case-routing.js");
     assert.ok(!/\.innerText|\.append\(\s*`|\.insertAdjacent/.test(page));
     // no other file of this tool sends a request: the only way out is api.query/describe/describeGlobal and readMetadata
-    for (const f of readdirSync(ext("tools/case-routing"))) assert.ok(!/fetch\(/.test(read("tools/case-routing", f)) || f === "case-routing.js", `${f} calls fetch`);
+    for (const f of readdirSync(ext("tools/case-routing"))) assert.ok(!/fetch\(/.test(read("tools/case-routing", f)) || f === "case-routing.js" || f === "case-routing-all.js", `${f} calls fetch`);
   });
 
   await test("guards: the page's only fetch is its own demo sample", () => {

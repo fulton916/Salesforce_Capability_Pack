@@ -740,7 +740,17 @@ the entries of the Case assignment rule and of the Case escalation rule. The ent
 `readMetadata` request it already makes for sharing rules (now for types AssignmentRules and EscalationRules, name Case); it changes nothing. If the assignment rule read fails
 (for example no permission) the page says "Assignment rule entries could not be read (reason)" and still names the active rule.
 
-Not covered: a Setup-wide view of all rules, assignment done by Apex or by an outside system, whether a flow
+**See all case routing rules** (a link at the top of the page, `tools/case-routing/case-routing-all.html`, no menu button of its own) goes the other way,
+for an admin cleaning up routing, and works without a case. One page lists every Case assignment rule (the active one first and marked, the others marked
+Inactive) with its entries in order, the criteria in plain words (field and picklist labels, the boolean filter, a formula entry shown as text), who each entry
+assigns to (a name, or the name as written plus "not found") and its email template; every active flow that sets the case owner (when it runs, the step, and what it sets the owner to: the queue or user name when the Id is typed into the flow, the variable, formula or constant it comes from, or a plain note that the value is worked out while the flow runs); and every
+Omni-Channel routing configuration (routing model, priority, capacity, push timeout, overflow assignee, the queues that use it and whether each takes Cases, and the queues that take Cases but
+have none). One search box narrows all three lists (typing a queue name finds the flows that send cases to it), with "showing X of Y" per list. "Download what is shown as a CSV for Excel" saves one row per entry, flow step and
+configuration with queue (a Section column first). It says "looked inside X of Y active Case flows" and names the flows it could not open or did not open
+because of the limit of 80 (and says when the total may include processes on other objects that were not opened); each of the three lists fails alone. Same reads as above, plus `QueueRoutingConfig`, the queues and `QueueSobject`; read-only. Escalation rules
+are not on this page. Demo: `?demo=1` on `case-routing-all.html`.
+
+Not covered: assignment done by Apex or by an outside system, whether a flow
 actually ran for this case, other active flows beyond the Case ones, and the case as it was when a rule last ran (the rule is checked
 against the case as it is now).
 
@@ -1578,6 +1588,9 @@ Each tool has its own folder under `tools/`: `<tool>.html/.js/.css` is the page,
 | `tools/case-routing/case-routing.*` | The "Why does this case have this owner?" page (html, js, css on top of `shared/pack.css`) |
 | `tools/case-routing/case-routing-logic.js` | History pairing, assignment rule entries and first match, flow and Omni-Channel wording, the ticket text. Pure |
 | `tools/case-routing/case-routing-read.js` | Reads the case, its history, the rule list and entries, flows and Omni-Channel (GET and SELECT, plus the one fixed Metadata read) |
+| `tools/case-routing/case-routing-all.*` | The "All case routing rules" page, linked from the case page (html, js, css on top of `shared/pack.css` and `case-routing.css`) |
+| `tools/case-routing/case-routing-all-logic.js` | Every rule entry, flow and routing configuration as lists in plain words, the search filter and the CSV rows. Pure |
+| `tools/case-routing/case-routing-all-read.js` | Reads all Case assignment rules and their entries, the routing configurations, queues and which queues take Cases (GET and SELECT, plus the one fixed Metadata read); flows come from `case-routing-read.js` |
 | `shared/criteria.js`, `shared/criteria-read.js` | Rule criteria checked against one record (picklist labels, record type names, boolean filter), shared by record access and case routing |
 | `shared/flows-read.js`, `shared/flow-scan.js` | Reading flows and looking inside them, shared by flow usage and case routing |
 | `tools/audit-trail/audit-trail-read.js` | The query text and the reader (the whole period, six pages at a time handed over in order, retries, Stop and Keep searching, the limit, plain errors). GET only |

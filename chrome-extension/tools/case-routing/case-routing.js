@@ -7,6 +7,7 @@ import { startLiveReload } from "../../shared/livereload.js";
 import { issueUrl, FEEDBACK_TOOLS, versionText } from "../../shared/feedback.js";
 import { explain, toPlainText, formatLocal } from "./case-routing-logic.js";
 import { readCase, readCaseRouting } from "./case-routing-read.js";
+import { carryQuery } from "./case-routing-all-logic.js";
 
 const params = new URLSearchParams(location.search);
 const DEMO = params.has("demo");
@@ -28,6 +29,12 @@ function el(tag, attrs = {}, ...children) {
   }
   for (const c of children.flat()) if (c !== null && c !== undefined && c !== false) n.append(c instanceof Node ? c : document.createTextNode(String(c)));
   return n;
+}
+
+// The link to the all-rules page keeps this page's org (host) and demo or dev mode.
+{
+  const carry = carryQuery(params);
+  $("#allLink").href = `case-routing-all.html${carry ? `?${carry}` : ""}`;
 }
 
 const state = { api: null, demo: null, ctx: null, view: null, busy: false, run: 0, flowCache: new Map() };

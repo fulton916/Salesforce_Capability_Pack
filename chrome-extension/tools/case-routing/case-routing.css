@@ -41,3 +41,5 @@
 details.notes details.tech { margin-top: 12px; font-size: 12px; }
 details.notes details.tech div { font-family: var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; margin-top: 4px; }
 @media (max-width: 720px) { .inputrow { flex-direction: column; } }
+
+.alllink { margin: 0 0 12px; font-size: 14px; }

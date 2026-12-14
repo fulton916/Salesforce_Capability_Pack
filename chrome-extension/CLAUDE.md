@@ -78,6 +78,7 @@ The switch `allowChanges` (Settings, off, read by `readAllowChanges`, watched by
 - "Who changed this permission set, field or user in Setup, and when?" (without downloading the audit trail file) → Search the Setup Audit Trail.
 - "We went live: what did not arrive in production, or arrived switched off?" (flows, validation rules, scheduled jobs, custom fields) → Did everything reach production?
 - "Why did this case go to that queue or person?" (owner history, assignment rule, flows, Omni-Channel) → Why does this case have this owner?
+- "Show me every case assignment rule entry, flow and Omni-Channel routing configuration in one list / in Excel" → the "See all case routing rules" page (a link on Why does this case have this owner?).
 - "What changed in the last week, and can I get it as a package.xml?" → What changed recently, with package.xml.
 - "Document these objects: every field with its type, description, help text, required setting, picklist values and last change, in one Excel file; which custom fields have no description?" → Field list for Excel.
 - "Which flows have risky steps: records changed inside a loop, steps with no error path, record Ids typed in, old API versions, no description?" → Check a flow for common problems.

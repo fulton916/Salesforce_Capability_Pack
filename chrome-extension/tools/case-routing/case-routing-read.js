@@ -10,7 +10,7 @@ import { readMetadata } from "../../shared/metadata-read.js";
 import { describeFacts } from "../../shared/criteria.js";
 import { SHARING_FIELD_TYPES, usableFields, readFieldValues } from "../../shared/criteria-read.js";
 import { readFlowList, versionsToRead, readFlowVersion, readVersions } from "../../shared/flows-read.js";
-import { scanFlow, startInfo, stepLineText } from "../../shared/flow-scan.js";
+import { scanFlow, startInfo, stepLineText, elementsOf } from "../../shared/flow-scan.js";
 import { SCHEMA, parseCaseInput, caseNumberForms, parseAssignmentRules, parseEscalationRules, entryFields } from "./case-routing-logic.js";
 
 const ID_OK = /^[A-Za-z0-9]{15}(?:[A-Za-z0-9]{3})?$/;
@@ -194,10 +194,90 @@ export async function readEscalationRules(api, ctx, warnings = []) {
 
 // ---------- 3. flows that set the owner ----------
 
+// ---------- what a flow step sets the owner to ----------
+
+const OWNER_ID = /^(005|00G)[A-Za-z0-9]{12}(?:[A-Za-z0-9]{3})?$/;
+const ID_IN_TEXT = /(?<![A-Za-z0-9])(?:005|00G)[A-Za-z0-9]{12}(?:[A-Za-z0-9]{3})?(?![A-Za-z0-9])/g;
+const NOT_SHOWN = "the value is worked out while the flow runs, so this page cannot show it";
+const lowName = (s) => String(s ?? "").toLowerCase();
+const isOwnerName = (r) => /(^|\.)ownerid$/i.test(String(r || "").trim());
+
+/** The value nodes ({stringValue}, {elementReference}, ...) a step writes into OwnerId. Empty when the step's shape is not one this page reads. */
+function ownerValueNodes(meta, elementName) {
+  const el = elementsOf(meta).find((e) => e.name === elementName && e.key !== "start");
+  if (!el) return [];
+  const n = el.node;
+  if (el.key === "assignments") return (n.assignmentItems || []).filter((i) => isOwnerName(i.assignToReference)).map((i) => i.value || null);
+  if (el.key === "recordUpdates" || el.key === "recordCreates") return (n.inputAssignments || []).filter((i) => isOwnerName(i.field)).map((i) => i.value || null);
+  return [];
+}
+
+/** What one value says, as a list of {text, ids}: `text` is plain words (empty for a typed-in Id), `ids` the user or queue Ids that
+ *  can be named. A reference is followed one step (variable, constant, formula, label, a record's field); nothing is evaluated. */
+function ownerEntryOf(meta, value) {
+  if (!value || typeof value !== "object") return { text: NOT_SHOWN, ids: [] };
+  const sv = typeof value.stringValue === "string" ? value.stringValue.trim() : "";
+  if (sv) return OWNER_ID.test(sv) ? { text: "", ids: [sv] } : { text: `the text “${sv}”`, ids: [] };
+  const ref = typeof value.elementReference === "string" ? value.elementReference.trim() : "";
+  if (!ref) return { text: NOT_SHOWN, ids: [] };
+  const named = (list) => (meta[list] || []).find((x) => lowName(x.name) === lowName(ref));
+  const constant = named("constants");
+  if (constant) {
+    const v = String(constant.value?.stringValue ?? "").trim();
+    return OWNER_ID.test(v) ? { text: `constant ${ref}`, ids: [v] } : { text: `constant ${ref}${v ? `: ${v}` : ""}`, ids: [] };
+  }
+  const formula = named("formulas");
+  if (formula) {
+    const expr = String(formula.expression ?? "").replace(/\s+/g, " ").trim();
+    return { text: `formula ${ref}${expr ? `: ${expr}` : ""}`, ids: uniq(expr.match(ID_IN_TEXT) || []) };
+  }
+  if (/^\$label\./i.test(ref)) return { text: `custom label ${ref.slice(7)} (its text is not read here)`, ids: [] };
+  const variable = named("variables");
+  if (variable) {
+    // An Id the flow puts into the variable with a typed-in value, when there is one.
+    const ids = [];
+    for (const e of elementsOf(meta)) {
+      if (e.key !== "assignments") continue;
+      for (const i of e.node.assignmentItems || []) {
+        const v = String(i.value?.stringValue ?? "").trim();
+        if (lowName(i.assignToReference) === lowName(ref) && /^assign$/i.test(i.operator || "Assign") && OWNER_ID.test(v)) ids.push(v);
+      }
+    }
+    return { text: `the value of variable ${ref}`, ids: uniq(ids) };
+  }
+  return { text: `the value of ${ref}`, ids: [] };
+}
+
+/** What a "sets" hit puts into the owner: a list of {text, ids}; one entry per place the step writes OwnerId. Never throws. */
+export function ownerEntriesFor(meta, hit) {
+  try {
+    const nodes = ownerValueNodes(meta, hit.element);
+    return nodes.length ? nodes.map((v) => ownerEntryOf(meta, v)) : [{ text: NOT_SHOWN, ids: [] }];
+  } catch { return [{ text: NOT_SHOWN, ids: [] }]; }
+}
+
+/** Names of users and queues by Id: {first 15 characters: {name, kind: "User"|"Queue"|<group type>, failed}}. Read-only SELECT by Id, in chunks. */
+export async function readOwnerNames(api, ids, warnings = []) {
+  const out = {};
+  const all = uniq(ids).filter((i) => OWNER_ID.test(i));
+  for (const [obj, prefix] of [["User", "005"], ["Group", "00G"]]) {
+    for (const part of chunk(all.filter((i) => i.startsWith(prefix)), 100)) {
+      try {
+        const { records } = await api.query(`SELECT Id, Name${obj === "Group" ? ", Type" : ""} FROM ${obj} WHERE Id IN (${list(part)})`);
+        for (const r of records) out[String(r.Id).slice(0, 15)] = { name: r.Name || "", kind: obj === "User" ? "User" : (!r.Type || r.Type === "Queue" ? "Queue" : `Group (${r.Type})`) };
+      } catch (e) {
+        warnings.push(`Names of the ${obj === "User" ? "users" : "queues"} the flows assign to: ${reasonOf(e)}`);
+        for (const i of part) out[i.slice(0, 15)] = { failed: true };
+      }
+    }
+  }
+  return out;
+}
+
 /** Active flows that run when a case is saved (and Process Builder processes on Case) that have a step setting OwnerId.
  *  `cache` (a Map) keeps flow contents for the page session. `progress(text)` is optional. */
 export async function readFlowsSettingOwner(api, { cache = new Map(), progress } = {}, warnings = []) {
-  const out = { read: false, error: "", scanned: 0, items: [], unreadable: [], otherActive: 0, capped: false };
+  const out = { read: false, error: "", scanned: 0, items: [], unreadable: [], otherActive: 0, capped: false, limit: MAX_FLOWS, eligible: 0, notOpened: [], otherObject: 0, ownerNames: {} };
   let defs;
   try { defs = await readFlowList(api); } catch (e) {
     out.error = reasonOf(e);
@@ -210,30 +290,36 @@ export async function readFlowsSettingOwner(api, { cache = new Map(), progress }
   const isProcess = (d) => String(d.processType || "").toLowerCase() === "workflow";
   let toRead = active.filter((d) => isCase(d) || isProcess(d));
   out.otherActive = active.length - toRead.length;
-  if (toRead.length > MAX_FLOWS) { toRead = toRead.slice(0, MAX_FLOWS); out.capped = true; }
+  out.eligible = toRead.length; // active flows that run on Case, plus every active Process Builder process (its object is known only after opening it)
+  if (toRead.length > MAX_FLOWS) {
+    out.notOpened = toRead.slice(MAX_FLOWS).map((d) => ({ label: d.label || d.apiName, apiName: d.apiName, isProcess: isProcess(d) }));
+    toRead = toRead.slice(0, MAX_FLOWS);
+    out.capped = true;
+  }
   const jobs = versionsToRead(toRead);
   await readVersions((id) => readFlowVersion(api, id), jobs, cache, { onProgress: (done, total) => progress?.(total ? `Looking inside flows (${done} of ${total})…` : "") });
   const describe = async (o) => { try { return await api.describe(o); } catch { return null; } };
   for (const job of jobs) {
     const entry = job.versionId ? cache.get(job.versionId) : null;
     const label = job.def.label || job.def.apiName;
-    if (!entry || entry.error || !entry.metadata) { out.unreadable.push({ label, apiName: job.def.apiName }); continue; }
+    if (!entry || entry.error || !entry.metadata) { out.unreadable.push({ label, apiName: job.def.apiName, isProcess: isProcess(job.def) }); continue; }
     const meta = entry.metadata;
     const start = startInfo(meta);
-    if (!isCase(job.def) && String(start.object || "").toLowerCase() !== "case") continue; // a process on another object
-    out.scanned++;
+    if (!isCase(job.def) && String(start.object || "").toLowerCase() !== "case") { out.otherObject++; continue; } // a process on another object
     let scan;
-    try { scan = await scanFlow(meta, NOW_TARGET, { describe }); } catch (e) { warnings.push(`Flow ${job.def.apiName}: ${reasonOf(e)}`); out.unreadable.push({ label, apiName: job.def.apiName }); continue; }
+    try { scan = await scanFlow(meta, NOW_TARGET, { describe }); } catch (e) { warnings.push(`Flow ${job.def.apiName}: ${reasonOf(e)}`); out.unreadable.push({ label, apiName: job.def.apiName, isProcess: isProcess(job.def) }); continue; }
+    out.scanned++; // counted once: a flow that could not be scanned is only in `unreadable`
     const sets = scan.hits.filter((h) => h.action === "sets");
     const possible = scan.possible.filter((h) => h.action === "sets");
     if (!sets.length && !possible.length) continue;
     out.items.push({
       label, apiName: job.def.apiName, processType: job.def.processType, triggerType: start.triggerType || job.def.triggerType || "",
       recordTriggerType: start.recordTriggerType || job.def.recordTriggerType || "", isProcess: !!start.isProcess || isProcess(job.def), processTrigger: start.processTrigger || "",
-      sets: dedupe(sets.map((h) => ({ text: stepLineText(h, NOW_TARGET) }))), possible: dedupe(possible.map((h) => ({ text: stepLineText(h, NOW_TARGET) }))),
+      sets: dedupe(sets.map((h) => ({ text: stepLineText(h, NOW_TARGET), owner: ownerEntriesFor(meta, h) }))), possible: dedupe(possible.map((h) => ({ text: stepLineText(h, NOW_TARGET) }))),
     });
   }
   out.items.sort((a, b) => a.label.localeCompare(b.label));
+  out.ownerNames = await readOwnerNames(api, out.items.flatMap((i) => i.sets.flatMap((s) => s.owner.flatMap((o) => o.ids))), warnings);
   return out;
 }
 
