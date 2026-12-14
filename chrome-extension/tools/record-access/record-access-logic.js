@@ -282,10 +282,12 @@ function ruleMatch(row, target, sc, ctx, toLabel) {
   const child = sc ? { Case: "case", Opportunity: "opportunity", Contact: "contact" }[ctx.api] : null;
   if (sc && !child) return null;
   const res = matchRuleRow(entry.items || [], { target: tgt, level: row.level, child, env, ownerNoun: sc ? "account owner" : "record's owner" });
-  return ruleWords(res, {
+  const words = ruleWords(res, {
     prefix: sc ? "The account is shared" : "Shared", toLabel, noun: sc ? "accounts" : ctx.plural.toLowerCase(), env,
-    objectLabel: sc ? "Account" : ctx.label, onAccount: !!sc, level: row.level,
+    objectLabel: sc ? "Account" : ctx.label, onAccount: !!sc, level: row.level, recalc: sh.recalc,
   });
+  if (words.uncertain && !sh.recalc?.read) ctx.recalcUnread = true;
+  return words;
 }
 
 /** For one user: every group they are in (directly or through other groups, their role, their territories),
@@ -1163,7 +1165,7 @@ export function explain(facts, userIds) {
     ...(!ctx.permsApply ? [`Salesforce keeps no object permissions for ${ctx.plural.toLowerCase()} (access follows the owner and the related record), so Read and Edit on the object were not used.`] : []),
     ...(users.some((u) => u.mismatch) ? ["Salesforce's answer is the one shown at the top. Routes are our explanation, and they did not match it for everyone (see the lists above)."] : []),
     ...ruleNotes(facts, ctx),
-    ...sharingNotes(facts),
+    ...sharingNotes(facts, ctx),
     ...(acctScope(ctx) ? [
       `Access through the account is checked for ${ctx.plural.toLowerCase()}: the account's own sharing (sharing rules, manual shares, the account team, territories) and the account owner, including people above them in the role hierarchy. Salesforce's "View Sharing Hierarchy" page is the place to confirm a route we could not explain.`,
       ...(ctx.facts.account?.truncated ? ["The account has a very long list of sharing rows. Only the first part was read, so a route through the account may be missing."] : []),
@@ -1188,7 +1190,7 @@ export function explain(facts, userIds) {
 
 
 /** Notes about sharing rules: what was read, and what was not. Without `facts.sharing` (rules not read) the old sentence stays. */
-function sharingNotes(facts) {
+function sharingNotes(facts, ctx) {
   const sh = facts.sharing;
   if (!sh || !sh.rules) return ["Not checked: Experience Cloud sharing sets, field-level access, and which specific sharing rule gave access (Salesforce only says 'a sharing rule')."];
   const out = ["Not checked: Experience Cloud sharing sets and field-level access."];
@@ -1197,6 +1199,7 @@ function sharingNotes(facts) {
   if (Object.values(sh.rules).some((v) => v.read)) {
     out.push("Which sharing rule gave access is worked out, not read from the share row (Salesforce does not name the rule there): a rule fits when it shares with the same role, group or territory at the same access level, and the record's owner or field values match its 'from' side or criteria. The rules come from Salesforce's read-only Metadata API. A rule changed or deleted after the share was made may not be found.");
   }
+  if (ctx?.recalcUnread) out.push("The Setup Audit Trail could not be read, so the page did not check whether a sharing recalculation is still running.");
   return out;
 }
 
