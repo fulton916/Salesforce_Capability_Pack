@@ -1086,6 +1086,8 @@ function attachSources(sections, a, b) {
     for (const r of sections.objectPermissions) if (r[side].length) put(r, "objectPermissions", r.key, r[side]);
     for (const r of sections.fieldPermissions) if (r[side] !== "No access") put(r, "fieldPermissions", r.key, rightsOfField(s, r.key));
     for (const r of sections.tabs) if (r[raw]) put(r, "tabs", r.key, [r[raw]]);
+    // What muting takes away is given by a permission set in the group: say which one.
+    for (const r of sections.components) if (r.part === "muted" && r[side] && r.area) put(r, r.area, r.sKey || r.key, r.rights);
   }
 }
 
@@ -1298,13 +1300,24 @@ export function narrowOptions(rows, section, f = {}) {
     const o = found.get(value);
     if (o) o.count += n; else found.set(value, { value, label, count: n });
   };
+  // What's inside: a permission-set type and a muted kind are separate options even if the words were equal.
+  const addPart = (r) => {
+    const part = r.part === "muted" ? "muted" : "sets";
+    const key = `${part}|${typeOf(r)}`;
+    const o = found.get(key);
+    if (o) o.count += 1; else found.set(key, { value: typeOf(r), label: typeOf(r) || "Other", count: 1, part });
+  };
   for (const r of rows) {
     if (words.length) { const h = hayOf(r, section === "overview"); if (!words.every((w) => h.includes(w))) continue; }
     if (!modeHas(mode, r, extraOf(section, r)) || !powerOk(section, mode, r, f.powerful)) continue;
     if (kind === "object") add(objectOf(r), r.group || objectOf(r));
     else if (kind === "type") {
-      add(typeOf(r), typeOf(r) || "Other");
-      if (section === "components") { const v = r.part === "muted" ? NARROW_MUTED : NARROW_SETS; add(v, NARROW_PART_LABELS[v]); }
+      if (section === "components") addPart(r); else add(typeOf(r), typeOf(r) || "Other");
+      if (section === "components") {
+        const v = r.part === "muted" ? NARROW_MUTED : NARROW_SETS;
+        add(v, NARROW_PART_LABELS[v]);
+        found.get(v).part = r.part === "muted" ? "muted" : "sets";
+      }
     }
     else {
       for (const flag of OBJECT_FLAGS) if (rightIn(mode, r, flag)) add(flag, FLAG_LABELS[flag]);
@@ -1312,8 +1325,12 @@ export function narrowOptions(rows, section, f = {}) {
       if (f.narrow === VIEW_ONLY && rightIn(mode, r, VIEW_ONLY)) add(VIEW_ONLY, VIEW_ONLY_LABEL);
     }
   }
-  if (f.narrow && !found.has(f.narrow)) add(f.narrow, f.narrow === VIEW_ONLY ? VIEW_ONLY_LABEL : NARROW_PART_LABELS[f.narrow] || FLAG_LABELS[f.narrow] || f.narrow, 0);
+  if (f.narrow && ![...found.values()].some((o) => o.value === f.narrow)) add(f.narrow, f.narrow === VIEW_ONLY ? VIEW_ONLY_LABEL : NARROW_PART_LABELS[f.narrow] || FLAG_LABELS[f.narrow] || f.narrow, 0);
   const list = [...found.values()];
+  if (section === "components") {
+    const rank = (o) => (o.value === NARROW_SETS ? 0 : o.part === "sets" ? 1 : o.value === NARROW_MUTED ? 2 : 3);
+    return list.sort((x, y) => rank(x) - rank(y) || COLLATOR.compare(x.label, y.label));
+  }
   if (kind === "right") return list.sort((x, y) => (OBJECT_FLAGS.indexOf(x.value) + 1 || 99) - (OBJECT_FLAGS.indexOf(y.value) + 1 || 99));
   // The two "whole part" choices come first on What's inside, then the types.
   const whole = (o) => (o.value in NARROW_PART_LABELS ? 0 : 1);
@@ -1603,6 +1620,8 @@ function areaModel(result, key, A, B) {
       cells: cells.map((text, i) => {
         const tint = !muted && (i === 0 ? x.a : x.b) ? (i === 0 ? "a" : "b") : "";
         const cell = { text, tint };
+        // Removed by muting: which permission set in the group gives it (the other areas of the report do not say).
+        if (muted) { const from = (i === 0 ? r.aFrom : r.bFrom)?.text; if (from) cell.from = `From ${from}`; }
         // Objects: only the rights this group has extra are bold, as on the page ("Read, Create, Edit, **Delete, View All**").
         if (tint && key === "objectPermissions") {
           const rights = (i === 0 ? r.a : r.b) || [];

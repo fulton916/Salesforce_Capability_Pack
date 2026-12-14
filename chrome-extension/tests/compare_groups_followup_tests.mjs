@@ -14,7 +14,7 @@ import {
   oneGroup, oneShownRows, oneNarrowOptions, oneFromOptions, oneFromSets, oneTabCount, oneToRows, oneReportModel, ONE_AREAS, TABS_GIVEN,
 } from "../tools/compare-groups/compare-groups-one-logic.js";
 import { narrowOptions, compareSnapshots, toRows, reportModel, givesNothing, SUB_MUTED } from "../tools/compare-groups/compare-groups-logic.js";
-import { buildOneReport, serializeNode } from "../tools/compare-groups/compare-groups-report.js";
+import { buildOneReport, buildReport, serializeNode } from "../tools/compare-groups/compare-groups-report.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const read = (f) => readFileSync(path.join(here, f), "utf-8");
@@ -331,5 +331,78 @@ export async function run(test) {
     const page = src("compare-groups.js");
     assert.ok(/access\(r\.a, "", NO, markOf\(r, "a"\), r\.aFrom, r\.aSub\)/.test(page));
     assert.ok(!/innerHTML/.test(page));
+  });
+
+  // ---- issue 233: kind and Comes from for muted rows; the Type filter's two parts ----
+  const SB = JSON.parse(read("../samples/sample_b.json"));
+  const sameName = () => {
+    const s = structuredClone(SA);
+    s.muting.effective.setupAccess = {
+      "ApexClass|QuoteController": ENTRY("ApexClass", "Apex class", "QuoteController"),
+      "CustomPermission|QuoteController": ENTRY("CustomPermission", "Custom permission", "QuoteController"),
+    };
+    s.sources.setupAccess["CustomPermission|QuoteController"] = "2"; // Widget_User
+    return s;
+  };
+  await test("one-group CSV: a 'Kind of item' column at the end, only when a muted row is shown", () => {
+    const one = oneGroup(sameName());
+    const rows = oneToRows(one);
+    assert.equal(rows[0].at(-1), "Kind of item");
+    const q = rows.filter((r) => r[3] === "QuoteController" && r[1] === "Removed by muting");
+    assert.equal(q.length, 2);
+    assert.deepEqual(q.map((r) => r.at(-1)).sort(), ["Apex class", "Custom permission"]);
+    assert.ok(rows.slice(1).filter((r) => r[1] !== "Removed by muting").every((r) => r.at(-1) === ""), "empty for other rows");
+    assert.deepEqual(rows[0].slice(0, 5), ["Area", "Type or object", "Item", "API name", "What it allows"]);
+    const plain = oneToRows(oneGroup(structuredClone(SB)));
+    assert.ok(!plain[0].includes("Kind of item"));
+    const onlyUsers = oneToRows(one, "userPermissions");
+    assert.ok(!onlyUsers[0].includes("Kind of item"), "a list with no muted rows");
+  });
+  await test("comparison: muted rows say which permission set gives them (CSV, page, report)", () => {
+    const res = compareSnapshots(sameName(), structuredClone(SB));
+    const rows = res.sections.components.filter((r) => r.part === "muted" && r.key === "QuoteController");
+    assert.equal(rows.length, 2);
+    const cp = rows.find((r) => r.kind === "Custom permission");
+    assert.ok(cp.aFrom && cp.aFrom.text.includes("Widget"), cp.aFrom?.text);
+    assert.equal(cp.bFrom, undefined, "B does not have it");
+    const csv = toRows(res, "components");
+    const head = csv[0];
+    const ia = head.indexOf(`Comes from ${res.a.psg.name || "A"}`);
+    const fromCols = head.map((h, i) => (/^Comes from/.test(h) ? i : -1)).filter((i) => i >= 0);
+    assert.equal(fromCols.length, 2);
+    const line = csv.find((r) => r[1] === "Removed by muting" && r[3] === "QuoteController" && r[9] === "Custom permission");
+    assert.ok(line[fromCols[0]].includes("Widget"), line[fromCols[0]]);
+    assert.equal(line[fromCols[1]], "");
+    const model = reportModel(res, { now: new Date(0) });
+    const part = model.areas.find((a) => a.key === "components").parts.find((p) => p.title === "Removed by muting");
+    const r = part.groups[0].rows.find((x) => x.api === "QuoteController" && x.type === "Custom permission");
+    assert.ok(r.cells[0].from.startsWith("From ") && r.cells[0].from.includes("Widget"), r.cells[0].from);
+    assert.equal(r.cells[1].from, undefined);
+    // the other report areas carry no from
+    const other = model.areas.filter((a) => a.key !== "components").flatMap((a) => a.parts.length ? a.parts : [a]).flatMap((p) => (p.groups || []).flatMap((g) => g.rows)).flatMap((x) => x.cells);
+    assert.ok(other.every((c) => c.from === undefined));
+    const html = serializeNode(buildReport(fakeDoc, model));
+    assert.ok(html.includes("From ") && html.includes("r-from"));
+    const page = src("compare-groups.js");
+    assert.ok(/access\(r\.a, may\("a"\), NO, markOf\(r, "a"\), r\.aFrom\)/.test(page));
+  });
+  await test("What's inside Type filter: all sets, set types, all removed, muted kinds, each tagged with its part", () => {
+    const res = compareSnapshots(mutedSnap(true), structuredClone(SA));
+    const opts = narrowOptions(res.sections.components, "components", {});
+    const lab = opts.map((o) => o.label);
+    assert.equal(lab[0], "All permission sets");
+    const iAll = lab.indexOf("All removed by muting");
+    assert.ok(iAll > 1);
+    const sets = opts.slice(1, iAll), muted = opts.slice(iAll + 1);
+    assert.ok(sets.length && muted.length);
+    assert.ok(sets.every((o) => o.part === "sets") && muted.every((o) => o.part === "muted"));
+    assert.equal(opts[0].part, "sets");
+    assert.equal(opts[iAll].part, "muted");
+    for (const l of [sets, muted]) assert.deepEqual(l.map((o) => o.label), [...l.map((o) => o.label)].sort((x, y) => x.localeCompare(y)));
+    assert.ok(muted.some((o) => o.label === "Apex class"));
+    // other sections: no part tag
+    assert.ok(narrowOptions(res.sections.setupAccess, "setupAccess", {}).every((o) => o.part === undefined));
+    const page = src("compare-groups.js");
+    assert.ok(page.includes("optgroup") && !/innerHTML/.test(page));
   });
 }

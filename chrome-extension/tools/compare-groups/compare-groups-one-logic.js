@@ -288,10 +288,11 @@ export function oneToRows(one, onlySection = null, opts = {}) {
   }
   const withFrom = one.sourcesState === "ok";
   const withDesc = shown.some(([, r]) => r.description);
+  const withKind = shown.some(([, r]) => r.part === "muted"); // the kind of a removed item (an Apex class and a custom permission can share a name)
   // A list narrowed to one permission set says, for objects and fields, which rights that set gives.
   const pick = withFrom && onlySection && f.from ? f.from : "";
   const withPick = !!pick && (onlySection === "objectPermissions" || onlySection === "fieldPermissions");
-  const rows = [["Area", "Type or object", "Item", "API name", "What it allows", ...(withFrom ? ["Comes from"] : []), ...(withPick ? [`Given by ${oneFromName(one, pick)}`] : []), ...(withDesc ? ["Description"] : [])]];
+  const rows = [["Area", "Type or object", "Item", "API name", "What it allows", ...(withFrom ? ["Comes from"] : []), ...(withPick ? [`Given by ${oneFromName(one, pick)}`] : []), ...(withDesc ? ["Description"] : []), ...(withKind ? ["Kind of item"] : [])]];
   for (const [k, r] of shown) {
     const muted = r.part === "muted";
     rows.push([
@@ -303,6 +304,7 @@ export function oneToRows(one, onlySection = null, opts = {}) {
       ...(withFrom ? [r.fromText || ""] : []),
       ...(withPick ? [(r.fromRights?.[pick] || []).join(", ")] : []),
       ...(withDesc ? [r.description || ""] : []),
+      ...(withKind ? [muted ? r.kind || "" : ""] : []),
     ]);
   }
   return rows;
