@@ -3,8 +3,8 @@
 
 import { SfApi, findSession } from "../../shared/sfconn.js";
 import { readOrg } from "../../shared/sfread.js";
-import { readLogList, readLogBody, ReadProblem, listNote } from "./error-tracer-read.js";
-import { analyzeLog, rawAround, elapsedWords, humanSize, whatRan, statusWords, filterLogs, userChoices, summaryText, whenText, detailLines } from "./error-tracer-logic.js";
+import { readLogList, readLogBody, readRuleMessages, ReadProblem, listNote } from "./error-tracer-read.js";
+import { analyzeLog, rawAround, elapsedWords, humanSize, whatRan, statusWords, filterLogs, userChoices, summaryText, whenText, detailLines, ruleIdsToLookUp, applyRuleMessages, resultWords } from "./error-tracer-logic.js";
 import { startLiveReload } from "../../shared/livereload.js";
 import { issueUrl, FEEDBACK_TOOLS, versionText } from "../../shared/feedback.js";
 
@@ -109,7 +109,16 @@ async function pick(row) {
       userName: row.userName, length: row.length, startTime: row.startTime, startTimeText: whenText(row.startTime),
       what: whatRan(row), status: statusWords(row).text,
     };
-    state.analysis = analyzeLog(text, meta);
+    const analysis = analyzeLog(text, meta);
+    const ids = ruleIdsToLookUp(analysis);
+    if (ids.length) {
+      $("#resultBody").replaceChildren(el("p", { class: "hint", text: "Reading the log and looking up the rule\u2019s message…" }));
+      let found = { rules: {}, error: "" };
+      try { found = await state.source.rules(ids); } catch (e) { found = { rules: {}, error: e?.message || String(e) }; }
+      if (token !== state.token) return;
+      applyRuleMessages(analysis, found);
+    }
+    state.analysis = analysis;
     state.meta = meta;
     renderResult(row, state.analysis, meta);
   } catch (e) {
@@ -155,7 +164,7 @@ function renderResult(row, analysis, meta) {
       fact("User's time zone", analysis.user.timeZone),
       fact("When", meta.startTimeText),
       fact("What ran", meta.what),
-      fact("Result", meta.status),
+      fact("Result", resultWords(meta.status, analysis)),
       fact("Size", humanSize(row.length))),
     el("div", { class: "actions" },
       el("button", { id: "copy", class: "primary", type: "button", text: "Copy what failed", onclick: copyText }),
@@ -197,6 +206,12 @@ async function demoSource() {
       if (!l) throw new ReadProblem("That demo log was not found.", id);
       return l.body.join("\n");
     },
+    // The made-up rule table: an Id that is not in it comes back as not found.
+    rules: async (ids) => {
+      const rules = {};
+      for (const id of ids) if (d.rules && d.rules[id.slice(0, 15)]) rules[id.slice(0, 15)] = d.rules[id.slice(0, 15)];
+      return { rules, error: "" };
+    },
   };
 }
 
@@ -224,7 +239,7 @@ async function start() {
     return;
   }
   const api = new SfApi(session);
-  state.source = { list: () => readLogList(api), body: (id) => readLogBody(api, id) };
+  state.source = { list: () => readLogList(api), body: (id) => readLogBody(api, id), rules: (ids) => readRuleMessages(api, ids) };
   const host = DEV ? (HOST || "") : (HOST || session.apiHost);
   $("#org").textContent = DEV ? "Local dev server" : host;
   try {

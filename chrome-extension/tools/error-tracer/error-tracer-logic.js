@@ -156,7 +156,61 @@ export function detailLines(f) {
   else if (f.recordNew) out.push(`Record: a new record that was not saved yet${obj ? ` (${obj})` : ""}`);
   if (f.formula) out.push(`Rule formula: ${f.formula}`);
   if (f.formulaValues) out.push(`Values when it ran: ${f.formulaValues}`);
+  if (f.ruleShownAt) out.push(`Shown at: ${f.ruleShownAt}`);
   return out;
+}
+
+/** A validation rule Id as the log writes it: prefix 03d, then 12 or 15 letters and digits (15 or 18 characters). */
+export function isRuleId(id) {
+  return typeof id === "string" && /^03d[A-Za-z0-9]{12}(?:[A-Za-z0-9]{3})?$/.test(id);
+}
+
+/** True when a finding is a validation rule that stopped a save, has a rule Id and the log gave no message for it. */
+export function needsRuleMessage(f) {
+  return !!f && f.kind === "validation" && !!f.ruleId && !f.rawMessage && !(f.save && f.save.message) && f.ruleMessage === undefined && !f.lookupFailed;
+}
+
+/** The distinct rule Ids (as in the log) of the findings that need their message looked up. */
+export function ruleIdsToLookUp(analysis) {
+  const ids = [];
+  for (const f of (analysis && analysis.findings) || []) if (needsRuleMessage(f) && !ids.includes(f.ruleId)) ids.push(f.ruleId);
+  return ids;
+}
+
+/**
+ * Put the rule messages read from the org into the findings that had none. `result` is
+ * `{rules: {<first 15 characters of the Id>: {message, displayField}}, error}`. A message found is labelled as
+ * coming from the org's setup, not from the log; one not found keeps the "log does not include" wording and says
+ * it could not be looked up. Salesforce's raw error goes into Notes. Findings with a message from the log are untouched.
+ */
+export function applyRuleMessages(analysis, result) {
+  const rules = (result && result.rules) || {};
+  let failed = false;
+  for (const f of (analysis && analysis.findings) || []) {
+    if (!needsRuleMessage(f)) continue;
+    const hit = rules[String(f.ruleId).slice(0, 15)];
+    const base = f.message.endsWith(NO_RULE_MESSAGE) ? f.message.slice(0, -NO_RULE_MESSAGE.length) : f.message;
+    if (hit && hit.message) {
+      f.ruleMessage = hit.message;
+      f.ruleShownAt = hit.displayField || "";
+      f.message = `${base} The rule\u2019s error message, from its setup in the org (not from this log): \u201c${stripLinkTags(hit.message)}\u201d${ENDS_STOP.test(hit.message) ? "" : "."}`;
+    } else {
+      f.lookupFailed = true;
+      failed = true;
+      f.message = `${base}${NO_RULE_MESSAGE} It could not be looked up in the org either.`;
+    }
+  }
+  if (failed && result && result.error) analysis.notes.push(`Looking up the rule\u2019s error message in the org did not work. Salesforce said: ${result.error}`);
+  return analysis;
+}
+
+/** What to show as the log's result: "Success" alone, or with a note when the log ran to the end but a problem was found in it. */
+export function resultWords(statusText, analysis) {
+  const s = statusWords({ status: statusText });
+  if (s.ok === true && analysis && analysis.findings.some((f) => !f.handled)) {
+    return "Success (the log ran to the end; this does not mean the save worked: see the problem below)";
+  }
+  return s.text === "Not stated" && !statusText ? "" : statusText;
 }
 
 const NO_RULE_MESSAGE = " The log does not include the rule\u2019s error message.";
@@ -707,7 +761,7 @@ export function summaryText(analysis, meta = {}) {
   if (meta.startTime) out.push(`When: ${meta.startTimeText || `${meta.startTime} (UTC)`}`);
   if (analysis.user.timeZone) out.push(`User's time zone: ${analysis.user.timeZone}`);
   if (meta.what) out.push(`What ran: ${meta.what}`);
-  if (meta.status) out.push(`Result: ${meta.status}`);
+  if (meta.status) out.push(`Result: ${resultWords(meta.status, analysis)}`);
   for (const f of analysis.findings) {
     out.push("");
     out.push(`${f.number}. ${f.title}`);
