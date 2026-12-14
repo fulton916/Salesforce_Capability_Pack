@@ -40,10 +40,16 @@ lines folded under each finding. Links `shared/pack.css` and adds `error-tracer.
   always says what the log recorded (`coverage`, from the levels line) and says what it did not record, so "no
   flow errors" is never claimed when Workflow was below Info. The flow pointer is words only ("open Where is it
   used? from the toolbar menu"): no import or link into `tools/flow-usage/`.
-- Guessed or unchecked log layouts (not verified against a real org): `FLOW_ELEMENT_ERROR|message|type|name`,
-  `FLOW_START_INTERVIEW_BEGIN|orgId|flowName`, `FLOW_CREATE_INTERVIEW_END|interviewId|flowName`, `VALIDATION_ERROR|message`
-  (the page also copes when the rule's message only comes from the save error), the exact `CODE_UNIT_STARTED` shapes
-  for flows and validation, and the Setup wording in the steps. The log's own clock (user's time zone) is shown only in the folded
+- Log layouts. Checked on real logs in a developer org (2026-12-14): a record-triggered flow that fails on a create step and a
+  save blocked by a validation rule, saved through the UI API that Lightning pages use and through REST (the Lightning page itself
+  was not clicked). 5 of 5 logs read correctly. Confirmed: `FLOW_ELEMENT_ERROR|message|type|name` (type, for example FlowRecordCreate),
+  `FLOW_CREATE_INTERVIEW_END|interviewId|flowName`, `FLOW_START_INTERVIEW_END|interviewId|flowName`, `CODE_UNIT_STARTED|[EXTERNAL]|Flow:<Object>`
+  and `Validation:<Object>:<15-character record Id>` or `Validation:<Object>:new`. Corrected: `FLOW_START_INTERVIEW_BEGIN` is
+  `|interviewId|flowName`, not the org Id (the code takes the last field, so it worked). A real validation-rule block logs
+  `VALIDATION_RULE|<ruleId>|<name>`, `VALIDATION_FORMULA|<formula>|<values>` and `VALIDATION_FAIL`, with no `VALIDATION_ERROR`, no
+  `DML_BEGIN` and no message text, so the page names the rule and shows no message. `VALIDATION_ERROR|message` has still not been
+  seen (the page also copes when the rule's message only comes from the save error). Still not checked: the Setup wording in the
+  steps, a log with handled errors or partial coverage from a real org, very large logs. Follow-up wording ideas: issue #229. The log's own clock (user's time zone) is shown only in the folded
   raw lines; cards say "N seconds after the log started" (from the nanosecond field; under 1 ms, "At the start of the log") so the page has one clock. Times from the list ("When", the result fact, Copy text) are the browser's time and always carry "(your time, <zone>)" (`whenText`); the user's own zone is the separate fact "User's time zone". An area the levels line says is too low but that the log itself shows (a `Validation:` code unit, flow events, `DML_BEGIN`) gets `coverage[].partial` and is worded "recorded only in part", never "not recorded". The coverage and cut-off warnings are said once, in the line under the headline (`subline`, labels such as "Validation rules"); Notes keep only one sentence of Setup advice for all missing or partial areas ("To record what is missing, edit the debug level in Setup and set the categories named above (Database, Validation, Workflow) to Info or finer, then repeat the action."; Setup names inside it only), never one note per area, and never restate an area or the cut-off. A quoted message that already ends in . ! or ? gets no extra full stop after the closing quote (`quoted()`). A validation save error takes its record type from an earlier `Validation:` unit only if no other code unit and no `DML_BEGIN` ran since (`valClean`). One label for handled errors: "May have been handled". The list stacks into cards under 640px (CSS `data-label`), Result right after When. A flow code unit
   that names only an object is worded "a flow on Case records" until a FLOW_START_INTERVIEW_BEGIN gives the flow's name. Text with no
   header and no events gets `notLog` and the headline "This does not look like a debug log". When adding native `append`/`replaceChildren`

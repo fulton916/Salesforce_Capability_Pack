@@ -124,5 +124,5 @@ Every place a new tool is registered (a test, `settings: every tool is named ...
   `psg_*.json` outside `samples/`.
 - Verified against a live sandbox (read-only, through the dev server): fields, objects, system
   permissions, tabs, setup-item names, component lists, user counts, and what muting takes away
-  for fields, objects, system permissions and tabs. Not verified: muted apps/pages/code, the
+  for fields, objects, system permissions and tabs. Muted apps, Apex classes, Visualforce pages and custom permissions were also checked live (developer org, 2026-12-14): listed correctly under Removed by muting; tabs, counts, CSV and report agree. Open: a false "No permissions were found" warning on groups that give only apps, code or custom permissions, and muted classes/pages called "App or other access" (issue #226). Not verified: the
   extension's own cookie session path, opening the CSV in Excel. Say so when reporting results.
