@@ -13,11 +13,14 @@ import { comesFrom, setChoices, sourcesGapLine } from "../tools/compare-groups/c
 import {
   oneGroup, oneShownRows, oneNarrowOptions, oneFromOptions, oneFromSets, oneTabCount, oneToRows, oneReportModel, ONE_AREAS, TABS_GIVEN,
 } from "../tools/compare-groups/compare-groups-one-logic.js";
+import { narrowOptions, compareSnapshots, toRows, reportModel, givesNothing, SUB_MUTED } from "../tools/compare-groups/compare-groups-logic.js";
 import { buildOneReport, serializeNode } from "../tools/compare-groups/compare-groups-report.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const read = (f) => readFileSync(path.join(here, f), "utf-8");
 const SA = JSON.parse(read("../samples/sample_a.json"));
+const src = (f) => read(`../tools/compare-groups/${f}`);
+const narrowOptionsOf = (res) => narrowOptions(res.sections.components, "components", {}).map((o) => o.label);
 
 /**
  * Sample A with a fourth permission set, Sales_Extra, that has the same label as Sales_Core ("Sales Core").
@@ -237,5 +240,96 @@ export async function run(test) {
     assert.ok(/oneTabCount\(state\.one, k, state\.search, state\.from\)/.test(page));
     assert.ok(!/innerHTML/.test(page));
     assert.ok(!COMPARISON_WORDS.test("Any permission set Comes from"));
+  });
+
+  // ---- issue 226: the "No permissions were found" warning, muted kinds, and the muting hint ----
+  const ENTRY = (type, typeLabel, name) => ({ type, typeLabel, name, label: name });
+  const base = { components: [{ name: "X" }] };
+  await test("givesNothing: the warning only when a group with permission sets gives nothing of any kind", () => {
+    assert.equal(givesNothing({ ...base }), true);
+    assert.equal(givesNothing({ ...base, userPermissions: {}, objPerms: {}, fldPerms: {}, tabs: {}, setup: {}, setupRecs: [] }), true);
+    assert.equal(givesNothing({ components: [] }), false, "no permission sets");
+    assert.equal(givesNothing({}), false);
+    assert.equal(givesNothing({ ...base, userPermissions: { PermissionsApiEnabled: true } }), false);
+    assert.equal(givesNothing({ ...base, objPerms: { Account: { Read: true } } }), false);
+    assert.equal(givesNothing({ ...base, fldPerms: { "Account.Industry": {} } }), false, "only fields");
+    assert.equal(givesNothing({ ...base, tabs: { "standard-Account": "DefaultOn" } }), false, "only tabs");
+    assert.equal(givesNothing({ ...base, setup: { "ApexClass|Foo": ENTRY("ApexClass", "Apex class", "Foo") } }), false, "only setup access");
+    assert.equal(givesNothing({ ...base, setup: { "CustomPermission|Cp": ENTRY("CustomPermission", "Custom permission", "Cp") } }), false, "only a custom permission");
+    assert.equal(givesNothing({ ...base, setup: {}, setupRecs: [{ SetupEntityId: "01p000000000001AAA" }] }), false, "only unnamed setup records");
+    const read = src("compare-groups-read.js");
+    assert.ok(/givesNothing\(\{ userPermissions, objPerms, fldPerms, tabs, setup, setupRecs, components \}\)/.test(read));
+    assert.ok(read.includes("No permissions were found for this group although it has permission sets. Check the group's status in Setup."));
+  });
+
+  const mutedSnap = (typeLabel) => {
+    const s = structuredClone(SA);
+    s.muting.effective.setupAccess = {
+      "ApexClass|Cls_B": { ...ENTRY("ApexClass", "Apex class", "Cls_B"), ...(typeLabel ? {} : { typeLabel: undefined }) },
+      "ApexPage|Pg_C": ENTRY("ApexPage", "Visualforce page", "Pg_C"),
+      "CustomApplication|App_A": ENTRY("CustomApplication", "App", "App_A"),
+      "CustomPermission|CP_2": ENTRY("CustomPermission", "Custom permission", "CP_2"),
+    };
+    if (!typeLabel) for (const e of Object.values(s.muting.effective.setupAccess)) delete e.typeLabel;
+    return s;
+  };
+  await test("muted Apex classes, pages and apps say what they are: page rows, CSV, report, one group", () => {
+    const a = mutedSnap(true);
+    const res = compareSnapshots(a, structuredClone(SA));
+    const muted = res.sections.components.filter((r) => r.part === "muted");
+    const kindOf = (k) => muted.find((r) => r.key === k).kind;
+    assert.equal(kindOf("Cls_B"), "Apex class");
+    assert.equal(kindOf("Pg_C"), "Visualforce page");
+    assert.equal(kindOf("App_A"), "App");
+    assert.equal(kindOf("CP_2"), "Custom permission");
+    const csv = toRows(res, "components").filter((r) => r[1] === "Removed by muting");
+    assert.deepEqual(csv.filter((r) => ["Cls_B", "Pg_C", "App_A"].includes(r[3])).map((r) => r[9]).sort(), ["Apex class", "App", "Visualforce page"]);
+    const model = JSON.stringify(reportModel(res, { now: new Date(0) }));
+    for (const w of ["Apex class", "Visualforce page"]) assert.ok(model.includes(`"type":"${w}"`), w);
+    const one = oneGroup(a).sections.components.filter((r) => r.part === "muted");
+    assert.equal(one.find((r) => r.key === "Cls_B").kind, "Apex class");
+    const oneHtml = serializeNode(buildOneReport(fakeDoc, oneReportModel(oneGroup(a), { now: new Date(0) })));
+    assert.ok(oneHtml.includes("Visualforce page") && oneHtml.includes("Apex class"), "the one-group report");
+    // Specific kinds sort together after Tab-like kinds, by their own word, then by name; the order never changes between runs.
+    const order = muted.map((r) => r.kind);
+    const rank = (k) => ["System permission", "Custom permission", "Object", "Field", "Tab"].includes(k) ? 0 : 1;
+    assert.deepEqual(order, [...order].sort((x, y) => rank(x) - rank(y)), "specific kinds come after the other kinds");
+    const tail = order.slice(order.findIndex((k) => rank(k) === 1));
+    assert.deepEqual(tail, [...tail].sort((x, y) => x.localeCompare(y)), "specific kinds sorted by word");
+    assert.deepEqual(compareSnapshots(a, structuredClone(SA)).sections.components.map((r) => r.key), res.sections.components.map((r) => r.key));
+    // The narrow list offers one choice per word; filtering by one of them keeps only its rows.
+    const opts = narrowOptionsOf(res);
+    assert.ok(opts.includes("Apex class") && opts.includes("Visualforce page"));
+  });
+  await test("muted setup items from an older saved file (no typeLabel) are still 'App or other access'", () => {
+    const res = compareSnapshots(mutedSnap(false), structuredClone(SA));
+    const muted = res.sections.components.filter((r) => r.part === "muted");
+    assert.equal(muted.find((r) => r.key === "Cls_B").kind, "App or other access");
+    assert.equal(muted.find((r) => r.key === "App_A").kind, "App or other access");
+    assert.equal(muted.find((r) => r.key === "CP_2").kind, "Custom permission");
+  });
+
+  await test("a muted setup item or custom permission says 'Removed by muting' where the group lacks it; never-given items do not", () => {
+    const a = mutedSnap(true);
+    const b = structuredClone(SA);
+    b.setupAccess["ApexClass|Cls_B"] = ENTRY("ApexClass", "Apex class", "Cls_B");
+    b.setupAccess["ApexClass|Never_Given"] = ENTRY("ApexClass", "Apex class", "Never_Given");
+    b.setupAccess["CustomPermission|CP_2"] = ENTRY("CustomPermission", "Custom permission", "CP_2");
+    const res = compareSnapshots(a, b);
+    const row = (sec, k) => res.sections[sec].find((r) => r.key === k);
+    assert.equal(row("setupAccess", "Cls_B").aSub, SUB_MUTED);
+    assert.equal(row("setupAccess", "Cls_B").bSub, undefined);
+    assert.equal(row("customPermissions", "CP_2").aSub, SUB_MUTED);
+    assert.equal(row("setupAccess", "Never_Given").aSub, undefined, "simply not given");
+    const csv = toRows(res, "setupAccess").find((r) => r[3] === "Cls_B");
+    assert.equal(csv[5], "No · Removed by muting");
+    assert.equal(toRows(res, "setupAccess").find((r) => r[3] === "Never_Given")[5], "No");
+    const cp = toRows(res, "customPermissions").find((r) => r[3] === "CP_2");
+    assert.equal(cp[5], "No · Removed by muting");
+    const m = JSON.stringify(reportModel(res, { now: new Date(0) }));
+    assert.ok(m.includes("No (Removed by muting)"));
+    const page = src("compare-groups.js");
+    assert.ok(/access\(r\.a, "", NO, markOf\(r, "a"\), r\.aFrom, r\.aSub\)/.test(page));
+    assert.ok(!/innerHTML/.test(page));
   });
 }

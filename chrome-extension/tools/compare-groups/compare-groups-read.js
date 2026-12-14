@@ -11,7 +11,7 @@
 // assigned to the group gets from it. It is only current when the group's Status is 'Updated'.
 
 import { chunk, soqlString, useNewestVersion } from "../../shared/sfconn.js";
-import { humanize, groupStatus } from "./compare-groups-logic.js";
+import { humanize, groupStatus, givesNothing } from "./compare-groups-logic.js";
 import { kindOf, kindWords, pageTexts } from "./compare-groups-kinds.js";
 
 // v2 adds: fieldLabels, muting.tabSettings and muting.effective (what the muting set really removes).
@@ -615,7 +615,7 @@ export async function takeSnapshot(api, psgId, { org, progress = () => {} } = {}
   const objectLabels = {};
   for (const o of global.sobjects || []) if (wanted.has(o.name)) objectLabels[o.name] = tidy(o.label);
 
-  if (!Object.keys(userPermissions).length && !Object.keys(objPerms).length && components.length) {
+  if (givesNothing({ userPermissions, objPerms, fldPerms, tabs, setup, setupRecs, components })) {
     warnings.push("No permissions were found for this group although it has permission sets. Check the group's status in Setup.");
   }
 

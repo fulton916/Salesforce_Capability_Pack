@@ -1050,6 +1050,13 @@ Read and Edit; Edit muted removes Edit only. Saved group files from before this 
 their muted items are shown as "Removed by muting (not confirmed, older saved file)" because they
 cannot say whether anything was removed.
 
+Each muted item is named by what it is: "System permission", "Custom permission", "Object", "Field", "Tab", and for apps and
+other access its own type ("App", "Apex class", "Visualforce page", "Connected app" and so on). A saved file that does not
+record the type says "App or other access". The "No permissions were found for this group although it has permission sets"
+warning appears only when the group gives nothing of any kind (system permissions, objects, fields, tabs, apps, Apex classes,
+pages, custom permissions). On "Apps and other access" and "Custom permissions", a group that lacks an item only because muting
+removed it says "Removed by muting" in small text next to the dash (also in the CSV and the report).
+
 ### User access summary and comparison
 
 Type part of a name or username (words in any order) and pick the user from the list. Inactive
@@ -1328,10 +1335,8 @@ Search the Setup Audit Trail:
 - Not checked: a real click on the Salesforce Capability Pack button in your own Chrome (the toolbar path was checked in Playwright's Chromium against a sandbox on 2026-12-05), Excel itself, a live person search (made to them, both), the 1,000,000 limit in a real org.
 
 Not tested:
-- Two open problems (issue #226), found when muted apps, pages, code and custom permissions were checked live in a developer org
-  (a muted app, Apex class, Visualforce page and custom permission are listed correctly under Removed by muting, and the tabs,
-  counts, CSV and report agree): a false "No permissions were found for this group" warning on groups that give only apps, code or
-  custom permissions, and muted classes and pages called "App or other access" in Removed by muting.
+- Issue #226 (the "Removed by muting" hint): that an item never given shows no hint was not checked live (covered offline).
+  The rest of #226 was checked live in a developer org on 2026-12-14.
 - Your own Chrome with a real click on the Salesforce Capability Pack button. The toolbar path was checked in
   Playwright's Chromium against a sandbox on 2026-12-05 (opened by script, not a mouse click).
 - Opening the CSV in Excel.

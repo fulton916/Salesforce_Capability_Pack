@@ -247,6 +247,7 @@ function compareComponents(a, b, labels, fieldLabels) {
       label: m.label,
       group: m.kind,
       kind: m.kind,
+      rank: m.rank,
       part: "muted",
       area: m.area,
       rights: m.rights,
@@ -258,8 +259,9 @@ function compareComponents(a, b, labels, fieldLabels) {
       b: y ? y.what : null,
     };
   });
-  const kindRank = (r) => KIND_ORDER.indexOf(r.kind);
-  muted.sort((p, q) => kindRank(p) - kindRank(q) || p.label.localeCompare(q.label));
+  // The specific setup kinds (Apex class, App, ...) all rank as "App or other access", then by their own word, then by name.
+  const kindRank = (r) => KIND_ORDER.indexOf(r.rank);
+  muted.sort((p, q) => kindRank(p) - kindRank(q) || p.kind.localeCompare(q.kind) || p.label.localeCompare(q.label));
   return [...sets.sort(byLabel), ...muted];
 }
 
@@ -276,8 +278,10 @@ function mutedItems(s, labels, fieldLabels) {
   const names = (flags) => flagsOn(flags).map((f) => FLAG_LABELS[f] || f);
   // `area` and `rights` say where to look up which permission set gives the item ("Comes from").
   // `k` is the key the snapshot uses ("Type|Name" for setup items and custom permissions); `api` is the real API name that is shown and exported.
-  const add = (kind, k, label, list, area, rights = [], description = null, api = k) => {
-    items[`muted|${kind}|${k}`] = { key: api, sKey: k, label, kind: KIND_WORDS[kind], what: list.length ? `${list.join(", ")} removed` : "Removed", area, rights, description };
+  const add = (kind, k, label, list, area, rights = [], description = null, api = k, typeLabel = null) => {
+    // A muted app, Apex class or page says what it is ("Apex class"); a saved file without the type label says "App or other access".
+    const word = kind === "setup" && typeLabel ? clean(typeLabel) || KIND_WORDS.setup : KIND_WORDS[kind];
+    items[`muted|${kind}|${k}`] = { key: api, sKey: k, label, kind: word, rank: KIND_WORDS[kind], what: list.length ? `${list.join(", ")} removed` : "Removed", area, rights, description };
   };
   const src = e || m;
   for (const [k, label] of Object.entries(src.userPermissions || {})) add("user", k, clean(label), [], "userPermissions");
@@ -293,7 +297,7 @@ function mutedItems(s, labels, fieldLabels) {
   }
   for (const [k, entry] of Object.entries(e?.setupAccess || {})) {
     const custom = entry.type === "CustomPermission";
-    add(custom ? "custom" : "setup", k, setupLabel(entry), [], custom ? "customPermissions" : "setupAccess", [], clean(entry.description) || null, entry.name || k);
+    add(custom ? "custom" : "setup", k, setupLabel(entry), [], custom ? "customPermissions" : "setupAccess", [], clean(entry.description) || null, entry.name || k, entry.typeLabel);
   }
   return { items, legacy: !e };
 }
@@ -450,12 +454,26 @@ export function unnamedNotes(relation, sides) {
   return out;
 }
 
+export const SUB_MUTED = "Removed by muting";
+/**
+ * True when a group gives nothing at all although it has permission sets: the one case that deserves the
+ * "No permissions were found" warning. Counts every kind a group gives: system permissions, objects, fields, tabs and
+ * setup access (apps, Apex classes, pages, custom permissions), named or not (`setupRecs` are the raw records).
+ */
+export function givesNothing({ userPermissions, objPerms, fldPerms, tabs, setup, setupRecs, components } = {}) {
+  const has = (o) => (Array.isArray(o) ? o.length : Object.keys(o || {}).length) > 0;
+  if (!(components && components.length)) return false;
+  return ![userPermissions, objPerms, fldPerms, tabs, setup, setupRecs].some(has);
+}
+
 const isCustomPermission = (e) => e && e.type === "CustomPermission";
 
 /** One row per setup item. Custom permissions have their own list (`wantCustom`); everything else stays in "Apps and other access". */
 function compareSetup(a, b, wantCustom = false) {
   const sa = a.setupAccess || {};
   const sb = b.setupAccess || {};
+  const mutedA = a.muting?.effective?.setupAccess || {};
+  const mutedB = b.muting?.effective?.setupAccess || {};
   return keysOf(sa, sb).filter((k) => isCustomPermission(sa[k] || sb[k]) === wantCustom).map((k) => {
     const e = sa[k] || sb[k];
     const row = {
@@ -467,6 +485,9 @@ function compareSetup(a, b, wantCustom = false) {
       a: k in sa,
       b: k in sb,
     };
+    // A group that does not have it only because muting removed it says so (never a guess: the muting read must list the item).
+    if (!(k in sa) && k in mutedA) row.aSub = SUB_MUTED;
+    if (!(k in sb) && k in mutedB) row.bSub = SUB_MUTED;
     if (wantCustom) {
       // The org's own description of the custom permission, from the first group that has one (optional in saved files).
       const d = clean(sa[k]?.description) || clean(sb[k]?.description);
@@ -1565,7 +1586,7 @@ function sideCell(area, side, name) {
   return { count: c.count, headline: info.headline, empty: info.empty, items: c.items.map((i) => ({ text: i.text, powerful: !!i.powerful })), more: c.more };
 }
 
-const yesNo = (v) => (v ? "Yes" : "No");
+const yesNo = (v, sub = "") => (v ? "Yes" : sub ? `No (${sub})` : "No");
 
 /** One area of the report: its heading, count, columns and every difference. */
 function areaModel(result, key, A, B) {
@@ -1595,8 +1616,8 @@ function areaModel(result, key, A, B) {
   };
   const cellsOf = {
     userPermissions: (r) => [yesNo(r.a), yesNo(r.b)],
-    customPermissions: (r) => [yesNo(r.a), yesNo(r.b)],
-    setupAccess: (r) => [yesNo(r.a), yesNo(r.b)],
+    customPermissions: (r) => [yesNo(r.a, r.aSub), yesNo(r.b, r.bSub)],
+    setupAccess: (r) => [yesNo(r.a, r.aSub), yesNo(r.b, r.bSub)],
     objectPermissions: (r) => [r.a.length ? r.a.map((f) => FLAG_LABELS[f] || f).join(", ") : "No access", r.b.length ? r.b.map((f) => FLAG_LABELS[f] || f).join(", ") : "No access"],
     fieldPermissions: (r) => [r.a, r.b],
     tabs: (r) => [r.a ?? "No setting", r.b ?? "No setting"],
