@@ -170,10 +170,11 @@ export function omniAllView(facts) {
   const shownName = (q) => { const n = q.name || q.apiName; return q.apiName && labelCount.get(lc(n)) > 1 ? `${n} (${q.apiName})` : n; };
   const takes = (q) => (q.takesCases === true ? "takes Cases" : q.takesCases === false ? "does not take Cases" : "Cases: not known");
   const configs = (o.configs || []).map((c) => {
-    const qs = queues.filter((q) => q.configId && String(q.configId).slice(0, 15) === String(c.id).slice(0, 15)).map((q) => ({ name: q.name || q.apiName, shownName: shownName(q), api: q.apiName || "", takesCases: q.takesCases, takesText: takes(q) }))
+    const qs = queues.filter((q) => q.configId && String(q.configId).slice(0, 15) === String(c.id).slice(0, 15)).map((q) => ({ name: q.name || q.apiName, shownName: shownName(q), api: q.apiName || "", takesCases: q.takesCases, takesText: takes(q), hay: searchable(q.name || q.apiName, q.apiName, takes(q)) }))
       .sort((a, b) => a.name.localeCompare(b.name));
     const overflow = c.overflow ? `${c.overflow.name || c.overflowId}${c.overflow.kind ? ` (${c.overflow.kind})` : ""}` : c.overflowId ? `${c.overflowId} (not found)` : "none";
     const x = { label: c.label || c.apiName, api: c.apiName, modelText: modelWords(c.model), priority: c.priority ?? "not set", capacityText: capacityWords(c.weight, c.percentage), timeoutText: timeoutWords(c.pushTimeout), overflow, queues: qs };
+    x.ownHay = searchable(x.label, x.api, x.modelText, c.model, `priority ${x.priority}`, x.capacityText, x.timeoutText, overflow);
     x.hay = searchable(x.label, x.api, x.modelText, c.model, `priority ${x.priority}`, x.capacityText, x.timeoutText, overflow, ...qs.map((q) => `${q.name} ${q.api} ${q.takesText}`));
     return x;
   }).sort((a, b) => a.label.localeCompare(b.label));
@@ -217,7 +218,14 @@ export function filterAll(view, query) {
   const f = view.flows;
   const items = ts.length ? f.items.filter((i) => fits(i, ts)) : f.items;
   const o = view.omni;
-  const configs = ts.length ? o.configs.filter((c) => fits(c, ts)) : o.configs;
+  // A configuration that fits on its own text keeps all its queues. Otherwise only the queue lines that fit (with the configuration's text) stay.
+  const configs = !ts.length ? o.configs : o.configs.flatMap((c) => {
+    const total = c.queues.length;
+    if (fits({ hay: c.ownHay ?? c.hay }, ts)) return [{ ...c, queuesShown: total, queuesTotal: total }];
+    const own = c.ownHay ?? "";
+    const queues = c.queues.filter((q) => fits({ hay: `${own} ${q.hay ?? ""}` }, ts));
+    return queues.length ? [{ ...c, queues, queuesShown: queues.length, queuesTotal: total }] : [];
+  });
   const noConfig = ts.length ? o.noConfig.filter((q) => fits(q, ts)) : o.noConfig;
   const noConfigText = ts.length ? `${noConfig.length} of ${o.totalNoConfig}` : String(o.totalNoConfig);
   const shownEntries = rules.reduce((n, x) => n + x.entries.length, 0);
@@ -270,7 +278,8 @@ export function csvRows(shown) {
   for (const c of o.configs || []) {
     const base = { Section: SECTION_OMNI, "Rule, flow or configuration": c.label, "Routing model": c.modelText, Priority: c.priority, Capacity: c.capacityText, "Push timeout": c.timeoutText, "Overflow assignee": c.overflow };
     if (!c.queues.length) rows.push(row({ ...base, Note: "No queue uses this configuration" }));
-    for (const q of c.queues) rows.push(row({ ...base, Queue: q.name, "Queue API name": q.api, "Queue takes Cases": q.takesCases === true ? "Yes" : q.takesCases === false ? "No" : "Not known" }));
+    const narrowed = c.queuesTotal !== undefined && c.queuesShown < c.queuesTotal ? `Search kept ${c.queuesShown} of ${c.queuesTotal} queues of this configuration` : "";
+    for (const q of c.queues) rows.push(row({ ...base, Note: narrowed, Queue: q.name, "Queue API name": q.api, "Queue takes Cases": q.takesCases === true ? "Yes" : q.takesCases === false ? "No" : "Not known" }));
   }
   for (const q of o.noConfig || []) rows.push(row({ Section: SECTION_OMNI, "Rule, flow or configuration": "(no routing configuration)", Queue: q.name, "Queue API name": q.api, "Queue takes Cases": "Yes", Note: "Queue takes Cases but has no routing configuration" }));
   return rows;
