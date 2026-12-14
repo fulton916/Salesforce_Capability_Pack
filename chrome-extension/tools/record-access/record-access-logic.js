@@ -284,7 +284,7 @@ function ruleMatch(row, target, sc, ctx, toLabel) {
   const res = matchRuleRow(entry.items || [], { target: tgt, level: row.level, child, env, ownerNoun: sc ? "account owner" : "record's owner" });
   const words = ruleWords(res, {
     prefix: sc ? "The account is shared" : "Shared", toLabel, noun: sc ? "accounts" : ctx.plural.toLowerCase(), env,
-    objectLabel: sc ? "Account" : ctx.label, onAccount: !!sc, level: row.level, recalc: sh.recalc,
+    objectLabel: sc ? "Account" : ctx.label, objectNames: sc ? ["Account"] : [ctx.label, ctx.api], onAccount: !!sc, level: row.level, recalc: sh.recalc,
   });
   if (words.uncertain && !sh.recalc?.read) ctx.recalcUnread = true;
   return words;
