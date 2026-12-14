@@ -10,8 +10,8 @@
 //   Remove  delete  PermissionSetAssignment  Id   (the user's own assignments that grant Einstein Activity Capture)
 //   Move    Remove, then give the permission back (insert PermissionSetAssignment), then Add to the target
 // Why: every UserEmailCalendarSync row has the placeholder Id 000000000000000AAA, so its rows cannot be updated or deleted by
-// Id. Per the person who asked for this, a user in a configuration of more than 500 users leaves it when their Einstein
-// Activity Capture permission is removed. NOT verified in a real org.
+// Id. Tried once in a developer org (issue #93, Standard permission): removing the permission took a user out of their
+// configuration (2 users) at once. Not tried with the paid permission or in a configuration of more than 500 users.
 // The output holds only API column names and Ids: never a name, username or email.
 
 import { toCsv } from "../../shared/csv.js";
@@ -51,12 +51,12 @@ export const CONFIG_ID_HELP = "To use a configuration that has no users yet, cop
 export const CONFIG_ID_BAD = "That does not look like a configuration Id. It starts with 063 and has 15 or 18 letters and digits in all.";
 export const CONFIG_ID_SUFFIX = "The last three characters of that Id do not fit the first fifteen, so it was probably mistyped (or a spreadsheet changed its upper and lower case letters). Copy it again from Setup.";
 export const CHANGE_WARNING = "This changes who captures email and calendar activity. Check the preview first.";
-export const NOT_VERIFIED_NOTE = "We have not verified this load in a real org. Try it on one user first.";
+export const NOT_VERIFIED_NOTE = "Tried once in a Salesforce developer org, with the Standard Einstein Activity Capture permission. Not yet tried with the paid permission or in a configuration of more than 500 users. Try it on one user first.";
 export const NO_UNDO_ADD = "To undo an add, read again and use Remove.";
 export const AFTER_STEP = "Then click Pull data again here to check the result.";
 export const INSPECTOR_UNVERIFIED = "The menu words are how Salesforce Inspector names them, as far as we know. We have not checked them in your version.";
 export const READ_ONLY_NOTE = "This page does not change anything in your org by itself. You load the text yourself, in the step below. Only an Add can also be done from here, and only when \"Allow changes to Salesforce\" is on in Settings: after a preview and your confirmation. Move and Remove are never done from here.";
-export const HOW_REMOVE_WORKS = "A user in a configuration of more than 500 users leaves it when their Einstein Activity Capture permission is removed. So Remove deletes the permission assignments that give them that permission. Data Loader cannot remove the configuration row itself.";
+export const HOW_REMOVE_WORKS = "A user leaves their configuration when their Einstein Activity Capture permission is removed. So Remove deletes the permission assignments that give them that permission. Data Loader cannot remove the configuration row itself.";
 export const GIVE_BACK_NOTE = "Giving the permission back does not put them back in the configuration by itself. Add them to the configuration as well.";
 export const MOVE_ORDER_NOTE = "Load each step only after the one before has finished. After step 1, click Pull data again to check that they have left the old configuration.";
 export const MOVE_UNDO_NOTE = "To undo a move, read again and use Move with their old configuration as the target.";

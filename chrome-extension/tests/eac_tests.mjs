@@ -1375,7 +1375,8 @@ export async function run(test) {
     assert.deepEqual(inspectorSteps("nope"), []);
     assert.equal(AFTER_STEP, "Then click Pull data again here to check the result.");
     assert.equal(CHANGE_WARNING, "This changes who captures email and calendar activity. Check the preview first.");
-    assert.match(NOT_VERIFIED_NOTE, /not verified this load in a real org/);
+    assert.match(NOT_VERIFIED_NOTE, /Tried once in a Salesforce developer org.*Standard Einstein Activity Capture permission.*paid permission.*more than 500 users.*Try it on one user first/);
+    assert.ok(!/more than 500/.test(HOW_REMOVE_WORKS), "the remove note has no 500 limit");
     const page = readFileSync(path.join(here, "..", "tools", "eac", "eac.js"), "utf-8");
     for (const t of ["Copy for Salesforce Inspector: ${load.label}", "Download CSV (Data Loader): ${load.label}", "Undo the Remove", "Select all ${num("]) assert.ok(page.includes(t), t);
     const showLine = page.split("\n").find((l) => l.includes('$("#eacShow").addEventListener("change"'));
