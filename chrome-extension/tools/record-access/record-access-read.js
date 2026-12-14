@@ -727,9 +727,10 @@ export async function readRecordAccess(rawApi, ctx, users, { progress = () => {}
   const sharingU = (async () => {
     const [{ shares }, { account }] = await Promise.all([sharesU, accountU]);
     const o = blank();
-    const objects = uniq([shares.rows.some((r) => r.cause === "Rule") ? objectApi : null, (account?.rows || []).some((r) => r.cause === "Rule") ? "Account" : null]);
+    const ruleRow = (r) => r.cause === "Rule" || r.cause === "GuestRule";
+    const objects = uniq([shares.rows.some(ruleRow) ? objectApi : null, (account?.rows || []).some(ruleRow) ? "Account" : null]);
     if (!objects.length) return { o, sharing: null };
-    const sharing = { rules: {}, values: {}, describes: {}, fromGroups: {} };
+    const sharing = { rules: {}, values: {}, describes: {}, fromGroups: {}, unreadable: {} };
     await Promise.all(objects.map(async (obj) => {
       try {
         const items = await orgWide(`sharingRules:${obj}`, async () => parseSharingRules(await readMetadata(api, "SharingRules", [obj])));
@@ -758,7 +759,7 @@ export async function readRecordAccess(rawApi, ctx, users, { progress = () => {}
     for (const obj of objects) {
       const items = sharing.rules[obj].items;
       const recordId = obj === objectApi ? rec.id : rec.accountId;
-      const wanted = criteriaFields(items.filter((r) => r.kind === "criteria"));
+      const wanted = criteriaFields(items.filter((r) => r.kind === "criteria" || r.kind === "guest"));
       if (wanted.length) {
         // the describe turns a rule's picklist LABEL or record type NAME into what the record holds; without it those comparisons stay "may match"
         await soft(o, `The field labels and picklist values of ${obj}`, async () => { sharing.describes[obj] = describeFacts(await api.describe(obj), wanted); }, null, { quietIfOff: true });
@@ -766,6 +767,9 @@ export async function readRecordAccess(rawApi, ctx, users, { progress = () => {}
       if (wanted.length && recordId) {
         await soft(o, `The ${obj === objectApi ? "record's" : "account's"} values for sharing rule criteria`, async () => {
           const fields = await usableFields(api, obj, wanted.slice(0, 60), SHARING_FIELD_TYPES);
+          // fields the viewer cannot read (no field access, or not a type rules can be checked on) are named on the route, not dropped silently
+          const have = new Set(fields.map((f) => f.toLowerCase()));
+          sharing.unreadable[obj] = wanted.slice(0, 60).filter((f) => !have.has(f.toLowerCase()));
           sharing.values[obj] = await ofRecord(`sharingValues:${obj}:${fields.join(",")}`, () => readFieldValues(api, obj, recordId, fields));
         }, null, { quietIfOff: true });
       }

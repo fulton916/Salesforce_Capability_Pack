@@ -9,7 +9,7 @@
 // Then the rule's "from" side is checked against the record: an owner rule against the record's owner (role, role chain, group),
 // a criteria rule against the record's own field values (the checking itself is shared/criteria.js). Anything that cannot be worked out is "maybe", never a fact.
 
-import { checkCriteria } from "../../shared/criteria.js";
+import { checkCriteria, fieldLabelOf } from "../../shared/criteria.js";
 
 const kid = (n, name) => (n ? n.children.find((c) => c.name === name) : null);
 const kids = (n, name) => (n ? n.children.filter((c) => c.name === name) : []);
@@ -17,10 +17,10 @@ const txt = (n) => (n ? n.text.trim() : "");
 
 const SIDE_TYPES = {
   group: "Regular", role: "Role", roleAndSubordinates: "RoleAndSubordinates", roleAndSubordinatesInternal: "RoleAndSubordinatesInternal",
-  territory: "Territory", territoryAndSubordinates: "TerritoryAndSubordinates", allInternalUsers: "Organization", queue: "Queue",
+  territory: "Territory", territoryAndSubordinates: "TerritoryAndSubordinates", allInternalUsers: "Organization", queue: "Queue", guestUser: "GuestUserGroup",
 };
 const RULE_KINDS = { sharingCriteriaRules: "criteria", sharingOwnerRules: "owner", sharingTerritoryRules: "territory", sharingGuestRules: "guest" };
-const OTHER_WORDS = { guestUser: "guest users", allCustomerPortalUsers: "all customer portal users", allPartnerUsers: "all partner users", managers: "managers", managerSubordinates: "managers and their subordinates" };
+const OTHER_WORDS = { allCustomerPortalUsers: "all customer portal users", allPartnerUsers: "all partner users", managers: "managers", managerSubordinates: "managers and their subordinates" };
 
 /** One side of a rule (sharedFrom or sharedTo): a list of {tag, type, name}; `type` is a share-row group type, or "other". */
 function sides(node) {
@@ -79,6 +79,7 @@ export function sideText(s, env) {
     case "Territory": return `territory '${n}'`;
     case "TerritoryAndSubordinates": return `territory '${n}' and the territories below it`;
     case "Organization": return "all internal users";
+    case "GuestUserGroup": return `the guest user of site '${n}'`;
     default: return OTHER_WORDS[s.tag] || `${s.tag}${s.name ? ` '${s.name}'` : ""}`;
   }
 }
@@ -119,6 +120,8 @@ export function checkFromSide(rule, env) {
 // ---------- which rules fit a share row ----------
 
 const lcs = (x) => String(x || "").toLowerCase();
+/** Sharing and guest rules do not share a record whose number is blank, for "less than" and "greater than" (seen live). */
+const CRIT_OPTS = { blankNumberIsNo: true };
 
 /** A territory named in a rule is written "<model DeveloperName>.<territory DeveloperName>"; the share row's group knows only the territory. */
 export const terrBare = (name) => { const s = String(name || ""); const i = s.lastIndexOf("."); return i < 0 ? s : s.slice(i + 1); };
@@ -145,18 +148,23 @@ export function matchRuleRow(rules, { target, level, child, env, ownerNoun }) {
   const otherLevel = [];
   const notChecked = [];
   for (const rule of rules) {
-    const toOther = rule.kind === "guest" || rule.to.some((s) => s.type === "other");
+    const guestTarget = target.type === "GuestUserGroup";
+    // A guest rule can only make a guest user's row, so it is never matched, nor listed as "not checked", on another row.
+    if (rule.kind === "guest" && !guestTarget) continue;
+    const toOther = !guestTarget && rule.to.some((s) => s.type === "other");
     const toHere = rule.to.some((s) => sideIsTarget(s, target));
     if (!toHere) { if (toOther) notChecked.push(rule); continue; }
     const ruleLevel = child ? rule.account?.[child] : rule.level;
     let state = "maybe";
     let text = "";
-    if (rule.kind === "criteria") {
-      const c = checkCriteria(rule, env.values, env.describe);
+    if (rule.kind === "criteria" || rule.kind === "guest") {
+      const c = checkCriteria(rule, env.values, env.describe, CRIT_OPTS);
+      const hidden = (env.unreadable || []).filter((f) => (rule.criteria || []).some((t) => lcs(t.field) === lcs(f)));
       state = c.state;
       text = c.state === "yes" ? `The ${env.recordWord} matches the rule's criteria (${c.words})`
         : c.state === "no" ? `The ${env.recordWord} does not match the rule's criteria (${c.words}${c.detail ? `; ${c.detail}` : ""})`
-        : `The rule's criteria (${c.words}) could not all be checked against the ${env.recordWord}, so it may match`;
+        : `The rule's criteria (${c.words}) could not all be checked against the ${env.recordWord}, so it may match`
+          + (hidden.length ? `. You cannot read ${hidden.map((f) => `the field '${fieldLabelOf(f, env.describe)}'`).join(" or ")} (no field access, or a type of field that rules cannot be checked on), so the page cannot say whether the ${env.recordWord} matches it` : "");
     } else if (rule.kind === "owner") {
       state = checkFromSide(rule, env).state;
       const from = rule.from.map((s) => sideText(s, env)).join(" or ");
@@ -180,7 +188,7 @@ export const ruleLevelWords = (l) => LEVEL_WORDS[lcs(l)] || String(l || "access 
 export function fromText(rule, noun, env) {
   if (rule.kind === "owner") return `${noun} owned by ${rule.from.map((s) => sideText(s, env)).join(" or ") || "someone"}`;
   if (rule.kind === "territory") return `${noun} in ${rule.from.map((s) => sideText(s, env)).join(" or ") || "a territory"}`;
-  if (rule.kind === "criteria") {
+  if (rule.kind === "criteria" || rule.kind === "guest") {
     const c = checkCriteria(rule, {}, env.describe);
     return `${noun} where ${c.words}`;
   }

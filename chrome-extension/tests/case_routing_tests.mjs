@@ -316,6 +316,15 @@ export async function run(test) {
     assert.equal(criteriaWords({ criteria: [{ field: "Origin", op: "equals", value: "Web" }], booleanFilter: "" }, DESC, { numbered: true }), "Case Origin equals Web");
   });
 
+  await test("assignment rule: a blank number stays 'may match' for less than / greater than (the record access option is off here)", () => {
+    const D = { fields: { score__c: { name: "Score__c", label: "Score", type: "double", picklist: [] } }, recordTypes: [] };
+    for (const op of ["lessThan", "greaterThan", "lessOrEqual", "greaterOrEqual"]) {
+      assert.equal(checkCriteria({ criteria: [{ field: "Score__c", op, value: "10" }], booleanFilter: "" }, { Score__c: null }, D).state, "maybe", op);
+    }
+    const src = readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "tools", "case-routing", "case-routing-logic.js"), "utf-8");
+    assert.ok(!/blankNumberIsNo/.test(src), "case routing never turns the option on");
+  });
+
   await test("assignment rule: the boolean filter is applied (1 AND (2 OR 3)), a formula entry is 'may match' with its formula shown", () => {
     const rule = { name: "R", active: true, entries: [
       E(1, [["Case.Origin", "equals", "Web"], ["Case.Priority", "equals", "Critical"], ["Case.Priority", "equals", "Normal"]], "support_queue_a", "Queue", { booleanFilter: "1 AND (2 OR 3)" }),

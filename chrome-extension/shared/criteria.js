@@ -8,6 +8,11 @@
 //
 // Salesforce writes a picklist by its LABEL and a record type by its NAME in a rule, while the record holds the API value and the Id,
 // so `desc` (the object's describe facts, see `describeFacts`) maps between them.
+//
+// Option `blankNumberIsNo` of `checkCriteria` (default off): a blank NUMERIC field (int, double, currency, percent, long) then gives "no" for
+// lessThan and greaterThan, never "maybe" (seen live: Salesforce sharing rules do not share a record whose number is blank). lessOrEqual and
+// greaterOrEqual on a blank stay "maybe" (not verified), and so do dates and text. The record access page turns it on for sharing and guest
+// rules; the case routing page does not pass it, so its answers are exactly what they were.
 
 const OP_WORDS = {
   equals: "equals", notEqual: "does not equal", lessThan: "is less than", greaterThan: "is greater than", lessOrEqual: "is at most", greaterOrEqual: "is at least",
@@ -71,7 +76,7 @@ function eq1(rv, w, meta) {
 const flip = (v) => (v === "yes" ? "no" : v === "no" ? "yes" : "maybe");
 const anyOf = (xs) => (xs.includes("yes") ? "yes" : xs.every((x) => x === "no") ? "no" : "maybe");
 
-function evalTerm(op, recordValue, ruleValue, meta) {
+function evalTerm(op, recordValue, ruleValue, meta, opts = {}) {
   if (recordValue === undefined) return "maybe"; // the field could not be read
   const rv = recordValue === null ? "" : String(recordValue).trim();
   const wanted = String(ruleValue).split(",").map((v) => v.trim());
@@ -110,6 +115,7 @@ function evalTerm(op, recordValue, ruleValue, meta) {
     }
     case "lessThan": case "greaterThan": case "lessOrEqual": case "greaterOrEqual": {
       const w = String(ruleValue).trim();
+      if (opts.blankNumberIsNo && rv === "" && (op === "lessThan" || op === "greaterThan") && meta.field && NUMERIC.has(meta.field.type)) return "no";
       let a, b;
       if (isNum(rv) && isNum(w) && (!meta.field || NUMERIC.has(meta.field.type))) { a = Number(rv); b = Number(w); }
       else if (meta.field?.type === "date" && ISO_DATE.test(rv) && ISO_DATE.test(w)) { a = rv; b = w; }
@@ -146,14 +152,14 @@ function combine(results, filter) {
 
 /** Does the record's own data meet the criteria of this rule? `values` = {Field: value} as read (a field that was not read is absent).
  *  `desc` = the object's describe facts ({fields: {lowercase name: {label, type, picklist}}, recordTypes}), or nothing when it could not be read.
- *  {state: yes|no|maybe, words, detail}. */
-export function checkCriteria(rule, values, desc) {
+ *  `opts.blankNumberIsNo` (see the header) is off unless the caller turns it on. {state: yes|no|maybe, words, detail}. */
+export function checkCriteria(rule, values, desc, opts = {}) {
   const terms = rule.criteria || [];
   const word = (c) => `${fieldLabelOf(c.field, desc)} ${OP_WORDS[c.op] || c.op} ${c.value === "" ? "(empty)" : c.value}`;
   const words = terms.map(word).join(rule.booleanFilter ? "; " : " and ") + (rule.booleanFilter && terms.length > 1 ? ` (logic: ${rule.booleanFilter})` : "");
   if (!terms.length) return { state: "maybe", words: "no criteria were listed", detail: "" };
   const lookup = (f) => (values && Object.prototype.hasOwnProperty.call(values, f) ? values[f] : undefined);
-  const results = terms.map((c) => evalTerm(c.op, lookup(c.field), c.value, fieldMeta(c.field, desc)));
+  const results = terms.map((c) => evalTerm(c.op, lookup(c.field), c.value, fieldMeta(c.field, desc), opts));
   const state = combine(results, rule.booleanFilter);
   const shown = (c) => {
     const v = lookup(c.field);
