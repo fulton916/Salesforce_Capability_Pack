@@ -214,7 +214,8 @@ export function openRecalcs(rows) {
     const i = disp.indexOf(": ");
     const what = i >= 0 ? disp.slice(i + 2).trim() : "";
     const key = `${info.family}|${what}`;
-    if (info.start) starts.push({ key, kind: info.family, what, started: r.created, t });
+    const plain = !!what && (info.family === "object" ? /^Initiated sharing rule recalculation: /.test(disp) : /^Initiated .+ Rule recalculation: /i.test(disp));
+    if (info.start) starts.push({ key, kind: info.family, what, plain, ruleObject: info.family === "rule" ? recalcRuleObject(disp) : "", started: r.created, t });
     else done.set(key, Math.max(done.get(key) ?? -Infinity, t));
   }
   const seen = new Set();
@@ -222,9 +223,38 @@ export function openRecalcs(rows) {
   for (const s of starts.sort((a, b) => a.t - b.t)) {
     if ((done.get(s.key) ?? -Infinity) >= s.t || seen.has(s.key)) continue;
     seen.add(s.key);
-    open.push({ kind: s.kind, what: s.what, started: s.started });
+    open.push({ kind: s.kind, what: s.what, plain: s.plain, ...(s.kind === "rule" ? { ruleObject: s.ruleObject } : {}), started: s.started });
   }
   return open;
+}
+
+/** The object label in "Initiated <Object> <Criteria|Owner|Territory> Rule recalculation: <rule>"; "" for the guest form or anything else. */
+export function recalcRuleObject(display) {
+  const m = /^Initiated (.+?) (?:Criteria|Owner|Territory) Rule recalculation: /i.exec(String(display || ""));
+  return m ? m[1].trim() : "";
+}
+
+/** Keeps the open recalculations that concern the route: a whole-object one whose object is in `objectNames` (labels or API names),
+ *  a single-rule one whose rule name is in `ruleNames` (labels or API names of the rules the route looked at) or whose own text
+ *  names the route's object (`ruleObject`; a deleted or renamed rule is no longer read); case and spaces ignored.
+ *  An entry the page cannot place (no name after the colon, or not the known English wording: `plain === false`, or a single-rule
+ *  entry with no object in its text, like the guest form, and a name that is not a rule read) is kept with `unsure: true`.
+ *  A known-wording entry for another object or rule is dropped. */
+export function recalcsForRoute(open, { objectNames = [], ruleNames = [] } = {}) {
+  const norm = (s) => String(s ?? "").trim().toLowerCase();
+  const objs = new Set(objectNames.map(norm).filter(Boolean));
+  const rules = new Set(ruleNames.map(norm).filter(Boolean));
+  const out = [];
+  for (const o of open || []) {
+    if (!o.what || o.plain === false) { out.push({ ...o, unsure: true }); continue; }
+    if (o.kind === "rule") {
+      // a deleted, renamed or moved rule is no longer read, so its own text naming the route's object counts too
+      const ro = norm(o.ruleObject);
+      if (rules.has(norm(o.what)) || (ro && objs.has(ro))) out.push({ ...o, unsure: false });
+      else if (!ro) out.push({ ...o, unsure: true });
+    } else if (objs.has(norm(o.what))) out.push({ ...o, unsure: false });
+  }
+  return out;
 }
 
 const pad = (n) => String(n).padStart(2, "0");
@@ -243,7 +273,10 @@ export function recalcWhen(iso, now = new Date()) {
 export function recalcSentence(recalc, now = new Date()) {
   const open = recalc?.read ? recalc.open || [] : [];
   if (!open.length) return "";
-  const item = (o) => (o.kind === "rule" ? (o.what ? `the sharing rule '${o.what}'` : "a sharing rule") : o.what ? `sharing rules for ${o.what}` : "sharing rules");
+  const forObj = recalc.objectLabel ? ` ${recalc.objectLabel}` : "";
+  const item = (o) => (o.unsure ? (forObj ? `sharing rules the page could not match to${forObj}` : "sharing rules the page could not place")
+    : o.kind === "rule" ? (o.what ? `the sharing rule '${o.what}'` : "a sharing rule") : o.what ? `sharing rules for ${o.what}` : "sharing rules");
+  if (open.length === 1 && open[0].unsure) return `Salesforce started recalculating sharing rules at ${recalcWhen(open[0].started, now)} and the Setup Audit Trail shows no finish yet; the page could not tell whether it concerns${forObj} sharing rules, so shares may still be catching up.`;
   if (open.length === 1) return `Salesforce started recalculating ${item(open[0])} at ${recalcWhen(open[0].started, now)} and the Setup Audit Trail shows no finish yet, so its shares may still be catching up.`;
   const shown = open.slice(0, 3).map((o) => `${item(o)} (at ${recalcWhen(o.started, now)})`);
   const more = open.length > 3 ? ` and ${open.length - 3} more` : "";
@@ -254,8 +287,12 @@ const ruleName = (r) => `'${r.label || r.devName}'`;
 
 /** The words for a route: {lead, extra}. `lead` replaces "Shared by a sharing rule with <group>"; `extra` are further steps.
  *  prefix: "Shared" or "The account is shared". toLabel: the row's group in words. noun: "cases", "accounts" ... */
-export function ruleWords(res, { prefix, toLabel, noun, env, objectLabel, onAccount, level, recalc, now }) {
-  const hint = recalcSentence(recalc, now) || RULE_MAY_HAVE_CHANGED;
+export function ruleWords(res, { prefix, toLabel, noun, env, objectLabel, objectNames, onAccount, level, recalc, now }) {
+  const considered = [...res.candidates, ...(res.otherLevel || [])].flatMap((c) => [c.rule.label, c.rule.devName]);
+  const mine = recalc?.read
+    ? { ...recalc, objectLabel, open: recalcsForRoute(recalc.open, { objectNames: objectNames || [objectLabel], ruleNames: considered }) }
+    : recalc;
+  const hint = recalcSentence(mine, now) || RULE_MAY_HAVE_CHANGED;
   const likely = res.candidates.filter((c) => c.state !== "no");
   const ruledOut = res.candidates.filter((c) => c.state === "no");
   const where = onAccount ? "the account" : "the record";

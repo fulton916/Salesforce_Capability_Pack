@@ -78,6 +78,12 @@ export const TOOLS = [
     description: "Find every profile, permission set and group that gives a user one permission",
   },
   {
+    id: "field-visibility",
+    page: "tools/field-visibility/field-visibility.html",
+    title: "Why can't this user see this field?",
+    description: "Pick a user, an object, a record type and a field, and find the one thing that hides it: object access, field access, record type, page layout or Lightning page",
+  },
+  {
     id: "who-has",
     page: "tools/who-has/who-has.html",
     title: "Who has this permission?",

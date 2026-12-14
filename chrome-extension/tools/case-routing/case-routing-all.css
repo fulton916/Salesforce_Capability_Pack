@@ -1,0 +1,21 @@
+/* Copyright (c) 2026 Sean R Fulton. All rights reserved. No permission is granted to use, copy, modify,
+   or distribute this software without written permission. */
+/* Additions for the "All case routing rules" page. pack.css (shared) and case-routing.css come first. */
+.alltools { margin-top: 12px; }
+.alltools .inputrow input { flex: 1; font-size: 15px; }
+.count { color: var(--muted); font-size: 13px; margin: 0 0 8px; }
+.rulebox { border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); padding: 8px 12px; margin-top: 12px; }
+.rulebox > h3 { margin: 0 0 4px; font-size: 15px; display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
+.rulebox.inactive > h3 { color: var(--muted); }
+.chip.active { background: var(--good-bg); color: var(--good); border-color: var(--good); }
+.chip.inactive { background: var(--raised); color: var(--muted); }
+.chip.notfound { background: none; color: var(--text); border: 1px dashed var(--muted); }
+.entries.plain > li { border-left: 3px solid var(--line); }
+.omnilist .qline { font-size: 14px; margin-top: 2px; }
+.omnilist dl { margin: 6px 0 0; display: grid; grid-template-columns: max-content 1fr; gap: 2px 12px; font-size: 14px; }
+.omnilist dt { color: var(--muted); }
+.omnilist dd { margin: 0; }
+.leftout { margin-top: 8px; font-size: 14px; }
+.leftout summary { cursor: pointer; }
+.leftout ul { margin: 4px 0 0; padding-left: 20px; }
+.coverage { font-weight: 500; margin: 0 0 8px; max-width: 80ch; }

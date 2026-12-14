@@ -10,7 +10,7 @@ Before changing a tool, read `docs/tools/<tool>.md` (named like its folder under
 ## What this is
 
 A Chrome MV3 extension (plain ES modules, no build step, no dependencies) with tools that are read-only unless the person turns on "Allow changes to Salesforce" in Settings (four tools use it: "All fields of this record", "Import or update records", "Why can't this user log in?" and the Add list of "Einstein Activity Capture (email and calendar)"),
-named in the toolbar menu "Compare profiles, permission sets or groups", "User access summary and comparison", "What broke since yesterday?", "Einstein Activity Capture (email and calendar)", "Territory & role hierarchy", "Why can a user see this record?", "All fields of this record", "Where is it used?", "Field list for Excel", "Where does a user get this permission?", "Who has this permission?", "What breaks if this person leaves?", "Will this email be delivered?", "Search the Setup Audit Trail", "Why does this case have this owner?", "Did everything reach production?", "Page details for a ticket", "Error Tracer: read a debug log" and, as developer tools, "Run a query (SOQL)", "Import or update records", "What changed recently, with package.xml", "Check a flow for common problems" and "Compare one flow, class or rule between two orgs". It reads the
+named in the toolbar menu "Compare profiles, permission sets or groups", "User access summary and comparison", "What broke since yesterday?", "Einstein Activity Capture (email and calendar)", "Territory & role hierarchy", "Why can a user see this record?", "All fields of this record", "Where is it used?", "Field list for Excel", "Where does a user get this permission?", "Why can't this user see this field?", "Who has this permission?", "What breaks if this person leaves?", "Will this email be delivered?", "Search the Setup Audit Trail", "Why does this case have this owner?", "Did everything reach production?", "Page details for a ticket", "Error Tracer: read a debug log" and, as developer tools, "Run a query (SOQL)", "Import or update records", "What changed recently, with package.xml", "Check a flow for common problems" and "Compare one flow, class or rule between two orgs". It reads the
 org through the REST API with the user's existing browser session and never writes to the org unless that switch is on (see "Allow changes to Salesforce"). One exception to "GET only", approved by the user: a fixed read-only Metadata API `readMetadata` request for allow-listed types (today `SharingRules`, `AssignmentRules` and `EscalationRules`), see `shared/metadata-read.js` and the record access section.
 Visible text says "license"; data keys keep the old `licence` spelling so saved files still load.
 Visible text avoids "PSG" and "snapshot" (say "saved group file"); code and developer docs may use them.
@@ -23,7 +23,7 @@ People "Load unpacked" this folder: `manifest.json` sits directly inside it.
 manifest.json, menu.html, menu.js    the toolbar menu
 settings.html, settings.js           the Settings page (manifest `options_ui`): turn tools on or off in the menu, and set their order
 shared/        the code several tools share (see `docs/tools/files.md`, "The shared/ entry of the layout block")
-tools/<tool>/  one folder per tool: compare-groups, user-access, eac, hierarchy, go-live-check, record-access, record-fields, flow-usage, field-list, who-grants, who-has, login-check, leaver-check, email-check, audit-trail, case-routing, page-details, error-tracer, query, import-records, recent-changes, flow-check, compare-component, what-broke
+tools/<tool>/  one folder per tool: compare-groups, user-access, eac, hierarchy, go-live-check, record-access, record-fields, flow-usage, field-list, who-grants, field-visibility, who-has, login-check, leaver-check, email-check, audit-trail, case-routing, page-details, error-tracer, query, import-records, recent-changes, flow-check, compare-component, what-broke
 icons/, samples/, tests/, dev/dev_server.py
 docs/tools/    one file per tool (`<tool>.md`, named like its folder under `tools/`), plus `files.md`, `general.md` and `org-write.md`
 ```
@@ -71,12 +71,14 @@ The switch `allowChanges` (Settings, off, read by `readAllowChanges`, watched by
 - "I need to raise a ticket and give support my org, user and page" → Page details for a ticket.
 - "A user hit an error: what failed, where, and for which user?" (from a debug log) → Error Tracer: read a debug log.
 - "Does this user get Delete on Account / View Setup / Edit on this field, and from where? Did muting remove it?" → Where does a user get this permission?
+- "Why can't this user see this field on the record page: field access, record type, layout or Lightning page?" → Why can't this user see this field?
 - "Who can delete accounts, who has Modify All Data, and how did each of them get it?" (the whole list, for an auditor) → Who has this permission?
 - "We are deactivating this person: what will stop working and what needs a new owner?" → What breaks if this person leaves?
 - "Which sender addresses will Salesforce refuse because their domain is not verified, and which flows or email alerts use them?" → Will this email be delivered?
 - "Who changed this permission set, field or user in Setup, and when?" (without downloading the audit trail file) → Search the Setup Audit Trail.
 - "We went live: what did not arrive in production, or arrived switched off?" (flows, validation rules, scheduled jobs, custom fields) → Did everything reach production?
 - "Why did this case go to that queue or person?" (owner history, assignment rule, flows, Omni-Channel) → Why does this case have this owner?
+- "Show me every case assignment rule entry, flow and Omni-Channel routing configuration in one list / in Excel" → the "See all case routing rules" page (a link on Why does this case have this owner?).
 - "What changed in the last week, and can I get it as a package.xml?" → What changed recently, with package.xml.
 - "Document these objects: every field with its type, description, help text, required setting, picklist values and last change, in one Excel file; which custom fields have no description?" → Field list for Excel.
 - "Which flows have risky steps: records changed inside a loop, steps with no error path, record Ids typed in, old API versions, no description?" → Check a flow for common problems.

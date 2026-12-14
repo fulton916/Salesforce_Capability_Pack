@@ -1,0 +1,52 @@
+<!doctype html>
+<!-- Copyright (c) 2026 Sean R Fulton. All rights reserved. No permission is granted to use, copy, modify,
+     or distribute this software without written permission. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>All case routing rules</title>
+<link rel="stylesheet" href="../../shared/pack.css">
+<link rel="stylesheet" href="case-routing.css">
+<link rel="stylesheet" href="case-routing-all.css">
+</head>
+<body>
+<header class="top">
+  <h1>All case routing rules</h1>
+  <div class="org" id="org">Not connected</div>
+  <div class="feedback-links" id="feedback" aria-label="Feedback"></div>
+</header>
+
+<main>
+  <section class="panel">
+    <p class="lead">Every case assignment rule entry, every flow that sets the case owner and every Omni-Channel routing configuration, in one place. <a id="oneCase" href="case-routing.html">Look at one case instead</a></p>
+    <div id="error" class="error" hidden></div>
+    <div class="actions"><span id="progress" role="status"></span></div>
+    <div id="tools" class="alltools" hidden>
+      <label class="pick-label" for="search">Search all three lists</label>
+      <div class="inputrow">
+        <input type="search" id="search" class="psg-input" autocomplete="off" placeholder="A rule, a queue, a person, a flow, a field...">
+        <button id="csv" class="primary">Download what is shown as a CSV for Excel</button>
+      </div>
+      <p class="hint" id="searchNote"></p>
+    </div>
+  </section>
+
+  <section id="results" hidden>
+    <div class="panel" id="rules"></div>
+    <div class="panel" id="flows"></div>
+    <div class="panel" id="omni"></div>
+    <details class="panel notes" id="notesPanel" hidden>
+      <summary>Notes</summary>
+      <details class="tech" id="techPanel" open>
+        <summary>Technical details</summary>
+        <div id="tech"></div>
+      </details>
+    </details>
+  </section>
+
+  <p class="footer">Read-only: this page only reads from your org and never changes anything. Nothing is saved.</p>
+</main>
+<script type="module" src="case-routing-all.js"></script>
+</body>
+</html>
