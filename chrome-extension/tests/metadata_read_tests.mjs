@@ -94,9 +94,9 @@ export async function run(test) {
     assert.ok(calls[0].opts.body.includes("<readMetadata><type>EscalationRules</type><fullNames>Case</fullNames></readMetadata>"));
     assert.deepEqual(calls[0].opts.headers, { "Content-Type": "text/xml", SOAPAction: '""' });
     const dev = apiWith({ status: 200, text: RULES_XML });
-    dev.api.metaBase = "http://127.0.0.1:8765/sfmeta";
+    dev.api.metaBase = "http://127.0.0.1:8780/sfmeta";
     await readMetadata(dev.api, "EscalationRules", ["Case"]);
-    assert.equal(dev.calls[0].url, "http://127.0.0.1:8765/sfmeta/read?type=EscalationRules&names=Case");
+    assert.equal(dev.calls[0].url, "http://127.0.0.1:8780/sfmeta/read?type=EscalationRules&names=Case");
     assert.equal(dev.calls[0].opts.method, undefined);
   });
 
@@ -123,9 +123,9 @@ export async function run(test) {
   });
 
   await test("readMetadata in the dev server: a plain GET to the server's own route, no method, no body", async () => {
-    const { api, calls } = apiWith({ status: 200, text: RULES_XML }, { base: "http://127.0.0.1:8765/sf", metaBase: "http://127.0.0.1:8765/sfmeta" });
+    const { api, calls } = apiWith({ status: 200, text: RULES_XML }, { base: "http://127.0.0.1:8780/sf", metaBase: "http://127.0.0.1:8780/sfmeta" });
     await readMetadata(api, "SharingRules", ["Account", "Case"]);
-    assert.equal(calls[0].url, "http://127.0.0.1:8765/sfmeta/read?type=SharingRules&names=Account%2CCase");
+    assert.equal(calls[0].url, "http://127.0.0.1:8780/sfmeta/read?type=SharingRules&names=Account%2CCase");
     assert.equal(calls[0].opts.method, undefined);
     assert.equal(calls[0].opts.body, undefined);
     assert.ok(!JSON.stringify(calls[0].opts).includes("SESSION"));

@@ -97,7 +97,7 @@ The switch `allowChanges` (Settings, off, read by `readAllowChanges`, watched by
    `TEST_FILES` whose name contains the word (for example `eac`). The full run, `node tests/run_tests.mjs`,
    must end "All N checks passed." CI runs it on every pull request.
 7. To see the page: `python dev/dev_server.py --no-org`, open
-   `http://127.0.0.1:8765/tools/compare-groups/compare-groups.html?demo=1`. Against a live org (read-only, only the org
+   `http://127.0.0.1:8780/tools/compare-groups/compare-groups.html?demo=1`. Against a live org (read-only, only the org
    the user names): `python dev/dev_server.py --target-org <alias>`, open `?dev=1`. Pages
    reload by themselves on file changes, so there is no need to ask the user to reload Chrome.
 8. Write UI text for admins, not developers: labels before API names, plain words, no raw

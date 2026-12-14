@@ -7,7 +7,7 @@
 Two jobs, both for development only:
 
 1. Run a tool page against a real org with no extension reloads.
-   Open http://127.0.0.1:8765/tools/compare-groups/compare-groups.html?dev=1 . The page sends its API calls to /sf/...,
+   Open http://127.0.0.1:8780/tools/compare-groups/compare-groups.html?dev=1 . The page sends its API calls to /sf/...,
    and this server forwards them to the org with the login the Salesforce CLI already holds
    (`sf org display`). The access token stays in this process; the page never sees it.
    Only GET requests are forwarded, so the page can read the org but cannot change it (unless --allow-changes, below).
@@ -526,7 +526,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("-o", "--target-org", help="sf org alias or username (default: the sf default org)")
     ap.add_argument("--second-org", help="a second sf org alias, forwarded read-only under /sf2/ (for comparing one person across two orgs)")
-    ap.add_argument("--port", type=int, default=8765)
+    ap.add_argument("--port", type=int, default=8780)
     ap.add_argument("--no-org", action="store_true", help="serve pages only; no org connection")
     ap.add_argument("--allow-changes", action="store_true", help="also forward record updates and creates (PATCH and POST to composite/sobjects) to the org; only for a Developer Edition org")
     a = ap.parse_args()

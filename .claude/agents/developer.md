@@ -30,9 +30,10 @@ manager. Do that task, nothing more.
    Never run another package's tests, or the all-packages loop. The tester runs the package's full
    suite once, and CI runs everything.
    For a page, do one quick look: one width, demo mode, to see that it renders and the console
-   has no errors. Start your own dev server with a free `--port` (for example 8766 or higher)
-   unless the brief gives one. Stop only the server you started; never kill another process on
-   8765. The full set of widths, themes, views, modes and states is the tester's job. Do not
+   has no errors. Start your own dev server with a free `--port` (for example 8781 or higher)
+   unless the brief gives one. Stop only the server you started; never kill another process.
+   Ports 8765 (Project Command Center dashboard), 5173, 8766 and 8767 belong to other programs: never start a server on them. Before starting the dev server, check the port is free (`netstat -ano | grep :<port>`) and pass `--port` with another one if it is not. Never stop a process you did not start.
+   The full set of widths, themes, views, modes and states is the tester's job. Do not
    repeat it, and do not report the page as fully checked.
 5. Report back with:
    - files changed, and a short description of each change

@@ -153,7 +153,7 @@ View Setup and Configuration, and to be allowed to see users for "Show users". N
 browser. The only file is the CSV you download.
 
 Try it: `python dev/dev_server.py --no-org`, then open
-<http://127.0.0.1:8765/tools/hierarchy/hierarchy.html?demo=1> (made-up territories, roles and users). Against an org through
+<http://127.0.0.1:8780/tools/hierarchy/hierarchy.html?demo=1> (made-up territories, roles and users). Against an org through
 the dev server: `?dev=1`. The toolbar menu opens it as `hierarchy.html?host=<org host>`.
 
 Not checked against a live org yet: the reads were tested only against faked answers, and the page only
@@ -236,7 +236,7 @@ Finds the flows that use an object, a field, a piece of text or a record Id, and
 - Not covered: workflow rules and anything else Salesforce's dependency list does not return; Apex-defined types. Nothing is searched inside Apex or formulas by this page; it only repeats Salesforce's list.
 
 Try it: `python dev/dev_server.py --no-org`, then open
-<http://127.0.0.1:8765/tools/flow-usage/flow-usage.html?demo=1> (made-up flows). Against an org through the dev server: `?dev=1`.
+<http://127.0.0.1:8780/tools/flow-usage/flow-usage.html?demo=1> (made-up flows). Against an org through the dev server: `?dev=1`.
 The toolbar menu opens it as `flow-usage.html?host=<org host>` plus `object=` and `field=` from the open Salesforce page.
 
 Checked against a live sandbox (read-only, through the dev server): the flow list and contents reads and the matching on
@@ -285,7 +285,7 @@ says so and asks you to open the record again and use the button from there.
 Paste it only into your company's own ticket system.
 
 Try it: `python dev/dev_server.py --no-org`, then open
-<http://127.0.0.1:8765/tools/page-details/page-details.html?demo=1> (made-up details). The toolbar menu opens it as
+<http://127.0.0.1:8780/tools/page-details/page-details.html?demo=1> (made-up details). The toolbar menu opens it as
 `tools/page-details/page-details.html?host=<org host>&url=<cleaned address>`. Checked read-only against a sandbox (org, user, record pages, a list view, a Setup page and home). Checked from the toolbar in Playwright's Chromium against a sandbox on 2026-12-05. Not checked: your own Chrome with a real click on the toolbar button, and the real clipboard.
 
 ## Error Tracer: read a debug log
@@ -334,7 +334,7 @@ message, because the log has none. Nothing is kept after you
 close the page.
 
 Try it: `python dev/dev_server.py --no-org`, then open
-<http://127.0.0.1:8765/tools/error-tracer/error-tracer.html?demo=1> (five made-up logs: a trigger error, a
+<http://127.0.0.1:8780/tools/error-tracer/error-tracer.html?demo=1> (five made-up logs: a trigger error, a
 validation rule, a failed flow, a clean log and a cut-off one). Checked on 5 real logs from a developer org (a failed flow and a validation rule that blocks a save); not checked: handled errors or partial coverage in a real org's log, very large logs.
 
 ## Run a query (SOQL)
@@ -366,7 +366,7 @@ A developer tool (turn on "Show developer tools in the menu" in Settings). For p
 
 **What this page does not do:** it only reads. It cannot change, create or delete data, and it never stores anything.
 
-Try it without an org: <http://127.0.0.1:8765/tools/query/query.html?demo=1> (made-up accounts, 25,000 made-up contacts, a child list, an error and a refusal).
+Try it without an org: <http://127.0.0.1:8780/tools/query/query.html?demo=1> (made-up accounts, 25,000 made-up contacts, a child list, an error and a refusal).
 
 ## Import or update records
 
@@ -395,7 +395,7 @@ A developer tool (turn on "Show developer tools in the menu" in Settings). It co
 
 **Leaving.** Closing the page (also while a save is running), or changing the kind of record, with rows loaded and not saved asks first; changing the kind of record clears the rows. After a save, closing the page and "Start over" ask as long as some rows were not saved and neither file was downloaded and they were not taken back ("Start over" then says those rows are lost); when every row was saved or already right, nothing asks.
 
-Try it without an org: <http://127.0.0.1:8765/tools/import-records/import-records.html?demo=1&changes=1> (made-up org; the page lists samples with problems, refusals, a record that changes after the preview and 2,000 rows; add `&prod=1` to make the made-up org a production org, `&fast=1` for no wait on a save, `&slow=1500` to make every read slower, the list of kinds of record too, and `&slowsave=2500` to make the save slower, to try pressing a button before the list has arrived or changing something during a check, a preview or a save). Verified live only in a throwaway Developer Edition org through the dev server (`--allow-changes`).
+Try it without an org: <http://127.0.0.1:8780/tools/import-records/import-records.html?demo=1&changes=1> (made-up org; the page lists samples with problems, refusals, a record that changes after the preview and 2,000 rows; add `&prod=1` to make the made-up org a production org, `&fast=1` for no wait on a save, `&slow=1500` to make every read slower, the list of kinds of record too, and `&slowsave=2500` to make the save slower, to try pressing a button before the list has arrived or changing something during a check, a preview or a save). Verified live only in a throwaway Developer Edition org through the dev server (`--allow-changes`).
 
 ## What changed recently, with package.xml
 
@@ -416,7 +416,7 @@ A developer tool (turn on "Show developer tools in the menu" in Settings), for t
 - Lightning pages have a changed date but no "changed by". With a person chosen they are in their own group, "Changed in this period, by whom is not known", not matched to anybody and not dropped.
 - A kind that could not be read, or was read in part, is listed with the reason, and the page never says nothing changed while one is missing.
 
-Try it without an org: <http://127.0.0.1:8765/tools/recent-changes/recent-changes.html?demo=1> (a made-up org with every name trap, a kind that cannot be read and one read in part).
+Try it without an org: <http://127.0.0.1:8780/tools/recent-changes/recent-changes.html?demo=1> (a made-up org with every name trap, a kind that cannot be read and one read in part).
 
 ## Check a flow for common problems
 
@@ -435,7 +435,7 @@ A developer tool (turn on "Show developer tools in the menu" in Settings), for p
 
 **What it will not do.** A flow it cannot look inside (flows from installed packages return no contents; the list shows how many) is listed as "Could not be checked" with the reason and counted apart, never as having no problems. A check that could not be made for a flow is said under that flow. "No problems found" is only said for flows that were read, and always "by these five checks". It does not check whether a flow does what you want, other versions of a flow, typed values that are not Ids, or changes made by Apex or subflows a loop calls.
 
-Try it without an org: <http://127.0.0.1:8765/tools/flow-check/flow-check.html?demo=1> (a made-up org with nested loops, typed Ids, a flow that runs before save, installed-package flows that cannot be read, and a flow whose read fails).
+Try it without an org: <http://127.0.0.1:8780/tools/flow-check/flow-check.html?demo=1> (a made-up org with nested loops, typed Ids, a flow that runs before save, installed-package flows that cannot be read, and a flow whose read fails).
 
 ## Compare one flow, class or rule between two orgs
 
@@ -452,7 +452,7 @@ A developer tool (turn on "Show developer tools in the menu" in Settings), for t
 
 **What it does not do.** It does not compare other versions of a flow, other kinds of component, or anything a person has not picked. A name that exists only in an org whose list of names could not be read is not in the list (the page says which list failed).
 
-Try it without an org: <http://127.0.0.1:8765/tools/compare-component/compare-component.html?demo=1> (made-up orgs: a class that differs, one that is the same, one only in the sandbox, one hidden by a package, one that cannot be read, flows that differ only by positions or really, a flow not active in production, and validation rules).
+Try it without an org: <http://127.0.0.1:8780/tools/compare-component/compare-component.html?demo=1> (made-up orgs: a class that differs, one that is the same, one only in the sandbox, one hidden by a package, one that cannot be read, flows that differ only by positions or really, a flow not active in production, and validation rules).
 
 ## Field list for Excel
 
@@ -487,7 +487,7 @@ Setup's Object Manager lists an object's fields (label, API name, type) but has 
 - **When Salesforce says no or takes too long:** the field shows "Could not be counted: ..." with a plain reason (the raw text is folded under "Technical details"). If one field in a batch is refused, the page asks again in smaller pieces, so the other fields are still counted and only the refused one says why. If the whole object is refused, has no access, or Salesforce takes too long (it can on an object with millions of records; this was not tried on a large object), the page stops after a few tries in a row. The fields asked in those last tries say "Could not be counted: ..."; the fields it never asked say "Not counted: Salesforce kept taking too long on this object, so the rest was not asked." (or the matching reason); none is shown as 0. If only the number of records could not be read, the counts are shown with no percent and the page says why. An object with no records says "No records". Fields not counted because you pressed Stop say "Not counted (stopped)". A field of an object you have not counted yet is empty, not 0.
 - **In the file:** once at least one object in the file has been counted, the CSV and the copied text get five columns after "Last changed note": "Records with a value, or checked", "Of records (the ones you can see)", "Percent with a value, or checked" (a plain number such as 24.08; it never says 100 unless every record has a value, so 89,999 of 90,000 is 99.998889), "What was counted" ("Has a value" or "Checked") and "Count note" (the reason when there is no number: "Long text fields cannot be counted by Salesforce", "Could not be counted: ...", "Not counted: Salesforce kept taking too long on this object, so the rest was not asked.", "Not counted (stopped)", "No records", "Not counted yet" for an object you did not count). The reason never sits in a number column.
 
-Try it without an org: <http://127.0.0.1:8765/tools/field-list/field-list.html?demo=1> (made-up objects: a 130-value picklist, one whose values pass Excel's cell limit, a formula, a master-detail, an address with its parts, an object with 522 fields, an object whose descriptions cannot be read and one that cannot be read at all; for the counts, Account has every fill from all to none, checkboxes checked on a few records and on none, a multi-select picklist, a long text field, Case has a field Salesforce refuses, Invoice has no records and Event Log times out; each question takes a moment so you can try Stop).
+Try it without an org: <http://127.0.0.1:8780/tools/field-list/field-list.html?demo=1> (made-up objects: a 130-value picklist, one whose values pass Excel's cell limit, a formula, a master-detail, an address with its parts, an object with 522 fields, an object whose descriptions cannot be read and one that cannot be read at all; for the counts, Account has every fill from all to none, checkboxes checked on a few records and on none, a multi-select picklist, a long text field, Case has a field Salesforce refuses, Invoice has no records and Event Log times out; each question takes a moment so you can try Stop).
 
 ## Where does a user get this permission?
 
@@ -523,7 +523,7 @@ What it reads (GET and `SELECT` only; nothing is written and nothing is kept aft
 Not checked in this version: permission set licenses, sharing, and access to Apex classes and Visualforce pages. The user's license can also limit what a permission does. On an API version without expiry or revoked details for assignments, an assignment that has ended may still be counted (a note says so). A session-based set or group is always listed under "Needs session activation": Salesforce does not tell this page whether it was activated. When the page could not check a detail of the org (for example because Salesforce would not describe an object), it answers "Not sure" (or a "Yes" that says what could not be checked), never a "No": a "No" is only given when everything needed was read. A "Yes" that rests on one group that is still being recalculated says it may change.
 
 Try it: `python dev/dev_server.py --no-org`, then open
-<http://127.0.0.1:8765/tools/who-grants/who-grants.html?demo=1>. The demo has a made-up org with three users (one inactive) and a list of things to try at the top of the page. Checked read-only in a developer org through the dev server: the lists (system permissions, objects, fields), a profile, a directly assigned set, a group with a muting permission set, a session-based set, an expiry date and access from View All Fields. Checked again after a fix for asking about Modify All Data, View All Data or View All Fields (Global), for a test user and an administrator in a developer org: system permissions, object levels and fields all matched a separate query. Not checked in a real org: a group that is not Updated, an expired or revoked assignment, an inactive user, and View All Data or Modify All Data covering an object. Checked by a tester on 2026-11-24 in real Chromium 141 with a made-up org: the real toolbar popup (opened with `chrome.action.openPopup`, not a physical click), the cookie session lookup, all 8 menu entries, the answer pages, the real Windows clipboard, the Setup link opening, Settings on and off, that nothing is stored, and the 401 and no-cookie messages. Checked from the toolbar in Playwright's Chromium against a sandbox on 2026-12-05. Still not checked: your own Chrome with a real click on the toolbar button. If the page cannot connect (no session cookie, expired session, org not reachable), it hides the two steps and shows only what to do (log in to the org in this browser, then reload this page); a raw error text is only ever shown under the folded Technical details.
+<http://127.0.0.1:8780/tools/who-grants/who-grants.html?demo=1>. The demo has a made-up org with three users (one inactive) and a list of things to try at the top of the page. Checked read-only in a developer org through the dev server: the lists (system permissions, objects, fields), a profile, a directly assigned set, a group with a muting permission set, a session-based set, an expiry date and access from View All Fields. Checked again after a fix for asking about Modify All Data, View All Data or View All Fields (Global), for a test user and an administrator in a developer org: system permissions, object levels and fields all matched a separate query. Not checked in a real org: a group that is not Updated, an expired or revoked assignment, an inactive user, and View All Data or Modify All Data covering an object. Checked by a tester on 2026-11-24 in real Chromium 141 with a made-up org: the real toolbar popup (opened with `chrome.action.openPopup`, not a physical click), the cookie session lookup, all 8 menu entries, the answer pages, the real Windows clipboard, the Setup link opening, Settings on and off, that nothing is stored, and the 401 and no-cookie messages. Checked from the toolbar in Playwright's Chromium against a sandbox on 2026-12-05. Still not checked: your own Chrome with a real click on the toolbar button. If the page cannot connect (no session cookie, expired session, org not reachable), it hides the two steps and shows only what to do (log in to the org in this browser, then reload this page); a raw error text is only ever shown under the folded Technical details.
 
 ## Why can't this user see this field?
 
@@ -546,7 +546,7 @@ Limits, stated plainly:
 The object and field boxes find a match in the label or in the API name (so a field whose label is in another language can be found by typing its API name); label matches are listed first.
 
 It only reads; nothing in Salesforce is changed. Try it without an org: `python dev/dev_server.py --no-org`, then open
-<http://127.0.0.1:8765/tools/field-visibility/field-visibility.html?demo=1>.
+<http://127.0.0.1:8780/tools/field-visibility/field-visibility.html?demo=1>.
 
 ## Why can't this user log in?
 
@@ -573,7 +573,7 @@ What looking a user up reads (`SELECT` and GET only; the save of step 8 is not p
 Not read: the org's own trusted IP ranges and lockout settings, whether the user has a passkey or other verification method (`TwoFactorInfo` is not available), and failed single sign-on attempts that never reach Login History. Checked with real sign-ins in a developer org: the login hours values above, the status texts "Success", "Invalid Password", "Restricted Time", "Restricted IP", "Failed: Computer activation required", "Failed: API security token required" and "Failed: SOAP Login Disabled", and that after 10 wrong passwords the user's lock state is set while Login History only says "Invalid Password" (the page's lock headline then wins). Other status texts are matched loosely. Not verified in a real org: the "Open in Setup" links. Not verified in a real org either: that this page works in an org that enforces passkeys or API Access Control (not tested), and the status text "Failed: Passkey required", which is made up (what Salesforce writes when a passkey stops a sign-in has not been seen; any status that names a passkey is shown as "Passkey needed" with its own advice, not as an unfinished verification code).
 
 Try it: `python dev/dev_server.py --no-org`, then open
-<http://127.0.0.1:8765/tools/login-check/login-check.html?demo=1>. The demo has twenty-three made-up users (frozen and locked-out ones to try the Unfreeze and Unlock buttons with `&changes=1` on the address; inactive, frozen, locked, wrong password, outside login hours, IP not allowed, verification not finished, single sign-on, fixed since a failure, nothing found, privileged, unreadable, a system user, a program that was refused, a failure five weeks ago, only programs signing in, a background sign-in newer than a person's failure) and a list of things to try.
+<http://127.0.0.1:8780/tools/login-check/login-check.html?demo=1>. The demo has twenty-three made-up users (frozen and locked-out ones to try the Unfreeze and Unlock buttons with `&changes=1` on the address; inactive, frozen, locked, wrong password, outside login hours, IP not allowed, verification not finished, single sign-on, fixed since a failure, nothing found, privileged, unreadable, a system user, a program that was refused, a failure five weeks ago, only programs signing in, a background sign-in newer than a person's failure) and a list of things to try.
 
 ## What breaks if this person leaves?
 
@@ -588,7 +588,7 @@ The headline counts both lists, with a connected app that also signed in as a pr
 
 What it reads (GET and `SELECT` only, plus the fixed read of case and lead assignment rules and case escalation rules that "Why does this case have this owner?" also uses): `User`, `CronTrigger`, `Dashboard`, `OauthToken`, `LoginHistory`, `ProcessInstanceWorkitem`, `EmailServicesAddress`, `AuthProvider`, `GroupMember`, `Site`, the Tooling `CaseSettings`, `COUNT()` of owned records, the active flows and their contents. It needs access to these (View Setup and Configuration, and Manage Users for Login History, is normal); a part you cannot read is named, not hidden.
 
-Try it: `python dev/dev_server.py --no-org`, then open <http://127.0.0.1:8765/tools/leaver-check/leaver-check.html?demo=1>. Pat Example has one of every kind, Sam Sample has nothing found, Alex Demo has reads that failed.
+Try it: `python dev/dev_server.py --no-org`, then open <http://127.0.0.1:8780/tools/leaver-check/leaver-check.html?demo=1>. Pat Example has one of every kind, Sam Sample has nothing found, Alex Demo has reads that failed.
 
 ## Will this email be delivered?
 
@@ -607,7 +607,7 @@ What it does not cover: emails sent by Apex code; email sent through the Gmail o
 
 What it reads (`SELECT` and GET only, on the org's newest API version): `EmailDomainKey`, Tooling `AuthorizedEmailDomain`, `OrgWideEmailAddress`, `User` (email and type only; counts per domain are kept in memory), Tooling `EmailAdministrationSettings` (`Metadata`), `/limits/`, `FlowDefinitionView` and one Tooling `Flow` row per active flow (only the email steps are kept), Tooling `WorkflowAlert` (the list, then `Metadata` one request per alert with an org-wide sender), and `SenderEmailAddress` when a flow step names one. Checked read-only in a sandbox: all of these. Not verified: an email alert with an org-wide sender whose `Metadata.senderAddress` holds the address (the key exists and is empty for the other two sender types; the developer org's org-wide address could not be verified without clicking an emailed link, so no such alert could be made), the Setup wording of the substitute setting, and what Salesforce does for the Automated Process user.
 
-Try it: `python dev/dev_server.py --no-org`, then open <http://127.0.0.1:8765/tools/email-check/email-check.html?demo=1> (a made-up org: verified, wildcard, authorized, unverified, subdomain, public provider, inactive key, flows decided when they run, unreadable parts; `?demo=unreadable` has the lists unreadable).
+Try it: `python dev/dev_server.py --no-org`, then open <http://127.0.0.1:8780/tools/email-check/email-check.html?demo=1> (a made-up org: verified, wildcard, authorized, unverified, subdomain, public provider, inactive key, flows decided when they run, unreadable parts; `?demo=unreadable` has the lists unreadable).
 
 ## Who has this permission?
 
@@ -636,7 +636,7 @@ The rules are the ones of "Where does a user get this permission?": a group's co
 How it reads: from the permission side, not user by user. It reads every permission set, the groups and what is inside them, the object or field permissions of the one object or field, and then the assignments of only the profiles, permission sets and groups that have the permission or could cover it, 100 at a time, page after page. The people come with the assignments. Everything is a read (GET and SELECT); nothing is stored. A permission set or group you are not allowed to see cannot be found from this side. Not checked in this version: permission set licenses, sharing, and access to Apex classes and Visualforce pages.
 
 Try it: `python dev/dev_server.py --no-org`, then open
-<http://127.0.0.1:8765/tools/who-has/who-has.html?demo=1> (a made-up org with a few thousand made-up people, covering a profile, a direct permission set, a group, muting, a session-based set, an ended assignment, an inactive user, Modify All Data, and a part that could not be read). Not yet checked in the user's own Chrome against a real org.
+<http://127.0.0.1:8780/tools/who-has/who-has.html?demo=1> (a made-up org with a few thousand made-up people, covering a profile, a direct permission set, a group, muting, a session-based set, an ended assignment, an inactive user, Modify All Data, and a part that could not be read). Not yet checked in the user's own Chrome against a real org.
 
 ## What broke since yesterday?
 
@@ -667,7 +667,7 @@ What the new sections read: `LoginHistory` (rows of the period, newest first, pi
 
 What each section reads: flow runs that ended in an error (`FlowInterview`, repeats grouped by flow, step and message; the Error text has links in it, so tags are removed and it is shown as text); Apex jobs with a failed status or errors (`AsyncApexJob`, grouped by class) and scheduled jobs in an error state (`CronTrigger`); Bulk API loads (`GET /jobs/ingest`, 2.0 and the older 1.0 ones, which Salesforce lists in no fixed order, then the detail of at most 100 loads in the period, three at a time, because only the detail has the count of failed rows; exports, which are queries and not loads, are left out); deployments that failed, partly succeeded or were canceled (Tooling `DeployRequest`, and for the newest 20 the deployment's result at `/metadata/deployRequest/<id>?includeDetails=true`). Each read has a cap and the page says when it was hit. Nothing is written, and row data and result files are never fetched.
 
-Try it without an org: <http://127.0.0.1:8765/tools/what-broke/what-broke.html?demo=1> (a made-up org with failures and things needing attention of each kind, one made-up org with parts that could not be read (and a viewer without "Manage Users"), one where nothing failed and one where a long list was only partly checked).
+Try it without an org: <http://127.0.0.1:8780/tools/what-broke/what-broke.html?demo=1> (a made-up org with failures and things needing attention of each kind, one made-up org with parts that could not be read (and a viewer without "Manage Users"), one where nothing failed and one where a long list was only partly checked).
 
 ## Search the Setup Audit Trail
 
@@ -694,7 +694,7 @@ It stays smooth with a very long list: the page works in small slices, drops an 
 What it reads (`SELECT` only): `SELECT Id, Action, Section, Display, CreatedDate, CreatedById, CreatedBy.Name, CreatedBy.Username, DelegateUser, ResponsibleNamespacePrefix FROM SetupAuditTrail WHERE ... ORDER BY CreatedDate DESC, Id DESC`. The first answer says how many changes the period has; later pages are asked for six at a time through the `-<offset>` ending of `nextRecordsUrl` and handed over in order (if the address has no such ending, one page at a time; a short or missing page is never called complete). A lost connection or a server error is tried again twice; a refusal is not. The period, the type of change (`Action LIKE '%flow%' OR ...` from a fixed list) and, for "Changes made by them", the person (`CreatedById = <Id> OR DelegateUser = <username>`) go in the query; Salesforce refuses a WHERE on Section and Display, so words are searched in memory. Salesforce keeps about 180 days.
 
 Try it: `python dev/dev_server.py --no-org`, then open
-<http://127.0.0.1:8765/tools/audit-trail/audit-trail.html?demo=1>. The demo has 518 made-up changes dated from the moment you open it (Riley Quinn recorded every way, a hidden maker, Login As, a flow that was renamed, a flow whose name changed with a new version and has no Renamed change, and texts such as `=...` and `<img ...>` that show as plain text), slow enough to try Stop and Keep searching. Add `&fail=1` to lose the connection part way (then Keep searching) and `&many=650000` for a very long made-up list (demo only).
+<http://127.0.0.1:8780/tools/audit-trail/audit-trail.html?demo=1>. The demo has 518 made-up changes dated from the moment you open it (Riley Quinn recorded every way, a hidden maker, Login As, a flow that was renamed, a flow whose name changed with a new version and has no Renamed change, and texts such as `=...` and `<img ...>` that show as plain text), slow enough to try Stop and Keep searching. Add `&fail=1` to lose the connection part way (then Keep searching) and `&many=650000` for a very long made-up list (demo only).
 
 ## Why does this case have this owner?
 
@@ -757,7 +757,7 @@ Not covered: assignment done by Apex or by an outside system, whether a flow
 actually ran for this case, other active flows beyond the Case ones, and the case as it was when a rule last ran (the rule is checked
 against the case as it is now).
 
-Try it: `python dev/dev_server.py --no-org`, then open <http://127.0.0.1:8765/tools/case-routing/case-routing.html?demo=1> (a made-up case).
+Try it: `python dev/dev_server.py --no-org`, then open <http://127.0.0.1:8780/tools/case-routing/case-routing.html?demo=1> (a made-up case).
 Against an org: `--target-org <alias>` and `?dev=1&record=<case Id>`.
 
 ## Did everything reach production?
@@ -831,8 +831,8 @@ without an open record.
 What it reads (GET only): the list of objects, the object's field description, the record itself with a query (`SELECT FIELDS(ALL) FROM <Object> WHERE Id = '...' LIMIT 1`; when Salesforce refuses that for an object, the same query with the field names from the field description, split over several queries and merged; a part that fails leaves its fields marked "Not returned by Salesforce", with a sentence that says how many), and one `SELECT Id, <name field> ... WHERE Id IN (...)` per kind of linked record. A record is never read with a record GET (`/sobjects/<Object>/<Id>`), because that sets the record's Last Viewed Date and would change your **Recently viewed** list: this page does not change Recently viewed (checked in a developer org: the Last Viewed Date of a contact and an account was the same before and after). It reads with the org's newest Salesforce version, so fields added in a recent release are listed; if that version cannot be checked, the page says so. When no row comes back it checks `queryAll` for the Id to tell a deleted record from one that is not visible. A record with no record type (Salesforce's "master" record type) shows "No record type". Nothing is stored. With the switch off nothing is written; with it on only the shared writer in `shared/org-write.js` sends anything (see "Allow changes to Salesforce" below).
 
 Not checked in the extension's own cookie session: the page was checked through the dev server (`?dev=1`) against a developer org. Try it: `python dev/dev_server.py --no-org`, then open
-<http://127.0.0.1:8765/tools/record-fields/record-fields.html?demo=1> (a made-up account; the page lists more Ids to paste, for each error and for a 650-field object). Against an org: `--target-org <alias>` and `?dev=1&record=<record Id>`.
-To try changing values: the demo with `python dev/dev_server.py --no-org` and `http://127.0.0.1:8765/tools/record-fields/record-fields.html?demo=1&changes=1` (the dev server stands in for the switch; the made-up org takes the saves in memory; the contact is locked and the task cannot be edited, to show the refusals), or against a throwaway **Developer Edition** org only: `--target-org <alias> --allow-changes` and `?dev=1&record=<record Id>`.
+<http://127.0.0.1:8780/tools/record-fields/record-fields.html?demo=1> (a made-up account; the page lists more Ids to paste, for each error and for a 650-field object). Against an org: `--target-org <alias>` and `?dev=1&record=<record Id>`.
+To try changing values: the demo with `python dev/dev_server.py --no-org` and `http://127.0.0.1:8780/tools/record-fields/record-fields.html?demo=1&changes=1` (the dev server stands in for the switch; the made-up org takes the saves in memory; the contact is locked and the task cannot be edited, to show the refusals), or against a throwaway **Developer Edition** org only: `--target-org <alias> --allow-changes` and `?dev=1&record=<record Id>`.
 
 ## Install (unpacked, for your own browser)
 
@@ -1422,7 +1422,7 @@ or off. Tools you have turned off still show in Settings, so you can move them a
   names of the tools you hid, and the tool names in the order you chose, are stored; nothing from Salesforce, no login and no user names.
 - Tools added in a later version show up by default, at the end of your order.
 - If Chrome cannot read the choice, every tool shows. When the page is opened from the dev server instead of the
-  extension (`http://127.0.0.1:8765/settings.html`), changes are not kept.
+  extension (`http://127.0.0.1:8780/settings.html`), changes are not kept.
 
 ## Allow changes to Salesforce
 
@@ -1466,13 +1466,13 @@ node tests/run_tests.mjs
 python dev/dev_server.py --no-org
 ```
 
-Open <http://127.0.0.1:8765/tools/compare-groups/compare-groups.html?demo=1> (two made-up groups from `samples/`)
-or <http://127.0.0.1:8765/tools/user-access/user-access.html?demo=1> (two made-up users) or
-<http://127.0.0.1:8765/tools/record-access/record-access.html?demo=1> (a made-up account and two made-up users) or
-<http://127.0.0.1:8765/tools/record-fields/record-fields.html?demo=1> (a made-up account with every kind of value) or
-<http://127.0.0.1:8765/tools/error-tracer/error-tracer.html?demo=1> (five made-up debug logs) or
-<http://127.0.0.1:8765/tools/who-grants/who-grants.html?demo=1> (a made-up org and three users) or
-<http://127.0.0.1:8765/tools/audit-trail/audit-trail.html?demo=1> (518 made-up audit trail changes).
+Open <http://127.0.0.1:8780/tools/compare-groups/compare-groups.html?demo=1> (two made-up groups from `samples/`)
+or <http://127.0.0.1:8780/tools/user-access/user-access.html?demo=1> (two made-up users) or
+<http://127.0.0.1:8780/tools/record-access/record-access.html?demo=1> (a made-up account and two made-up users) or
+<http://127.0.0.1:8780/tools/record-fields/record-fields.html?demo=1> (a made-up account with every kind of value) or
+<http://127.0.0.1:8780/tools/error-tracer/error-tracer.html?demo=1> (five made-up debug logs) or
+<http://127.0.0.1:8780/tools/who-grants/who-grants.html?demo=1> (a made-up org and three users) or
+<http://127.0.0.1:8780/tools/audit-trail/audit-trail.html?demo=1> (518 made-up audit trail changes).
 
 ## Developing without reloading Chrome
 
@@ -1484,7 +1484,7 @@ sf org login web --alias my-sandbox        # once, if the CLI is not logged in t
 python dev/dev_server.py --target-org my-sandbox
 ```
 
-Open <http://127.0.0.1:8765/tools/compare-groups/compare-groups.html?dev=1> or `tools/user-access/user-access.html?dev=1`, or
+Open <http://127.0.0.1:8780/tools/compare-groups/compare-groups.html?dev=1> or `tools/user-access/user-access.html?dev=1`, or
 `tools/record-access/record-access.html?dev=1&record=<record Id>`. The toolbar menu opens a tool as `tools/<tool>/<tool>.html?host=<org host>`
 (the record tool adds `&record=<record Id>`).
 
@@ -1501,7 +1501,7 @@ Open <http://127.0.0.1:8765/tools/compare-groups/compare-groups.html?dev=1> or `
   read their pages from disk, so page, JS and CSS edits need no "Reload" click while the dev
   server runs. Changes to `manifest.json` still need one. The release zip does not live reload
   (its `shared/livereload.js` is replaced by a no-op at build time, so it makes no request). A development
-  copy may log one failed request to `127.0.0.1:8765` per page load while the dev server is off.
+  copy may log one failed request to `127.0.0.1:8780` per page load while the dev server is off.
 
 ## Files
 
