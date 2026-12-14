@@ -4,7 +4,7 @@
 import { SfApi, findSession } from "../../shared/sfconn.js";
 import { readOrg } from "../../shared/sfread.js";
 import { readLogList, readLogBody, ReadProblem, listNote } from "./error-tracer-read.js";
-import { analyzeLog, rawAround, elapsedWords, humanSize, whatRan, statusWords, filterLogs, userChoices, summaryText, whenText } from "./error-tracer-logic.js";
+import { analyzeLog, rawAround, elapsedWords, humanSize, whatRan, statusWords, filterLogs, userChoices, summaryText, whenText, detailLines } from "./error-tracer-logic.js";
 import { startLiveReload } from "../../shared/livereload.js";
 import { issueUrl, FEEDBACK_TOOLS, versionText } from "../../shared/feedback.js";
 
@@ -129,6 +129,7 @@ function findingCard(analysis, f) {
     el("h3", { text: f.title }),
     el("p", { text: f.message }));
   if (f.where) card.append(el("p", { class: "where", text: `Where: ${f.where}` }));
+  for (const d of detailLines(f)) card.append(el("p", { class: "steps", text: d }));
   if (f.callers && f.callers.length) card.append(el("p", { class: "steps", text: `Called from: ${f.callers.join(" ← ")}` }));
   if (f.steps.length) card.append(el("p", { class: "steps", text: `Running at the time: ${f.steps.join(" › ")}` }));
   const when = [Number.isFinite(f.elapsedMs) ? `When: ${elapsedWords(f.elapsedMs)}` : "", f.count > 1 ? `Raised ${f.count} times.` : ""].filter(Boolean).join(". ");

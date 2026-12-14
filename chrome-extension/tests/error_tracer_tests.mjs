@@ -13,6 +13,7 @@ import { FEEDBACK_TOOLS } from "../shared/feedback.js";
 import {
   analyzeLog, CATEGORIES, explainSaveError, frameWords, isLogId, rawAround, summaryText, flowPointer,
   whatRan, statusWords, filterLogs, userChoices, humanSize, elapsedWords, whenText,
+  stripLinkTags, parseValidationFormula, detailLines,
 } from "../tools/error-tracer/error-tracer-logic.js";
 import { readLogList, readLogBody, ReadProblem, listNote, LIST_LIMIT, REQUEST_LIMIT_TEXT } from "../tools/error-tracer/error-tracer-read.js";
 
@@ -817,5 +818,159 @@ export async function run(test) {
     assert.match(html, /<th>When \(your time\)<\/th><th>Result<\/th><th>Whose log<\/th>/);
     const js = read(ext("tools/error-tracer/error-tracer.js"));
     assert.ok(js.indexOf('"data-label": "Result"') < js.indexOf('"data-label": "Whose log"'));
+  });
+
+  // ---------- issue 229: clearer flow and validation cards ----------
+
+  const FLOW_LOG = (extra = []) => mk(
+    t(1, "CODE_UNIT_STARTED|[EXTERNAL]|Flow:Account"),
+    t(2, "FLOW_CREATE_INTERVIEW_BEGIN|00D000000000001|300000000000001|301000000000001"),
+    t(3, "FLOW_CREATE_INTERVIEW_END|6552f9aa00000001-220e|ZZ_Fail_On_Save"),
+    t(4, "FLOW_START_INTERVIEWS_BEGIN|1"),
+    t(5, "FLOW_START_INTERVIEW_BEGIN|6552f9aa00000001-220e|ZZ_Fail_On_Save"),
+    t(6, "FLOW_ELEMENT_BEGIN|6552f9aa00000001-220e|FlowRecordCreate|Create_Account_Without_Name"),
+    t(7, "FLOW_ELEMENT_END|6552f9aa00000001-220e|FlowRecordCreate|Create_Account_Without_Name"),
+    t(8, "FLOW_START_INTERVIEW_END|6552f9aa00000001-220e|ZZ_Fail_On_Save"),
+    t(9, "CODE_UNIT_STARTED|[EXTERNAL]|Flow:Account"),
+    t(10, "CODE_UNIT_FINISHED|Flow:Account"),
+    t(11, "CODE_UNIT_STARTED|[EXTERNAL]|DuplicateDetector"),
+    t(12, "CODE_UNIT_FINISHED|DuplicateDetector"),
+    t(13, "FLOW_BULK_ELEMENT_BEGIN|FlowRecordCreate|Create_Account_Without_Name"),
+    t(14, "FLOW_BULK_ELEMENT_END|FlowRecordCreate|Create_Account_Without_Name|0|29"),
+    t(15, "FLOW_ELEMENT_ERROR|This error occurred when the flow tried to create records: REQUIRED_FIELD_MISSING: Required fields are missing: [Name]. You can look up ExceptionCode values in the <a href='https://developer.salesforce.com/docs/x'>SOAP API Developer Guide</a>.|FlowRecordCreate|Create_Account_Without_Name"),
+    t(16, "FLOW_START_INTERVIEWS_END|1"),
+    ...extra,
+    t(17, "CODE_UNIT_FINISHED|Flow:Account"));
+
+  await test("errors 229: a bulk-phase flow error after the interview ended still names the flow", () => {
+    const a = analyzeLog(FLOW_LOG());
+    assert.equal(a.findings.length, 1);
+    assert.deepEqual(a.findings[0].steps, ["flow ZZ_Fail_On_Save"]);
+    assert.ok(!a.findings[0].steps.join(" ").includes("a flow on Account"));
+    assert.match(summaryText(a), /Running at the time: flow ZZ_Fail_On_Save/);
+  });
+
+  await test("errors 229: a flow name is not given to an Apex error in the same unit after the interview ended", () => {
+    const a = analyzeLog(FLOW_LOG([
+      t(16, "EXCEPTION_THROWN|[5]|System.NullPointerException: Attempt to de-reference a null object"),
+      t(16, "FATAL_ERROR|System.NullPointerException: Attempt to de-reference a null object")]));
+    const apex = a.findings.find((f) => f.kind === "apex");
+    assert.ok(apex);
+    assert.deepEqual(apex.steps, ["a flow on Account records"]);
+  });
+
+  await test("errors 229: stripLinkTags keeps the link text, drops the tag, and leaves other markup as plain text", () => {
+    assert.equal(stripLinkTags("see the <a href='https://x.example/a?b=1'>SOAP API Developer Guide</a>."), "see the SOAP API Developer Guide.");
+    assert.equal(stripLinkTags('a <A class="x" href="u">one</A> and <a href=u>two</a>'), "a one and two");
+    assert.equal(stripLinkTags("<b>bold</b> <script>x()</script>"), "<b>bold</b> <script>x()</script>");
+    assert.equal(stripLinkTags(null), "");
+  });
+
+  await test("errors 229: the link tag is gone from the flow card and the Copy text, the raw lines keep it", () => {
+    const a = analyzeLog(FLOW_LOG());
+    const f = a.findings[0];
+    assert.match(f.message, /in the SOAP API Developer Guide\./);
+    assert.ok(!/<a |<\/a>|href|developer\.salesforce\.com/.test(f.message));
+    const copy = summaryText(a);
+    assert.ok(!/<a |<\/a>|href/.test(copy));
+    assert.match(copy, /SOAP API Developer Guide/);
+    assert.ok(rawAround(a, f).some((l) => l.text.includes("<a href=")), "raw lines are the log as it is");
+    const js = read(ext("tools/error-tracer/error-tracer.js"));
+    assert.ok(!/innerHTML|insertAdjacentHTML/.test(js));
+  });
+
+  await test("errors 229: an HTML-looking save message stays plain text", () => {
+    const a = analyzeLog(mk(t(1, "EXCEPTION_THROWN|[3]|System.DmlException: Insert failed. First exception on row 0; first error: FIELD_CUSTOM_VALIDATION_EXCEPTION, <img src=x onerror=alert(1)> <a href='u'>Read this</a>: []"),
+      t(2, "FATAL_ERROR|System.DmlException: Insert failed. First exception on row 0; first error: FIELD_CUSTOM_VALIDATION_EXCEPTION, <img src=x onerror=alert(1)> <a href='u'>Read this</a>: []")));
+    const f = a.findings[0];
+    assert.match(f.message, /<img src=x onerror=alert\(1\)> Read this/);
+    assert.ok(!/<a /.test(f.message));
+  });
+
+  const VAL_LOG = (unit, ...mid) => mk(USER,
+    t(3, "EXECUTION_STARTED"),
+    t(4, `CODE_UNIT_STARTED|[EXTERNAL]|${unit}`),
+    t(5, "VALIDATION_RULE|03d000000000001|ZZ_WU_Not_Negative"),
+    ...mid,
+    t(7, "VALIDATION_FAIL"),
+    t(8, `CODE_UNIT_FINISHED|${unit}`),
+    t(9, "EXECUTION_FINISHED"));
+
+  await test("errors 229: a validation with no message says so, shows the formula, the values and the record", () => {
+    const a = analyzeLog(VAL_LOG("Validation:ZZ_Test_Rec:a01000000000001", t(6, "VALIDATION_FORMULA|ZZ_WU_Amount__c < 0|ZZ_WU_Amount__c=-5.0")));
+    assert.equal(a.findings.length, 1);
+    const f = a.findings[0];
+    assert.match(f.message, /The log does not include the rule\u2019s error message\./);
+    assert.ok(!/The message was/.test(f.message));
+    assert.equal(f.formula, "ZZ_WU_Amount__c < 0");
+    assert.equal(f.formulaValues, "ZZ_WU_Amount__c=-5.0");
+    assert.deepEqual(detailLines(f), ["Record: a01000000000001 (ZZ_Test_Rec)", "Rule formula: ZZ_WU_Amount__c < 0", "Values when it ran: ZZ_WU_Amount__c=-5.0"]);
+    const copy = summaryText(a);
+    assert.match(copy, /Record: a01000000000001 \(ZZ_Test_Rec\)/);
+    assert.match(copy, /Rule formula: ZZ_WU_Amount__c < 0/);
+    assert.match(copy, /Values when it ran: ZZ_WU_Amount__c=-5\.0/);
+    const js = read(ext("tools/error-tracer/error-tracer.js"));
+    assert.match(js, /detailLines\(f\)/);
+  });
+
+  await test("errors 229: formulas with || and && and over several lines are read, never throw", () => {
+    const a = analyzeLog(VAL_LOG("Validation:ZZ_Test_Rec:a01000000000001",
+      t(6, "VALIDATION_FORMULA|AND(A__c < 0 || B__c = 1,"), "  C__c > 2 && ISBLANK(D__c))|A__c=-1.0, B__c=2, C__c=3, D__c=null"));
+    const f = a.findings[0];
+    assert.equal(f.formula, "AND(A__c < 0 || B__c = 1, C__c > 2 && ISBLANK(D__c))");
+    assert.equal(f.formulaValues, "A__c=-1.0, B__c=2, C__c=3, D__c=null");
+    // unclear split: the whole text is the formula
+    assert.deepEqual(parseValidationFormula("A || B"), { formula: "A || B", values: "" });
+    assert.deepEqual(parseValidationFormula("only a formula with no values"), { formula: "only a formula with no values", values: "" });
+    assert.deepEqual(parseValidationFormula("x|not values here"), { formula: "x|not values here", values: "" });
+    for (const bad of ["", "|", "||", "|a=1", null, undefined, 5]) assert.doesNotThrow(() => parseValidationFormula(bad));
+    const long = "X".repeat(900);
+    assert.equal(parseValidationFormula(`${long}|F__c=1`).formula, long, "no cap");
+    // a formula event with no rule before it does not throw
+    assert.doesNotThrow(() => analyzeLog(mk(t(1, "VALIDATION_FORMULA|a|b"), t(2, "VALIDATION_FAIL"))));
+  });
+
+  await test("errors 229: with a message present, the message stays and the formula still shows", () => {
+    const a = analyzeLog(VAL_LOG("Validation:ZZ_Test_Rec:a01000000000001",
+      t(6, "VALIDATION_FORMULA|ZZ_WU_Amount__c < 0|ZZ_WU_Amount__c=-5.0"), t(6, "VALIDATION_ERROR|Amount cannot be negative.")));
+    const f = a.findings[0];
+    assert.match(f.message, /The message was: \u201cAmount cannot be negative\.\u201d/);
+    assert.ok(!/does not include/.test(f.message));
+    assert.ok(detailLines(f).includes("Rule formula: ZZ_WU_Amount__c < 0"));
+  });
+
+  await test("errors 229: a save error with the rule's message keeps the formula and shows the record Id", () => {
+    const err = "System.DmlException: Update failed. First exception on row 0 with id a01000000000001AAA; first error: FIELD_CUSTOM_VALIDATION_EXCEPTION, Amount cannot be negative.: [ZZ_WU_Amount__c]";
+    const a = analyzeLog(mk(
+      t(4, "CODE_UNIT_STARTED|[EXTERNAL]|Validation:ZZ_Test_Rec:a01000000000001"),
+      t(5, "VALIDATION_RULE|03d000000000001|ZZ_WU_Not_Negative"),
+      t(6, "VALIDATION_FORMULA|ZZ_WU_Amount__c < 0|ZZ_WU_Amount__c=-5.0"),
+      t(7, "VALIDATION_FAIL"), t(8, "CODE_UNIT_FINISHED|Validation:ZZ_Test_Rec:a01000000000001"),
+      t(9, `EXCEPTION_THROWN|[EXTERNAL]|${err}`), t(10, `FATAL_ERROR|${err}`)));
+    assert.equal(a.findings.length, 1);
+    const f = a.findings[0];
+    assert.match(f.message, /The message was: \u201cAmount cannot be negative\./);
+    assert.equal(f.formula, "ZZ_WU_Amount__c < 0");
+    assert.ok(detailLines(f).some((d) => d.startsWith("Record: a01000000000001")));
+    // a save error alone gives its own record Id
+    const b = analyzeLog(mk(t(1, `FATAL_ERROR|${err}`)));
+    assert.deepEqual(detailLines(b.findings[0]), ["Record: a01000000000001AAA"]);
+  });
+
+  await test("errors 229: a new record (:new) says it was not saved yet", () => {
+    const a = analyzeLog(VAL_LOG("Validation:ZZ_Test_Rec:new", t(6, "VALIDATION_FORMULA|ZZ_WU_Amount__c < 0|ZZ_WU_Amount__c=-5.0")));
+    const f = a.findings[0];
+    assert.equal(f.recordId, null);
+    assert.equal(detailLines(f)[0], "Record: a new record that was not saved yet (ZZ_Test_Rec)");
+    assert.match(summaryText(a), /Record: a new record that was not saved yet \(ZZ_Test_Rec\)/);
+  });
+
+  await test("errors 229: the demo has the real validation shape with no message", () => {
+    const d = demo();
+    const hit = d.logs.find((l) => l.id === "07L000000000006AAA");
+    assert.ok(hit, "a demo log has VALIDATION_FORMULA and no VALIDATION_ERROR");
+    const f = analyzeLog(hit.body.join("\n")).findings[0];
+    assert.ok(f.formula && f.formulaValues);
+    assert.match(f.message, /does not include/);
   });
 }

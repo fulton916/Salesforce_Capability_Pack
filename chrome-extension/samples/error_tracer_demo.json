@@ -136,6 +136,30 @@
         "08:48:30.0 (32000)|CODE_UNIT_FINISHED|ReportController.load()",
         "*********** MAXIMUM DEBUG LOG SIZE REACHED ***********"
       ]
+    },
+    {
+      "id": "07L000000000006AAA",
+      "userId": "005000000000003AAA",
+      "userName": "Demo User",
+      "operation": "/services/data/v62.0/sobjects/Demo_Record__c/a01000000000009",
+      "request": "Api",
+      "application": "Unknown",
+      "status": "Success",
+      "location": "SystemLog",
+      "startTime": "2026-11-20T21:10:00.000+0000",
+      "durationMs": 120,
+      "length": 1400,
+      "body": [
+        "62.0 APEX_CODE,FINE;APEX_PROFILING,INFO;CALLOUT,INFO;DB,INFO;NBA,INFO;SYSTEM,INFO;VALIDATION,INFO;VISUALFORCE,INFO;WAVE,INFO;WORKFLOW,FINER",
+        "13:10:00.0 (20000)|EXECUTION_STARTED",
+        "13:10:00.0 (21000)|USER_INFO|[EXTERNAL]|005000000000003AAA|demo.user@example.com|(GMT-08:00) Pacific Standard Time (America/Los_Angeles)|GMT-08:00",
+        "13:10:00.0 (30000)|CODE_UNIT_STARTED|[EXTERNAL]|Validation:Demo_Record__c:a01000000000009",
+        "13:10:00.0 (31000)|VALIDATION_RULE|03d000000000009|Amount_Not_Negative",
+        "13:10:00.0 (32000)|VALIDATION_FORMULA|Amount__c < 0|Amount__c=-5.0",
+        "13:10:00.0 (33000)|VALIDATION_FAIL",
+        "13:10:00.0 (34000)|CODE_UNIT_FINISHED|Validation:Demo_Record__c:a01000000000009",
+        "13:10:00.0 (35000)|EXECUTION_FINISHED"
+      ]
     }
   ]
 }
