@@ -395,7 +395,11 @@ export async function run(test) {
     for (const res of [R, BIG]) {
       const rows = res.sections.components;
       const opts = narrowOptions(rows, "components", { show: "all" });
-      assert.deepEqual(opts.slice(0, 2).map((o) => [o.value, o.label]), [[NARROW_SETS, "All permission sets"], [NARROW_MUTED, "All removed by muting"]]);
+      // order (issue 233): All permission sets, the set types, All removed by muting, the muted kinds
+      assert.deepEqual([opts[0].value, opts[0].label], [NARROW_SETS, "All permission sets"]);
+      const iMuted = opts.findIndex((o) => o.value === NARROW_MUTED);
+      assert.ok(iMuted > 0 && opts[iMuted].label === "All removed by muting");
+      assert.ok(opts.slice(1, iMuted).every((o) => o.part === "sets") && opts.slice(iMuted + 1).every((o) => o.part === "muted"));
       for (const [v, part] of [[NARROW_SETS, "sets"], [NARROW_MUTED, "muted"]]) {
         const list = shownRows(rows, "components", { show: "all", narrow: v });
         assert.ok(list.length > 0 && list.every((r) => r.part === part));

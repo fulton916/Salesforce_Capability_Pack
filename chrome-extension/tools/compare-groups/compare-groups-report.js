@@ -68,6 +68,7 @@ export const REPORT_CSS = `
 .report td.r-obj { background: #f4f4f4; font-weight: 700; break-after: avoid; }
 .report td .r-n { display: block; font-weight: 700; font-size: 12pt; }
 .report td .r-quiet { color: #444; }
+.report td .r-from { display: block; font-size: 8.5pt; color: #444; font-weight: 400; }
 .report td ul { margin: 2px 0 0; padding-left: 16px; }
 .report td ul li { margin: 0 0 1px; }
 .report td ul li.r-power { font-weight: 700; }
@@ -175,7 +176,7 @@ export function buildReport(doc, model) {
           h("td", {}, r.name, r.tag ? h("span", { class: "tag" }, r.tag) : null, r.note ? h("span", { class: "does" }, r.note) : null, r.api ? h("span", { class: "api" }, r.api) : null),
           r.cells.map((c) => c.parts
             ? h("td", { class: `${c.tint} parts` }, c.parts.map((p) => (p.bold ? h("b", {}, p.text) : p.text)))
-            : h("td", { class: c.tint }, c.text)),
+            : h("td", { class: c.tint }, c.text, c.from ? h("span", { class: "from" }, c.from) : null)),
           h("td", {}, r.diff.map((d, i) => h("div", {}, d)))))));
       return [
         part.title ? h("h3", {}, `${part.title} (${num(part.count)})`) : null,

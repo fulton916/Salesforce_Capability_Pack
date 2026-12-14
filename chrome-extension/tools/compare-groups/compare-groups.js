@@ -778,7 +778,12 @@ function renderControls() {
   if (kind) {
     const words = kind === "setting" ? ["Setting", "All tabs"] : NARROW_WORDS[kind];
     $("#narrowLabel").textContent = words[0];
-    $("#narrowSel").replaceChildren(el("option", { value: "", text: words[1] }), ...opts.map((o) => el("option", { value: o.value, text: `${o.label} (${num(o.count)})` })));
+    const opt = (o) => el("option", { value: o.value, text: `${o.label} (${num(o.count)})` });
+    // What's inside: permission sets and removed-by-muting kinds in two groups.
+    const two = k === "components" && opts.some((o) => o.part === "sets") && opts.some((o) => o.part === "muted");
+    $("#narrowSel").replaceChildren(el("option", { value: "", text: words[1] }), ...(two
+      ? [["sets", "Permission sets"], ["muted", "Removed by muting"]].map(([part, label]) => el("optgroup", { label }, ...opts.filter((o) => o.part === part).map(opt)))
+      : opts.map(opt)));
     $("#narrowSel").value = state.narrow;
   }
   $("#powerOnly").checked = state.powerful;
@@ -1021,7 +1026,7 @@ function columns(part) {
     case "components":
       if (part === "muted") {
         const may = (side) => (legacy[side] ? "not confirmed, older saved file" : "");
-        return { part, head: [h("type", "Type"), h("item", "Name"), headA, headB, diff], row: (r) => [el("td", { class: "grp", text: r.kind }), itemCell(r), access(r.a, may("a"), NO, markOf(r, "a")), access(r.b, may("b"), NO, markOf(r, "b")), diffTd(r)] };
+        return { part, head: [h("type", "Type"), h("item", "Name"), headA, headB, diff], row: (r) => [el("td", { class: "grp", text: r.kind }), itemCell(r), access(r.a, may("a"), NO, markOf(r, "a"), r.aFrom), access(r.b, may("b"), NO, markOf(r, "b"), r.bFrom), diffTd(r)] };
       }
       return { part, head: [h("type", "Type"), h("item", "Permission set"), headA, headB, diff], row: (r) => [el("td", { class: "grp", text: r.group }), itemCell(r), access(r.a, r.aSub, NO, markOf(r, "a")), access(r.b, r.bSub, NO, markOf(r, "b")), diffTd(r)] };
     default:
