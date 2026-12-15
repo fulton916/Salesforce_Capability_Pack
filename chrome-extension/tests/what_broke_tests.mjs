@@ -1573,9 +1573,10 @@ export async function run(test) {
     assert.ok(!/(chrome\.|localStorage)/.test(page.replace(/\/\/.*$/gm, "").replace(/typeof chrome[^;]*/g, "").replace(/chrome\.(runtime\.getManifest|cookies)/g, "")), "nothing stored");
   });
 
-  await test("registration: the tool is in the list right after user-access, with its page, feedback label and issue forms", () => {
+  await test("registration: the tool is in the list first in Problems and tickets, with its page, feedback label and issue forms", () => {
     const ids = TOOLS.map((t) => t.id);
-    assert.equal(ids[ids.indexOf("user-access") + 1], "what-broke");
+    assert.equal(ids[ids.indexOf("login-check") + 1], "what-broke");
+    assert.equal(TOOLS.find((x) => x.id === "what-broke").section, "problems");
     const t = TOOLS.find((x) => x.id === "what-broke");
     assert.equal(t.title, "What broke since yesterday?");
     assert.equal(t.page, "tools/what-broke/what-broke.html");

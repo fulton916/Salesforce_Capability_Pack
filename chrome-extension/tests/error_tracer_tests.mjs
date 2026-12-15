@@ -549,12 +549,12 @@ export async function run(test) {
     for (const a of [a1, a2, a3, a4, a5]) assert.equal(a.version, "62.0");
   });
 
-  await test("errors: the tool is registered after Page details, with the exact feedback label in the code and in both issue forms", () => {
+  await test("errors: the tool is registered in the menu list, with the exact feedback label in the code and in both issue forms", () => {
     const last = TOOLS.find((t) => t.id === "error-tracer");
-    assert.equal(TOOLS[TOOLS.findIndex((t) => t.id === "page-details") + 1], last);
+    assert.equal(last.section, "problems");
     assert.equal(last.page, "tools/error-tracer/error-tracer.html");
     assert.equal(last.title, "Error Tracer: read a debug log");
-    assert.match(last.description, /what failed, where and for which user/i);
+    assert.match(last.description, /^read a debug log: what failed, where, and for which user\.$/i);
     assert.equal(FEEDBACK_TOOLS.errors, "Error Tracer: read a debug log (extension)");
     for (const f of ["bug.yml", "enhancement.yml"]) {
       const y = read(path.join(here, "../..", ".github/ISSUE_TEMPLATE", f)).replace(/\r\n/g, "\n");

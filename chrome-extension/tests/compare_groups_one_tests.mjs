@@ -412,7 +412,7 @@ export async function run(test) {
     const read = src("compare-groups-read.js").replace(/\/\/.*$/gm, "");
     assert.ok(!/\b(INSERT|UPDATE|DELETE|UPSERT)\b/i.test(read.replace(/Permissions\w+/g, "")), "SELECT only");
     const entry = TOOLS.find((t) => t.id === "compare-groups");
-    assert.ok(/one permission set group/i.test(entry.description) && !/PSG|snapshot/i.test(entry.description), entry.description);
+    assert.ok(/group, set or profile/i.test(entry.description) && !/PSG|snapshot/i.test(entry.description), entry.description);
   });
 
   // ---------- API name of removed-by-muting items (fix 2) ----------

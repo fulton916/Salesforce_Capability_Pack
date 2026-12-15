@@ -784,10 +784,10 @@ export async function run(test) {
 
   // ===== registration, files and the read-only guards =====
 
-  await test("login-check: registered after 'Who has this permission?' with the exact feedback label", () => {
+  await test("login-check: registered after 'Compare profiles, permission sets or groups' with the exact feedback label", () => {
     const i = TOOLS.findIndex((t) => t.id === "login-check");
     assert.ok(i > 0);
-    assert.equal(TOOLS[i - 1].id, "who-has");
+    assert.equal(TOOLS[i - 1].id, "compare-groups");
     assert.equal(TOOLS[i].page, "tools/login-check/login-check.html");
     assert.equal(TOOLS[i].title, "Why can't this user log in?");
     assert.ok(!TOOLS[i].group, "a normal tool, not a developer tool");

@@ -548,7 +548,7 @@ export async function run(test) {
     const t = TOOLS.find((x) => x.id === "leaver-check");
     assert.ok(t && t.page === "tools/leaver-check/leaver-check.html" && !t.group && t.title === "What breaks if this person leaves?");
     const ids = TOOLS.map((x) => x.id);
-    assert.ok(ids.indexOf("leaver-check") > ids.indexOf("login-check") && ids.indexOf("leaver-check") < ids.indexOf("email-check"));
+    assert.ok(ids.indexOf("leaver-check") === ids.indexOf("email-check") + 1 && TOOLS.find((x) => x.id === "leaver-check").section === "problems", "in Problems and tickets, right after email-check");
     assert.equal(FEEDBACK_TOOLS.leaver, `${t.title} (extension)`);
     for (const f of ["bug.yml", "enhancement.yml"]) assert.ok(readFileSync(path.join(here, "..", "..", ".github", "ISSUE_TEMPLATE", f), "utf-8").includes(`- ${t.title} (extension)`));
   });

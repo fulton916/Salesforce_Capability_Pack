@@ -1192,7 +1192,7 @@ export async function run(test) {
     const last = TOOLS.find((t) => t.id === "who-grants");
     assert.equal(last.page, "tools/who-grants/who-grants.html");
     assert.equal(last.title, "Where does a user get this permission?");
-    assert.equal(last.description, "Find every profile, permission set and group that gives a user one permission");
+    assert.equal(last.description, "Find where a user gets one permission: profile, set or group.");
     assert.equal(FEEDBACK_TOOLS.grants, "Where does a user get this permission? (extension)");
     for (const f of ["bug.yml", "enhancement.yml"]) {
       const y = read(path.join(here, "../..", ".github/ISSUE_TEMPLATE", f)).replace(/\r\n/g, "\n");
