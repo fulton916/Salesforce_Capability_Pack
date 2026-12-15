@@ -643,8 +643,27 @@ export function matchObjects(list, text, limit = 200, skip = new Set()) {
   const q = words.join(" ");
   const hits = list.filter((o) => !skip.has(o.api) && words.every((w) => searchWords(`${o.label} ${o.api}`).join(" ").includes(w)));
   const starts = (o) => (q && searchWords(o.label).join(" ").startsWith(q) ? 0 : 1);
-  hits.sort((x, y) => starts(x) - starts(y) || collator.compare(x.label, y.label) || collator.compare(x.api, y.api));
-  return { items: hits.slice(0, limit), total: hits.length };
+  // The common objects come first, in the order of COMMON_OBJECTS; the rest follow, the names that start with the text first, then A to Z.
+  hits.sort((x, y) => commonRank(x) - commonRank(y) || starts(x) - starts(y) || collator.compare(x.label, y.label) || collator.compare(x.api, y.api));
+  return { items: hits.slice(0, limit), total: hits.length, commonTotal: hits.filter(isCommonObject).length };
+}
+
+/** The objects most people document, shown first in the list (only those the org has). */
+export const COMMON_OBJECTS = ["Account", "Contact", "Lead", "Opportunity", "Case"];
+export const isCommonObject = (o) => COMMON_OBJECTS.includes(o?.api);
+const commonRank = (o) => { const i = COMMON_OBJECTS.indexOf(o.api); return i < 0 ? COMMON_OBJECTS.length : i; };
+
+/**
+ * The object that pressing Enter in the "Find an object" box means: the one object whose label or API name is exactly what was typed
+ * (any capitals), or else the only object the text leaves. "" when the box is empty, nothing matches, or several do without one exact match.
+ */
+export function enterTarget(list, text) {
+  const t = String(text || "").trim().toLowerCase();
+  if (!t) return "";
+  const exact = list.filter((o) => String(o.label).toLowerCase() === t || String(o.api).toLowerCase() === t);
+  if (exact.length === 1) return exact[0].api;
+  const m = matchObjects(list, text, 2);
+  return m.total === 1 ? m.items[0].api : "";
 }
 
 /** The object named in the address of the Salesforce page, when this org's list has it. */

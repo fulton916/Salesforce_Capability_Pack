@@ -19,8 +19,8 @@ const byName = (a, b) =>
   COLLATOR.compare(a.name, b.name) || COLLATOR.compare(a.apiName, b.apiName) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 
 export const NOUNS = {
-  territories: { one: "territory", many: "territories", title: "Territories", find: "Find a territory" },
-  roles: { one: "role", many: "roles", title: "Roles", find: "Find a role" },
+  territories: { one: "territory", many: "territories", title: "Territories", find: "Find a territory", example: "Sydney" },
+  roles: { one: "role", many: "roles", title: "Roles", find: "Find a role", example: "Sales" },
 };
 
 /** Build the tree. Returns

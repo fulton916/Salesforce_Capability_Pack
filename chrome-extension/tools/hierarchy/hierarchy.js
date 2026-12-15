@@ -9,6 +9,7 @@ import {
   NOUNS, USER_FIELDS, buildTree, flatten, statsOf, summaryText, treeNotes, defaultModel, searchNodes, exportRows, exportFileName, toCsv, PATH_SEP,
   attachUsers, listUsers, countUsers, usersSummary,
 } from "./hierarchy-logic.js";
+import { showOrg, showDemoOrg } from "../../shared/org-line.js";
 import { startLiveReload } from "../../shared/livereload.js";
 import { issueUrl, FEEDBACK_TOOLS, versionText } from "../../shared/feedback.js";
 
@@ -54,6 +55,8 @@ const state = {
   inactive: false, // include inactive users
   userData: new WeakMap(), // tree -> {status: "loading" | "ok" | "error", byNode, unmatched, error, promise}; in memory only
 };
+const START_OPEN_DEPTH = 1; // a whole tree opens with the top level and its children showing (like Setup > Roles)
+const BRANCH_OPEN_DEPTH = 2; // a picked branch opens one level deeper: the branch, its children and theirs
 const FIRST_USERS = 10; // users listed on a node before "Show all"
 
 // ---------- where the data comes from: the org, or the made-up samples in demo mode ----------
@@ -121,26 +124,10 @@ function renderTech() {
 
 // ---------- connecting ----------
 
-function orgKind(o) {
-  if (o.isSandbox) return ["Sandbox", "sbx"];
-  if (/developer|trial/i.test(o.edition || "")) return [o.edition, "sbx"];
-  return ["Production", "prod"];
-}
-
-function showOrg(o, host, via) {
-  const [kind, cls] = orgKind(o);
-  setKids($("#org"),
-    el("strong", { text: o.name || o.id }), " ",
-    el("span", { class: `badge ${cls}`, text: kind }),
-    via ? el("span", { class: "badge demo", text: via }) : null,
-    el("span", { class: "host", text: host })
-  );
-  document.title = `Territory & role hierarchy – ${o.name || host}`;
-}
-
 async function connect() {
   if (DEMO) {
-    $("#org").replaceChildren(el("span", { class: "badge demo", text: "DEMO" }), " Made-up sample territories and roles, no org connected");
+    showDemoOrg($("#org"));
+    document.title = "Territory & role hierarchy – demo";
     return true;
   }
   try {
@@ -157,7 +144,8 @@ async function connect() {
     }
     state.api = new SfApi(session);
     const org = await readOrg(state.api, DEV ? "local dev server" : session.apiHost);
-    showOrg(org, DEV ? "" : session.apiHost, DEV ? "Local dev server" : null);
+    const shown = showOrg($("#org"), { org, host: DEV ? "" : session.apiHost, dev: DEV });
+    document.title = `Territory & role hierarchy – ${shown.name || session.apiHost}`;
     return true;
   } catch (e) {
     $("#org").textContent = `Could not connect${HOST ? " to " + HOST : ""}.`;
@@ -228,7 +216,7 @@ async function show(kind) {
   showError("");
   for (const [id, k] of [["#kindTerritories", "territories"], ["#kindRoles", "roles"]]) $(id).setAttribute("aria-pressed", String(k === kind));
   $("#findLabel").textContent = NOUNS[kind].find;
-  $("#find").placeholder = "Type part of a name or API name";
+  $("#find").placeholder = `Type part of a name, for example ${NOUNS[kind].example}`;
   setProgress(`Reading ${NOUNS[kind].many}…`);
   let tree = null;
   let failure = null;
@@ -360,10 +348,11 @@ function renderTree() {
         people)
     );
     frag.append(li);
-    rows.push({ li, btn: size ? lead : null, name: node.name, node, people, size, folded: false, expanded: false, list: null });
+    rows.push({ li, btn: size ? lead : null, depth, name: node.name, node, people, size, folded: false, expanded: false, list: null });
   });
   state.rows = rows;
   $("#tree").replaceChildren(frag);
+  openToDepth(state.branch ? BRANCH_OPEN_DEPTH : START_OPEN_DEPTH);
   renderSummary();
 }
 
@@ -447,7 +436,7 @@ function refreshUsers() {
   } else if (e) {
     msg.hidden = false;
     msg.className = "usersmsg";
-    msg.textContent = `Download for Excel adds each person's ${USER_FIELDS[state.show].short} in the same row as their ${NOUNS[state.kind].one}, one column per person.`;
+    msg.textContent = `Download CSV adds each person's ${USER_FIELDS[state.show].short} in the same row as their ${NOUNS[state.kind].one}, one column per person.`;
   } else {
     msg.hidden = true;
   }
@@ -495,6 +484,14 @@ function toggle(i) {
   for (let j = i + 1; j <= i + row.size; j++) {
     rows[j].li.hidden = j <= blockedUntil;
     if (!rows[j].li.hidden && rows[j].folded) blockedUntil = Math.max(blockedUntil, j + rows[j].size);
+  }
+}
+
+/** Show the rows down to `depth` (0 = top level only) and fold every row that has deeper rows below it. */
+function openToDepth(depth) {
+  for (const r of state.rows) {
+    if (r.btn) setFolded(r, r.depth >= depth);
+    r.li.hidden = r.depth > depth;
   }
 }
 

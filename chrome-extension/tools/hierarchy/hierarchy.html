@@ -18,9 +18,12 @@
 
 <main>
   <section class="panel">
-    <div class="seg kinds" role="group" aria-label="What to look at">
-      <button id="kindTerritories" aria-pressed="false">Territories</button>
-      <button id="kindRoles" aria-pressed="false">Roles</button>
+    <div class="seg-field kinds">
+      <span class="seg-label" id="kindLabel">Look at</span>
+      <div class="seg" role="group" aria-labelledby="kindLabel">
+        <button id="kindTerritories" aria-pressed="false">Territories</button>
+        <button id="kindRoles" aria-pressed="false">Roles</button>
+      </div>
     </div>
 
     <div class="modelrow" id="modelRow" hidden>
@@ -31,7 +34,7 @@
     <div class="findrow org-only" id="findRow">
       <label class="pick-label" for="find" id="findLabel">Find a territory</label>
       <div class="combo">
-        <input type="text" id="find" class="psg-input" role="combobox" aria-expanded="false" aria-autocomplete="list" aria-controls="findList" autocomplete="off" placeholder="Type part of a name">
+        <input type="text" id="find" class="psg-input" role="combobox" aria-expanded="false" aria-autocomplete="list" aria-controls="findList" autocomplete="off" placeholder="Type part of a name, for example Sales">
         <ul class="psg-list" id="findList" role="listbox" hidden></ul>
       </div>
       <p class="hint" id="findHint">Pick a result to see only that branch and everything below it.</p>
@@ -47,21 +50,26 @@
       <p class="summary" id="summary" role="status"></p>
       <ul class="treenotes" id="treeNotes"></ul>
       <div class="toolbar" id="toolbar">
-        <button id="expandAll">Expand all</button>
-        <button id="collapseAll">Collapse all</button>
-        <label class="check"><input type="checkbox" id="showApi"> Show API names</label>
-        <span class="usersctl">
-          <label for="showUsers">Show users</label>
-          <select id="showUsers">
-            <option value="none">Don't show</option>
-            <option value="name">Name</option>
-            <option value="username">Username</option>
-            <option value="email">Email</option>
-            <option value="id">Salesforce ID</option>
-          </select>
-          <label class="check" id="inactiveLabel" hidden><input type="checkbox" id="inactive"> Include inactive users</label>
+        <span class="foldctl">
+          <button id="expandAll">Expand all</button>
+          <button id="collapseAll">Collapse all</button>
         </span>
-        <button id="download" class="primary">Download for Excel (.csv)</button>
+        <span class="displayctl" role="group" aria-labelledby="displayLabel">
+          <span class="seg-label" id="displayLabel">Display:</span>
+          <label class="check"><input type="checkbox" id="showApi"> Show API names</label>
+          <span class="usersctl">
+            <label class="check" for="showUsers">Show users</label>
+            <select id="showUsers">
+              <option value="none">Don't show</option>
+              <option value="name">Name</option>
+              <option value="username">Username</option>
+              <option value="email">Email</option>
+              <option value="id">Salesforce ID</option>
+            </select>
+            <label class="check" id="inactiveLabel" hidden><input type="checkbox" id="inactive"> Include inactive users</label>
+          </span>
+        </span>
+        <button id="download" class="primary">Download CSV</button>
       </div>
       <p class="usersmsg" id="usersMsg" role="status" hidden></p>
       <div class="treewrap"><ul class="tree" id="tree"></ul></div>
@@ -74,7 +82,7 @@
     </details>
   </section>
 
-  <p class="footer">Read-only: this page only looks at your org, it never changes anything. Nothing is saved.</p>
+  <p class="footer">Read-only: nothing in Salesforce is changed.</p>
 </main>
 <script type="module" src="hierarchy.js"></script>
 </body>

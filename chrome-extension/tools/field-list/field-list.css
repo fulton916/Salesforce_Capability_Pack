@@ -8,6 +8,8 @@ main { max-width: 1480px; }
 .objlist { list-style: none; margin: 0; padding: 4px 0; max-height: 280px; overflow-y: auto; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); }
 .objlist li { margin: 0; }
 .objlist li.none { padding: 8px 12px; color: var(--muted); }
+.objlist li.grp { padding: 6px 12px 2px; color: var(--muted); font-size: 13px; border-top: 1px solid var(--line); }
+.objlist li.grp:first-child { border-top: 0; }
 .objrow { display: flex; align-items: baseline; gap: 8px; padding: 4px 12px; cursor: pointer; }
 .objrow:hover { background: var(--raised); }
 .objrow .nm { font-weight: 500; }

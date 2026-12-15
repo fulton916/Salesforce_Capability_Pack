@@ -3,13 +3,15 @@
 
 import { SfApi, findSession } from "../../shared/sfconn.js";
 import { readOrg } from "../../shared/sfread.js";
+import { showOrg, showDemoOrg } from "../../shared/org-line.js";
+import { setDisabledReason } from "../../shared/button-reason.js";
 import { contextFromParams } from "../../shared/urlcontext.js";
 import { startLiveReload } from "../../shared/livereload.js";
 import { issueUrl, FEEDBACK_TOOLS, versionText } from "../../shared/feedback.js";
 import { readObjectList, readFields, readCounts, plainProblem } from "./field-list-read.js";
 import {
   FAMILIES, REQUIRED_NOTE, PICKLIST_NOTE, DEFINITION_NOTE, TIME_NOTE, searchTerms, filterRows, facetCounts, countLine, noDescriptionNote,
-  summaryLine, problemList, matchObjects, pickContextObject, descriptionCell, descriptionNote, STANDARD_NOTE, objectCellParts, helpCell, lastChangedTitle, requiredWords, lastChangedCell, breakPieces, zoneOnPage, controllerText,
+  summaryLine, problemList, matchObjects, enterTarget, isCommonObject, pickContextObject, descriptionCell, descriptionNote, STANDARD_NOTE, objectCellParts, helpCell, lastChangedTitle, requiredWords, lastChangedCell, breakPieces, zoneOnPage, controllerText,
   fieldsCsv, fieldsTsv, fieldTable, splitNote, csvFileName,
   countCell, countSummary, noValuesNote, COUNT_WHO_NOTE, COUNT_COST_NOTE, COUNT_RULE_NOTE,
 } from "./field-list-logic.js";
@@ -85,16 +87,19 @@ const NOT_CONNECTED = "No org connected. Open this page from the Salesforce Capa
 const labelOf = (api) => state.objects.find((o) => o.api === api)?.label || api;
 
 function drawObjectList() {
-  const { items, total } = matchObjects(state.objects, $("#objSearch").value, state.objLimit);
+  const { items, total, commonTotal } = matchObjects(state.objects, $("#objSearch").value, state.objLimit);
   const chosen = new Set(state.chosen);
-  $("#objList").replaceChildren(...items.map((o) => {
+  const split = commonTotal > 0 && commonTotal < total; // a heading above each part only when both parts have something
+  $("#objList").replaceChildren(...items.flatMap((o, i) => {
     const id = `obj_${o.api}`;
-    return el("li", {},
+    const common = isCommonObject(o);
+    const heading = split && (i === 0 || common !== isCommonObject(items[i - 1])) ? [el("li", { class: "grp", text: common ? "Common" : "All other objects" })] : [];
+    return [...heading, el("li", {},
       el("label", { class: "objrow", for: id },
         el("input", { type: "checkbox", id, checked: chosen.has(o.api), onchange: (e) => choose(o.api, e.target.checked) }),
         el("span", { class: "nm", text: o.label }),
         el("span", { class: "api", text: o.api }),
-        o.custom ? el("span", { class: "tag", text: "Custom" }) : null));
+        o.custom ? el("span", { class: "tag", text: "Custom" }) : null))];
   }));
   if (!items.length) $("#objList").replaceChildren(el("li", { class: "none", text: state.objects.length ? "No object matches. Try a different part of the name." : "" }));
   $("#objCount").textContent = state.objectsRead
@@ -108,7 +113,10 @@ function drawChosen() {
   $("#chosen").replaceChildren(...(state.chosen.length
     ? state.chosen.map((api) => el("span", { class: "chip chosen" }, labelOf(api), " ", el("button", { type: "button", class: "chipx", "aria-label": `Remove ${labelOf(api)}`, text: "×", onclick: () => choose(api, false) })))
     : [el("span", { class: "quiet", text: "No object chosen yet." })]));
-  $("#read").disabled = state.reading || state.counting || !state.chosen.length || (!state.api && !DEMO);
+  const reason = state.reading ? "" : state.counting ? "Wait until the count has finished."
+    : (!state.api && !DEMO) ? "Not connected to an org." : !state.chosen.length ? "Pick at least one object first." : "";
+  setDisabledReason($("#read"), reason);
+  if (state.reading) $("#read").disabled = true; // the Stop button and the progress line say why
   $("#clearChosen").hidden = state.chosen.length < 2;
 }
 
@@ -124,9 +132,13 @@ $("#objSearch").addEventListener("input", () => { state.objLimit = OBJECT_ROWS; 
 $("#objSearch").addEventListener("keydown", (e) => {
   if (e.key !== "Enter") return;
   e.preventDefault();
-  const first = matchObjects(state.objects, $("#objSearch").value, 1).items[0];
-  if (first && $("#objSearch").value.trim() && !state.chosen.includes(first.api)) choose(first.api, true); // Enter picks the first match
-  else if (state.chosen.length) runRead();
+  if (state.reading || state.counting) return;
+  const text = $("#objSearch").value;
+  if (!text.trim()) { if (state.chosen.length) runRead(); return; } // nothing typed: read what is already chosen
+  const api = enterTarget(state.objects, text); // one match, or one exact name: tick it and read it now; otherwise Enter does nothing
+  if (!api) return;
+  if (!state.chosen.includes(api)) choose(api, true);
+  runRead();
 });
 $("#objMoreBtn").addEventListener("click", () => { state.objLimit += OBJECT_ROWS; drawObjectList(); });
 $("#clearChosen").addEventListener("click", () => { state.chosen = []; drawChosen(); drawObjectList(); });
@@ -501,11 +513,11 @@ $("#copyShown").addEventListener("click", () => {
 // ---------- connecting ----------
 
 const DEMO_HINTS = [
-  "Pick Account and Case, then press Get the fields: Account has a picklist with 130 values, one with 700 long values (more than Excel holds in one cell, so the file continues it in a second column), a formula, a master-detail and a lookup to three objects, an address with its parts, a required field, custom fields with no description and one with a long description.",
-  "Tick \"Custom fields with no description\": that is the list of fields to document (only custom fields can be given a description in Setup). The numbers in the boxes say how many each choice would show.",
+  "Type Account, press Enter, then look at the fields. Account has a 130-value picklist, one with 700 long values (the file continues it in a second column), a formula, a master-detail, a lookup to three objects, an address with its parts and a required field.",
+  "Tick \"Custom fields with no description\": that is the list of fields to document (only custom fields can be given a description in Setup).",
   "Search for \"finance\" or \"Code\": the search looks in labels, API names, descriptions, help text and picklist values.",
-  "Also pick \"Support Ticket\": its descriptions could not be read in this demo, so those cells say \"Could not be read\" and the fields are not counted as having no description. \"Archive Entry\" cannot be read at all and is listed as failed while the others still show. \"Big Demo Object\" has 522 fields.",
-  "Pick Account, Case and Event Log, press Get the fields, then use \"Count how many records have a value\" for each object in turn. Account (5,000 records) shows every case: all, almost all, \"less than 1%\", none (\"Fields with no values or never checked\" lists them), checkboxes (checked on 0 or on a few records), a multi-select picklist and a long text field that cannot be counted. Case has a field Salesforce refuses (the others are still counted), Invoice has no records, \"Big Demo Object\" is counted in several questions, and Event Log times out (every field says so, none is shown as 0). Each question takes a moment in this demo, so you can press Stop.",
+  "Also pick \"Support Ticket\" (its descriptions cannot be read here, and the cells say so), \"Archive Entry\" (cannot be read at all, listed as failed) and \"Big Demo Object\" (522 fields).",
+  "Pick Account, Case and Event Log, get the fields, then use \"Count how many records have a value\" for each object. Account shows every case, from all records to none, and Event Log times out (no field is shown as 0). Each question takes a moment, so you can press Stop.",
   "Help text with commas, quotes and line breaks, and a note that starts with an equals sign, come out right in the CSV and in the Excel text.",
 ];
 
@@ -516,8 +528,9 @@ async function start() {
   let session;
   if (DEMO) {
     state.api = new SfApi({ apiHost: DEMO_ORG.host, sessionId: "demo", fetchImpl: demoFetch });
-    $("#org").replaceChildren(el("span", { class: "badge demo", text: "DEMO" }), " Made-up org, no org connected");
+    showDemoOrg($("#org"));
     $("#demoHints").hidden = false;
+    $("#demoTrySummary").textContent = `Things to try in this demo (${DEMO_HINTS.length})`;
     $("#demoHintList").replaceChildren(...DEMO_HINTS.map((h) => el("li", { text: h })));
   } else {
     try {
@@ -528,12 +541,10 @@ async function start() {
         session = await findSession(HOST, chrome.cookies);
       } else {
         $("#org").textContent = NOT_CONNECTED;
-        $("#read").disabled = true;
         return;
       }
     } catch (e) {
       $("#org").textContent = `Could not connect${HOST ? " to " + HOST : ""}.`;
-      $("#read").disabled = true;
       showError(e?.status === 401 || /session/i.test(e?.message || "") ? e.message : "Could not connect to the org. If you have been away a while, reload the Salesforce tab and try again.", e?.message);
       return;
     }
@@ -541,7 +552,7 @@ async function start() {
     const host = DEV ? (HOST || "") : (HOST || session.apiHost);
     $("#org").textContent = DEV ? "Local dev server" : host;
     readOrg(state.api, host).then((org) => {
-      $("#org").replaceChildren(el("strong", { text: org.name || host }), " ", el("span", { class: `badge ${org.isSandbox ? "sbx" : "prod"}`, text: org.isSandbox ? "Sandbox" : "Production" }));
+      showOrg($("#org"), { org, host: DEV ? "" : host, dev: DEV });
     }).catch(() => { /* the header keeps the host */ });
   }
   $("#objCount").textContent = "Reading the list of objects...";

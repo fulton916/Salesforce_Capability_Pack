@@ -39,7 +39,7 @@ the same change.
 
 ### Pages switch to the shared org line (#246)
 - Date: 2026-12-15
-- File(s): the `showOrg`/`orgKind` copies and demo lines in case-routing (both pages), compare-component, error-tracer, field-list, flow-check, flow-usage, hierarchy, import-records, page-details, query, recent-changes, record-access, record-fields (the `.js` file of each); then `shared/pack.css`. Done by #248: compare-groups, field-visibility, leaver-check, user-access, who-grants, who-has. Done by #249: eac, email-check, login-check. Done by #251: what-broke, go-live-check, audit-trail.
+- File(s): the `showOrg`/`orgKind` copies and demo lines in case-routing (both pages), compare-component, error-tracer, field-list, flow-check, flow-usage, hierarchy, import-records, page-details, query, recent-changes, record-access, record-fields (the `.js` file of each); then `shared/pack.css`. Done by #248: compare-groups, field-visibility, leaver-check, user-access, who-grants, who-has. Done by #249: eac, email-check, login-check. Done by #251: what-broke, go-live-check, audit-trail. Done by #252: hierarchy, flow-usage, field-list, error-tracer.
 - Change: replace each page's own `showOrg`/`orgKind` and its demo line with `showOrg(target, {org, host, dev})`, `showDemoOrg(target)` and `orgKind` from `shared/org-line.js` (one demo wording, "Demo: made-up data, no org connected"; "not known" uses `.badge.unknown`). what-broke gains the host and dev-server badge; import-records puts the name first. When no page writes "DEMO" any more, remove the `.badge.demo` lowercase trick (`text-transform` and `::first-letter`) from `shared/pack.css`.
 - Deferred because: tool files are out of #246's scope; each page issue (#247 to #253) does its own pages.
 - Belongs to: #247 to #253
@@ -55,7 +55,7 @@ the same change.
 
 ### Pages use the shared search box, folds and disabled reason (#246)
 - Date: 2026-12-15
-- File(s): tools/record-access, recent-changes (own user lists); every page with a long intro or a demo panel; pages with a disabled run button (page-details, flow-check and the access tools not yet done). Done by #248: leaver-check and user-access user lists, who-grants `focusQuietly`, and the intro, demo fold and disabled reason on compare-groups, user-access, who-grants, field-visibility, who-has and leaver-check. Done by #249: the intro, demo fold and disabled reason on login-check, email-check and eac, and login-check's own user list. Done by #251: the audit-trail user list (makeCombo with renderUser), the demo folds on what-broke and audit-trail, and go-live-check's intro fold.
+- File(s): tools/record-access, recent-changes (own user lists); every page with a long intro or a demo panel; pages with a disabled run button (page-details, flow-check and the access tools not yet done). Done by #248: leaver-check and user-access user lists, who-grants `focusQuietly`, and the intro, demo fold and disabled reason on compare-groups, user-access, who-grants, field-visibility, who-has and leaver-check. Done by #249: the intro, demo fold and disabled reason on login-check, email-check and eac, and login-check's own user list. Done by #251: the audit-trail user list (makeCombo with renderUser), the demo folds on what-broke and audit-trail, and go-live-check's intro fold. Done by #252: the hierarchy switch label (`.seg-field`/`.seg-label`), flow-usage's "How this works" fold, field-list's demo fold and disabled reason on "Get the fields".
 - Change: switch own user lists to `makeCombo` with `render: renderUser` and `empty: USER_NOT_FOUND` (shared/combo.js); leaver-check stops its list opening on load. who-grants can use `focusQuietly()` and drop the `close()` after focus (update the test regex). Intros: one sentence, the rest in `<details class="how"><summary>How this works</summary>...`; demo help in `<details class="demo-try"><summary>Things to try in this demo (n)</summary>...`, closed, under the intro. Disabled run buttons say why with `setDisabledReason` (shared/button-reason.js). Pressed `.seg` switches get a visible label with `.seg-field`/`.seg-label`. Local `.setup-link` overrides (login-check.css) and the recent-changes disabled-button style should be checked against the shared ones.
 - Deferred because: tool files are out of #246's scope.
 - Belongs to: #247 to #253
@@ -90,7 +90,7 @@ the same change.
 - File(s): chrome-extension/shared/tool-list.js (title), shared/feedback.js (FEEDBACK_TOOLS label), .github/ISSUE_TEMPLATE/bug.yml and enhancement.yml, README.md, chrome-extension/README.md, root CLAUDE.md, chrome-extension/CLAUDE.md, tools/error-tracer/error-tracer.html if it repeats the title
 - Change: the review (#245, finding 9) suggests renaming "Error Tracer: read a debug log" to a plain question, for example "Why did this fail? Read a debug log". All six places that name it change together (the test "tool list: every tool is named ..." checks them).
 - Deferred because: the title change reaches files outside #247's scope; the group headings from #247 cover the mixed title styles meanwhile.
-- Belongs to: #252 (error-tracer page) or a small PR of its own
+- Belongs to: a small PR of its own (not done in #252: outside its file list)
 - Added by: #247 project manager
 
 ### eac docs: new button name and footer (#249)
@@ -108,3 +108,17 @@ the same change.
 - Deferred because: README and docs are out of #251's file list.
 - Belongs to: a tiny docs PR after #251 merges
 - Added by: #251 project manager
+
+### Docs: setup look-up tools wording (#252)
+- Date: 2026-12-15
+- File(s): chrome-extension/README.md (hierarchy lines 109, 113, 116, 124, 128; flow-usage lines 47, 164, 168, 169, 233; field-list lines 462, 491; error-tracer line 309), chrome-extension/docs/tools/hierarchy.md, flow-usage.md (line 9), field-list.md (line 15), error-tracer.md (line 53)
+- Change:
+  - README hierarchy: line 109 the Territories / Roles switch is now labelled "Look at"; line 113 "The tree opens fully expanded" becomes "opens two levels deep (the top level and its children), like Setup > Roles; a branch picked from Find opens the branch and two levels below it"; line 116 the Find placeholder is now "Type part of a name, for example Sales" (search still matches API names); line 124 "Download for Excel (.csv)" becomes "Download CSV"; line 128 "Show users (next to "Show API names")" becomes "in the "Display:" group with "Show API names"".
+  - docs/tools/hierarchy.md: add that the tree opens at depth 1 (`START_OPEN_DEPTH`) and a picked branch at depth 2 (`BRANCH_OPEN_DEPTH`), via `openToDepth`.
+  - README flow-usage: "record Id" becomes "record ID" at lines 47, 164, 168, 169 and 233 (the other "record Id" hits, for example line 256, belong to other tools); mention the "Try: Account · Opportunity · Case" row (only objects the org has), the closed "How this works" fold, and the label "What do you want to find?". docs/tools/flow-usage.md line 9 "record Id" becomes "record ID".
+  - README field-list: line 462 "(Enter picks the first match)" becomes: common objects (Account, Contact, Lead, Opportunity, Case) are listed first; Enter ticks and reads only when the text leaves exactly one object or exactly matches one label or API name; with several matches Enter does nothing. Line 491: the demo opens with a closed "Things to try in this demo (6)" fold. docs/tools/field-list.md line 15: common-first order with "Common" / "All other objects" headings, `enterTarget`, org line from shared/org-line.js.
+  - README error-tracer line 309: the list shows a short local date with the zone once in the column title "When (your time, New York)"; a long result is cut to its first line with the full text on hover; a "Whose log" drop-down; "Hide logs that say Success" (a save that a validation rule stopped can still say Success); the "How to turn on a debug log" fold is closed unless the list is empty or fails. docs/tools/error-tracer.md line 53: the list uses `shortWhen` with the zone in the column title (`whenHeader`); the opened log and copied text still use `whenText`; Result uses `shortReason` (full text in the title); What ran uses `whatRanParts` ("A Salesforce page" with the path under it).
+  - All four footers are now "Read-only: nothing in Salesforce is changed." The README and these four docs do not quote an old footer for these pages, so nothing to change there.
+- Deferred because: README and docs are outside #252's file list.
+- Belongs to: a tiny docs PR after #252 merges
+- Added by: #252 project manager

@@ -14,6 +14,7 @@ import {
   analyzeLog, CATEGORIES, explainSaveError, frameWords, isLogId, rawAround, summaryText, flowPointer,
   whatRan, statusWords, filterLogs, userChoices, humanSize, elapsedWords, whenText,
   stripLinkTags, parseValidationFormula, detailLines, isRuleId, ruleIdsToLookUp, applyRuleMessages, resultWords,
+  shortWhen, shortReason, zoneName, whenHeader, whatRanParts,
 } from "../tools/error-tracer/error-tracer-logic.js";
 import { readLogList, readLogBody, readRuleMessages, ReadProblem, listNote, LIST_LIMIT, REQUEST_LIMIT_TEXT } from "../tools/error-tracer/error-tracer-read.js";
 
@@ -573,7 +574,7 @@ export async function run(test) {
 
   await test("errors: the page has the steps, the list controls and says it never turns logging on", () => {
     const html = read(ext("tools/error-tracer/error-tracer.html"));
-    for (const s of ["Before you start: turn on a debug log", "Debug Logs", "User Trace Flags", "Workflow", "Refresh the list", "limited time", "never turns logging on"]) assert.ok(html.includes(s), s);
+    for (const s of ["How to turn on a debug log", "Debug Logs", "User Trace Flags", "Workflow", "Refresh the list", "limited time", "never turns logging on"]) assert.ok(html.includes(s), s);
     const js = read(ext("tools/error-tracer/error-tracer.js"));
     for (const s of ["Copy what failed", "Technical details", "Log lines", "samples/error_tracer_demo.json"]) assert.ok(js.includes(s), s);
     assert.ok(!/tools\/flow-usage/.test(js + html + read(ext("tools/error-tracer/error-tracer-logic.js"))), "no link to another tool");
@@ -627,7 +628,7 @@ export async function run(test) {
     assert.ok(js.includes("filter((x) => x)"));
     const html = read(ext("tools/error-tracer/error-tracer.html"));
     for (const s of ["Start Date", "Expiration Date", "search icon", "New Debug Level", "Traced Entity Type", "Traced Entity Name", "the person who will do the failing action",
-      "Apex Code, Database, Validation and Workflow each to Info or finer", "Developer Console or the command line", "up to 24 hours", "Hide logs whose result is Success"]) assert.ok(html.includes(s), s);
+      "Apex Code, Database, Validation and Workflow each to Info or finer", "Developer Console or the command line", "up to 24 hours", "Hide logs that say Success"]) assert.ok(html.includes(s), s);
     assert.ok(!html.includes("untick the box") && !html.includes("not the name Setup fills in"));
   });
 
@@ -816,7 +817,7 @@ export async function run(test) {
     assert.match(css, /@media \(max-width: 640px\)[\s\S]*#logTable td \{ display: block/);
     assert.ok(css.includes("attr(data-label)"));
     const html = read(ext("tools/error-tracer/error-tracer.html"));
-    assert.match(html, /<th>When \(your time\)<\/th><th>Result<\/th><th>Whose log<\/th>/);
+    assert.match(html, /<th id="whenHead">When \(your time\)<\/th><th>Result<\/th><th>Whose log<\/th>/);
     const js = read(ext("tools/error-tracer/error-tracer.js"));
     assert.ok(js.indexOf('"data-label": "Result"') < js.indexOf('"data-label": "Whose log"'));
   });
@@ -1146,5 +1147,66 @@ export async function run(test) {
     assert.ok(!d.rules[ruleIdsToLookUp(a6)[0]], "log 6's rule is not in the table");
     const js = read(ext("tools/error-tracer/error-tracer.js"));
     for (const s of ["readRuleMessages", "ruleIdsToLookUp", "applyRuleMessages", "resultWords"]) assert.ok(js.includes(s), s);
+  });
+
+  await test("UX fixes (#252): fold closed by default, opened on empty or error; new summary and steps wording", () => {
+    const html = read(ext("tools/error-tracer/error-tracer.html"));
+    assert.ok(/<details id="steps">/.test(html) && !/id="steps" open/.test(html), "closed in the HTML");
+    assert.ok(html.includes("<strong>How to turn on a debug log</strong>") && !html.includes("Before you start"));
+    const js = read(ext("tools/error-tracer/error-tracer.js"));
+    assert.ok(js.includes('$("#steps").open = state.rows.length === 0'), "open when the list is empty");
+    assert.match(js, /catch \(e\) \{[^}]*\$\("#steps"\)\.open = true/s, "open when the list fails to load");
+    assert.ok(js.includes("How to turn on a debug log"), "empty message names the fold");
+  });
+
+  await test("UX fixes (#252): status line says to click a log; zone once in the column title", () => {
+    const js = read(ext("tools/error-tracer/error-tracer.js"));
+    assert.ok(js.includes('rows.length ? " Click a log to read it." : ""'));
+    assert.ok(js.includes("shortWhen(r.startTime, zone)") && js.includes("whenHeader(zone)"));
+    assert.equal(zoneName("America/New_York"), "New York");
+    assert.equal(zoneName("America/Argentina/Buenos_Aires"), "Buenos Aires");
+    assert.equal(zoneName("UTC"), "UTC");
+    assert.equal(whenHeader("America/New_York"), "When (your time, New York)");
+    assert.equal(whenHeader(""), "When (your time)");
+  });
+
+  await test("UX fixes (#252): short dates, short result reason with the full text kept", () => {
+    const now = new Date("2026-12-15T12:00:00Z");
+    const d = shortWhen("2026-11-20T19:03:00.000Z", "America/New_York", now);
+    assert.equal(d, "Nov 20, 2:03 PM");
+    assert.ok(!/your time|America/.test(d));
+    assert.equal(shortWhen("2025-11-20T19:03:00.000Z", "America/New_York", now), "Nov 20, 2025, 2:03 PM");
+    assert.equal(shortWhen("not a date", "UTC", now), "not a date");
+    const long = "System.DmlException: Insert failed. First exception on row 0; first error: FIELD_CUSTOM_VALIDATION_EXCEPTION, Enter a close date before saving: [CloseDate]";
+    const sr = shortReason(long);
+    assert.ok(sr.length <= 60 && sr.endsWith("\u2026"));
+    assert.equal(shortReason("Divide by 0\nClass.Foo: line 3"), "Divide by 0");
+    assert.equal(shortReason("Success"), "Success");
+    const js = read(ext("tools/error-tracer/error-tracer.js"));
+    assert.ok(js.includes("shortReason(s.text)") && js.includes("title: short !== s.text ? s.text : false"), "full text in the title attribute");
+    assert.ok(js.includes("resultWords(meta.status"), "the opened log still shows the full result");
+  });
+
+  await test("UX fixes (#252): filter wording and order, Whose log label, link-style date, plain What ran", () => {
+    const html = read(ext("tools/error-tracer/error-tracer.html"));
+    assert.ok(html.includes("Hide logs that say Success") && html.includes("A save that a validation rule stopped can still say Success."));
+    assert.ok(!html.includes("Hide logs whose result"));
+    assert.ok(html.indexOf('id="whoFilter"') < html.indexOf('id="onlyProblems"'), "person drop-down first");
+    assert.match(html, /for="whoFilter">Whose log <select/);
+    assert.ok(!/>User <select/.test(html));
+    const css = read(ext("tools/error-tracer/error-tracer.css"));
+    const btn = css.split("\n").find((l) => l.includes("button.pick"));
+    assert.ok(btn && !btn.includes("--mono"), "the date is not monospace");
+    assert.deepEqual(whatRanParts({ operation: "/aura", request: "Application" }), { main: "A Salesforce page", path: "/aura" });
+    assert.deepEqual(whatRanParts({ operation: "/x", request: "Api" }), { main: "An API call", path: "/x" });
+    assert.deepEqual(whatRanParts({}), { main: "Not stated", path: "" });
+  });
+
+  await test("UX fixes (#252): shared org line and footer", () => {
+    const js = read(ext("tools/error-tracer/error-tracer.js"));
+    assert.ok(js.includes('from "../../shared/org-line.js"') && js.includes("showDemoOrg($(\"#org\"))") && js.includes("showOrg($(\"#org\")"));
+    assert.ok(!js.includes('"Production"') && !js.includes('class: "badge demo"'), "no page-made badge");
+    const html = read(ext("tools/error-tracer/error-tracer.html"));
+    assert.ok(html.includes('<p class="footer">Read-only: nothing in Salesforce is changed.</p>'));
   });
 }

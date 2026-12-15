@@ -10,7 +10,7 @@ import path from "node:path";
 
 import {
   typeInfo, isRequired, requiredHasDefault, requiredWords, buildRows, definitionsFrom, definitionType, descriptionNote, STANDARD_NOTE, NOT_READ, REQUIRED_NOTE,
-  breakPieces, zoneOnPage, fieldsCsv, lastChangedTitle, FAMILIES,
+  breakPieces, zoneOnPage, fieldsCsv, lastChangedTitle, FAMILIES, matchObjects, enterTarget, isCommonObject, COMMON_OBJECTS,
 } from "../tools/field-list/field-list-logic.js";
 import { readDefinitions } from "../tools/field-list/field-list-read.js";
 
@@ -155,5 +155,57 @@ export async function run(test) {
     assert.match(read("field-list-demo.js"), /Billing_Tier__c[^\n]*defaultedOnCreate: true, defaultValueFormula/);
     assert.match(read("field-list-demo.js"), /UserRecordAccessId[^\n]*ValueTypeId: "id"[^\n]*UserRecordAccess/);
     assert.ok(!/DataType/.test(read("field-list-demo.js")), "the demo no longer hands over a DataType");
+  });
+  const OBJS = [
+    { api: "Zebra__c", label: "Zebra", custom: true }, { api: "Case", label: "Case", custom: false }, { api: "Account", label: "Account", custom: false },
+    { api: "Customer_Account__c", label: "Customer Account", custom: true }, { api: "Opportunity", label: "Opportunity", custom: false },
+    { api: "Contact", label: "Contact", custom: false }, { api: "Invoice__c", label: "Invoice", custom: true }, { api: "Lead", label: "Lead", custom: false },
+  ];
+
+  await test("field list UX: common objects come first in a fixed order, then the rest A to Z; a search keeps the rule", () => {
+    assert.deepEqual(COMMON_OBJECTS, ["Account", "Contact", "Lead", "Opportunity", "Case"]);
+    const all = matchObjects(OBJS, "");
+    assert.deepEqual(all.items.map((o) => o.api), ["Account", "Contact", "Lead", "Opportunity", "Case", "Customer_Account__c", "Invoice__c", "Zebra__c"]);
+    assert.equal(all.commonTotal, 5);
+    assert.deepEqual(matchObjects(OBJS, "account").items.map((o) => o.api), ["Account", "Customer_Account__c"]);
+    assert.deepEqual(matchObjects(OBJS, "o").items.map((o) => o.api).slice(0, 3), ["Account", "Contact", "Opportunity"], "only the common ones that match, in the same order");
+    assert.equal(matchObjects(OBJS, "invoice").commonTotal, 0);
+    const few = matchObjects([{ api: "Case", label: "Case" }, { api: "Zed__c", label: "Zed" }], "");
+    assert.deepEqual(few.items.map((o) => o.api), ["Case", "Zed__c"], "a common object the org lacks is not invented");
+    assert.ok(isCommonObject({ api: "Lead" }) && !isCommonObject({ api: "Lead__c" }));
+  });
+
+  await test("field list UX: Enter in the object box means the only match or the one exact name; otherwise nothing", () => {
+    assert.equal(enterTarget(OBJS, "invoice"), "Invoice__c", "one match");
+    assert.equal(enterTarget(OBJS, "inv"), "Invoice__c", "one match, part of a name");
+    assert.equal(enterTarget(OBJS, "account"), "Account", "several match, one is exact (label, any capitals)");
+    assert.equal(enterTarget(OBJS, "ACCOUNT"), "Account");
+    assert.equal(enterTarget(OBJS, "Customer_Account__c"), "Customer_Account__c", "exact API name");
+    assert.equal(enterTarget(OBJS, "customer account"), "Customer_Account__c");
+    assert.equal(enterTarget(OBJS, "co"), "", "several matches, none exact");
+    assert.equal(enterTarget(OBJS, "nothing"), "", "no match");
+    assert.equal(enterTarget(OBJS, "  "), "", "an empty box");
+    assert.equal(enterTarget([], "x"), "");
+    assert.equal(enterTarget([{ api: "A__c", label: "Same" }, { api: "B__c", label: "Same" }], "same"), "", "two exact labels are not one choice");
+  });
+
+  await test("field list UX: the page wiring (Enter reads, disabled reason, demo fold, shared org line, footer, wording)", () => {
+    const page = read("field-list.js");
+    const html = read("field-list.html");
+    assert.ok(page.includes('from "../../shared/button-reason.js"') && page.includes('setDisabledReason($("#read"), reason)'));
+    assert.ok(page.includes("Pick at least one object first."));
+    assert.match(page, /const api = enterTarget\(state\.objects, text\);[\s\S]*choose\(api, true\);\s*runRead\(\);/);
+    assert.ok(page.includes("if (!api) return;"), "no match or several: Enter does nothing");
+    assert.ok(page.includes('from "../../shared/org-line.js"') && page.includes('showDemoOrg($("#org"))') && page.includes('showOrg($("#org"), { org, host: DEV ? "" : host, dev: DEV })'));
+    assert.ok(!page.includes("Made-up org, no org connected"));
+    assert.ok(page.includes("`Things to try in this demo (${DEMO_HINTS.length})`"));
+    assert.match(html, /<details class="demo-try" id="demoHints" hidden>\s*<summary id="demoTrySummary">/);
+    assert.ok(html.indexOf('class="demo-try"') > html.indexOf('id="pickPanel"') && html.indexOf('class="demo-try"') < html.indexOf('id="objSearch"'), "under the intro, above the search");
+    assert.ok(html.includes("Read-only: nothing in Salesforce is changed.") && !html.includes("plain text you download"));
+    assert.ok(html.includes('placeholder="Type part of a name, for example Account"') && html.includes("Find an object"));
+    assert.ok(html.includes("Pick one or more objects to get every field with its type, help text and picklist values."));
+    assert.ok(html.includes("Press Enter to get the fields of the only match."));
+    assert.ok(page.includes('"Common"') && page.includes('"All other objects"'));
+    assert.ok(!/innerHTML|insertAdjacentHTML/.test(page));
   });
 }
