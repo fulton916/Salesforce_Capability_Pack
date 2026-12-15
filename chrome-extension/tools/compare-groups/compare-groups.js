@@ -330,6 +330,7 @@ function pick(side, p, { quiet = false } = {}) {
   const before = { ...s };
   s.psgId = p.id;
   s.label = p.label || "";
+  s.status = p.status || ""; // the clicked row's own status, so the warning never comes from another row
   s.groupName = p.developerName || p.label || "";
   s.snapshot = p.demo || null; // a new pick means a fresh read (demo: the sample)
   s.fileName = null;
@@ -357,8 +358,7 @@ function renderChosen(side) {
       el("button", { class: "link", text: `Remove saved ${W().file} file`, onclick: () => clearSide(side) })
     );
   } else if (s.psgId) {
-    const p = state.psgs.find((x) => x.id === s.psgId);
-    box.replaceChildren(p && isGroupKind(state.kind) && p.status !== "Updated" ? el("span", { class: "warn-text", text: groupStatus(p.status) }) : "");
+    box.replaceChildren(s.status && isGroupKind(state.kind) && s.status !== "Updated" ? el("span", { class: "warn-text", text: groupStatus(s.status) }) : "");
   } else {
     box.replaceChildren();
   }

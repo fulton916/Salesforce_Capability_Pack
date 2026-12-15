@@ -11,12 +11,12 @@
     "host": "example--dev.sandbox.my.salesforce.com"
   },
   "psg": {
-    "id": "0PG00000000000SALE",
+    "id": "0PG000000000SALMGR",
     "developerName": "Sales_Manager",
     "label": "Sales Manager",
     "description": "Sales reps plus team oversight and forecasting.",
     "status": "Updated",
-    "aggregatePermissionSetId": "0PS00000000000SALE"
+    "aggregatePermissionSetId": "0PS000000000SALMGR"
   },
   "components": [
     {
