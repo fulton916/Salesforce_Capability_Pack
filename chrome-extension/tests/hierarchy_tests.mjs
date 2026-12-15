@@ -10,7 +10,7 @@ import path from "node:path";
 
 import { SfApi, SalesforceError } from "../shared/sfconn.js";
 import {
-  buildTree, flatten, pathOf, branchOf, searchNodes, exportRows, exportFileName, summaryText, treeNotes, statsOf, defaultModel, toCsv,
+  NOUNS, buildTree, flatten, pathOf, branchOf, searchNodes, exportRows, exportFileName, summaryText, treeNotes, statsOf, defaultModel, toCsv,
   attachUsers, listUsers, countUsers, usersSummary,
 } from "../tools/hierarchy/hierarchy-logic.js";
 import { readRoles } from "../shared/roles-read.js";
@@ -659,5 +659,40 @@ export async function run(test) {
     assert.equal(unmatched.length, 0);
     const rows = exportRows(t, null, { byNode, field: "name", includeInactive: true });
     assert.ok(rows[0].length >= 5 + 1 + 27);
+  });
+
+  await test("hierarchy page: opens two levels deep, visible switch label, shared org line, footer, display options", () => {
+    const html = readFileSync(ext("tools/hierarchy/hierarchy.html"), "utf-8");
+    const page = readFileSync(ext("tools/hierarchy/hierarchy.js"), "utf-8");
+    // a visible label for the Territories / Roles switch
+    assert.match(html, /<div class="seg-field kinds">\s*<span class="seg-label" id="kindLabel">Look at<\/span>\s*<div class="seg" role="group" aria-labelledby="kindLabel">/);
+    // footer and button names
+    assert.ok(html.includes("Read-only: nothing in Salesforce is changed."));
+    assert.ok(html.includes(">Download CSV<") && !html.includes("Download for Excel"));
+    assert.ok(!page.includes("Download for Excel"));
+    // display options form one group, apart from Expand/Collapse and Download
+    assert.match(html, /class="displayctl"[\s\S]*?Display:[\s\S]*?id="showApi"[\s\S]*?id="showUsers"[\s\S]*?id="inactive"[\s\S]*?<\/span>\s*<\/span>\s*<button id="download"/);
+    assert.ok(html.indexOf('id="expandAll"') < html.indexOf('class="displayctl"'));
+    // one search wording
+    assert.ok(html.includes('placeholder="Type part of a name, for example Sales"'));
+    assert.match(page, /Type part of a name, for example \$\{NOUNS\[kind\]\.example\}/);
+    assert.equal(NOUNS.roles.example, "Sales");
+    assert.ok(sample("hierarchy_roles.json").roles.some((r) => r.name.includes(NOUNS.roles.example)));
+    assert.ok(sample("hierarchy_territories.json").models.some((m) => m.territories.some((r) => r.name.includes(NOUNS.territories.example))));
+    // the shared org line replaces the page's own
+    assert.match(page, /import \{ showOrg, showDemoOrg \} from "\.\.\/\.\.\/shared\/org-line\.js"/);
+    assert.ok(!/function orgKind|function showOrg/.test(page));
+    assert.ok(!page.includes("Made-up sample"));
+    assert.match(page, /showDemoOrg\(\$\("#org"\)\)/);
+    assert.match(page, /showOrg\(\$\("#org"\), \{ org, host: DEV \? "" : session\.apiHost, dev: DEV \}\)/);
+    // the tree opens two levels deep, whole or as a picked branch
+    assert.match(page, /START_OPEN_DEPTH = 1/);
+    assert.match(page, /openToDepth\(state\.branch \? BRANCH_OPEN_DEPTH : START_OPEN_DEPTH\)/);
+    // the same rule, run on the demo roles: only the top two levels are visible
+    const t = buildTree(sample("hierarchy_roles.json").roles);
+    const items = flatten(t.roots);
+    const visible = items.filter((x) => x.depth <= 1);
+    assert.ok(items.length > visible.length && t.levels > 2, "the demo tree is deeper than two levels");
+    assert.ok(visible.length < items.length / 2, "far fewer rows than the whole tree");
   });
 }

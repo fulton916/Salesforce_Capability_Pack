@@ -11,7 +11,8 @@ tr.logrow { cursor: pointer; }
 tr.logrow:hover td { background: var(--raised); }
 tr.logrow[aria-selected="true"] td { background: var(--accent-bg); font-weight: 600; }
 tr.logrow[aria-selected="true"] td:first-child { box-shadow: inset 3px 0 var(--rule); }
-tr.logrow td button.pick { border: 0; background: none; padding: 0; font: 12px var(--mono); color: var(--accent); text-align: left; cursor: pointer; text-decoration: underline; }
+tr.logrow td button.pick { border: 0; background: none; padding: 0; font: inherit; color: var(--link); text-align: left; cursor: pointer; text-decoration: underline; white-space: nowrap; }
+tr.logrow td .path { display: block; color: var(--muted); font-size: 12px; max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 tr.logrow td[data-label="Size"] { font: 12px var(--mono); white-space: nowrap; }
 /* Result: ink text with a small marker; the colour carries the meaning without painting the whole column. */
 td.bad::before, td.good::before { content: ""; display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 8px; vertical-align: 0; }

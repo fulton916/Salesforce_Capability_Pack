@@ -12,6 +12,7 @@ import { placesModel, ticketText, flowLists, withPlaces, missedHeading, missedHe
 import { toCsv } from "../../shared/csv.js";
 import { csvRows } from "./flow-usage-scan.js";
 import { contextFromParams } from "../../shared/urlcontext.js";
+import { showOrg, showDemoOrg } from "../../shared/org-line.js";
 import { startLiveReload } from "../../shared/livereload.js";
 import { issueUrl, FEEDBACK_TOOLS, versionText } from "../../shared/feedback.js";
 
@@ -126,26 +127,14 @@ const setProgress = (t) => { $("#progress").textContent = t || ""; };
 
 // ---------- connecting ----------
 
-function orgKind(o) {
-  if (o.isSandbox) return ["Sandbox", "sbx"];
-  if (/developer|trial/i.test(o.edition || "")) return [o.edition, "sbx"];
-  return ["Production", "prod"];
-}
-
-function showOrg(o, host, via) {
-  const [kind, cls] = orgKind(o);
-  $("#org").replaceChildren(
-    el("strong", { text: o.name || o.id }), " ",
-    el("span", { class: `badge ${cls}`, text: kind }),
-    via ? el("span", { class: "badge demo", text: via }) : "",
-    el("span", { class: "host", text: host })
-  );
-  document.title = `Where is it used? – ${o.name || host}`;
+function showOrgLine(o, host, dev) {
+  const shown = showOrg($("#org"), { org: o, host, dev });
+  document.title = `Where is it used? – ${shown.name || host}`;
 }
 
 async function connect() {
   if (DEMO) {
-    $("#org").replaceChildren(el("span", { class: "badge demo", text: "DEMO" }), " Made-up sample flows, no org connected");
+    showDemoOrg($("#org"));
     return true;
   }
   try {
@@ -162,7 +151,7 @@ async function connect() {
     }
     state.api = new SfApi(session);
     const org = await readOrg(state.api, DEV ? "local dev server" : session.apiHost);
-    showOrg(org, DEV ? "" : session.apiHost, DEV ? "Local dev server" : null);
+    showOrgLine(org, DEV ? "" : session.apiHost, DEV);
     return true;
   } catch (e) {
     $("#org").textContent = `Could not connect${HOST ? " to " + HOST : ""}.`;
@@ -253,14 +242,29 @@ function setObject(obj) {
   $("#objectChipText").textContent = obj ? obj.label : "";
   const input = $("#find");
   input.value = "";
-  input.placeholder = obj ? `Type a field of ${obj.label}` : "Type an object, for example Account";
+  input.placeholder = obj ? "Type part of a name, for example Status" : "Type part of a name, for example Account";
   setFindLabel();
+  $("#examples").hidden = !!obj || !$("#exampleButtons").childElementCount; // the examples are only for the start state
+}
+
+const EXAMPLE_OBJECTS = ["Account", "Opportunity", "Case"];
+
+/** "Try: Account · Opportunity · Case": a button only for an object this org has; the row is hidden if there is none. */
+async function showExamples() {
+  try {
+    if (state.object) return;
+    if (!state.objects) state.objects = await source.objects();
+    if (state.object) return;
+    const found = EXAMPLE_OBJECTS.map((n) => state.objects.find((o) => o.name === n)).filter(Boolean);
+    $("#exampleButtons").replaceChildren(...found.map((o) => el("button", { type: "button", class: "example", text: o.label, onclick: () => { setObject(o); runObject(o); $("#find").focus(); } })));
+    $("#examples").hidden = !found.length;
+  } catch { $("#examples").hidden = true; }
 }
 
 /** The heading over the box fits what is on screen: nothing picked, an object, or a field of the object. */
 function setFindLabel(field) {
   const obj = state.object;
-  $("#findLabel").textContent = !obj ? "Find where an object, a field or a record Id is used"
+  $("#findLabel").textContent = !obj ? "What do you want to find?"
     : field ? `Showing the flows that use ${field.label} of ${obj.label}. Type another field to change it`
     : `Showing the flows on ${obj.label}. Pick a field of ${obj.label} to see only the flows that use it`;
 }
@@ -578,7 +582,7 @@ const unreadableHelp = (list) => (list.some((s) => builderLink(s.versionId))
   : "These flows were not searched, so they may use it. Look at them in Setup.");
 
 function targetText(t) {
-  if (t.kind === "text") return looksLikeId(t.text) ? `Searched for the record Id ${t.text} (15 and 18 character forms)` : `Searched for the text “${t.text}”`;
+  if (t.kind === "text") return looksLikeId(t.text) ? `Searched for the record ID ${t.text} (15 and 18 character forms)` : `Searched for the text “${t.text}”`;
   return `Searched for ${nameWithApi(t.fieldLabel, t.field)} on ${nameWithApi(t.objectLabel, t.object)}`;
 }
 
@@ -752,6 +756,7 @@ async function applyContext() {
 async function start() {
   if (!(await connect())) { $("#findRow").hidden = true; return; }
   await applyContext();
+  await showExamples();
 }
 
 start();

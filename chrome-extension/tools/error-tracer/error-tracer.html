@@ -18,8 +18,8 @@
 
 <main>
   <section class="panel">
-    <details id="steps" open>
-      <summary><strong>Before you start: turn on a debug log</strong></summary>
+    <details id="steps">
+      <summary><strong>How to turn on a debug log</strong></summary>
       <ol class="stepslist">
         <li>In Salesforce, open Setup and type <b>Debug Logs</b> in Quick Find.</li>
         <li>Under User Trace Flags, choose New. For Traced Entity Type choose User. For Traced Entity Name pick the person who will do the failing action (the person who repeats it). Set the Start Date and the Expiration Date so they cover the action (a trace flag can last up to 24 hours).</li>
@@ -35,15 +35,15 @@
   <section class="panel">
     <div class="actions top-actions">
       <button id="refresh" class="primary">Refresh the list</button>
-      <label class="check"><input type="checkbox" id="onlyProblems"> Hide logs whose result is Success</label>
-      <span class="hint">A save stopped by a validation rule can still say Success, so its log would be hidden too. Leave this unticked if you are not sure.</span>
-      <label class="check" for="whoFilter">User <select id="whoFilter"><option value="">Everyone</option></select></label>
+      <label class="check" for="whoFilter">Whose log <select id="whoFilter"><option value="">Everyone</option></select></label>
+      <label class="check"><input type="checkbox" id="onlyProblems"> Hide logs that say Success</label>
+      <span class="hint">A save that a validation rule stopped can still say Success.</span>
       <span id="listStatus" role="status" class="hint"></span>
     </div>
     <div id="error" class="error" hidden></div>
     <div class="tablewrap">
       <table id="logTable" hidden>
-        <thead><tr><th>When (your time)</th><th>Result</th><th>Whose log</th><th>What ran</th><th>Size</th></tr></thead>
+        <thead><tr><th id="whenHead">When (your time)</th><th>Result</th><th>Whose log</th><th>What ran</th><th>Size</th></tr></thead>
         <tbody id="logRows"></tbody>
       </table>
     </div>
@@ -53,7 +53,7 @@
     <div id="resultBody"></div>
   </section>
 
-  <p class="footer">Read-only: this page only reads debug logs, it never changes anything in your org. Nothing is sent anywhere and nothing is saved. The session id is never kept.</p>
+  <p class="footer">Read-only: nothing in Salesforce is changed.</p>
 </main>
 <script type="module" src="error-tracer.js"></script>
 </body>

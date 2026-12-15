@@ -19,19 +19,26 @@
 <main>
   <section class="panel">
     <div class="findrow" id="findRow">
-      <label class="pick-label" for="find" id="findLabel">Find where an object, a field or a record Id is used</label>
+      <label class="pick-label" for="find" id="findLabel">What do you want to find?</label>
       <div class="chiprow">
         <span class="chip" id="objectChip" hidden>
           <span id="objectChipText"></span>
           <button type="button" id="objectChipClear" aria-label="Choose a different object" title="Choose a different object">&times;</button>
         </span>
         <div class="combo">
-          <input type="text" id="find" class="psg-input" role="combobox" aria-expanded="false" aria-autocomplete="list" aria-controls="findList" autocomplete="off" placeholder="Type an object, for example Account">
+          <input type="text" id="find" class="psg-input" role="combobox" aria-expanded="false" aria-autocomplete="list" aria-controls="findList" autocomplete="off" placeholder="Type part of a name, for example Account">
           <ul class="psg-list" id="findList" role="listbox" hidden></ul>
         </div>
       </div>
-      <p class="hint" id="findHint">Pick an object to see the flows that run when its records are saved or deleted, and the other flows that change or read them. Then pick one of its fields to see which flows use that field. For a custom object or custom field, other places that use it (Apex, page layouts, validation rules and more) are listed too. To look for a piece of text or a record Id instead, type it and choose &ldquo;Find this text in flows&rdquo;; that searches flows only.</p>
-      <label class="check"><input type="checkbox" id="inactive"> Also look in inactive flows and drafts</label>
+      <p class="hint" id="findHint">Pick an object, then one of its fields. Or paste a record ID or a piece of text and choose &ldquo;Find this text in flows&rdquo;.</p>
+      <div class="examples" id="examples" hidden><span class="examples-lead">Try:</span><span id="exampleButtons"></span></div>
+      <details class="how" id="findHow">
+        <summary>How this works</summary>
+        <p>Pick an object to see the flows that run when its records are saved or deleted, and the other flows that change or read them. Then pick one of its fields to see which flows use that field.</p>
+        <p>For a custom object or custom field, other places that use it (Apex, page layouts, validation rules and more) are listed too.</p>
+        <p>Searching for a piece of text or a record ID looks in flows only.</p>
+      </details>
+      <div class="checkrow"><label class="check"><input type="checkbox" id="inactive"> Also look in inactive flows and drafts</label></div>
     </div>
     <div class="actions"><span id="progress" role="status"></span></div>
     <div id="error" class="error" hidden></div>
@@ -91,7 +98,7 @@
     </details>
   </section>
 
-  <p class="footer">Read-only: this page only looks at your org, it never changes anything. Nothing is saved.</p>
+  <p class="footer">Read-only: nothing in Salesforce is changed.</p>
 </main>
 <script type="module" src="flow-usage.js"></script>
 </body>

@@ -1623,4 +1623,33 @@ export async function run(test) {
       assert.match(block, /^\} catch \(e\) \{\s*\n\s*if \(my !== state\.seq\) return;/);
     }
   });
+
+  test("flow usage: label, hint with a closed fold, examples row, shared org line and footer", () => {
+    const html = text("tools/flow-usage/flow-usage.html");
+    const page = text("tools/flow-usage/flow-usage.js");
+    assert.ok(html.includes(">What do you want to find?</label>"));
+    assert.ok(!/record Id/.test(html) && !/record Id/.test(page));
+    const hint = html.match(/<p class="hint" id="findHint">([^]*?)<\/p>/)[1];
+    assert.equal((hint.match(/\.(\s|$)/g) || []).length, 2); // one sentence plus a short second line
+    assert.match(hint, /record ID/);
+    assert.match(html, /<details class="how" id="findHow">\s*<summary>How this works<\/summary>/);
+    assert.ok(!/<details class="how"[^>]* open/.test(html));
+    assert.ok(html.includes('placeholder="Type part of a name, for example Account"'));
+    assert.ok(page.includes('"Type part of a name, for example Status"'));
+    assert.match(html, /<div class="examples" id="examples" hidden>/);
+    assert.match(html, /<div class="checkrow"><label class="check"><input type="checkbox" id="inactive">/);
+    assert.ok(html.includes("Read-only: nothing in Salesforce is changed."));
+    assert.match(page, /import \{ showOrg, showDemoOrg \} from "\.\.\/\.\.\/shared\/org-line\.js"/);
+    assert.match(page, /showDemoOrg\(\$\("#org"\)\)/);
+    assert.ok(!/function orgKind|Made-up sample flows/.test(page));
+  });
+
+  test("flow usage: the examples row shows only objects the org has and hides after a pick", () => {
+    const page = text("tools/flow-usage/flow-usage.js");
+    assert.match(page, /EXAMPLE_OBJECTS = \["Account", "Opportunity", "Case"\]/);
+    assert.match(page, /\.filter\(Boolean\)/); // an object missing from the list gets no button
+    assert.match(page, /\$\("#examples"\)\.hidden = !found\.length/);
+    assert.match(page, /\$\("#examples"\)\.hidden = !!obj \|\|/); // setObject hides it once an object is picked
+    assert.match(page, /class: "example", text: o\.label/); // text only
+  });
 }

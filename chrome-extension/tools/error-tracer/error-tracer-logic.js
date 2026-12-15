@@ -708,6 +708,42 @@ export function whenText(iso, zone) {
   return `${txt} (your time${z ? `, ${z}` : ""})`;
 }
 
+/** The time zone the person's browser uses (IANA name), or "". */
+export function localZone() {
+  try { return Intl.DateTimeFormat().resolvedOptions().timeZone || ""; } catch { return ""; }
+}
+
+/** A short readable zone name from an IANA zone: "America/New_York" becomes "New York". */
+export function zoneName(zone) {
+  const last = String(zone || "").split("/").pop().replace(/_/g, " ").trim();
+  return last;
+}
+
+/** The "When" column title: the zone is said once here, not in every row. */
+export function whenHeader(zone) {
+  const n = zoneName(zone);
+  return n ? `When (your time, ${n})` : "When (your time)";
+}
+
+/** Day and time only ("Dec 15, 2:03 PM"); the year is added only when it is not this year. */
+export function shortWhen(iso, zone, now = new Date()) {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return String(iso || "Not stated");
+  const z = zone === undefined ? localZone() : zone;
+  const opts = (o) => (z ? { ...o, timeZone: z } : o);
+  try {
+    const year = (x) => x.toLocaleString("en-US", opts({ year: "numeric" }));
+    const sameYear = year(d) === year(now);
+    return d.toLocaleString("en-US", opts({ month: "short", day: "numeric", ...(sameYear ? {} : { year: "numeric" }), hour: "numeric", minute: "2-digit" }));
+  } catch { return d.toLocaleString(); }
+}
+
+/** A short plain reason for the Result column: the first line only, cut with an ellipsis. The full text goes in the tooltip. */
+export function shortReason(text, max = 60) {
+  const first = String(text || "").split(/\r?\n/).map((l) => l.trim()).find((l) => l) || "";
+  return first.length > max ? `${first.slice(0, max - 1).trimEnd()}\u2026` : first;
+}
+
 export function humanSize(bytes) {
   const n = bytes === null || bytes === undefined || bytes === "" ? NaN : Number(bytes);
   if (!Number.isFinite(n)) return "";
@@ -724,6 +760,14 @@ export function whatRan(row) {
   const req = row && row.request ? (REQUEST_WORDS[row.request] || collapse(row.request)) : "";
   if (op && req) return `${op} (${req})`;
   return op || req || "Not stated";
+}
+
+/** What ran for the list, as {main, path}: plain words first, the path or name kept apart (shown muted under it). */
+export function whatRanParts(row) {
+  const op = collapse(row && row.operation);
+  const reqWord = row && row.request === "Application" ? "A Salesforce page" : row && row.request === "Api" ? "An API call" : collapse(row && row.request);
+  if (op && reqWord) return { main: reqWord, path: op };
+  return { main: op || reqWord || "Not stated", path: "" };
 }
 
 // Words an ApexLog Status can hold when the run succeeded. Salesforce stores the word in the log

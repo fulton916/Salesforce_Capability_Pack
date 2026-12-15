@@ -2,6 +2,8 @@
    or distribute this software without written permission. */
 /* Additions for the Territory & role hierarchy page. pack.css (shared) is loaded first and does the rest. */
 .kinds { margin-bottom: 16px; }
+.toolbar .foldctl { display: inline-flex; gap: 8px; }
+.displayctl { display: inline-flex; align-items: center; gap: 8px 16px; flex-wrap: wrap; padding: 4px 12px; border: 1px solid var(--line); border-radius: var(--radius); }
 .modelrow { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 12px; }
 .modelrow label { font-weight: 600; }
 .modelrow select { max-width: 100%; }
@@ -23,8 +25,6 @@
 .toolbar { margin-top: 12px; }
 .toolbar .primary { margin-left: auto; }
 .usersctl { display: inline-flex; align-items: center; gap: 8px 12px; flex-wrap: wrap; }
-.usersctl label { font-weight: 600; }
-.usersctl label.check { font-weight: 400; }
 .usersmsg { margin: 8px 0 0; color: var(--muted); font-size: 14px; }
 .usersmsg.bad { color: var(--warn); }
 

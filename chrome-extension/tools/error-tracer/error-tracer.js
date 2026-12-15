@@ -4,7 +4,8 @@
 import { SfApi, findSession } from "../../shared/sfconn.js";
 import { readOrg } from "../../shared/sfread.js";
 import { readLogList, readLogBody, readRuleMessages, ReadProblem, listNote } from "./error-tracer-read.js";
-import { analyzeLog, rawAround, elapsedWords, humanSize, whatRan, statusWords, filterLogs, userChoices, summaryText, whenText, detailLines, ruleIdsToLookUp, applyRuleMessages, resultWords } from "./error-tracer-logic.js";
+import { analyzeLog, rawAround, elapsedWords, humanSize, whatRan, statusWords, filterLogs, userChoices, summaryText, whenText, shortWhen, shortReason, whenHeader, whatRanParts, localZone, detailLines, ruleIdsToLookUp, applyRuleMessages, resultWords } from "./error-tracer-logic.js";
+import { showOrg, showDemoOrg } from "../../shared/org-line.js";
 import { startLiveReload } from "../../shared/livereload.js";
 import { issueUrl, FEEDBACK_TOOLS, versionText } from "../../shared/feedback.js";
 
@@ -61,16 +62,21 @@ function drawList() {
   $("#logTable").hidden = rows.length === 0;
   const note = listNote(state.rows.length);
   $("#listStatus").textContent = state.rows.length
-    ? `${rows.length} of ${state.rows.length} logs shown (newest first).${note ? " " + note : ""}`
-    : "No debug logs were found. Turn one on with the steps above, repeat the action, then refresh.";
+    ? `${rows.length} of ${state.rows.length} logs shown (newest first).${rows.length ? " Click a log to read it." : ""}${note ? " " + note : ""}`
+    : "No debug logs were found. Turn one on with the steps in \u201cHow to turn on a debug log\u201d above, repeat the action, then refresh.";
+  const zone = localZone();
+  $("#whenHead").textContent = whenHeader(zone);
+  $("#whenHead").title = zone ? `Times are shown in your time zone: ${zone}` : "";
   for (const r of rows) {
     const s = statusWords(r);
+    const short = s.ok === false ? shortReason(s.text) : s.text;
+    const what = whatRanParts(r);
     // Result comes right after When, and each cell has a label for the stacked layout on a narrow screen.
     body.append(el("tr", { class: "logrow", "aria-selected": r.id === state.pickedId ? "true" : "false", onclick: () => pick(r) },
-      el("td", { "data-label": "When" }, el("button", { type: "button", class: "pick", text: whenText(r.startTime), onclick: (e) => { e.stopPropagation(); pick(r); } })),
-      el("td", { "data-label": "Result", class: s.ok === false ? "bad" : s.ok ? "good" : "", text: s.text }),
+      el("td", { "data-label": "When" }, el("button", { type: "button", class: "pick", text: shortWhen(r.startTime, zone), title: whenText(r.startTime), onclick: (e) => { e.stopPropagation(); pick(r); } })),
+      el("td", { "data-label": "Result", class: s.ok === false ? "bad" : s.ok ? "good" : "", title: short !== s.text ? s.text : false, text: short }),
       el("td", { "data-label": "Whose log", text: r.userName || "Not stated" }),
-      el("td", { "data-label": "What ran", text: whatRan(r) }),
+      el("td", { "data-label": "What ran", title: whatRan(r) }, what.main, what.path ? el("span", { class: "path", text: what.path }) : null),
       el("td", { "data-label": "Size", text: humanSize(r.length) })));
   }
 }
@@ -83,9 +89,10 @@ async function refresh() {
     state.rows = await state.source.list();
     drawFilter();
     drawList();
-    $("#steps").open = state.rows.length === 0; // fold the steps once there are logs
+    $("#steps").open = state.rows.length === 0; // closed by default; open only when there is nothing to read
   } catch (e) {
     $("#listStatus").textContent = "";
+    $("#steps").open = true; // the list could not be read: show how to turn a log on
     showError(e instanceof ReadProblem ? e.message : "Could not read the list of logs.", e instanceof ReadProblem ? e.raw : e?.message);
   } finally {
     $("#refresh").disabled = false;
@@ -217,7 +224,7 @@ async function demoSource() {
 
 async function start() {
   if (DEMO) {
-    $("#org").replaceChildren(el("span", { class: "badge demo", text: "DEMO" }), " Made-up sample logs, no org connected");
+    showDemoOrg($("#org"));
     state.source = await demoSource();
     return refresh();
   }
@@ -244,7 +251,8 @@ async function start() {
   $("#org").textContent = DEV ? "Local dev server" : host;
   try {
     const org = await readOrg(api, host);
-    $("#org").replaceChildren(el("strong", { text: org.name || host }), " ", el("span", { class: `badge ${org.isSandbox ? "sbx" : "prod"}`, text: org.isSandbox ? "Sandbox" : "Production" }));
+    const shown = showOrg($("#org"), { org, host: DEV ? "" : host, dev: DEV });
+    if (shown.name) document.title = `Error Tracer: read a debug log \u2013 ${shown.name}`;
   } catch { /* the header keeps the host */ }
   return refresh();
 }
