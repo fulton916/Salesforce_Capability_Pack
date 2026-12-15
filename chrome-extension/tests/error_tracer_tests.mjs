@@ -1070,7 +1070,7 @@ export async function run(test) {
     assert.deepEqual(statusWords({ status: "success" }), { ok: true, text: "Success" });
     // its own output is accepted again (the page passes it on)
     assert.equal(statusWords({ status: "Success (Réussite)" }).ok, true);
-    for (const bad of ["System.NullPointerException: x", "Réussite partielle", "Success: but it failed", "Reussite", "Success (Other)", "Erfolg"]) {
+    for (const bad of ["System.NullPointerException: x", "Réussite partielle", "Success: but it failed", "Reussite", "Success (Other)", "Exitoso"]) {
       assert.equal(statusWords({ status: bad }).ok, false, bad);
     }
     const rows = [
@@ -1087,6 +1087,37 @@ export async function run(test) {
     }
     assert.equal(resultWords(shown, analyzeLog(mk(t(5, "USER_DEBUG|[1]|DEBUG|hello")))), "Success (Réussite)");
     assert.match(summaryText(badLog, { status: shown }), /Result: Success \(the log ran to the end/);
+  });
+
+  await test("errors 243: every word confirmed in real logs counts as success; look-alikes stay problems", () => {
+    const WORDS = ["Erfolg", "Correcto", "Operazione riuscita", "成功", "Klart", "성공", "Êxito", "Geslaagd", "Gennemført",
+      "สำเร็จ", "Onnistui", "Успех", "Vellykket", "Sikeres", "powodzenie", "Úspěšné", "Başarı", "Berhasil", "Succes",
+      "Thành Công", "Успішно", "הצלחה", "Επιτυχία", "Успешно", "نجاح", "Úspešné", "Sucesso", "Uspješno", "Uspešno",
+      "Osatuta", "Èxit"];
+    assert.equal(WORDS.length, 31);
+    const rows = [];
+    WORDS.forEach((w, i) => {
+      const want = { ok: true, text: `Success (${w})` };
+      assert.deepEqual(statusWords({ status: w }), want, w);
+      assert.deepEqual(statusWords({ status: `  ${w}  ` }), want, w);
+      // decomposed form (NFD) gives the same answer
+      assert.deepEqual(statusWords({ status: w.normalize("NFD") }), want, w);
+      // its own output is accepted again
+      assert.deepEqual(statusWords({ status: want.text }), want, want.text);
+      rows.push({ id: `w${i}`, userId: "U1", status: w });
+    });
+    rows.push({ id: "bad", userId: "U1", status: "Divide by 0" });
+    assert.deepEqual(filterLogs(rows, { problemsOnly: true }).map((r) => r.id), ["bad"]);
+    // case folding
+    assert.deepEqual(statusWords({ status: "Powodzenie" }), { ok: true, text: "Success (powodzenie)" });
+    assert.deepEqual(statusWords({ status: "POWODZENIE" }), { ok: true, text: "Success (powodzenie)" });
+    assert.deepEqual(statusWords({ status: "başarı" }), { ok: true, text: "Success (Başarı)" });
+    // Turkish capital I lowercases to "i" in JavaScript, so BAŞARI is not the word Salesforce returned: it stays a problem
+    assert.equal(statusWords({ status: "BAŞARI" }).ok, false);
+    assert.deepEqual(statusWords({ status: "ERFOLG" }), { ok: true, text: "Success (Erfolg)" });
+    for (const bad of ["Divide by 0", "Erfolg teilweise", "Exitoso", "Sucess", "成功しました", "Success (Erfolgx)", "Erfolg:", ":Erfolg", "Erfolg ()", "Succes s"]) {
+      assert.equal(statusWords({ status: bad }).ok, false, bad);
+    }
   });
 
   await test("errors 239: the Success note appears only with Success and a problem that was not handled", () => {

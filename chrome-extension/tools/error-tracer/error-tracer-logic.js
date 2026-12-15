@@ -727,10 +727,48 @@ export function whatRan(row) {
 }
 
 // Words an ApexLog Status can hold when the run succeeded. Salesforce stores the word in the log
-// user's language when the log was made. Each word here was seen in a real log
-// (Success: English; Reussite with an acute e: French, sf-dev-org, 2026-12-14). An unknown word
-// stays a problem on purpose: a wrong "OK" is worse than a false alarm.
-const SUCCESS_WORDS = ["Success", "Réussite"];
+// user's language when the log was made. Each word here was seen in a real log in sf-dev-org:
+// Success (English), Réussite (French, 2026-12-14) and the rest on 2026-12-15. 172 of 220
+// non-English user languages were checked; 48 were refused by Salesforce as a user language. A
+// failing run's Status is the exception text (for example "Divide by 0"), never a word. An unknown
+// word stays a problem on purpose: a wrong "OK" is worse than a false alarm.
+// Matching ignores case with toLowerCase, so Turkish "BAŞARI" (capital I) does not match "Başarı";
+// the exact form Salesforce returned, and its lowercase "başarı", do.
+const SUCCESS_WORDS = [
+  "Success",
+  "Réussite",
+  "Erfolg", // German (de, de_AT, de_CH, de_BE, de_LU)
+  "Correcto", // Spanish (es and variants), K'iche' (quc), Kaqchikel (cak), cac
+  "Operazione riuscita", // Italian (it, it_CH)
+  "成功", // Japanese, Chinese (ja, zh_*)
+  "Klart", // Swedish (sv)
+  "성공", // Korean (ko)
+  "Êxito", // Portuguese, Brazil (pt_BR)
+  "Geslaagd", // Dutch (nl_NL, nl_BE)
+  "Gennemført", // Danish (da)
+  "สำเร็จ", // Thai (th)
+  "Onnistui", // Finnish (fi)
+  "Успех", // Russian and variants (ru)
+  "Vellykket", // Norwegian (no)
+  "Sikeres", // Hungarian (hu)
+  "powodzenie", // Polish (pl), lowercase as returned
+  "Úspěšné", // Czech (cs)
+  "Başarı", // Turkish (tr)
+  "Berhasil", // Indonesian, Malay (in, ms)
+  "Succes", // Romanian (ro, ro_MD), one s at the end
+  "Thành Công", // Vietnamese (vi)
+  "Успішно", // Ukrainian (uk)
+  "הצלחה", // Hebrew (iw)
+  "Επιτυχία", // Greek (el, el_CY)
+  "Успешно", // Bulgarian (bg)
+  "نجاح", // Arabic and variants (ar)
+  "Úspešné", // Slovak (sk)
+  "Sucesso", // Portuguese, Portugal (pt_PT)
+  "Uspješno", // Croatian (hr)
+  "Uspešno", // Slovenian (sl)
+  "Osatuta", // Basque (eu)
+  "Èxit", // Catalan (ca)
+];
 const nfcLower = (t) => String(t).normalize("NFC").toLowerCase();
 const SUCCESS_KEYS = new Set(SUCCESS_WORDS.map(nfcLower));
 // What statusWords itself returns for a translated word, so its own output is accepted again
