@@ -52,6 +52,8 @@
 .eac-results { list-style: none; margin: 8px 0 12px; padding: 0; }
 .eac-results li { padding: 8px 0; border-top: 1px solid var(--line); overflow-wrap: break-word; }
 .eac-results .how { white-space: normal; }
+#eacHow { white-space: normal; }
+#eacHow > p { margin: 4px 0 0; }
 @media (max-width: 480px) { .eac-out button, .eac-add-button { width: 100%; } }
 
 /* Typed configuration Id and the tick boxes of "Add these people from here" */

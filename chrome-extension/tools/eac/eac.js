@@ -17,6 +17,7 @@ import {
   assignedText, flagText, syncCell, NO_CONFIG_TITLE, INACTIVE_TEXT, EAC_OFF_TEXT, EMPTY_CONFIG_NOTE, missingProfiles, missingSentence, holdNoConfig, downloadNote, groupGapNote, atLeast,
   ALL_CONFIGS, configChoices, keepConfig, showChoices, showFor, scopeLine, NO_CONFIG_NEEDS_ALL_TEXT, toCsv,
 } from "../../shared/eac-logic.js";
+import { showOrg, showDemoOrg } from "../../shared/org-line.js";
 import { startLiveReload } from "../../shared/livereload.js";
 import { createAdder } from "./eac-add.js";
 import { holdBack, applyAccess, anywayLabel, accessLine, NO_ACCESS_KNOWN_TEXT, NO_ACCESS_MARK, withNoAccessMark, ACCESS_UNKNOWN_TEXT, HELD_TEXT, OFFERED_TEXT, AGAIN_TEXT } from "./eac-add-logic.js";
@@ -76,8 +77,8 @@ const stamp = () => new Date().toISOString().slice(0, 16).replace(/[-:T]/g, "");
 
 async function connect() {
   if (DEMO) {
-    $("#org").replaceChildren(el("span", { class: "badge demo", text: "DEMO" }), " Made-up sample users, no org connected");
-    if (CHANGES) { $("#eacDemoHints").hidden = false; $("#eacDemoHintList").replaceChildren(...DEMO_HINTS.map((h) => el("li", { text: h }))); }
+    showDemoOrg($("#org"));
+    if (CHANGES) { $("#eacDemoHints").hidden = false; $("#eacDemoTrySummary").textContent = `Things to try in this demo (${DEMO_HINTS.length})`; $("#eacDemoHintList").replaceChildren(...DEMO_HINTS.map((h) => el("li", { text: h }))); }
     return;
   }
   let session = null;
@@ -106,8 +107,8 @@ async function connect() {
   $("#org").textContent = DEV ? "Local dev server" : host;
   try {
     const org = await readOrg(state.api, host);
-    $("#org").replaceChildren(el("strong", { text: org.name || host }), " ", el("span", { class: `badge ${org.isSandbox ? "sbx" : "prod"}`, text: org.isSandbox ? "Sandbox" : "Production" }), DEV ? " Local dev server" : "");
-    document.title = `Einstein Activity Capture (email and calendar) – ${org.name || host}`;
+    const shown = showOrg($("#org"), { org, host: DEV ? "" : host, dev: DEV });
+    document.title = `Einstein Activity Capture (email and calendar) – ${shown.name || host}`;
   } catch { /* the header keeps the host */ }
 }
 
@@ -118,7 +119,7 @@ const EAC_PAGE = 200; // members drawn per configuration at first; "Show more" a
 const NO_CONFIG_KEY = "\u0000noConfig";
 
 /** Shown when the lists of who is in which configuration could not be read whole: nothing is drawn rather than a list that might be short. */
-const UNREAD_LISTS_TEXT = "Who is in which configuration could not be read completely (Salesforce's answer was short or broken), so nothing is shown: a list that might be missing people would look complete. Click Pull data to try again.";
+const UNREAD_LISTS_TEXT = "Who is in which configuration could not be read completely (Salesforce's answer was short or broken), so nothing is shown: a list that might be missing people would look complete. Press Read the users to try again.";
 /** In the preview of a change, when part of the page's data could not be read (the note under the counts says which). */
 const UNREAD_PREVIEW_TEXT = "Part of the data on this page could not be read (see the note under the counts), so this list may include people who are in a configuration already, and may leave others out. Check it before you load or save anything.";
 
@@ -151,7 +152,7 @@ async function showEveryone() {
   try {
     const raw = await loadEacRaw();
     const built = buildEacRows(raw);
-    eac.config = keepConfig(built.rows, eac.config); // Pull data again keeps the chosen configuration if it is still there
+    eac.config = keepConfig(built.rows, eac.config); // Read again keeps the chosen configuration if it is still there
     Object.assign(eac, {
       rows: built.rows, profileAssignments: built.profileAssignments, profileRows: built.profileRows, ...keptNoConfig(built),
       accessNote: raw.accessNote || "", loaded: true, note: raw.partial || "", unread: raw.unread === true, limits: new Map(), ...accessFrom(raw),
@@ -170,7 +171,7 @@ async function showEveryone() {
     box.hidden = false;
   } finally {
     $("#eacLoad").disabled = false;
-    $("#eacLoad").textContent = eac.loaded ? "Pull data again" : "Pull data";
+    $("#eacLoad").textContent = eac.loaded ? "Read again" : "Read the users";
     $("#eacProgress").textContent = "";
     if (hadFocus && (!document.activeElement || document.activeElement === document.body)) $("#eacLoad").focus();
   }

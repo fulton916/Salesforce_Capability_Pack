@@ -811,6 +811,30 @@ export async function run(test) {
     assert.ok(!/method:\s*["'](POST|PUT|PATCH|DELETE)/i.test(rd) && !/["'`]\s*(INSERT|UPDATE|DELETE|UPSERT)\b/.test(rd));
   });
 
+  await test("login-check page: list stays closed on load, demo fold closed with its count, sticky header, footer, reason, shared org line", () => {
+    const html = read(ext("tools/login-check/login-check.html")), js = read(ext("tools/login-check/login-check.js")), css = read(ext("tools/login-check/login-check.css"));
+    assert.match(html, /<header class="top sticky">/);
+    assert.match(html, /id="footer">Read-only unless you turn on changes in Settings\.</);
+    assert.match(html, /<details class="demo-try" id="demoHints" hidden>/, "the demo help is the shared closed fold");
+    assert.ok(!/<details class="demo-try"[^>]*\sopen/.test(html));
+    assert.ok(html.indexOf('id="demoHints"') > html.indexOf('id="panelUser"'), "the fold is inside the Choose the user panel");
+    assert.match(js, /Things to try in this demo \(\$\{state\.demo\.hints\.length\}\)/, "the count comes from the hints");
+    assert.match(js, /makeCombo\(/);
+    assert.match(js, /render: renderUser/);
+    assert.match(js, /empty: USER_NOT_FOUND/);
+    assert.match(js, /combo\.focusQuietly\(\)/);
+    assert.ok(!/\binput\.focus\(\)/.test(js), "no plain focus that would open the list");
+    assert.match(js, /setDisabledReason\(\$\("#find"\)/);
+    assert.match(js, /Choose a user first\./);
+    assert.match(js, /Choose a user from the list, not typed text\./);
+    assert.match(js, /from "\.\.\/\.\.\/shared\/org-line\.js"/);
+    assert.match(js, /showDemoOrg\(\$\("#org"\)\)/);
+    assert.ok(!/function orgKind|function showOrg\(o, host, via\)/.test(js), "no page-own org line");
+    assert.ok(!/\.setup-link\s*\{/.test(css), "the shared .setup-link rule is used");
+    assert.ok(!demo.hints.some((h) => /changes=1/.test(h)), "no address-bar wording in the hints");
+    assert.equal(demo.hints.length, 18);
+  });
+
   await test("login-check: the visible text is plain words (no PSG, no snapshot)", () => {
     const visible = [read(ext("tools/login-check/login-check.html")), read(ext("tools/login-check/login-check.js")), JSON.stringify(demo.hints)].join("\n");
     assert.ok(!/\bPSGs?\b/.test(visible) && !/snapshot/i.test(visible));

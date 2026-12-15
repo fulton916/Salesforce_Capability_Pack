@@ -637,7 +637,7 @@ const DEMO_HINTS = [
   "Ines Inactive: the user is inactive.",
   "Frank Frozen: the user is frozen.",
   "Lena Locked: locked out by wrong passwords.",
-  "To try the Unfreeze and Unlock buttons (they are made-up, nothing real changes), add &changes=1 to the address of this page: Frank Frozen (frozen), Lena Locked (locked out), Bo Both (frozen and locked out), Ivy Inactivefrozen (frozen and inactive), Rex Refused (Salesforce refuses the save), Cal Changed (someone else changed it after the preview), Lou Lost (the answer to the save is lost, and the user is no longer frozen afterwards), Nina Notallowed (your permissions do not allow it).",
+  "To try the Unfreeze and Unlock buttons (they are made-up, nothing real changes), first turn on \"Allow changes to Salesforce\" in Settings. These users have the buttons: Frank Frozen (frozen), Lena Locked (locked out), Bo Both (frozen and locked out), Ivy Inactivefrozen (frozen and inactive), Rex Refused (Salesforce refuses the save), Cal Changed (someone else changed it after the preview), Lou Lost (the answer to the save is lost, and the user is no longer frozen afterwards), Nina Notallowed (your permissions do not allow it).",
   "Walt Wrong: the last attempt had a wrong password.",
   "Hana Hours: outside the profile's login hours right now (the page shows the hours).",
   "Ivan IPblocked: the address was not allowed.",

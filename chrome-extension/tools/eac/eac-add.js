@@ -229,7 +229,7 @@ export function createAdder({ el, $, getApi, describeObject, refresh, lockPage, 
       r.says ? el("div", { class: "how", text: `Salesforce says: ${r.says}` }) : null)));
     doneBox.replaceChildren(...[head, el("p", { class: "eac-summary", id: "eacAddSummary", text: summary }),
       last ? el("p", { class: "hint", text: `All parts together: ${summaryAdd(everyone, { stopped, configName })}` }) : null,
-      el("p", { class: "hint", text: read ? AFTER_ADD_DONE : "The lists on this page could not be read again. Click Pull data again before you do anything else here." }),
+      el("p", { class: "hint", text: read ? AFTER_ADD_DONE : "The lists on this page could not be read again. Press Read again before you do anything else here." }),
       more ? el("p", { class: "hint", text: "More people are still to be added: a new preview for the next part is below." }) : null,
       table, el("div", { class: "actions" }, dl)].filter(Boolean));
     doneBox.hidden = false;

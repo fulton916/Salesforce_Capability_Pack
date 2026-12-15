@@ -4,7 +4,7 @@
 // Offline tests for the Einstein Activity Capture page (and its one-user area on the User access page). Called from run_tests.mjs.
 // Synthetic data only.
 import assert from "node:assert/strict";
-import { readFileSync, existsSync } from "node:fs";
+import { readFileSync, existsSync, readdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 
@@ -638,10 +638,26 @@ export async function run(test) {
     assert.equal(tools.indexOf("eac"), tools.length - 1, "eac is the last of the main tools");
     assert.equal(TOOLS.find((t) => t.id === "eac").section, "setup", "in the Records, fields and setup section");
     assert.deepEqual(tools.slice(-3), ["audit-trail", "hierarchy", "eac"]);
-    assert.match(page, /<button id="eacLoad" class="primary">Pull data<\/button>/);
+    assert.match(page, /<button id="eacLoad" class="primary">Read the users<\/button>/);
     assert.ok(!page.includes("Show everyone"));
-    assert.match(page, /<p class="hint">Click Pull data first\. Then choose one configuration, filter or search the lists, and download them for Excel\./);
-    assert.ok(readFileSync(path.join(here, "..", "tools", "eac", "eac.js"), "utf-8").includes('eac.loaded ? "Pull data again" : "Pull data"'));
+    assert.match(page, /<h2 class="step">See who is in each configuration<\/h2>\s*<p class="hint">Also shows who is not connected, and who has access but is in no configuration\. Takes a moment in a large org\.<\/p>/);
+    assert.ok(readFileSync(path.join(here, "..", "tools", "eac", "eac.js"), "utf-8").includes('eac.loaded ? "Read again" : "Read the users"'));
+    // issue 249: no "Pull data" left in the tool, the short intro, the closed folds, the sticky header, the shared org line
+    const eacDir = path.join(here, "..", "tools", "eac");
+    for (const f of readdirSync(eacDir)) if (/\.(js|html|css)$/.test(f)) assert.ok(!readFileSync(path.join(eacDir, f), "utf-8").includes("Pull data"), `no "Pull data" in ${f}`);
+    assert.match(page, /<header class="top sticky">/);
+    assert.match(page, /<p class="footer">Read-only unless you turn on changes in Settings\.<\/p>/);
+    const how = page.match(/<details class="how" id="eacHow">[\s\S]*?<\/details>/)[0];
+    assert.ok(!/ open/.test(how.split(">")[0]), "the fold is closed");
+    assert.ok(how.includes("<summary>How to read the lists</summary>"));
+    assert.ok(page.indexOf('id="eacResult"') < page.indexOf('id="eacHow"') && page.indexOf('id="eacHow"') < page.indexOf('id="eacSummary"'), "the fold is inside the result, near the top");
+    for (const idea of ["no 500-user limit", "assigned directly", "profile", "Inactive users who are still assigned", "connected but have synced nothing", "Only &ldquo;Connected&rdquo; counts as connected", "blank status", "filter or search", "download them for Excel"]) assert.ok(how.includes(idea), idea);
+    assert.ok(!page.slice(0, page.indexOf('id="eacResult"')).includes("500-user"), "the long paragraph is gone from the first screen");
+    assert.match(page, /<details class="demo-try" id="eacDemoHints" hidden>\s*<summary id="eacDemoTrySummary">/);
+    assert.ok(page.indexOf('id="eacDemoHints"') < page.indexOf('id="eacLoad"') && page.indexOf('id="eacDemoHints"') > page.indexOf('id="eacPanel"'), "the demo fold sits under the intro inside the panel");
+    const eacJs = readFileSync(path.join(eacDir, "eac.js"), "utf-8");
+    assert.ok(eacJs.includes("Things to try in this demo (${DEMO_HINTS.length})"), "the demo fold shows the count");
+    assert.ok(/showDemoOrg\(\$\("#org"\)\)/.test(eacJs) && /showOrg\(\$\("#org"\), \{ org, host/.test(eacJs) && eacJs.includes('shared/org-line.js'), "the shared org line");
     const t = TOOLS.find((x) => x.id === "eac");
     assert.equal(t.title, "Einstein Activity Capture (email and calendar)");
     assert.equal(t.page, "tools/eac/eac.html");
@@ -880,7 +896,7 @@ export async function run(test) {
     assert.equal(plan.skipped.find((s) => s.code === "profilePermission").detail, "Service Standard");
     assert.ok(!plan.items.some((i) => i.name === "Pru Profileperm"), "none of the profile user's rows is listed for deletion");
     assert.match(skipHelp("remove", "profilePermission"), /Deleting assignments would not remove it.*profile.*Setup/);
-    assert.match(skipHelp("remove", "noPermission"), /may already be removed; click Pull data again to see the current list/);
+    assert.match(skipHelp("remove", "noPermission"), /may already be removed; press Read again to see the current list/);
     assert.match(skipHelp("remove", "profileOnly"), /Setup > Einstein Activity Capture > Configurations/);
     assert.equal(skipHelp("remove", "noRealId"), "", "the no-real-Id refusal is gone");
     assert.match(PROFILE_ASSIGNMENT_NOTE, /Setup > Einstein Activity Capture > Configurations/);
@@ -955,7 +971,7 @@ export async function run(test) {
     assert.deepEqual(out.steps.map((s) => s.loads[0].object), ["PermissionSetAssignment", "PermissionSetAssignment", "UserEmailCalendarSync"]);
     assert.match(out.steps[1].note, /does not put them back in the configuration by itself/);
     assert.match(MOVE_ORDER_NOTE, /only after the one before has finished/);
-    assert.match(MOVE_ORDER_NOTE, /click Pull data again/);
+    assert.match(MOVE_ORDER_NOTE, /press Read again/);
     assert.deepEqual(out.undoSteps, []);
     assert.match(MOVE_UNDO_NOTE, /Move with their old configuration/);
     assert.match(previewSummary(plan), /^Move 2 users to Config B: delete 2 permission assignments, give the permission back, then add them to the configuration\.$/);
@@ -1374,7 +1390,7 @@ export async function run(test) {
     assert.ok(inspectorSteps("remove")[1].includes("Delete") && inspectorSteps("remove")[2].includes("PermissionSetAssignment"));
     assert.deepEqual(inspectorSteps(LOADS.giveGroup).slice(1, 3), ["Action: Insert.", "Object: PermissionSetAssignment."]);
     assert.deepEqual(inspectorSteps("nope"), []);
-    assert.equal(AFTER_STEP, "Then click Pull data again here to check the result.");
+    assert.equal(AFTER_STEP, "Then press Read again here to check the result.");
     assert.equal(CHANGE_WARNING, "This changes who captures email and calendar activity. Check the preview first.");
     assert.match(NOT_VERIFIED_NOTE, /Tried once in a Salesforce developer org.*Standard Einstein Activity Capture permission.*paid permission.*more than 500 users.*Try it on one user first/);
     assert.ok(!/more than 500/.test(HOW_REMOVE_WORKS), "the remove note has no 500 limit");

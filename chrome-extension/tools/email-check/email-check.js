@@ -4,6 +4,7 @@
 import { SfApi, findSession, isSalesforceHost, useNewestVersion } from "../../shared/sfconn.js";
 import { readOrg } from "../../shared/sfread.js";
 import { errorWords, connectErrorWords, SessionLookupError, copyWithFallback } from "../../shared/permission-logic.js";
+import { showOrg, showDemoOrg } from "../../shared/org-line.js";
 import { startLiveReload } from "../../shared/livereload.js";
 import { issueUrl, FEEDBACK_TOOLS, versionText } from "../../shared/feedback.js";
 import { analyze, filterDomains, filterRuntime, filterUnread, lookup, copyText, csvText, csvName, CHECKS_SETUP_SENTENCE, APEX_SENTENCE, NOT_COVERED, flowName, plural, nf } from "./email-check-logic.js";
@@ -263,18 +264,8 @@ $("#stop").addEventListener("click", () => { state.stop = true; setProgress("Sto
 
 // ---------- connecting ----------
 
-function orgKind(o) {
-  if (o.isSandbox) return ["Sandbox", "sbx"];
-  if (/developer|trial/i.test(o.edition || "")) return [o.edition, "sbx"];
-  return ["Production", "prod"];
-}
-
-function showOrg(o, host, via) {
-  const [kind, cls] = orgKind(o);
-  const parts = [el("strong", { text: o.name || o.id }), " ", el("span", { class: `badge ${cls}`, text: kind })];
-  if (via) parts.push(el("span", { class: "badge demo", text: via }));
-  parts.push(el("span", { class: "host", text: host }));
-  $("#org").replaceChildren(...parts);
+function showOrgLine(o, host) {
+  showOrg($("#org"), { org: o, host, dev: DEV });
   state.orgName = o.name || host || "";
   document.title = `Will this email be delivered? – ${o.name || host}`;
 }
@@ -286,9 +277,9 @@ function hideOrgParts() {
 async function connect() {
   if (DEMO) {
     state.orgName = "Made-up org";
-    $("#org").replaceChildren(el("span", { class: "badge demo", text: "DEMO" }), " Made-up org and senders, no org connected");
+    showDemoOrg($("#org"));
     $("#demoPanel").hidden = false;
-    $("#readHint").textContent = "This shows made-up senders. Nothing is read from an org, and nothing is changed.";
+    $("#bigOrgHint").hidden = true;
     $("#demoKind").replaceChildren(...DEMO_VARIANTS.map((v) => el("option", { value: v.id, text: v.label })));
     $("#demoKind").value = state.demoVariant;
     $("#demoKind").addEventListener("change", () => { state.demoVariant = $("#demoKind").value; clearResult(); });
@@ -309,7 +300,7 @@ async function connect() {
     state.api = new SfApi(session);
     await useNewestVersion(state.api);
     const org = await readOrg(state.api, DEV ? "local dev server" : session.apiHost);
-    showOrg(org, DEV ? "" : session.apiHost, DEV ? "Local dev server" : null);
+    showOrgLine(org, DEV ? "" : session.apiHost);
     return true;
   } catch (e) {
     state.api = null;

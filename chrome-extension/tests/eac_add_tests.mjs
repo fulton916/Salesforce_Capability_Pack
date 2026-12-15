@@ -646,7 +646,7 @@ export async function run(test) {
   });
 
   await test("texts: the footer and the note say what this page can do now, and the tool list and Settings name it", () => {
-    assert.match(FOOTER_READ_ONLY, /^Read-only: this page only reads from your org and never changes anything\./);
+    assert.match(FOOTER_READ_ONLY, /^Read-only unless you turn on changes in Settings\.$/);
     assert.match(FOOTER_CHANGES, /add the people on the Add list to one configuration, but only after a preview and your confirmation/);
     assert.match(FOOTER_CHANGES, /Move and Remove are only prepared as text/);
     assert.match(READ_ONLY_NOTE, /Only an Add can also be done from here/);

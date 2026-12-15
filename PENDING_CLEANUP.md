@@ -31,7 +31,7 @@ the same change.
 
 ### Pages switch to the shared org line (#246)
 - Date: 2026-12-15
-- File(s): the `showOrg`/`orgKind` copies and demo lines in tools/audit-trail, case-routing (both pages), compare-component, eac, email-check, error-tracer, field-list, flow-check, flow-usage, go-live-check, hierarchy, import-records, login-check, page-details, query, recent-changes, record-access, record-fields, what-broke (the `.js` file of each); then `shared/pack.css`. Done by #248: compare-groups, field-visibility, leaver-check, user-access, who-grants, who-has.
+- File(s): the `showOrg`/`orgKind` copies and demo lines in tools/audit-trail, case-routing (both pages), compare-component, error-tracer, field-list, flow-check, flow-usage, go-live-check, hierarchy, import-records, page-details, query, recent-changes, record-access, record-fields, what-broke (the `.js` file of each); then `shared/pack.css`. Done by #248: compare-groups, field-visibility, leaver-check, user-access, who-grants, who-has. Done by #249: eac, email-check, login-check.
 - Change: replace each page's own `showOrg`/`orgKind` and its demo line with `showOrg(target, {org, host, dev})`, `showDemoOrg(target)` and `orgKind` from `shared/org-line.js` (one demo wording, "Demo: made-up data, no org connected"; "not known" uses `.badge.unknown`). what-broke gains the host and dev-server badge; import-records puts the name first. When no page writes "DEMO" any more, remove the `.badge.demo` lowercase trick (`text-transform` and `::first-letter`) from `shared/pack.css`.
 - Deferred because: tool files are out of #246's scope; each page issue (#247 to #253) does its own pages.
 - Belongs to: #247 to #253
@@ -39,7 +39,7 @@ the same change.
 
 ### Sticky header on pages that change records (#246)
 - Date: 2026-12-15
-- File(s): tools/record-fields/record-fields.html, tools/login-check/login-check.html, tools/eac/eac.html, tools/import-records/import-records.css
+- File(s): tools/record-fields/record-fields.html, tools/login-check/login-check.html, tools/eac/eac.html, tools/import-records/import-records.css. Done by #249: login-check and eac.
 - Change: `<header class="top">` becomes `<header class="top sticky">` on the three pages (the style is now in `shared/pack.css`); delete the duplicate `header.top.sticky` rule from import-records.css.
 - Deferred because: tool files are out of #246's scope.
 - Belongs to: #249 (login-check, eac), #250 (record-fields), #253 (import-records)
@@ -47,7 +47,7 @@ the same change.
 
 ### Pages use the shared search box, folds and disabled reason (#246)
 - Date: 2026-12-15
-- File(s): tools/login-check, record-access, audit-trail, recent-changes (own user lists); every page with a long intro or a demo panel; pages with a disabled run button (page-details, flow-check and the access tools not yet done). Done by #248: leaver-check and user-access user lists, who-grants `focusQuietly`, and the intro, demo fold and disabled reason on compare-groups, user-access, who-grants, field-visibility, who-has and leaver-check.
+- File(s): tools/record-access, audit-trail, recent-changes (own user lists); every page with a long intro or a demo panel; pages with a disabled run button (page-details, flow-check and the access tools not yet done). Done by #248: leaver-check and user-access user lists, who-grants `focusQuietly`, and the intro, demo fold and disabled reason on compare-groups, user-access, who-grants, field-visibility, who-has and leaver-check. Done by #249: the intro, demo fold and disabled reason on login-check, email-check and eac, and login-check's own user list.
 - Change: switch own user lists to `makeCombo` with `render: renderUser` and `empty: USER_NOT_FOUND` (shared/combo.js); leaver-check stops its list opening on load. who-grants can use `focusQuietly()` and drop the `close()` after focus (update the test regex). Intros: one sentence, the rest in `<details class="how"><summary>How this works</summary>...`; demo help in `<details class="demo-try"><summary>Things to try in this demo (n)</summary>...`, closed, under the intro. Disabled run buttons say why with `setDisabledReason` (shared/button-reason.js). Pressed `.seg` switches get a visible label with `.seg-field`/`.seg-label`. Local `.setup-link` overrides (login-check.css) and the recent-changes disabled-button style should be checked against the shared ones.
 - Deferred because: tool files are out of #246's scope.
 - Belongs to: #247 to #253
@@ -84,3 +84,11 @@ the same change.
 - Deferred because: the title change reaches files outside #247's scope; the group headings from #247 cover the mixed title styles meanwhile.
 - Belongs to: #252 (error-tracer page) or a small PR of its own
 - Added by: #247 project manager
+
+### eac docs: new button name and footer (#249)
+- Date: 2026-12-15
+- File(s): chrome-extension/README.md (lines 1121-1144, eac section: "Click **Pull data** (the button then reads **Pull data again**)" at 1121, "Open "Prepare a change" in the panel after "Pull data"" at 1123, "A new "Pull data" clears them" at 1124, "click Pull data again" at 1129, "click "Pull data again" after step 1" at 1132, "then click "Pull data again" to check the result" at 1138, "After Pull data again they can be offered again" at 1144); chrome-extension/docs/tools/eac.md (line 8 "the page: Pull data / Pull data again", line 10 "Pull data again keeps the choice", line 15 "(`tools/eac/`, "Pull data", no user needed", line 16 "until the data is pulled again" and "after Pull data again AND the tick"); chrome-extension/docs/tools/general.md (line 8: "Explain / Pull data do not shift between mousedown and mouseup")
+- Change: "Pull data" / "Pull data again" become "Read the users" / "Read again". The eac footer is now "Read-only unless you turn on changes in Settings." The demo help is a "Things to try in this demo (N)" fold under the intro (was "Made-up people for the demo" at the bottom). login-check's footer is the same new read-only line and its demo hints are a closed fold. email-check's first screen is one panel with a "How this works" fold, its footer is "Read-only: nothing in Salesforce is changed.", and the demo option is "A normal org". The eac intro under the heading now reads "Also shows who is not connected, and who has access but is in no configuration. Takes a moment in a large org."; the "How to read the lists" fold is tighter.
+- Deferred because: README and docs are out of #249's scope.
+- Belongs to: a tiny docs PR after #249 merges
+- Added by: #249 project manager

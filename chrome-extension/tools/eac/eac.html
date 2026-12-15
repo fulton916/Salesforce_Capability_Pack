@@ -11,7 +11,7 @@
 <link rel="stylesheet" href="eac.css">
 </head>
 <body>
-<header class="top">
+<header class="top sticky">
   <h1>Einstein Activity Capture (email and calendar)</h1>
   <div class="org" id="org">Not connected</div>
   <div class="feedback-links" id="feedback" aria-label="Feedback"></div>
@@ -19,11 +19,22 @@
 
 <main>
   <section class="panel org-only" id="eacPanel">
-    <h2 class="step">Who is in each email and calendar configuration?</h2>
-    <p class="hint">Click Pull data first. Then choose one configuration, filter or search the lists, and download them for Excel. Lists every user in each Einstein Activity Capture configuration, with no 500-user limit: users assigned directly, and everyone on a profile that is assigned. It also shows who is not connected, inactive users who are still assigned, users who are connected but have synced nothing, and users who have Einstein Activity Capture access but are in no configuration. Only &ldquo;Connected&rdquo; counts as connected: a blank status means the user has not connected yet. This reads every user, so it can take a moment in a large org.</p>
-    <div class="actions"><button id="eacLoad" class="primary">Pull data</button><span id="eacProgress" role="status"></span></div>
+    <h2 class="step">See who is in each configuration</h2>
+    <p class="hint">Also shows who is not connected, and who has access but is in no configuration. Takes a moment in a large org.</p>
+    <details class="demo-try" id="eacDemoHints" hidden>
+      <summary id="eacDemoTrySummary">Things to try in this demo</summary>
+      <ul class="demo-hints" id="eacDemoHintList"></ul>
+    </details>
+    <div class="actions"><button id="eacLoad" class="primary">Read the users</button><span id="eacProgress" role="status"></span></div>
     <div id="eacError" class="error" hidden></div>
     <div id="eacResult" hidden>
+      <details class="how" id="eacHow">
+        <summary>How to read the lists</summary>
+        <p>Choose one configuration, filter or search the lists, and download them for Excel.</p>
+        <p>Every user in each configuration is listed, with no 500-user limit. That includes users assigned directly and everyone on a profile that is assigned.</p>
+        <p>Inactive users who are still assigned are shown too, and so are users who are connected but have synced nothing.</p>
+        <p>Only &ldquo;Connected&rdquo; counts as connected. A blank status means the user has not connected yet.</p>
+      </details>
       <p class="eac-summary" id="eacSummary"></p>
       <p class="help" id="eacConfigNote"></p>
       <p class="help" id="eacExtra"></p>
@@ -87,12 +98,7 @@
     </div>
   </section>
 
-  <details id="eacDemoHints" class="eac-change" hidden>
-    <summary>Made-up people for the demo</summary>
-    <ul id="eacDemoHintList"></ul>
-  </details>
-
-  <p class="footer">Read-only: this page only reads from your org and never changes anything. Changes are prepared as text for you to load yourself. Nothing about the users is saved.</p>
+  <p class="footer">Read-only unless you turn on changes in Settings.</p>
 </main>
 <script type="module" src="eac.js"></script>
 </body>
