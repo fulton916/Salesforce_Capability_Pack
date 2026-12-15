@@ -2,6 +2,7 @@
 // or distribute this software without written permission.
 
 import { SfApi, findSession, isSalesforceHost } from "../../shared/sfconn.js";
+import { showOrg, showDemoOrg } from "../../shared/org-line.js";
 import { readOrg } from "../../shared/sfread.js";
 import { toCsv } from "../../shared/csv.js";
 import { startLiveReload } from "../../shared/livereload.js";
@@ -17,6 +18,10 @@ const DEV = params.has("dev"); // served by dev/dev_server.py, which forwards AP
 const HOST = params.get("host");
 const LOCALE = typeof navigator !== "undefined" ? navigator.language : undefined;
 const FORMAT = { locale: LOCALE }; // no time zone given: the viewer's own clock
+
+const NO_ORG = "No org connected. Open this page from the Salesforce Capability Pack button on a Salesforce tab.";
+const HINT_FILLED = "Filled in from the page you came from. Paste another to look at a different record.";
+const HINT_EMPTY = "No record yet. Open one in Salesforce and use the menu again, or paste a link or Id below.";
 
 const $ = (sel, root = document) => root.querySelector(sel);
 
@@ -127,7 +132,7 @@ function applyFilter() {
   $("#guardNote").textContent = guardNote(guardedCount(shown));
   const all = shown.length === state.rows.length; // the buttons say which fields they take: the shown ones, which may be all
   $("#copyAll").textContent = all ? "Copy all fields" : (shown.length === 1 ? "Copy the shown field" : `Copy the ${shown.length} shown fields`);
-  $("#csv").textContent = all ? "Download all fields for Excel" : (shown.length === 1 ? "Download the shown field for Excel" : `Download the ${shown.length} shown fields for Excel`);
+  $("#csv").textContent = all ? "Download CSV" : (shown.length === 1 ? "Download CSV of the shown field" : `Download CSV of the ${shown.length} shown fields`);
 }
 
 function render() {
@@ -238,28 +243,13 @@ $("#csv").addEventListener("click", () => {
 
 // ---------- connecting ----------
 
-function orgKind(o) {
-  if (o.isSandbox) return ["Sandbox", "sbx"];
-  if (/developer|trial/i.test(o.edition || "")) return [o.edition, "sbx"];
-  return ["Production", "prod"];
-}
-
-function showOrg(o, host, via) {
-  const [kind, cls] = orgKind(o);
-  const parts = [el("strong", { text: o.name || o.id }), " ", el("span", { class: `badge ${cls}`, text: kind })];
-  if (via) parts.push(el("span", { class: "badge demo", text: via }));
-  parts.push(el("span", { class: "host", text: host }));
-  $("#org").replaceChildren(...parts);
-  state.orgName = o.name || host || "";
-  document.title = `All fields of this record – ${o.name || host}`;
-}
-
 async function connect() {
   if (DEMO) {
     // base: the dev server's own address, the only address outside the extension that a change may be sent to (the made-up org answers it in memory)
     state.api = new SfApi({ apiHost: "demo.invalid", sessionId: "demo", base: `${location.origin}/sf`, fetchImpl: makeDemoFetch() });
-    $("#org").replaceChildren(el("span", { class: "badge demo", text: "DEMO" }), " Made-up org and records, no org connected");
+    showDemoOrg($("#org"));
     $("#demoHints").hidden = false;
+    $("#demoTrySummary").textContent = `Things to try in this demo (${DEMO_HINTS.length})`;
     $("#demoHintList").replaceChildren(...DEMO_HINTS.map(([id, text]) => el("li", {}, el("button", { class: "mini", type: "button", text: "Show", onclick: () => editor.guard(() => load(id)) }), el("code", { text: id }), el("span", { text }))));
     return true;
   }
@@ -272,13 +262,15 @@ async function connect() {
       if (!isSalesforceHost(HOST)) throw new Error("This is not a Salesforce address.");
       session = await findSession(HOST, chrome.cookies);
     } else {
-      $("#org").textContent = "No org connected. Open this page from the Salesforce Capability Pack button on a Salesforce tab.";
+      $("#org").textContent = NO_ORG;
       document.querySelectorAll(".org-only").forEach((n) => (n.hidden = true));
+      showError(NO_ORG);
       return false;
     }
     state.api = new SfApi(session);
     const org = await readOrg(state.api, DEV ? "local dev server" : session.apiHost);
-    showOrg(org, DEV ? "" : session.apiHost, DEV ? "Local dev server" : null);
+    state.orgName = org.name || (DEV ? "" : session.apiHost) || "";
+    document.title = `All fields of this record – ${showOrg($("#org"), { org, host: DEV ? "" : session.apiHost, dev: DEV }).name}`;
     return true;
   } catch (e) {
     state.api = null;
@@ -295,6 +287,10 @@ async function start() {
   if (!(await connect())) return;
   const given = params.get("record") || (DEMO ? IDS.account : "");
   if (given) load(given); else $("#recordInput").focus();
+  if (!DEMO) { // the demo always fills the box, so it says neither line
+    $("#boxHint").textContent = given ? HINT_FILLED : HINT_EMPTY;
+    $("#boxHint").hidden = false;
+  }
 }
 start().catch((e) => showError("Something went wrong while starting.", e?.message || String(e)));
 startLiveReload();

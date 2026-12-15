@@ -1513,7 +1513,24 @@ export async function run(test) {
     assert.ok(page.includes("case-routing-all.html") && page.includes("carryQuery(params)"));
     const all = read("tools/case-routing/case-routing-all.html");
     assert.ok(all.includes("<title>All case routing rules</title>") && all.includes('id="feedback"') && all.includes("../../shared/pack.css") && all.includes('id="search"') && all.includes('id="csv"'));
-    assert.match(all, /Download what is shown as a CSV for Excel/);
+    assert.match(all, />Download CSV<\/button>/);
+    assert.ok(!/CSV for Excel/.test(all) && !/Look at one case instead/.test(all));
+    assert.ok(all.includes("All case assignment rules, flows and Omni-Channel routing, in one list."));
+    assert.ok(all.indexOf('id="oneCase"') < all.indexOf('class="lead"') && all.includes(">Back to one case<"), "the back link is its own line above the lead");
+    assert.ok(/<details class="tech" id="techPanel">/.test(all), "Technical details start closed");
+    assert.ok(all.includes('<p class="footer">Read-only: nothing in Salesforce is changed.</p>'));
+    const allSrc = read("tools/case-routing/case-routing-all.js");
+    assert.ok(allSrc.includes("shared/org-line.js") && /showOrg\(\$\("#org"\), \{ org/.test(allSrc) && /showDemoOrg\(\$\("#org"\)\)/.test(allSrc) && !/"DEMO"|function orgKind|function showOrg/.test(allSrc));
+    // case page: the link is the last line of the case panel, shortened; labels, empty card, one primary button
+    assert.ok(html.includes(">See all case routing rules</a></p>") && !/in one list and in Excel/.test(html));
+    assert.ok(html.indexOf('id="allLink"') > html.indexOf('id="caseRow"') && html.indexOf('id="allLink"') < html.indexOf("</section>"), "the link is inside the case panel, under the box row");
+    assert.ok(html.includes("Case number, link or Id</label>") && html.includes('placeholder="For example 00012345 or a case link"'));
+    assert.ok(html.includes("No case yet. Open one in Salesforce and use the menu again, or paste a case number, link or Id below."));
+    assert.ok(html.includes('id="changeCase"') && html.includes("Use a different case") && html.includes('aria-expanded="false"'));
+    assert.equal((html.match(/class="primary"/g) || []).length, 1);
+    assert.ok(html.includes('<p class="footer">Read-only: nothing in Salesforce is changed.</p>'));
+    assert.ok(page.includes("shared/org-line.js") && /showOrg\(\$\("#org"\), \{ org/.test(page) && /showDemoOrg\(\$\("#org"\)\)/.test(page) && !/"DEMO"|function orgKind|function showOrg/.test(page));
+    assert.ok(page.includes('$("#caseCard").textContent = NO_ORG') && page.includes("function setPicking"));
     const allJs = read("tools/case-routing/case-routing-all.js");
     assert.ok(allJs.includes('$("#oneCase").href') && allJs.includes("carryQuery(params)"));
     const fetches = [...allJs.matchAll(/fetch\(([^)]*)\)/g)].map((m) => m[1]);

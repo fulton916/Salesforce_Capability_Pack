@@ -614,7 +614,7 @@ export async function run(test) {
     const html = read(ext("tools/record-fields/record-fields.html"));
     assert.ok(html.includes("<title>All fields of this record</title>") && html.includes('id="feedback"') && html.includes("../../shared/pack.css"));
     for (const id of ["recordInput", "show", "search", "hideEmpty", "count", "copyAll", "csv", "rows", "refresh", "error", "facts"]) assert.ok(html.includes(`id="${id}"`), id);
-    assert.ok(html.includes("Hide empty fields") && html.includes("Download for Excel"));
+    assert.ok(html.includes("Hide empty fields") && html.includes(">Download CSV<") && !html.includes("Download for Excel"));
     for (const f of ["record-fields.js", "record-fields-read.js", "record-fields-logic.js", "record-fields-demo.js", "record-fields-edit.js", "record-fields-edit-read.js", "record-fields-edit-logic.js"]) {
       const s = read(ext("tools/record-fields", f));
       for (const bad of ["innerHTML", "insertAdjacentHTML", "outerHTML", "eval(", "new Function", "localStorage", "chrome.storage", "sessionStorage", "document.write"]) assert.ok(!s.includes(bad), `${f} uses ${bad}`);
@@ -627,6 +627,22 @@ export async function run(test) {
       assert.ok(!/\.(post|patch|put|delete)\(/.test(s), f);
     }
     assert.ok(read(ext("tools/record-fields/record-fields.css")).startsWith("/* Copyright (c) 2026 Sean R Fulton"));
+  });
+
+  await test("record-fields: the page wording (#250): box label, hints, closed demo fold with a derived count, sticky header, footer, shared org line", () => {
+    const html = read(ext("tools/record-fields/record-fields.html"));
+    const js = read(ext("tools/record-fields/record-fields.js"));
+    assert.ok(html.includes(">Record link or Id</label>") && html.includes('placeholder="Paste a record link or Id"') && !html.includes("Record Id or record address") && !html.includes("15 or 18"));
+    assert.ok(html.includes('<header class="top sticky">'));
+    assert.match(html, /<details class="demo-try" id="demoHints" hidden>\s*<summary id="demoTrySummary">Things to try in this demo<\/summary>/);
+    assert.ok(!/<details[^>]*\bopen\b/.test(html), "no details starts open");
+    assert.ok(html.indexOf('id="demoHints"') < html.indexOf('id="recordInput"'), "the fold sits above the record box");
+    assert.ok(js.includes("`Things to try in this demo (${DEMO_HINTS.length})`") && !/demo \(\d+\)/.test(html));
+    assert.ok(js.includes("Filled in from the page you came from. Paste another to look at a different record.") && js.includes("No record yet. Open one in Salesforce and use the menu again, or paste a link or Id below."));
+    assert.ok(/if \(!DEMO\) \{[^}]*boxHint/.test(js), "no box hint in the demo");
+    assert.ok(js.includes("showError(NO_ORG)") && js.includes("showDemoOrg($(\"#org\"))") && /showOrg\(\$\("#org"\), \{ org/.test(js));
+    assert.ok(!js.includes("function orgKind") && !js.includes("function showOrg") && !js.includes('text: "DEMO"'));
+    assert.ok(/id="footer">Read-only unless you turn on changes in Settings\.<\/p>/.test(html));
   });
 
   await test("record-fields: the page says once that Salesforce hides fields the user may not see, and shows the visible text in plain words", () => {

@@ -60,10 +60,10 @@ export async function run(test) {
     assert.ok(!/activeTab/.test(read(ext("README.md"))));
   });
 
-  await test("pickers: focus moved by the page does not open the empty hint list (first Explain click must land)", () => {
+  await test("pickers: focus moved by the page does not open the empty hint list (first Find out why click must land)", () => {
     const rec = read(ext("tools/record-access/record-access.js"));
-    assert.match(rec, /if \(c\.skipOpen\) \{ c\.skipOpen = false; return; \}/);
-    assert.match(rec, /combos\.b\.skipOpen = true; combos\.b\.input\.focus\(\)/);
+    assert.match(rec, /combos\.b\.focusQuietly\(\)/);
+    assert.doesNotMatch(rec, /skipOpen|combos\.[ab]\.input\.focus\(/);
     const ua = read(ext("tools/user-access/user-access.js"));
     assert.match(ua, /combos\.a\.focusQuietly\(\)/);
     assert.match(ua, /combos\.b\.focusQuietly\(\)/);

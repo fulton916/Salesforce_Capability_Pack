@@ -19,24 +19,26 @@
 
 <main>
   <section class="panel">
-    <h2 class="step">The record</h2>
-    <div id="recordCard" class="reccard" role="status">No record chosen yet. Open a record in Salesforce and start from the Salesforce Capability Pack button, or paste a link or Id below.</div>
-    <div class="recordrow org-only">
-      <label class="pick-label" for="recordInput">Record link or Id (to look at a different record)</label>
+    <h2 class="step">1. Choose the record</h2>
+    <div id="recordCard" class="reccard" role="status">No record yet. Open one in Salesforce and use the menu again, or paste a link or Id below.</div>
+    <p id="noOrg" class="error" role="status" hidden></p>
+    <button id="recordChange" class="link" type="button" aria-expanded="false" aria-controls="recordRow" hidden>Use a different record</button>
+    <div class="recordrow" id="recordRow">
+      <label class="pick-label" for="recordInput">Record link or Id</label>
       <div class="inputrow">
-        <input type="text" id="recordInput" class="psg-input" autocomplete="off" placeholder="Paste the address of a record, or its Id">
-        <button id="recordUse">Use this record</button>
+        <input type="text" id="recordInput" class="psg-input" autocomplete="off" placeholder="Paste a record link or Id">
+        <button id="recordUse" type="button">Use this record</button>
       </div>
     </div>
   </section>
 
-  <section class="panel">
-    <h2 class="step">Choose who to look at</h2>
-    <p class="hint">Type part of a name or username. Add a second user to find out why one can see the record and the other can't.</p>
+  <section class="panel" id="panelUsers">
+    <h2 class="step">2. Choose who to look at</h2>
+    <p class="hint">Add a second user to see why one can see the record and the other can't.</p>
     <div class="pickers">
       <div class="picker" data-side="a">
         <label class="pick-label" for="input-a"><span class="side a">A</span> User</label>
-        <div class="combo org-only">
+        <div class="combo">
           <input type="text" id="input-a" class="psg-input" role="combobox" aria-expanded="false" aria-autocomplete="list" aria-controls="list-a" autocomplete="off" placeholder="Start typing a name or username">
           <ul class="psg-list" id="list-a" role="listbox" hidden></ul>
         </div>
@@ -44,7 +46,7 @@
       </div>
       <div class="picker" data-side="b">
         <label class="pick-label" for="input-b"><span class="side b">B</span> Second user (optional, to compare)</label>
-        <div class="combo org-only">
+        <div class="combo">
           <input type="text" id="input-b" class="psg-input" role="combobox" aria-expanded="false" aria-autocomplete="list" aria-controls="list-b" autocomplete="off" placeholder="Start typing a name or username">
           <ul class="psg-list" id="list-b" role="listbox" hidden></ul>
         </div>
@@ -52,7 +54,7 @@
       </div>
     </div>
     <div class="actions">
-      <button id="explain" class="primary" disabled>Explain</button>
+      <button id="explain" class="primary" disabled>Find out why</button>
       <span id="progress" role="status"></span>
     </div>
     <div id="error" class="error" hidden></div>
@@ -83,7 +85,7 @@
     </details>
   </section>
 
-  <p class="footer">Read-only: this page only reads from your org and never changes anything. Nothing about the users is saved.</p>
+  <p class="footer">Read-only: nothing in Salesforce is changed.</p>
 </main>
 <script type="module" src="record-access.js"></script>
 </body>

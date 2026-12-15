@@ -1261,3 +1261,14 @@ export function toPlainText(res) {
   for (const n of res.notes) L.push(`  - ${n}`);
   return L.join("\n");
 }
+
+/**
+ * Which record the run button must load first. `typedId` is the Id read from the record box (empty when the box is empty or not a record);
+ * `currentId` is the record already chosen. Returns the Id to load, or null when nothing needs loading (box empty, or it names the record already shown).
+ * Ids are compared by their first 15 characters, so the 15- and 18-character forms of one Id count as the same record.
+ */
+export function recordToLoad(typedId, currentId) {
+  if (!typedId) return null;
+  if (currentId && String(typedId).slice(0, 15) === String(currentId).slice(0, 15)) return null;
+  return typedId;
+}

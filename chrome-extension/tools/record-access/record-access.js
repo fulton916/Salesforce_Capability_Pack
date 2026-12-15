@@ -6,8 +6,11 @@ import { readOrg } from "../../shared/sfread.js";
 import { searchUsers } from "../../shared/users-read.js";
 import { matchUsers } from "../../shared/users-logic.js";
 import { recordIdFromUrl } from "../../shared/recordid.js";
-import { explain, toPlainText, owdText, exactFirst, givesText, LEVEL_PHRASE } from "./record-access-logic.js";
+import { explain, toPlainText, owdText, exactFirst, givesText, recordToLoad, LEVEL_PHRASE } from "./record-access-logic.js";
 import { readRecordContext, readRecordAccess, searchUsersExactFirst, readUserById, withRetry, createReadCache, clearRecordFacts } from "./record-access-read.js";
+import { makeCombo, renderUser, USER_NOT_FOUND } from "../../shared/combo.js";
+import { setDisabledReason } from "../../shared/button-reason.js";
+import { showOrg as drawOrg, showDemoOrg } from "../../shared/org-line.js";
 import { startLiveReload } from "../../shared/livereload.js";
 import { issueUrl, FEEDBACK_TOOLS, versionText } from "../../shared/feedback.js";
 
@@ -19,7 +22,6 @@ const DEBOUNCE_MS = 300;
 const MIN_CHARS = 2;
 
 const $ = (sel, root = document) => root.querySelector(sel);
-const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
 
 /** Build an element. Text is always set with textContent (org data is never parsed as HTML). */
 function el(tag, attrs = {}, ...children) {
@@ -42,8 +44,11 @@ const state = {
   sides: { a: { user: null }, b: { user: null } },
   cache: createReadCache(), // what was read for this page: roles and territories, and the facts of the record being explained (page memory only)
   result: null,
-  keptAt: null, // when the record facts used by the shown result were first read, if they were kept from an earlier Explain
+  keptAt: null, // when the record facts used by the shown result were first read, if they were kept from an earlier run
   busy: false,
+  loading: false, // a record is being read
+  rowOpen: false, // the person asked for the record box while a record is chosen
+  noOrg: false,
   run: 0,
 };
 
@@ -61,24 +66,35 @@ const setProgress = (t) => { $("#progress").textContent = t || ""; };
 
 // ---------- connecting ----------
 
-function orgKind(o) {
-  if (o.isSandbox) return ["Sandbox", "sbx"];
-  if (/developer|trial/i.test(o.edition || "")) return [o.edition, "sbx"];
-  return ["Production", "prod"];
+const NO_ORG = "No org connected. Open this page from the Salesforce Capability Pack button on a Salesforce tab.";
+
+function showOrg(o, host, dev) {
+  const d = drawOrg($("#org"), { org: o, host, dev });
+  document.title = `Why can a user see this record? \u2013 ${d.name}`;
 }
 
-function showOrg(o, host, via) {
-  const [kind, cls] = orgKind(o);
-  const parts = [el("strong", { text: o.name || o.id }), " ", el("span", { class: `badge ${cls}`, text: kind })];
-  if (via) parts.push(el("span", { class: "badge demo", text: via }));
-  parts.push(el("span", { class: "host", text: host }));
-  $("#org").replaceChildren(...parts);
-  document.title = `Why can a user see this record? – ${o.name || host}`;
+/** No org to read from: say so in the first panel and hide what cannot work. */
+function showNoOrg() {
+  state.noOrg = true;
+  $("#org").textContent = NO_ORG;
+  $("#noOrg").textContent = NO_ORG;
+  $("#noOrg").hidden = false;
+  $("#panelUsers").hidden = true;
+  updateRecordRow();
+}
+
+/** The record box shows open when no record is chosen, and sits behind "Use a different record" when one is. */
+function updateRecordRow() {
+  const chosen = !!state.ctx;
+  const showRow = !state.noOrg && (!chosen || state.rowOpen);
+  $("#recordRow").hidden = !showRow;
+  $("#recordChange").hidden = state.noOrg || !chosen;
+  $("#recordChange").setAttribute("aria-expanded", String(showRow && chosen));
 }
 
 async function connect() {
   if (DEMO) {
-    $("#org").replaceChildren(el("span", { class: "badge demo", text: "DEMO" }), " Made-up sample record and users, no org connected");
+    showDemoOrg($("#org"));
     state.demo = await (await fetch("../../samples/record_access_demo.json")).json();
     await useRecord(state.demo.record.id);
     await restoreUsers();
@@ -92,13 +108,12 @@ async function connect() {
       $("#org").textContent = `Connecting to ${HOST}…`;
       session = await findSession(HOST, chrome.cookies);
     } else {
-      $("#org").textContent = "No org connected. Open this page from the Salesforce Capability Pack button on a Salesforce tab.";
-      $$(".org-only").forEach((n) => (n.hidden = true));
+      showNoOrg();
       return;
     }
     state.api = withRetry(new SfApi(session));
     const org = await readOrg(state.api, DEV ? "local dev server" : session.apiHost);
-    showOrg(org, DEV ? "" : session.apiHost, DEV ? "Local dev server" : null);
+    showOrg(org, DEV ? "" : session.apiHost, DEV);
   } catch (e) {
     $("#org").textContent = `Could not connect${HOST ? " to " + HOST : ""}.`;
     showError(plainError(e, "Could not connect to the org. If you have been away a while, reload the Salesforce tab and try again."), rawOf(e));
@@ -117,24 +132,27 @@ async function restoreUsers() {
     if (!id || state.sides[side].user) continue;
     try {
       const u = DEMO ? state.demo.users.map(summaryOf).find((x) => x.id === id) : await readUserById(state.api, id);
-      if (u) pick(side, u, { quiet: true });
+      if (u) { combos[side].set(u); pick(side, u, { quiet: true }); }
     } catch { /* the person can pick the user again */ }
   }
 }
 
 // ---------- the record ----------
 
+/** Read the record named in `input` (a link or an Id). Returns true when the record is chosen, false when it could not be. */
 async function useRecord(input) {
   const id = recordIdFromUrl(input);
   if (!id) {
     showError("That does not look like a record link or Id. Paste the address of a record page (it has a long code in it), or the Id itself.");
-    return;
+    return false;
   }
   showError("");
   clearResult();
   clearRecordFacts(state.cache); // a new look at a record reads its facts again
   state.ctx = null;
-  $("#explain").disabled = true;
+  state.loading = true;
+  updateRecordRow();
+  updateExplain();
   $("#recordCard").textContent = "Reading the record…";
   try {
     if (DEMO) {
@@ -147,15 +165,22 @@ async function useRecord(input) {
     $("#recordCard").textContent = "The record could not be read.";
     // A plain Error from the reader already has plain words; a Salesforce error (it has a status) goes under Technical details.
     showError(e?.status === 401 ? e.message : e?.status ? "The record could not be read. Check the link, or reload the Salesforce tab and try again." : e?.message, e?.status ? rawOf(e) : "");
-    return;
+    state.loading = false;
+    updateRecordRow();
+    updateExplain();
+    return false;
   }
+  state.loading = false;
+  state.rowOpen = false;
   $("#recordInput").value = "";
   renderRecord();
+  updateRecordRow();
   updateExplain();
   // Do not pull the cursor away if the person has already clicked into a box and started typing: moving focus
   // would run that box's blur handler and wipe what they typed.
   const busyTyping = document.activeElement && document.activeElement.tagName === "INPUT" && document.activeElement.id !== "recordInput";
-  if (!state.sides.a.user && !busyTyping) combos.a.input.focus();
+  if (!state.sides.a.user && !busyTyping) combos.a.focusQuietly();
+  return true;
 }
 
 function renderRecord() {
@@ -184,119 +209,52 @@ function renderRecord() {
 }
 
 $("#recordUse").addEventListener("click", () => useRecord($("#recordInput").value));
-$("#recordInput").addEventListener("keydown", (e) => { if (e.key === "Enter") useRecord($("#recordInput").value); });
+$("#recordInput").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); useRecord($("#recordInput").value); } });
+// Pasting a link or Id loads it at once (the pasted text is in the box a moment after the event).
+$("#recordInput").addEventListener("paste", () => setTimeout(() => { if ($("#recordInput").value.trim()) useRecord($("#recordInput").value); }, 0));
+$("#recordInput").addEventListener("input", () => updateExplain());
+$("#recordChange").addEventListener("click", () => {
+  state.rowOpen = true;
+  updateRecordRow();
+  $("#recordInput").focus();
+});
 
 // ---------- user pickers ----------
 
 const combos = {};
 
 function setupCombo(side) {
-  const root = $(`.picker[data-side="${side}"]`);
-  const input = $(".psg-input", root);
-  const list = $(".psg-list", root);
-  const c = (combos[side] = { input, list, items: [], active: -1, timer: null, seq: 0 });
-
-  c.open = () => {
-    clearTimeout(c.timer);
-    const chosen = state.sides[side].user;
-    const text = (chosen && input.value === chosen.name ? "" : input.value).trim();
-    c.seq++;
-    if (DEMO) { const r = matchUsers(state.demo.users.map(summaryOf), text); draw({ ...r, users: exactFirst(r.users, text) }); return; }
-    if (text.length < MIN_CHARS) { drawMessage(`Type at least ${MIN_CHARS} letters of a name or username.`); return; }
-    drawMessage("Searching…");
-    const mine = c.seq;
-    c.timer = setTimeout(async () => {
-      try {
-        const res = await searchUsersExactFirst(state.api, text, searchUsers);
-        if (mine === c.seq) draw(res);
-      } catch (e) {
-        if (mine === c.seq) {
-          const plain = plainError(e, "The search did not work. If you have been away a while, reload the Salesforce tab and try again.");
-          drawMessage(plain);
-          showError(plain, rawOf(e));
-        }
-      }
-    }, DEBOUNCE_MS);
-  };
-
-  function drawMessage(msg) {
-    c.items = [];
-    c.active = -1;
-    list.replaceChildren(el("li", { class: "none", text: msg }));
-    list.hidden = false;
-    input.setAttribute("aria-expanded", "true");
-  }
-
-  function draw({ users, more }) {
-    c.items = users;
-    c.active = users.length ? 0 : -1;
-    const lis = users.map((u, i) => el("li", {
-      role: "option", id: `${side}-opt-${i}`, "aria-selected": String(i === c.active),
-      onmousedown: (e) => { e.preventDefault(); pick(side, u); },
-      onmousemove: () => highlight(side, i),
-    }, el("span", { class: "nm", text: u.name }),
-       u.isActive ? null : el("span", { class: "tag-inactive", text: "Inactive" }),
-       el("span", { class: "dev plain", text: [u.username, u.profile].filter(Boolean).join(" · ") })));
-    if (!users.length) lis.push(el("li", { class: "none", text: "No user found. Try a different part of the name or username." }));
-    if (more) lis.push(el("li", { class: "none", text: `Showing the first ${users.length}. Keep typing to narrow the list.` }));
-    list.replaceChildren(...lis);
-    list.hidden = false;
-    input.setAttribute("aria-expanded", "true");
-    if (c.active >= 0) input.setAttribute("aria-activedescendant", `${side}-opt-0`);
-  }
-
-  c.close = () => {
-    clearTimeout(c.timer);
-    c.seq++;
-    list.hidden = true;
-    input.setAttribute("aria-expanded", "false");
-    input.removeAttribute("aria-activedescendant");
-  };
-
-  input.addEventListener("focus", () => {
-    input.select();
-    // Focus moved here by the page (after picking the first user): do not open the "type at least 2 letters" list.
-    // It would push Explain down, and closing it on blur would move Explain up between mousedown and mouseup.
-    if (c.skipOpen) { c.skipOpen = false; return; }
-    c.open();
-  });
-  input.addEventListener("click", () => { if (list.hidden) c.open(); });
-  input.addEventListener("input", c.open);
-  input.addEventListener("blur", () => { c.close(); input.value = state.sides[side].user?.name || ""; });
-  input.addEventListener("keydown", (e) => {
-    if (list.hidden && (e.key === "ArrowDown" || e.key === "ArrowUp")) { c.open(); e.preventDefault(); return; }
-    if (e.key === "ArrowDown") { highlight(side, Math.min(c.active + 1, c.items.length - 1)); e.preventDefault(); }
-    else if (e.key === "ArrowUp") { highlight(side, Math.max(c.active - 1, 0)); e.preventDefault(); }
-    else if (e.key === "Enter" && !list.hidden && c.active >= 0) { pick(side, c.items[c.active]); e.preventDefault(); }
-    else if (e.key === "Enter" && list.hidden && !$("#explain").disabled) { run(); e.preventDefault(); }
-    else if (e.key === "Escape") c.close();
+  combos[side] = makeCombo({
+    input: $(`#input-${side}`), list: $(`#list-${side}`),
+    text: (u) => u.name,
+    minChars: DEMO ? 0 : MIN_CHARS, debounce: DEMO ? 0 : DEBOUNCE_MS,
+    search: async (text) => {
+      if (DEMO) { const r = matchUsers(state.demo.users.map(summaryOf), text); return { rows: exactFirst(r.users, text), more: r.more, empty: USER_NOT_FOUND }; }
+      const res = await searchUsersExactFirst(state.api, text, searchUsers);
+      return { rows: res.users, more: res.more, empty: USER_NOT_FOUND };
+    },
+    render: renderUser,
+    onPick: (u) => pick(side, u),
+    onClear: () => removeSide(side),
+    onEnter: () => { if (!$("#explain").disabled) run(); },
+    onError: (e) => showError(plainError(e, "The search did not work. If you have been away a while, reload the Salesforce tab and try again."), rawOf(e)),
   });
 }
 
 const summaryOf = (u) => ({ id: u.id, name: u.name, username: u.username, isActive: u.isActive, profile: u.profile || "" });
 
-function highlight(side, i) {
-  const c = combos[side];
-  if (i < 0) return;
-  c.active = i;
-  $$("li[role=option]", c.list).forEach((li, j) => li.setAttribute("aria-selected", String(j === i)));
-  const li = document.getElementById(`${side}-opt-${i}`);
-  if (li) { li.scrollIntoView({ block: "nearest" }); c.input.setAttribute("aria-activedescendant", li.id); }
-}
-
 function pick(side, u, opts = {}) {
   state.sides[side].user = u;
-  combos[side].input.value = u.name;
-  combos[side].close();
   showError("");
   renderChosen(side);
   updateExplain();
-  if (!opts.quiet && side === "a" && !state.sides.b.user) { combos.b.skipOpen = true; combos.b.input.focus(); combos.b.skipOpen = false; }
+  // Focus moved by the page does not open the list (it would push the button down, and closing it on blur would move the button between mousedown and mouseup).
+  if (!opts.quiet && side === "a" && !state.sides.b.user) combos.b.focusQuietly();
 }
 
 function removeSide(side) {
   state.sides[side].user = null;
-  combos[side].input.value = "";
+  combos[side].set(null);
   renderChosen(side);
   updateExplain();
 }
@@ -309,12 +267,16 @@ function renderChosen(side) {
 }
 
 function updateExplain() {
-  $("#explain").disabled = !(state.ctx && state.sides.a.user) || state.busy;
+  // A record typed in the box counts: the run button loads it first.
+  const reason = !state.ctx && !$("#recordInput").value.trim() ? "Choose a record first." : !state.sides.a.user ? "Choose a user first." : "";
+  setDisabledReason($("#explain"), reason);
+  if (state.busy || state.loading) $("#explain").disabled = true; // busy: disabled with no reason (the progress line says what is happening)
 }
 
 for (const side of ["a", "b"]) setupCombo(side);
+updateExplain();
 
-// ---------- explain ----------
+// ---------- find out why ----------
 
 function clearResult() {
   state.result = null;
@@ -324,6 +286,15 @@ function clearResult() {
 
 async function run() {
   if ($("#explain").disabled) return;
+  // A record in the box that is not the one shown: load it first, then run.
+  const typed = $("#recordInput").value.trim();
+  if (typed) {
+    const typedId = recordIdFromUrl(typed);
+    if (!typedId || recordToLoad(typedId, state.ctx?.record?.id)) {
+      if (!(await useRecord(typed))) return;
+      if (!state.ctx || !state.sides.a.user) return;
+    }
+  }
   const picks = [state.sides.a.user, state.sides.b.user].filter(Boolean);
   const token = ++state.run;
   state.busy = true;
@@ -349,7 +320,7 @@ async function run() {
     const plain = unreached
       ? "Could not reach the org. Check your connection, or reload the Salesforce tab and try again."
       : e?.status ? plainError(e, "Could not read from the org. If you have been away a while, reload the Salesforce tab and try again.") : e?.message || "Something went wrong.";
-    const joined = hadResult ? `${plain.replace(/\s*$/, "").replace(/([^.!?])$/, "$1.")} The earlier result was taken away, so it cannot be mistaken for a new one. Click Explain to try again.` : plain;
+    const joined = hadResult ? `${plain.replace(/\s*$/, "").replace(/([^.!?])$/, "$1.")} The earlier result was taken away, so it cannot be mistaken for a new one. Click Find out why to try again.` : plain;
     showError(joined, unreached ? e?.message || String(e) : e?.status ? rawOf(e) : "");
     $("#error").scrollIntoView({ behavior: "smooth", block: "nearest" });
   } finally {
@@ -398,7 +369,7 @@ function personNode(u) {
   return el("div", { class: `panel person ${u.key}` }, nodes);
 }
 
-/** The quiet line shown when the record's sharing facts were kept from an earlier Explain (not read just now). */
+/** The quiet line shown when the record's sharing facts were kept from an earlier run (not read just now). */
 function renderKept() {
   const box = $("#kept");
   box.replaceChildren();
