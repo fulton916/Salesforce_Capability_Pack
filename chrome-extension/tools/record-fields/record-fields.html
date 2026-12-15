@@ -11,7 +11,7 @@
 <link rel="stylesheet" href="record-fields.css">
 </head>
 <body>
-<header class="top">
+<header class="top sticky">
   <h1>All fields of this record</h1>
   <div class="org" id="org">Not connected</div>
   <div class="feedback-links" id="feedback" aria-label="Feedback"></div>
@@ -20,18 +20,18 @@
 <main>
   <section class="panel" id="panelRecord">
     <h2 class="step">The record</h2>
-    <div class="org-only">
-      <label class="pick-label" for="recordInput">Record Id or record address</label>
-      <div class="inputrow">
-        <input type="text" id="recordInput" class="psg-input" autocomplete="off" spellcheck="false" placeholder="Paste a record Id (15 or 18 characters) or the address of a record page">
-        <button id="show" class="primary">Show all fields</button>
-      </div>
-      <p class="hint">Started from a record page, this is filled in for you. Paste a different Id or address to look at another record.</p>
-    </div>
-    <details id="demoHints" open hidden>
-      <summary>Things to try in this demo (made-up data, nothing is read from an org)</summary>
+    <details class="demo-try" id="demoHints" hidden>
+      <summary id="demoTrySummary">Things to try in this demo</summary>
       <ul class="demo-hints" id="demoHintList"></ul>
     </details>
+    <div class="org-only">
+      <label class="pick-label" for="recordInput">Record link or Id</label>
+      <div class="inputrow">
+        <input type="text" id="recordInput" class="psg-input" autocomplete="off" spellcheck="false" placeholder="Paste a record link or Id">
+        <button id="show" class="primary">Show all fields</button>
+      </div>
+      <p class="hint" id="boxHint" hidden></p>
+    </div>
     <div class="actions"><span id="progress" role="status"></span></div>
     <div id="error" class="error" hidden role="alert" tabindex="-1"></div>
   </section>
@@ -70,7 +70,7 @@
       <p class="count" id="count" role="status" aria-live="polite"></p>
       <div class="actions tight">
         <button id="copyAll">Copy the shown fields</button>
-        <button id="csv">Download for Excel</button>
+        <button id="csv">Download CSV</button>
         <span id="copied" role="status" class="copied"></span>
       </div>
       <p class="hint" id="guardNote" role="status"></p>
@@ -88,7 +88,7 @@
     </details>
   </section>
 
-  <p class="footer" id="footer">Read-only: this page only reads from your org and never changes anything. Nothing about the record is saved. Changing values can be turned on in the extension's Settings.</p>
+  <p class="footer" id="footer">Read-only unless you turn on changes in Settings.</p>
 </main>
 <script type="module" src="record-fields.js"></script>
 </body>

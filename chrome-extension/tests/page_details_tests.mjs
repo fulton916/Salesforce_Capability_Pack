@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import path from "node:path";
 
 import { cleanUrl } from "../shared/pageurl.js";
-import { parsePageUrl, setupDisplayName, setupTitleFromTabs, cleanTabTitle, snapshotText, fileName, sandboxNameFromHost, whenText, scrub, scrubNote, objectText, NOTE_REMOVED_TEXT } from "../tools/page-details/page-details-logic.js";
+import { parsePageUrl, setupDisplayName, setupTitleFromTabs, cleanTabTitle, snapshotText, fileName, sandboxNameFromHost, whenText, scrub, scrubNote, objectText, NOTE_REMOVED_TEXT, PRIVACY_TEXT, privacyText, previewLine } from "../tools/page-details/page-details-logic.js";
 import { readIssueSnapshot, readCurrentUser, readPageDetails, orgProblem, failureCause, REQUEST_LIMIT_TEXT } from "../tools/page-details/page-details-read.js";
 import { SfApi } from "../shared/sfconn.js";
 
@@ -587,5 +587,34 @@ ApexExceptionEmail: Apex Exception Email`.split("\n").map((l) => l.split(": "));
     assert.ok(read(ext("shared/tool-list.js")).includes('title: "Page details for a ticket"'));
     assert.ok(js.includes("cleanUrl(tab?.url"));
     assert.ok(!/tab\??\.url\)\}/.test(js));
+  });
+
+  await test("snapshot: the preview line says what will be copied and leaves out what was not read", () => {
+    const d = demo();
+    assert.equal(previewLine({ org: d.org, user: d.user, page: d.page }), "Account record page in Example Co (demo), as Alex Example");
+    assert.equal(previewLine({ org: null, user: d.user, page: d.page }), "Account record page, as Alex Example");
+    assert.equal(previewLine({ org: d.org, user: null, page: { kind: "list", objectLabel: "Contact" } }), "Contact list view in Example Co (demo)");
+    assert.equal(previewLine({ page: { kind: "setup", setupPage: "Users" } }), "Setup page (Users)");
+    assert.equal(previewLine({ page: { kind: "home" } }), "Home page");
+    assert.equal(previewLine({}), "");
+  });
+
+  await test("snapshot: one privacy line, with the note warning added only when it applies", () => {
+    assert.equal(privacyText(false), PRIVACY_TEXT);
+    assert.equal(privacyText(true), `${PRIVACY_TEXT} ${NOTE_REMOVED_TEXT}`);
+    assert.ok(/never your session or cookies/.test(PRIVACY_TEXT) && /own ticket system/.test(PRIVACY_TEXT));
+  });
+
+  await test("snapshot: the page has a heading, one privacy line, the new button name and the shared org line and button reason", () => {
+    const html = read(ext("tools/page-details/page-details.html"));
+    const js = read(ext("tools/page-details/page-details.js"));
+    assert.ok(html.includes("<h2>Details for your ticket</h2>"));
+    assert.ok(html.includes('id="preview"'));
+    assert.ok(html.includes(">Copy for a ticket</button>") && html.includes(">Download (.txt)</button>"));
+    assert.equal((html.match(/class="privacy"/g) || []).length, 1, "one privacy line");
+    assert.ok(!html.includes("note-notice") && !/never included/.test(html));
+    assert.ok(html.includes("Read-only: nothing in Salesforce is changed."));
+    assert.ok(js.includes("setDisabledReason") && js.includes("Reading the page details...") && js.includes("No org connected."));
+    assert.ok(js.includes("showOrg(") && js.includes("showDemoOrg(") && !js.includes('text: "DEMO"'));
   });
 }

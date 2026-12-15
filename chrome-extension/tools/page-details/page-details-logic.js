@@ -232,6 +232,11 @@ export function scrubNote(text) {
 }
 
 export const NOTE_REMOVED_TEXT = "A login session id was removed from your note.";
+export const PRIVACY_TEXT = "Contains your org's details, never your session or cookies. Paste it only into your company's own ticket system.";
+
+/** The one privacy line under the buttons: the fixed sentence, plus the warning when something was taken out of the note. */
+export const privacyText = (noteRemoved) => (noteRemoved ? `${PRIVACY_TEXT} ${NOTE_REMOVED_TEXT}` : PRIVACY_TEXT);
+
 export const HASH_HINT = "This page's address doesn't show which record you were on. Open the record again and use the button from there.";
 
 /** "Account", or "Account Plan (Account_Plan__c)" only when the label and API name differ. */
@@ -239,6 +244,26 @@ export function objectText(pg) {
   const label = pg?.objectLabel, api = pg?.objectApi;
   if (label && api && label !== api) return `${label} (${api})`;
   return label || api || null;
+}
+
+/** One line saying what will be copied, e.g. "Account record page in Example Co, as Alex Example". Parts that were not read are left out;
+ * "" when nothing was read. `s` = {org, user, page}. */
+export function previewLine(s = {}) {
+  const pg = s.page, org = s.org, user = s.user;
+  let what = "";
+  if (pg && pg.kind) {
+    const obj = pg.objectLabel || pg.objectApi;
+    if (pg.kind === "record") what = obj ? `${obj} record page` : "Record page";
+    else if (pg.kind === "list") what = obj ? `${obj} list view` : "List view";
+    else if (pg.kind === "setup") what = pg.setupPage ? `Setup page (${pg.setupPage})` : "Setup page";
+    else what = KIND_TEXT[pg.kind] || KIND_TEXT.other;
+  }
+  const orgName = org && (org.name || org.id);
+  const userName = user && (user.name || user.username);
+  let line = what;
+  if (orgName) line += `${line ? " in " : "Org: "}${orgName}`;
+  if (userName) line += `${line ? ", as " : "You: "}${userName}`;
+  return line;
 }
 
 const show = (v) => (v === null || v === undefined || String(v).trim() === "" ? NONE : String(v));

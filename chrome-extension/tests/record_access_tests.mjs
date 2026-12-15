@@ -10,7 +10,7 @@ import path from "node:path";
 
 import { SfApi, SalesforceError } from "../shared/sfconn.js";
 import { recordIdFromUrl } from "../shared/recordid.js";
-import { looksLikeId, to18, explain, toPlainText, sfLabelFor, causeInfo, owdText, sfLevel, shareLevel, exactFirst, givesText } from "../tools/record-access/record-access-logic.js";
+import { looksLikeId, to18, explain, toPlainText, sfLabelFor, causeInfo, owdText, sfLevel, shareLevel, exactFirst, givesText, recordToLoad } from "../tools/record-access/record-access-logic.js";
 import { checkCriteria } from "../shared/criteria.js";
 import { terrBare, parseSharingRules, openRecalcs, recalcSentence, recalcWhen, recalcsForRoute } from "../tools/record-access/record-access-sharing.js";
 import { parseCriteria, checkRule, neededFields } from "../tools/record-access/record-access-rules.js";
@@ -845,6 +845,7 @@ export async function run(test) {
     assert.ok(!/Access level not read|access level not read/.test(text));
     assert.match(text, /how much access it gives is not known/);
     assert.ok(!/Access level not read/.test(readFileSync(ext("tools/record-access/record-access.js"), "utf-8")));
+    assert.ok(!/openOnFocus: true/.test(readFileSync(ext("tools/record-access/record-access.js"), "utf-8")));
   });
 
   await test("record access: an inactive user is said to be inactive, with no answer from Salesforce", () => {
@@ -2468,6 +2469,8 @@ export async function run(test) {
       n.replaceChildren = (...c) => { n.children = c; n.textContent = ""; };
       n.setAttribute = (k, v) => { n.attrs[k] = v; };
       n.removeAttribute = () => {};
+      n.getAttribute = (k) => n.attrs[k] ?? null;
+      n.after = () => {};
       n.focus = n.select = n.scrollIntoView = () => {};
       n.querySelector = () => mk();
       n.querySelectorAll = () => [];
@@ -2562,12 +2565,12 @@ export async function run(test) {
       assert.equal(nodes["#results"].hidden, true);
       const net = errorText();
       assert.match(net, /Could not reach the org\. Check your connection/);
-      assert.match(net, /cannot be mistaken for a new one\. Click Explain to try again\./);
+      assert.match(net, /cannot be mistaken for a new one\. Click Find out why to try again\./);
       assert.match(net, /Technical details/);
       assert.match(net, /Failed to fetch/, "raw text is under Technical details");
       assert.doesNotMatch(net, /Failed to fetch(?:The|Could)/);
       assert.doesNotMatch(net, /try again\.The/);
-      assert.equal(nodes["#error"].children[0], "Could not reach the org. Check your connection, or reload the Salesforce tab and try again. The earlier result was taken away, so it cannot be mistaken for a new one. Click Explain to try again.");
+      assert.equal(nodes["#error"].children[0], "Could not reach the org. Check your connection, or reload the Salesforce tab and try again. The earlier result was taken away, so it cannot be mistaken for a new one. Click Find out why to try again.");
       // the same failure with nothing on screen has no earlier-result sentence
       await click("#explain"); await idle();
       const net2 = errorText();
@@ -2583,6 +2586,64 @@ export async function run(test) {
     } finally {
       for (const [k, d] of Object.entries(saved)) { if (d) Object.defineProperty(globalThis, k, d); else delete globalThis[k]; }
     }
+  });
+
+  // ---------- the record box, the run button and the page wording (issue 250) ----------
+
+  await test("record access: the run button loads a record typed in the box first, unless it is the one already shown", () => {
+    assert.equal(recordToLoad("", "001000000000001AAA"), null, "an empty box loads nothing");
+    assert.equal(recordToLoad(null, null), null);
+    assert.equal(recordToLoad("001000000000002AAA", "001000000000001AAA"), "001000000000002AAA", "another record is loaded");
+    assert.equal(recordToLoad("001000000000001", "001000000000001AAA"), null, "the 15 and 18 character forms of one Id are the same record");
+    assert.equal(recordToLoad("001000000000001AAA", null), "001000000000001AAA", "no record chosen yet: load it");
+  });
+
+  await test("record access: the page wording (headings, labels, one primary button, footer) and the box behind 'Use a different record'", () => {
+    const html = readFileSync(ext("tools/record-access/record-access.html"), "utf-8");
+    assert.match(html, /<h2 class="step">1\. Choose the record<\/h2>/);
+    assert.match(html, /<h2 class="step">2\. Choose who to look at<\/h2>/);
+    assert.match(html, /No record yet\. Open one in Salesforce and use the menu again, or paste a link or Id below\./);
+    assert.match(html, />Record link or Id<\/label>/);
+    assert.match(html, /placeholder="Paste a record link or Id"/);
+    assert.match(html, /<button id="recordChange" class="link" type="button" aria-expanded="false" aria-controls="recordRow" hidden>Use a different record<\/button>/);
+    assert.match(html, /<button id="recordUse" type="button">Use this record<\/button>/, "the box button is not primary");
+    assert.equal((html.match(/class="primary"/g) || []).length, 1, "one primary button");
+    assert.match(html, /<button id="explain" class="primary" disabled>Find out why<\/button>/);
+    assert.match(html, /Add a second user to see why one can see the record and the other can't\./);
+    assert.match(html, /Read-only: nothing in Salesforce is changed\./);
+    assert.doesNotMatch(html, /to look at a different record|>Explain<|org-only/);
+    // the run button sits below both pickers
+    assert.ok(html.indexOf('id="input-b"') < html.indexOf('id="explain"'));
+    const js = readFileSync(ext("tools/record-access/record-access.js"), "utf-8");
+    // the box is open with no record and behind the link with one; pasting or Enter loads; the link opens it and focuses it
+    assert.match(js, /const showRow = !state\.noOrg && \(!chosen \|\| state\.rowOpen\);/);
+    assert.match(js, /addEventListener\("paste"/);
+    assert.match(js, /\$\("#recordChange"\)\.addEventListener\("click", \(\) => \{\s*state\.rowOpen = true;\s*updateRecordRow\(\);\s*\$\("#recordInput"\)\.focus\(\);/);
+    // run loads a typed record first
+    assert.match(js, /recordToLoad\(typedId, state\.ctx\?\.record\?\.id\)[\s\S]*?await useRecord\(typed\)/);
+    // the disabled button says why
+    assert.match(js, /"Choose a record first\."/);
+    assert.match(js, /"Choose a user first\."/);
+    assert.match(js, /setDisabledReason\(\$\("#explain"\), reason\)/);
+    // the shared org line, user lists and no own copies
+    assert.match(js, /showOrg as drawOrg, showDemoOrg } from "\.\.\/\.\.\/shared\/org-line\.js"/);
+    assert.match(js, /drawOrg\(\$\("#org"\), \{ org: o, host, dev \}\)/);
+    assert.doesNotMatch(js, /function orgKind|"DEMO"/);
+    assert.match(js, /makeCombo\(\{/);
+    assert.match(js, /render: renderUser/);
+    assert.match(js, /empty: USER_NOT_FOUND/);
+    assert.doesNotMatch(js, /No user found\. Try a different/, "the shared list words are used");
+    assert.doesNotMatch(js, /Click Explain|"Explain"/);
+  });
+
+  await test("record access: with no org the first panel says so and the box, pickers and button are hidden", () => {
+    const js = readFileSync(ext("tools/record-access/record-access.js"), "utf-8");
+    assert.match(js, /const NO_ORG = "No org connected\. Open this page from the Salesforce Capability Pack button on a Salesforce tab\."/);
+    assert.match(js, /\$\("#noOrg"\)\.textContent = NO_ORG;\s*\$\("#noOrg"\)\.hidden = false;\s*\$\("#panelUsers"\)\.hidden = true;/);
+    assert.match(js, /\$\("#recordChange"\)\.hidden = state\.noOrg \|\| !chosen;/);
+    const html = readFileSync(ext("tools/record-access/record-access.html"), "utf-8");
+    assert.ok(html.indexOf('id="noOrg"') < html.indexOf('id="panelUsers"'), "the message is in the first panel");
+    assert.match(html, /<section class="panel" id="panelUsers">[\s\S]*?id="explain"/, "the pickers and the button are in the panel that is hidden");
   });
 
   // ---------- which sharing rule? (issue 26) ----------

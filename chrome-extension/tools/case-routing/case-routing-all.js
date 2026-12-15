@@ -3,6 +3,7 @@
 
 import { SfApi, findSession } from "../../shared/sfconn.js";
 import { readOrg } from "../../shared/sfread.js";
+import { showOrg, showDemoOrg } from "../../shared/org-line.js";
 import { startLiveReload } from "../../shared/livereload.js";
 import { issueUrl, FEEDBACK_TOOLS, versionText } from "../../shared/feedback.js";
 import { toCsv } from "../../shared/csv.js";
@@ -49,25 +50,10 @@ const setProgress = (t) => { $("#progress").textContent = t || ""; };
 
 // ---------- connecting ----------
 
-function orgKind(o) {
-  if (o.isSandbox) return ["Sandbox", "sbx"];
-  if (/developer|trial/i.test(o.edition || "")) return [o.edition, "sbx"];
-  return ["Production", "prod"];
-}
-
-function showOrg(o, host, via) {
-  const [kind, cls] = orgKind(o);
-  const parts = [el("strong", { text: o.name || o.id }), " ", el("span", { class: `badge ${cls}`, text: kind })];
-  if (via) parts.push(el("span", { class: "badge demo", text: via }));
-  parts.push(el("span", { class: "host", text: host }));
-  $("#org").replaceChildren(...parts);
-  document.title = `All case routing rules – ${o.name || host}`;
-}
-
 async function connect() {
   let facts;
   if (DEMO) {
-    $("#org").replaceChildren(el("span", { class: "badge demo", text: "DEMO" }), " Made-up sample, no org connected");
+    showDemoOrg($("#org"));
     facts = await (await fetch("../../samples/case_routing_all_demo.json")).json();
     return show(facts);
   }
@@ -84,7 +70,8 @@ async function connect() {
     }
     state.api = new SfApi(session);
     const org = await readOrg(state.api, DEV ? "local dev server" : session.apiHost);
-    showOrg(org, DEV ? "" : session.apiHost, DEV ? "Local dev server" : null);
+    const shown = showOrg($("#org"), { org, host: DEV ? "" : session.apiHost, dev: DEV });
+    document.title = `All case routing rules – ${shown.name || session.apiHost}`;
   } catch (e) {
     $("#org").textContent = `Could not connect${HOST ? " to " + HOST : ""}.`;
     showError(plainError(e, "Could not connect to the org. If you have been away a while, reload the Salesforce tab and try again."), rawOf(e));

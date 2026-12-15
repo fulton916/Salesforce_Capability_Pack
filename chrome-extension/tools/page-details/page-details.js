@@ -4,8 +4,10 @@
 import { SfApi, findSession } from "../../shared/sfconn.js";
 import { readIssueSnapshot } from "./page-details-read.js";
 import { cleanUrl } from "../../shared/pageurl.js";
-import { snapshotText, fileName, parsePageUrl, setupTitleFromTabs, whenText, scrubNote, objectText, NOTE_REMOVED_TEXT, HASH_HINT, KIND_TEXT } from "./page-details-logic.js";
+import { snapshotText, fileName, parsePageUrl, setupTitleFromTabs, whenText, scrubNote, objectText, privacyText, previewLine, HASH_HINT, KIND_TEXT } from "./page-details-logic.js";
 import { startLiveReload } from "../../shared/livereload.js";
+import { setDisabledReason } from "../../shared/button-reason.js";
+import { showOrg, showDemoOrg } from "../../shared/org-line.js";
 import { issueUrl, FEEDBACK_TOOLS, versionText } from "../../shared/feedback.js";
 
 const params = new URLSearchParams(location.search);
@@ -42,8 +44,13 @@ const model = {
   problems: {}, tech: {},
 };
 
-// One plain line near the buttons when something session-like was taken out of the note.
-const updateNoteNotice = () => { $("#note-notice").textContent = scrubNote($("#note").value).removed ? NOTE_REMOVED_TEXT : ""; };
+// The one privacy line near the buttons; it also says so when something session-like was taken out of the note.
+const updatePrivacy = () => { $("#privacy").textContent = privacyText(scrubNote($("#note").value).removed); };
+updatePrivacy();
+
+// Copy says why it is off; Download follows Copy.
+const setReady = (reason) => { setDisabledReason($("#copy"), reason); $("#download").disabled = !!reason; };
+setReady("Reading the page details...");
 
 const textNow = () => snapshotText({
   note: $("#note").value, when: model.when, timeZone: model.timeZone, host: model.host,
@@ -101,8 +108,8 @@ function render() {
 
   $("#areas").replaceChildren(...blocks);
   $("#results").hidden = false;
-  $("#copy").disabled = false;
-  $("#download").disabled = false;
+  $("#preview").textContent = previewLine(model);
+  setReady("");
 }
 
 function applyReads(r, rawUrl) {
@@ -124,7 +131,7 @@ async function readSetupTitle(cleaned) {
 async function start() {
   const rawUrl = cleanUrl(params.get("url") || ""); // cleaned again here, whatever the opener passed
   if (DEMO) {
-    $("#org").replaceChildren(el("span", { class: "badge demo", text: "DEMO" }), " Made-up sample details, no org connected");
+    showDemoOrg($("#org"));
     const res = await fetch("../../samples/page_details_demo.json");
     const d = await res.json();
     model.host = d.host || "";
@@ -140,22 +147,29 @@ async function start() {
       $("#org").textContent = `Connecting to ${HOST}…`;
       session = await findSession(HOST, chrome.cookies);
     } else {
-      $("#org").textContent = "No org connected. Open this page from the Salesforce Capability Pack button on a Salesforce tab.";
+      const msg = "No org connected. Open this page from the Salesforce Capability Pack button on a Salesforce tab.";
+      $("#org").textContent = msg;
+      showError(msg);
+      setReady("No org connected.");
       return;
     }
   } catch (e) {
     $("#org").textContent = `Could not connect${HOST ? " to " + HOST : ""}.`;
+    setReady("Could not connect to the org.");
     showError(e?.status === 401 || /session/i.test(e?.message || "") ? e.message : "Could not connect to the org. If you have been away a while, reload the Salesforce tab and try again.", e?.message);
     return;
   }
   const api = new SfApi(session);
   const host = DEV ? (HOST || "") : (HOST || session.apiHost);
   model.host = host;
-  $("#org").textContent = DEV ? "Local dev server" : host;
+  showOrg($("#org"), { org: null, host, dev: DEV });
   const setup = DEV ? { title: "", raw: "" } : await readSetupTitle(rawUrl);
   applyReads(await readIssueSnapshot(api, { host, url: rawUrl, setupTitle: setup.title }), rawUrl);
   if (setup.raw) model.tech.page = [model.tech.page, setup.raw].filter(Boolean).join("\n");
-  if (model.org) $("#org").textContent = `${model.org.name} (${model.org.kind})`;
+  if (model.org) {
+    const o = model.org;
+    showOrg($("#org"), { org: { name: o.name, id: o.id, edition: o.edition, isSandbox: o.kind === "Sandbox" ? true : o.kind === "Production" ? false : null }, host, dev: DEV });
+  }
   render();
 }
 
@@ -163,10 +177,10 @@ async function start() {
 
 const setStatus = (t) => { $("#status").textContent = t; };
 
-$("#note").addEventListener("input", updateNoteNotice);
+$("#note").addEventListener("input", updatePrivacy);
 
 $("#copy").addEventListener("click", async () => {
-  updateNoteNotice();
+  updatePrivacy();
   try {
     await navigator.clipboard.writeText(textNow());
     setStatus("Copied. Paste it into your ticket.");
@@ -176,7 +190,7 @@ $("#copy").addEventListener("click", async () => {
 });
 
 $("#download").addEventListener("click", () => {
-  updateNoteNotice();
+  updatePrivacy();
   const blob = new Blob([textNow()], { type: "text/plain;charset=utf-8" });
   const a = el("a", { href: URL.createObjectURL(blob), download: fileName(new Date()) });
   document.body.append(a);
@@ -186,7 +200,7 @@ $("#download").addEventListener("click", () => {
   setStatus("Downloaded.");
 });
 
-start().catch((e) => showError("Something went wrong while reading the details.", e?.message || String(e)));
+start().catch((e) => { setReady("The page details could not be read."); showError("Something went wrong while reading the details.", e?.message || String(e)); });
 startLiveReload();
 
 // Header links to GitHub's new-issue form. Only tool, extension version and browser go in the link.

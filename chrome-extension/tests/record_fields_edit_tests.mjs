@@ -519,7 +519,7 @@ export async function run(test) {
     assert.ok(/\$\("#pendingBox"\)\.hidden = !on/.test(edit) && /const on = active\(\) && pending\.size > 0/.test(edit));
     for (const id of ["editNote", "pendingBox", "guardBox", "editStatus"]) assert.match(html, new RegExp(`id="${id}"[^>]*hidden`), `${id} starts hidden`);
     assert.ok(!/class="[^"]*\bmini\b[^"]*"[^>]*>Change</.test(html), "no Change button in the page's own html");
-    assert.match(html, /Changing values can be turned on in the extension's Settings\./, "one quiet line when the switch is off");
+    assert.match(html, /Read-only unless you turn on changes in Settings\./, "one quiet line when the switch is off");
     assert.ok(page.includes("editor.guard(") && (page.match(/editor\.guard\(/g) || []).length >= 4, "Show, Enter, Refresh and the demo hints ask first");
     assert.equal(typeof createEditor, "function");
   });

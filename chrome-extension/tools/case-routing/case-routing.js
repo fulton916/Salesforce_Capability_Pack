@@ -3,6 +3,7 @@
 
 import { SfApi, findSession } from "../../shared/sfconn.js";
 import { readOrg } from "../../shared/sfread.js";
+import { showOrg, showDemoOrg } from "../../shared/org-line.js";
 import { startLiveReload } from "../../shared/livereload.js";
 import { issueUrl, FEEDBACK_TOOLS, versionText } from "../../shared/feedback.js";
 import { explain, toPlainText, formatLocal } from "./case-routing-logic.js";
@@ -37,7 +38,7 @@ function el(tag, attrs = {}, ...children) {
   $("#allLink").href = `case-routing-all.html${carry ? `?${carry}` : ""}`;
 }
 
-const state = { api: null, demo: null, ctx: null, view: null, busy: false, run: 0, flowCache: new Map() };
+const state = { noOrg: false, picking: true, api: null, demo: null, ctx: null, view: null, busy: false, run: 0, flowCache: new Map() };
 
 function showError(msg, raw) {
   const box = $("#error");
@@ -53,24 +54,21 @@ const setProgress = (t) => { $("#progress").textContent = t || ""; };
 
 // ---------- connecting ----------
 
-function orgKind(o) {
-  if (o.isSandbox) return ["Sandbox", "sbx"];
-  if (/developer|trial/i.test(o.edition || "")) return [o.edition, "sbx"];
-  return ["Production", "prod"];
-}
+const NO_ORG = "No org connected. Open this page from the Salesforce Capability Pack button on a Salesforce tab.";
 
-function showOrg(o, host, via) {
-  const [kind, cls] = orgKind(o);
-  const parts = [el("strong", { text: o.name || o.id }), " ", el("span", { class: `badge ${cls}`, text: kind })];
-  if (via) parts.push(el("span", { class: "badge demo", text: via }));
-  parts.push(el("span", { class: "host", text: host }));
-  $("#org").replaceChildren(...parts);
-  document.title = `Why does this case have this owner? – ${o.name || host}`;
+/** Show the box row only when no case is chosen yet (or the person asked for a different one). */
+function setPicking(open, focus) {
+  state.picking = open;
+  $("#caseRow").hidden = state.noOrg || !open;
+  const b = $("#changeCase");
+  b.hidden = state.noOrg || open || !state.ctx;
+  b.setAttribute("aria-expanded", String(open));
+  if (open && focus) $("#caseInput").focus();
 }
 
 async function connect() {
   if (DEMO) {
-    $("#org").replaceChildren(el("span", { class: "badge demo", text: "DEMO" }), " Made-up sample case, no org connected");
+    showDemoOrg($("#org"));
     state.demo = await (await fetch("../../samples/case_routing_demo.json")).json();
     await useCase(state.demo.case.id);
     return;
@@ -83,13 +81,17 @@ async function connect() {
       $("#org").textContent = `Connecting to ${HOST}…`;
       session = await findSession(HOST, chrome.cookies);
     } else {
-      $("#org").textContent = "No org connected. Open this page from the Salesforce Capability Pack button on a Salesforce tab.";
-      $$(".org-only").forEach((n) => (n.hidden = true));
+      $("#org").textContent = NO_ORG;
+      state.noOrg = true;
+      $("#caseCard").textContent = NO_ORG;
+      setPicking(false);
+      $("#caseRow").hidden = true;
       return;
     }
     state.api = new SfApi(session);
     const org = await readOrg(state.api, DEV ? "local dev server" : session.apiHost);
-    showOrg(org, DEV ? "" : session.apiHost, DEV ? "Local dev server" : null);
+    const shown = showOrg($("#org"), { org, host: DEV ? "" : session.apiHost, dev: DEV });
+    document.title = `Why does this case have this owner? – ${shown.name || session.apiHost}`;
   } catch (e) {
     $("#org").textContent = `Could not connect${HOST ? " to " + HOST : ""}.`;
     showError(plainError(e, "Could not connect to the org. If you have been away a while, reload the Salesforce tab and try again."), rawOf(e));
@@ -122,6 +124,7 @@ async function useCase(input) {
     if (token !== state.run) return;
     renderCase();
     $("#caseInput").value = "";
+    setPicking(false);
     const progress = (t) => { if (token === state.run) setProgress(t); };
     setProgress("Reading the owner history, the rules, flows and Omni-Channel…");
     const facts = DEMO ? state.demo : await readCaseRouting(state.api, state.ctx, { cache: state.flowCache, progress });
@@ -130,14 +133,13 @@ async function useCase(input) {
     renderResult();
   } catch (e) {
     clearResult();
-    if (!state.ctx) $("#caseCard").textContent = "The case could not be read.";
     // A plain Error from the reader already has plain words; a Salesforce error (it has a status) goes under Technical details.
     const unreached = !e?.status && /failed to fetch|networkerror|load failed/i.test(e?.message || "");
     const plain = unreached
       ? "Could not reach the org. Check your connection, or reload the Salesforce tab and try again."
       : e?.status ? plainError(e, "Could not read from the org. If you have been away a while, reload the Salesforce tab and try again.") : e?.message || "Something went wrong.";
     showError(plain, unreached ? e?.message || String(e) : e?.status ? rawOf(e) : "");
-    if (!state.ctx && !DEMO) $("#caseInput").focus();
+    if (!state.ctx) { setPicking(true, !DEMO); $("#caseCard").textContent = state.noOrg ? NO_ORG : "The case could not be read."; }
   } finally {
     if (token === state.run) { state.busy = false; setProgress(""); $("#caseUse").disabled = false; }
   }
@@ -151,6 +153,7 @@ function renderCase() {
   );
 }
 
+$("#changeCase").addEventListener("click", () => setPicking(true, true));
 $("#caseUse").addEventListener("click", () => useCase($("#caseInput").value));
 $("#caseInput").addEventListener("keydown", (e) => { if (e.key === "Enter") useCase($("#caseInput").value); });
 
