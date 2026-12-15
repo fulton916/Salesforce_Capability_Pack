@@ -18,12 +18,23 @@ export function el(tag, attrs = {}, ...children) {
   return n;
 }
 
+export const USER_NOT_FOUND = "No user found. Try a different part of the name or username.";
+
+/** The row for a user in a search list: name, "Inactive" tag when the user is inactive, then username and profile. Match with `makeCombo({ render: renderUser })`. */
+export function renderUser(u) {
+  return { main: u.name, tag: u.isActive ? "" : "Inactive", small: [u.username, u.profile].filter(Boolean).join(" · ") };
+}
+
 /**
  * A search box with a list under it, usable with the keyboard (arrows, Enter, Escape).
  * `search(text)` returns {rows, total?, empty?} (or a promise of it); `render(row)` returns {main, small, tag, mono};
  * `text(row)` is what the box shows once a row is chosen. Only the newest search may draw (a late answer is dropped).
+ * `openOnFocus` (default false): the list opens by click, typing, ArrowDown/ArrowUp or Alt+ArrowDown, not by the box getting the focus
+ * (so a page can put the focus in the box on load without a list covering the page). `c.focusQuietly()` focuses without opening.
+ * `emptyHint` is shown when nothing is typed and there are no rows; "No ... found" (`empty`) only after something is typed.
+ * A search result may carry `emptyBlank`: a message that is still shown instead of the hint when nothing is typed.
  */
-export function makeCombo({ input, list, search, render, text = (r) => r.label, onPick, onEnter, onClear, onDirty, minChars = 0, debounce = 0, onError }) {
+export function makeCombo({ input, list, search, render, text = (r) => r.label, onPick, onEnter, onClear, onDirty, minChars = 0, debounce = 0, onError, openOnFocus = false, emptyHint = "Start typing to search." }) {
   const c = { input, list, items: [], active: -1, seq: 0, timer: null, chosen: null };
   const optId = (i) => `${list.id}-opt-${i}`;
 
@@ -36,7 +47,7 @@ export function makeCombo({ input, list, search, render, text = (r) => r.label, 
     input.removeAttribute("aria-activedescendant");
   }
 
-  function draw(res) {
+  function draw(res, typed = "") {
     const rows = res.rows || [];
     c.items = rows;
     c.active = rows.length ? 0 : -1;
@@ -49,7 +60,7 @@ export function makeCombo({ input, list, search, render, text = (r) => r.label, 
       }, el("span", { class: "nm", text: r.main }), r.tag ? el("span", { class: `tag-inactive${r.tagClass ? " " + r.tagClass : ""}`, text: r.tag }) : null,
          r.small ? el("span", { class: `dev ${r.mono ? "api" : "plain"}`, text: r.small }) : null);
     });
-    if (!rows.length) lis.push(el("li", { class: "none", text: res.empty || "Nothing found. Try a different word." }));
+    if (!rows.length) lis.push(el("li", { class: "none", text: typed ? res.empty || "Nothing found. Try a different word." : res.emptyBlank || emptyHint }));
     if (res.more) lis.push(el("li", { class: "none", text: `Showing the first ${rows.length}. Keep typing to narrow the list.` }));
     else if (res.total > rows.length) lis.push(el("li", { class: "none", text: `Showing the first ${rows.length} of ${res.total}. Keep typing to narrow the list.` }));
     list.replaceChildren(...lis);
@@ -100,8 +111,8 @@ export function makeCombo({ input, list, search, render, text = (r) => r.label, 
       try { r = search(typed); } catch (e) { if (mine === c.seq) { message("The search did not work."); onError?.(e); } return; }
       if (r && typeof r.then === "function") {
         message("Loading…");
-        r.then((res) => { if (mine === c.seq) draw(res); }, (e) => { if (mine === c.seq) { message("The search did not work."); onError?.(e); } });
-      } else draw(r);
+        r.then((res) => { if (mine === c.seq) draw(res, typed); }, (e) => { if (mine === c.seq) { message("The search did not work."); onError?.(e); } });
+      } else draw(r, typed);
     };
     if (debounce) { message("Searching…"); c.timer = setTimeout(run, debounce); } else run();
   };
@@ -118,7 +129,10 @@ export function makeCombo({ input, list, search, render, text = (r) => r.label, 
   c.set = (row) => { c.chosen = row || null; input.value = row ? text(row) : ""; onDirty?.(); };
   c.disable = (off, placeholder) => { input.disabled = off; if (placeholder) input.placeholder = placeholder; if (off) c.close(); };
 
-  input.addEventListener("focus", () => { input.select(); c.open(); });
+  /** Focus the box without opening the list. */
+  c.focusQuietly = () => { c.quiet = true; try { input.focus(); } finally { c.quiet = false; } };
+
+  input.addEventListener("focus", () => { input.select(); if (openOnFocus && !c.quiet) c.open(); });
   input.addEventListener("click", () => { if (list.hidden) c.open(); });
   input.addEventListener("input", () => { c.open(); onDirty?.(); });
   input.addEventListener("blur", leave);

@@ -16,8 +16,6 @@ label.kind small { color: var(--muted); }
 .tag-inactive.tag-note { color: var(--muted); background: transparent; border-color: var(--line); }
 .psg-list .dev.api { font: 12px var(--mono); }
 .psg-list li.none { color: var(--muted); cursor: default; }
-.demo-hints { margin: 0; padding-left: 20px; font-size: 14px; }
-.demo-hints li { margin: 4px 0; }
 
 .hero { text-align: left; }
 .headline { font-size: 20px; font-weight: 600; margin: 0; overflow-wrap: anywhere; text-align: left; }
@@ -32,7 +30,7 @@ label.kind small { color: var(--muted); }
 
 /* "Open in Setup": small, quiet links. The card's own link has a line of its own under the title and API name (same place for short and long titles);
    the permission sets a card names are listed once, each with its link after it. */
-.setup-link { font-size: 12px; font-weight: 400; color: var(--muted); text-decoration: underline; }
-.setup-link:hover, .setup-link:focus-visible { color: inherit; }
+.setup-link { display: inline-block; padding: 4px 0; font-size: 14px; font-weight: 400; color: var(--link); text-decoration: underline; text-underline-offset: 2px; }
+.setup-link:hover, .setup-link:focus-visible { color: var(--text); }
 .card .own-link { margin-top: 4px; }
 .card .named { margin-top: 4px; }

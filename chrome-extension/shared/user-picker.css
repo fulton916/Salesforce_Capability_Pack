@@ -2,7 +2,8 @@
    or distribute this software without written permission. */
 /* The user picker and error box styles used by both the User access page and the record-access page.
    pack.css is loaded first; the page's own css comes after. */
-.tag-inactive { color: var(--risk); background: var(--risk-bg); font-size: 12px; line-height: 18px; font-weight: 500; margin-left: 8px; padding: 0 4px; border: 1px solid var(--risk); border-radius: var(--radius); }
+/* neutral information (not an error): muted text on a raised background */
+.tag-inactive { color: var(--muted); background: var(--raised); font-size: 12px; line-height: 18px; font-weight: 500; margin-left: 8px; padding: 0 4px; border: 1px solid var(--line); border-radius: var(--radius); }
 #error details.tech { margin-top: 8px; font-size: 12px; }
 #error details.tech summary { cursor: pointer; }
 #error details.tech div { margin-top: 4px; font-family: var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }

@@ -88,7 +88,7 @@ export function createPermissionPicker(opts) {
       combos.field.disable(state.kind !== "field", "Search for a field of this object");
       opts.onChange();
       showObjectNote();
-      if (state.kind === "field") combos.field.input.focus();
+      if (state.kind === "field") { combos.field.focusQuietly(); combos.field.open(); } // the person just chose the object: show its fields
     },
     onEnter: () => opts.onEnter(),
     onError: fail("The list of objects could not be read."),
@@ -100,7 +100,8 @@ export function createPermissionPicker(opts) {
       const items = await lists.fields(state.object.api);
       const r = asRows(items, typed);
       // Fields that are not listed are not controlled by field permissions.
-      r.empty = typed ? UNLISTED_FIELD_HINT : "No field of this object is controlled by field permissions. Everyone with access to the object sees all of its fields.";
+      r.empty = UNLISTED_FIELD_HINT;
+      r.emptyBlank = "No field of this object is controlled by field permissions. Everyone with access to the object sees all of its fields.";
       return r;
     },
     render: (f) => ({ main: f.label, small: fieldApiShort(f.api, state.object?.api), mono: true }),
