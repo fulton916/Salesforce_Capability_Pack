@@ -4,8 +4,10 @@
 import { SfApi, findSession, useNewestVersion } from "../../shared/sfconn.js";
 import { readOrg } from "../../shared/sfread.js";
 import { searchUsers } from "../../shared/users-read.js";
-import { el, makeCombo } from "../../shared/combo.js";
+import { el, makeCombo, renderUser, USER_NOT_FOUND } from "../../shared/combo.js";
 import { errorWords, connectErrorWords, SessionLookupError, copyWithFallback } from "../../shared/permission-logic.js";
+import { setDisabledReason } from "../../shared/button-reason.js";
+import { showOrg, showDemoOrg } from "../../shared/org-line.js";
 import { startLiveReload } from "../../shared/livereload.js";
 import { issueUrl, FEEDBACK_TOOLS, versionText } from "../../shared/feedback.js";
 import { analyze, copyText, whenStamp, matchList, STATE_WORDS } from "./field-visibility-logic.js";
@@ -44,7 +46,19 @@ const anyDirty = () => combos.user.isDirty() || combos.object.isDirty() || combo
 const rtNeeded = () => !!state.details?.recordTypes.length;
 const ready = () => !!(state.user && state.object && state.field && (!rtNeeded() || state.recordTypeId));
 
-function updateFind() { $("#find").disabled = !ready() || state.busy || anyDirty(); }
+function whyNotReady() {
+  if (state.busy) return "";
+  const missing = [];
+  if (!state.user) missing.push("a user");
+  if (!state.object) missing.push("an object");
+  else if (rtNeeded() && !state.recordTypeId) missing.push("a record type");
+  if (state.object && !state.field) missing.push("a field");
+  else if (!state.object) missing.push("a field");
+  if (missing.length) return `Choose ${missing.length > 1 ? missing.slice(0, -1).join(", ") + " and " + missing[missing.length - 1] : missing[0]} first.`;
+  if (anyDirty()) return "Choose from the lists, not typed text.";
+  return "";
+}
+function updateFind() { setDisabledReason($("#find"), whyNotReady()); if (state.busy) $("#find").disabled = true; } // busy: disabled, no reason (the progress line says what is happening)
 function syncView() { $("#results").hidden = !state.facts || anyDirty(); updateFind(); }
 function clearResult() {
   state.run++;
@@ -56,12 +70,12 @@ function clearResult() {
 
 combos.user = makeCombo({
   input: $("#userInput"), list: $("#userList"), minChars: DEMO ? 0 : MIN_CHARS, debounce: DEMO ? 0 : DEBOUNCE_MS,
-  text: (u) => u.name,
+  text: (u) => u.name, emptyHint: "Type part of a name or username.",
   search: async (typed) => {
     const r = await searchUsers(state.api, typed);
-    return { rows: r.users, more: r.more, empty: "No user found. Try a different part of the name or username." };
+    return { rows: r.users, more: r.more, empty: USER_NOT_FOUND };
   },
-  render: (u) => ({ main: u.name, tag: u.isActive ? "" : "Inactive", small: [u.username, u.profile].filter(Boolean).join(" · ") }),
+  render: renderUser,
   onPick: (u) => { state.user = u; clearResult(); showError(""); updateFind(); },
   onClear: () => { state.user = null; clearResult(); updateFind(); },
   onDirty: () => syncView(),
@@ -118,7 +132,8 @@ async function pickObject(o) {
     } else {
       $("#rtBox").hidden = true;
     }
-    combos.field.input.focus();
+    combos.field.focusQuietly();
+    combos.field.open();
   } catch (e) {
     if (token !== state.objRun) return;
     showError(plainError(e, "Could not read this object. If you have been away a while, reload the Salesforce tab and try again."), rawOf(e));
@@ -197,22 +212,6 @@ $("#find").addEventListener("click", run);
 
 // ---------- connecting ----------
 
-function orgKind(o) {
-  if (o.isSandbox) return ["Sandbox", "sbx"];
-  if (/developer|trial/i.test(o.edition || "")) return [o.edition, "sbx"];
-  return ["Production", "prod"];
-}
-
-function showOrg(o, host, via) {
-  const [kind, cls] = orgKind(o);
-  const parts = [el("strong", { text: o.name || o.id }), " ", el("span", { class: `badge ${cls}`, text: kind })];
-  if (via) parts.push(el("span", { class: "badge demo", text: via }));
-  parts.push(el("span", { class: "host", text: host }));
-  $("#org").replaceChildren(...parts);
-  state.orgName = o.name || host || "";
-  document.title = `Why can't this user see this field? – ${o.name || host}`;
-}
-
 function hideOrgParts() { document.querySelectorAll(".org-only").forEach((n) => (n.hidden = true)); }
 
 async function connect() {
@@ -220,8 +219,9 @@ async function connect() {
     if (DEMO) {
       state.api = createDemoOrg().api;
       state.orgName = "Demo org";
-      $("#org").replaceChildren(el("span", { class: "badge demo", text: "DEMO" }), " Made-up org and users, no org connected");
+      showDemoOrg($("#org"));
       $("#demoHints").hidden = false;
+      $("#demoHintTitle").textContent = `Things to try in this demo (${DEMO_HINTS.length})`;
       $("#demoHintList").replaceChildren(...DEMO_HINTS.map((h) => el("li", { text: h })));
     } else {
       let session;
@@ -238,7 +238,9 @@ async function connect() {
       state.api = new SfApi(session);
       await useNewestVersion(state.api);
       const org = await readOrg(state.api, DEV ? "local dev server" : session.apiHost);
-      showOrg(org, DEV ? "" : session.apiHost, DEV ? "Local dev server" : null);
+      const shown = showOrg($("#org"), { org, host: DEV ? "" : session.apiHost, dev: DEV });
+      state.orgName = shown.name || session.apiHost || "";
+      document.title = `Why can't this user see this field? – ${state.orgName}`;
     }
     state.objects = await readObjects(state.api);
     return true;
@@ -254,7 +256,8 @@ async function connect() {
   }
 }
 
-connect().then((ok) => { if (ok) combos.user.input.focus(); }).catch((e) => showError("Something went wrong while starting.", e?.message || String(e)));
+updateFind(); // say why "Find out why" is off from the first moment
+connect().then((ok) => { if (ok) combos.user.focusQuietly(); }).catch((e) => showError("Something went wrong while starting.", e?.message || String(e)));
 startLiveReload();
 
 {

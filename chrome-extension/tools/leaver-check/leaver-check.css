@@ -4,8 +4,6 @@
 .field { margin: 12px 0; max-width: 560px; }
 .field .combo input { width: 100%; }
 .psg-list li.none { color: var(--muted); cursor: default; }
-.demo-hints { margin: 0; padding-left: 20px; font-size: 14px; }
-.demo-hints li { margin: 4px 0; }
 .hero { text-align: left; border-left: 4px solid var(--line); }
 .hero[data-tone="warn"] { border-left-color: var(--warn); }
 .hero[data-tone="unsure"] { border-left-color: var(--warn); border-left-style: dashed; }

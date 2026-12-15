@@ -19,14 +19,12 @@
 </header>
 
 <main>
-  <section class="panel" id="demoHints" hidden>
-    <h2 class="step">Things to try in this demo</h2>
-    <ul class="demo-hints" id="demoHintList"></ul>
-  </section>
-
   <section class="panel" id="panelUser">
     <h2 class="step">1. Choose the user</h2>
-    <p class="hint org-only">Type part of a name or username.</p>
+    <details class="demo-try" id="demoHints" hidden>
+      <summary id="demoTrySummary">Things to try in this demo</summary>
+      <ul class="demo-hints" id="demoHintList"></ul>
+    </details>
     <div class="field org-only">
       <label class="pick-label" for="userInput">User</label>
       <div class="combo">
@@ -76,7 +74,7 @@
     </div>
 
     <div class="actions org-only">
-      <button id="find" class="primary" disabled>Find where it comes from</button>
+      <button id="find" class="primary" disabled>Find where they get it</button>
       <span id="progress" role="status"></span>
     </div>
     <div id="error" class="error" hidden></div>
@@ -87,7 +85,7 @@
       <p class="headline" id="headline"></p>
       <p class="inactive-note" id="inactiveNote" hidden></p>
       <div class="resultactions">
-        <button id="copy">Copy the answer</button>
+        <button id="copy">Copy for a ticket</button>
         <span id="copied" role="status"></span>
       </div>
       <div id="copyFallback" hidden>
@@ -110,7 +108,7 @@
     </details>
   </section>
 
-  <p class="footer">Read-only: this page only reads from your org and never changes anything. Nothing about the user is saved.</p>
+  <p class="footer">Read-only: nothing in Salesforce is changed.</p>
 </main>
 <script type="module" src="who-grants.js"></script>
 </body>

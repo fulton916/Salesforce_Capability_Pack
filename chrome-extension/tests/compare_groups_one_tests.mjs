@@ -370,10 +370,11 @@ export async function run(test) {
   await test("page: one group or two follow the boxes, focus goes to the button, and emptying a box takes its pick away", () => {
     const js = src("compare-groups.js");
     const html = src("compare-groups.html");
-    assert.ok(/"Show what it gives"/.test(js) && /n === 2 \? "Compare" : "Show what it gives"/.test(js));
+    assert.ok(html.includes(">Show access</button>") && !/Show what it gives/.test(js) && /setDisabledReason\(\$\("#compare"\)/.test(js), "one label, with the reason when off");
     assert.ok(html.includes("Second group (optional, to compare)") && html.includes("Choose a permission set group"));
-    // the main button sits between the first and the second box, so Tab from it reaches the second box
-    assert.ok(html.indexOf('id="input-a"') < html.indexOf('id="compare"') && html.indexOf('id="compare"') < html.indexOf('id="input-b"'));
+    // the main button sits in one actions row under both boxes; a visible Remove B sits under the second box
+    assert.ok(html.indexOf('id="input-b"') < html.indexOf('id="compare"') && /<div class="actions">\s*<button id="compare"/.test(html));
+    assert.ok(html.indexOf('id="input-b"') < html.indexOf('id="removeB"') && /removeB"\)\.addEventListener\("click"[^]*clearSide\("b"\)/.test(js));
     const pick = js.slice(js.indexOf("function pick("), js.indexOf("function renderChosen"));
     assert.ok(/\$\("#compare"\)\.focus\(\)/.test(pick) && !/combos\.b\.input\.focus/.test(pick), "after a pick, focus goes to the main button");
     const blur = js.slice(js.indexOf('input.addEventListener("blur"'), js.indexOf('input.addEventListener("keydown"'));
@@ -459,7 +460,7 @@ export async function run(test) {
     assert.ok(/const live = \(\) => run === state\.run/.test(page));
     assert.ok(/if \(state\.running\) return;/.test(page));
     assert.ok(/if \(!live\(\)\) return; \/\/ a late error/.test(page));
-    assert.ok(/disabled = n === 0 \|\| state\.running/.test(page));
+    assert.ok(/disabled = state\.running/.test(page));
     assert.ok(/if \(state\.running && pickChanged\(before, s\)\) cancelRun\(\)/.test(page));
     assert.ok(/state\.running && pickChanged\(before, state\.sides\[side\]\)/.test(page));
     assert.ok(!/s\.snapshot = await takeSnapshot/.test(page), "the read must not write straight onto the side");

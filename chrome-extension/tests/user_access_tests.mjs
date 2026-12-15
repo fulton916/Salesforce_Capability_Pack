@@ -13,7 +13,7 @@ import { searchUsers } from "../shared/users-read.js";
 import { matchUsers, sfId18 } from "../shared/users-logic.js";
 import { readUserAccess } from "../tools/user-access/user-access-read.js";
 import {
-  compareUsers, validateAccess, toRows, toRowsSingle, toCsv, howText, summarize, SECTION_KEYS, plural, countText, detailText, hasDetails, singleRows, statusText, userCardLines, orgParts,
+  compareUsers, validateAccess, toRows, toRowsSingle, toCsv, howText, summarize, SECTION_KEYS, plural, countText, detailText, hasDetails, singleRows, statusText, userCardLines,
   resolveHierarchy, settingItems, customSettingsLine, valueText, customSettingsSkippedNote, customSettingsFailedNote,
   isSecretLike, looksLikeKey, customSettingsHiddenNote, HIDDEN_TEXT, HIDDEN_NOTE,
 } from "../tools/user-access/user-access-logic.js";
@@ -439,11 +439,34 @@ export async function run(test) {
     assert.deepEqual(say(userCardLines(r2, "role")), ["Ann: no role", "Bob: West"]);
   });
 
-  await test("org header leaves out missing parts instead of printing null", () => {
-    const org = { name: "Acme", isSandbox: true };
-    assert.deepEqual(orgParts(org, "h.example.com", null).map((p) => p.text), ["Acme", "Sandbox", "h.example.com"]);
-    assert.deepEqual(orgParts(org, "", "DEV SERVER").map((p) => p.text), ["Acme", "Sandbox", "DEV SERVER"]);
-    for (const p of orgParts(org, null, undefined)) assert.ok(p && p.text && p.text !== "null");
+  await test("page markup (#248): one-line intro, closed folds, Show access button, mode links, plain labels, shared footer", () => {
+    const html = readFileSync(ext("tools/user-access/user-access.html"), "utf-8");
+    const js = readFileSync(ext("tools/user-access/user-access.js"), "utf-8");
+    assert.match(html, /<h2 class="step">Choose a user<\/h2>/);
+    assert.ok(html.includes("Type part of a name or username. Add a second user to compare the two."));
+    assert.match(html, /<details class="how">\s*<summary>What is covered<\/summary>/);
+    const demoTry = html.match(/<details class="demo-try"[^>]*>[\s\S]*?<\/details>/)[0];
+    assert.ok(!/\sopen[\s>]/.test(demoTry.split(">")[0] + ">"), "the demo fold starts closed");
+    assert.match(demoTry, /Things to try in this demo \((\d+)\)/);
+    assert.equal((demoTry.match(/<li>/g) || []).length, Number(demoTry.match(/demo \((\d+)\)/)[1]), "the count is the number of hints");
+    assert.match(html, /<button id="run" class="primary">Show access<\/button>/);
+    assert.match(html, /<button id="modeOther" class="link">Compare with the same person in another org<\/button>/);
+    assert.match(html, /<button id="modeSame" class="link" hidden>Compare two users in this org<\/button>/);
+    assert.ok(!html.includes('class="seg">\n        <button id="modeSame"'), "no segmented mode switch above the boxes");
+    assert.ok(html.includes('<span id="labelA">User</span>') && html.includes('<span id="labelB">Second user (optional)</span>'));
+    assert.ok(html.includes("matched by their code name (API name); a different label is flagged."));
+    assert.ok(html.includes('<p class="footer">Read-only: nothing in Salesforce is changed.</p>'));
+    assert.match(js, /makeCombo\(\{/);
+    assert.match(js, /render: renderUser/);
+    assert.match(js, /empty: USER_NOT_FOUND/);
+    assert.match(js, /setDisabledReason\(\$\("#run"\), runReason\(\)\)/);
+    assert.match(js, /"Choose a user first\."/);
+    assert.match(js, /"Choose the other org first\."/);
+    assert.match(js, /"Choose from the list, not typed text\."/, "typed text that is not a picked user disables the button with a reason");
+    assert.match(js, /onDirty: \(\) => syncView\(\)/);
+    assert.match(js, /\$\("#results"\)\.hidden = !a \|\| anyDirty\(\)/, "a typed-over box hides the shown result");
+    assert.ok(!/showOrg\(\$|function showOrg\(o, host, via\)/.test(js) && js.includes("showDemoOrg"), "uses the shared org line");
+    assert.ok(!/combos\.[ab]\.input\.focus\(\)|\$\("#input-a"\)\.focus/.test(js), "page focus never opens a list");
   });
 
   // ---- call center and custom settings ----

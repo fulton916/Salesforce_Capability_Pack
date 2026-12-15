@@ -4,7 +4,7 @@
 .vs.single { grid-template-columns: 1fr; }
 .who-line { color: var(--muted); font-size: 14px; }
 .tag-active { color: var(--muted); border: 1px solid var(--line); font-size: 12px; line-height: 18px; font-weight: 500; margin-left: 8px; padding: 0 4px; border-radius: var(--radius); }
-.how { color: var(--muted); font-size: 13px; }
+div.how { color: var(--muted); font-size: 13px; }
 .card .na { color: var(--muted); }
 .card .one { font-weight: 600; }
 .unavail { color: var(--muted); background: var(--warn-bg); border-left: 3px solid var(--warn); border-radius: var(--radius); padding: 8px 12px; margin-bottom: 12px; }
@@ -13,7 +13,7 @@
 .yes { color: var(--good); font-weight: 600; }
 
 /* One fact per line in the detail text (how a permission set is reached, license, muting). */
-.how { white-space: pre-line; }
+div.how, td.how { white-space: pre-line; }
 .chip.u { color: var(--muted); }
 /* "Named differently": a muted plum, apart from the yellow "Different". Tool tokens, toned to the warm palette. */
 :root { --rn-bg: #eee7ef; --rn-text: #5b3a63; --rn-line: #8e6b97; }
@@ -23,7 +23,7 @@
 }
 
 /* The same person in another org */
-.mode { margin: 0 0 12px; }
+.mode { margin: 12px 0 0; }
 .orgpick { border: 1px solid var(--line); border-radius: var(--radius); padding: 12px 16px; margin: 0 0 16px; }
 .orgpick .actions { margin-top: 8px; }
 .orgpick select { min-width: 280px; max-width: 100%; }

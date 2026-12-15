@@ -19,16 +19,15 @@
 </header>
 
 <main>
-  <section class="panel" id="demoHints" hidden>
-    <h2 class="step">Things to try in this demo</h2>
-    <ul class="demo-hints" id="demoHintList"></ul>
-  </section>
-
   <section class="panel" id="panelPermission">
     <h2 class="step">Choose the permission</h2>
     <p class="hint org-only">You get every active user who has it, and how each one gets it.</p>
+    <details class="demo-try" id="demoHints" hidden>
+      <summary id="demoTrySummary">Things to try in this demo</summary>
+      <ul class="demo-hints" id="demoHintList"></ul>
+    </details>
     <div class="quick org-only" id="quickRow" hidden>
-      <span class="pick-label">Often asked about</span>
+      <span class="pick-label">Common permissions</span>
       <div class="note-actions" id="quick"></div>
     </div>
     <fieldset class="kinds org-only" id="kinds">
@@ -131,7 +130,7 @@
     </details>
   </section>
 
-  <p class="footer">Read-only: this page only reads from your org and never changes anything. Nothing about the people is saved.</p>
+  <p class="footer">Read-only: nothing in Salesforce is changed.</p>
 </main>
 <script type="module" src="who-has.js"></script>
 </body>

@@ -90,9 +90,9 @@ summary.button.primary { background: var(--accent); color: var(--accent-text); b
 summary.button.primary:hover { background: var(--muted); border-color: var(--muted); color: var(--panel); }
 summary.button:focus-visible { outline: 2px solid var(--link); outline-offset: 2px; }
 
-/* ---- picking: the main button sits under the first group, so the second box is the next stop for Tab ---- */
-.pickcol { min-width: 0; }
-.pickcol .actions { margin-top: 12px; }
+/* ---- picking: the main button sits under both boxes; "Remove B" sits under the second box ---- */
+.picker { min-width: 0; }
+.remove-b { margin-top: 6px; font-size: 14px; }
 
 /* ---- "Comes from": a quiet second line in a group's cell, or its own column for one group ---- */
 td .from { margin-top: 2px; font-size: 12px; font-weight: 400; color: var(--muted); overflow-wrap: anywhere; font-family: var(--sans); }
@@ -143,6 +143,5 @@ td.from-cell .from-toggle { font: inherit; cursor: pointer; }
 
 /* ---- what to look at: groups, permission sets or profiles ---- */
 .kind { border: 0; margin: 0 0 12px; padding: 0; }
-.kind legend { font-weight: 600; padding: 0; margin-bottom: 6px; }
 .kind label { display: inline-flex; align-items: center; gap: 6px; margin-right: 20px; cursor: pointer; }
 .kind input { margin: 0; }

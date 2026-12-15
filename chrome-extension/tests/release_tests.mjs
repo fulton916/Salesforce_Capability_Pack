@@ -65,7 +65,8 @@ export async function run(test) {
     assert.match(rec, /if \(c\.skipOpen\) \{ c\.skipOpen = false; return; \}/);
     assert.match(rec, /combos\.b\.skipOpen = true; combos\.b\.input\.focus\(\)/);
     const ua = read(ext("tools/user-access/user-access.js"));
-    assert.match(ua, /if \(c\.skipOpen\) \{ c\.skipOpen = false; return; \}/);
-    assert.match(ua, /combos\.b\.skipOpen = !state\.cross\.on/);
+    assert.match(ua, /combos\.a\.focusQuietly\(\)/);
+    assert.match(ua, /combos\.b\.focusQuietly\(\)/);
+    assert.doesNotMatch(ua, /combos\.[ab]\.input\.focus\(/);
   });
 }

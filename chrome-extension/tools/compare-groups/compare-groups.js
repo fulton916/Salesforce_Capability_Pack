@@ -6,11 +6,13 @@ import { readOrg } from "../../shared/sfread.js";
 import { listKind, takeSnapshot, takeKindSnapshot, validateSnapshot } from "./compare-groups-read.js";
 import { kindOf, kindWords, isGroupKind, pageTexts, decorateList } from "./compare-groups-kinds.js";
 import { toCsv } from "../../shared/csv.js";
-import { compareSnapshots, toRows, shownRows, showCounts, narrowOptions, narrowKind, tabCount, showLabel, areaSummary, powerfulAccess, extraOf, cellInfo, mutedIntro, reportModel, summaryInfo, statusText, groupStatus, tabDiffText, changeClearsResults, pickChanged, sameGroupOnBothSides, isHiddenPick, sideNames, connectFailureText, SECTION_TITLES, sectionHelp, areasOf, FLAG_LABELS, HIGH_RISK_DOES, NARROW_WORDS, SHOW_MODES, PART_SETS, PART_SETS_HELP, PART_MUTED } from "./compare-groups-logic.js";
+import { compareSnapshots, toRows, shownRows, showCounts, narrowOptions, narrowKind, tabCount, showLabel, areaSummary, powerfulAccess, extraOf, cellInfo, mutedIntro, reportModel, summaryInfo, statusText, groupStatus, tabDiffText, changeClearsResults, pickChanged, sameGroupOnBothSides, isHiddenPick, isTypedNotPicked, TYPED_NOT_PICKED_REASON, sideNames, connectFailureText, SECTION_TITLES, sectionHelp, areasOf, FLAG_LABELS, HIGH_RISK_DOES, NARROW_WORDS, SHOW_MODES, PART_SETS, PART_SETS_HELP, PART_MUTED } from "./compare-groups-logic.js";
 import { oneGroup, oneSentence, oneAreaSummary, onePowerful, oneShownRows, oneNarrowOptions, oneFromOptions, oneFromName, oneTabCount, oneToRows, oneReportModel, oneUsers, oneSets, oneAreasOf, ONE_TITLES, ONE_HELP, TABS_GIVEN, TABS_HIDDEN } from "./compare-groups-one-logic.js";
 import { sourcesState, sourcesGapLine } from "./compare-groups-sources.js";
 import { buildReport, buildOneReport, reportFileText, REPORT_CSS } from "./compare-groups-report.js";
 import { matchPsgs, searchWords } from "../../shared/pick.js";
+import { showOrg, showDemoOrg } from "../../shared/org-line.js";
+import { setDisabledReason } from "../../shared/button-reason.js";
 import { startLiveReload } from "../../shared/livereload.js";
 import { issueUrl, FEEDBACK_TOOLS, versionText } from "../../shared/feedback.js";
 
@@ -128,26 +130,11 @@ function setProgress(text, fraction = 0) {
 
 // ---------- connecting ----------
 
-function orgKind(o) {
-  if (o.isSandbox) return ["Sandbox", "sbx"]; // "sbx" is only the CSS class
-  if (/developer|trial/i.test(o.edition || "")) return [o.edition, "sbx"]; // e.g. "Developer Edition"
-  return ["Production", "prod"];
-}
-
-function showOrg(o, host, via) {
-  const [kind, cls] = orgKind(o);
-  $("#org").replaceChildren(...[
-    el("strong", { text: o.name || o.id }), " ",
-    el("span", { class: `badge ${cls}`, text: kind }),
-    via ? el("span", { class: "badge demo", text: via }) : null,
-    host ? el("span", { class: "host", text: host }) : null
-  ].filter(Boolean));
-  document.title = `Compare profiles, permission sets or groups – ${o.name || host}`;
-}
-
 async function connect() {
   if (DEMO) {
-    $("#org").replaceChildren(el("span", { class: "badge demo", text: "Demo" }), ` ${T().demoOrg}`);
+    showDemoOrg($("#org"));
+    $("#demoTry").hidden = false;
+    drawDemoHints();
     await loadDemo({ auto: true });
     return;
   }
@@ -167,7 +154,9 @@ async function connect() {
     }
     state.api = new SfApi(session);
     state.org = await readOrg(state.api, DEV ? "local dev server" : session.apiHost);
-    showOrg(state.org, DEV ? "" : session.apiHost, DEV ? "Local dev server" : null);
+    showOrg($("#org"), { org: state.org, host: DEV ? "" : session.apiHost, dev: DEV });
+    const o = state.org, host = session.apiHost;
+    document.title = `Compare profiles, permission sets or groups – ${o.name || host}`;
   } catch (e) {
     $("#org").textContent = "Not connected";
     showError(connectFailureText("connect", e), e.message);
@@ -232,7 +221,7 @@ function setupCombo(side) {
   const c = (combos[side] = { input, list, items: [], active: -1 });
 
   c.open = () => {
-    const chosen = state.psgs.find((p) => p.id === state.sides[side].psgId);
+    const chosen = state.sides[side].psgId ? { label: state.sides[side].label } : null;
     // Text still equal to the chosen group: show the full list so another one can be picked.
     const text = chosen && input.value === chosen.label ? "" : input.value;
     const { items, total } = matchPsgs(state.psgs, text);
@@ -264,13 +253,19 @@ function setupCombo(side) {
     c.open();
   });
   input.addEventListener("click", () => { if (list.hidden) c.open(); });
-  input.addEventListener("input", c.open);
+  input.addEventListener("input", () => {
+    c.open();
+    // Typed text is not a pick: the button says so, and results that no longer match the boxes go (as with a changed pick).
+    if (isTyped(side) && hasResult()) clearResults();
+    updateCompareButton();
+  });
   input.addEventListener("blur", () => {
     c.close();
+    queueMicrotask(updateCompareButton); // after the name is put back below
     // Emptying the box and leaving it takes the pick away (so the second group can be left out again).
     if (!input.value.trim() && state.sides[side].psgId) { clearSide(side); return; }
     // Leaving the box with other text, without picking, puts the chosen group's name back.
-    const chosen = state.psgs.find((p) => p.id === state.sides[side].psgId);
+    const chosen = state.sides[side].psgId ? { label: state.sides[side].label } : null;
     input.value = chosen ? chosen.label : "";
   });
   input.addEventListener("keydown", (e) => {
@@ -334,6 +329,7 @@ function pick(side, p, { quiet = false } = {}) {
   const s = state.sides[side];
   const before = { ...s };
   s.psgId = p.id;
+  s.label = p.label || "";
   s.groupName = p.developerName || p.label || "";
   s.snapshot = p.demo || null; // a new pick means a fresh read (demo: the sample)
   s.fileName = null;
@@ -369,7 +365,7 @@ function renderChosen(side) {
 }
 
 function clearSide(side) {
-  changeSide(side, () => Object.assign(state.sides[side], { snapshot: null, fileName: null, psgId: "", groupName: "" }));
+  changeSide(side, () => Object.assign(state.sides[side], { snapshot: null, fileName: null, psgId: "", label: "", groupName: "" }));
   showError("");
   $(`.snap[data-side="${side}"]`).value = "";
   combos[side].input.value = "";
@@ -385,17 +381,40 @@ function dropHiddenPicks() {
   }
 }
 
-const filledSides = () => ["a", "b"].filter((k) => state.sides[k].snapshot || state.sides[k].psgId);
+/** Is this box holding typed text that is not its picked group? */
+function isTyped(side) {
+  // Compare with the label stored at pick time for this side (two groups can share one id in the samples).
+  return isTypedNotPicked(state.sides[side], combos[side].input.value, state.sides[side].label);
+}
+const anyTyped = () => isTyped("a") || isTyped("b");
+
+// An emptied box (even while still focused) counts as no group chosen.
+const filledSides = () => ["a", "b"].filter((k) => (state.sides[k].snapshot || state.sides[k].psgId) && !isHiddenPick(state.sides[k], combos[k].input.value));
 
 /** The button, its hint and the heading follow what is filled in: one group shows what it gives, two groups compare. */
 function updateCompareButton() {
   const n = filledSides().length;
-  $("#compare").disabled = n === 0 || state.running;
-  $("#compare").textContent = n === 2 ? "Compare" : "Show what it gives";
-  $("#compareHint").hidden = n > 0;
+  // typed text that is not a picked group: disabled, with the reason next to it; no group chosen: the same
+  setDisabledReason($("#compare"), anyTyped() ? TYPED_NOT_PICKED_REASON : n === 0 ? T().chooseFirst : "");
+  if (n > 0 && !anyTyped()) $("#compare").disabled = state.running;
   $("#stepHead").textContent = n === 2 ? T().stepTwo : T().stepOne;
-  $("#pickHint").textContent = n === 2 ? T().hintTwo : T().hintOne;
-  $("#compareHint").textContent = T().chooseFirst;
+  $("#pickHint").textContent = T().hintOne;
+  $("#removeB").hidden = !filledSides().includes("b");
+  $("#removeB").textContent = `Remove ${W().one} B`;
+}
+
+/** The demo help: every line says what this demo's data really does, in the words of the kind on show. */
+function drawDemoHints() {
+  const w = W();
+  const hints = [
+    `Click "Remove ${w.one} B" (or empty box B) to see ${w.one} A on its own.`,
+    `Click a box in "${T().extraTitle}" to see the list behind it.`,
+    "Switch the tabs under the results to see each kind of access, and use \"Powerful only\" to narrow a list.",
+    `Open the items under "${T().riskTitle}"; \"Show more\" lists the rest.`,
+    "Pick another kind at the top (permission sets or profiles), then choose from its sample list.",
+  ];
+  $("#demoHints").replaceChildren(...hints.map((h) => el("li", { text: h })));
+  $("#demoTrySummary").textContent = `Things to try in this demo (${hints.length})`;
 }
 
 /** Put the kind's own words on every static label of the page (the page file holds the group wording). */
@@ -405,6 +424,7 @@ function applyKindTexts() {
   $("#labelB").textContent = t.labelB;
   $("#input-a").placeholder = t.placeholderA;
   $("#input-b").placeholder = t.placeholderB;
+  if (DEMO) drawDemoHints();
   $("#filesSummary").textContent = t.filesSummary;
   $(".snap[data-side=\"a\"]").setAttribute("aria-label", t.fileA);
   $(".snap[data-side=\"b\"]").setAttribute("aria-label", t.fileB);
@@ -432,7 +452,7 @@ function setKind(kind) {
   state.kind = kind;
   cancelRun();
   for (const side of ["a", "b"]) {
-    Object.assign(state.sides[side], { psgId: "", snapshot: null, fileName: null, groupName: "" });
+    Object.assign(state.sides[side], { psgId: "", label: "", snapshot: null, fileName: null, groupName: "" });
     $(`.snap[data-side="${side}"]`).value = "";
     combos[side].input.value = "";
     renderChosen(side);
@@ -467,7 +487,7 @@ for (const input of $$(".snap")) {
         }
         setKind(fileKind);
       }
-      changeSide(side, () => Object.assign(state.sides[side], { snapshot: snap, fileName: file.name, psgId: "", groupName: "" }));
+      changeSide(side, () => Object.assign(state.sides[side], { snapshot: snap, fileName: file.name, psgId: "", label: "", groupName: "" }));
       combos[side].input.value = "";
       showError("");
     } catch (err) {
@@ -572,6 +592,7 @@ async function runCompare() {
 }
 
 $("#compare").addEventListener("click", runCompare);
+$("#removeB").addEventListener("click", () => { clearSide("b"); combos.b.skipOpen = true; combos.b.input.focus(); });
 
 // ---------- results ----------
 

@@ -6,12 +6,14 @@ import { SfApi, findSession, isSalesforceHost, useNewestVersion } from "../../sh
 import { readOrg } from "../../shared/sfread.js";
 import { searchUsers } from "../../shared/users-read.js";
 import { matchUsers } from "../../shared/users-logic.js";
-import { el, makeCombo } from "../../shared/combo.js";
+import { el, makeCombo, renderUser, USER_NOT_FOUND } from "../../shared/combo.js";
 import { createPermissionPicker } from "../../shared/permission-picker.js";
 import {
   analyze, sectionsOf, copyText, copyWithFallback, factsFromModel, whenStamp, setupUrl, PlainError, errorWords, SessionLookupError, connectErrorWords,
 } from "./who-grants-logic.js";
 import { readGrants } from "./who-grants-read.js";
+import { showOrg, showDemoOrg } from "../../shared/org-line.js";
+import { setDisabledReason } from "../../shared/button-reason.js";
 import { startLiveReload } from "../../shared/livereload.js";
 import { issueUrl, FEEDBACK_TOOLS, versionText } from "../../shared/feedback.js";
 
@@ -63,9 +65,9 @@ combos.user = makeCombo({
   text: (u) => u.name,
   search: async (typed) => {
     const r = DEMO ? matchUsers(state.model.users, typed) : await searchUsers(state.api, typed);
-    return { rows: r.users, more: r.more, empty: "No user found. Try a different part of the name or username." };
+    return { rows: r.users, more: r.more, empty: USER_NOT_FOUND };
   },
-  render: (u) => ({ main: u.name, tag: u.isActive ? "" : "Inactive", small: [u.username, u.profile].filter(Boolean).join(" · ") }),
+  render: renderUser,
   onPick: (u) => { state.user = u; clearResult(); showError(""); updateFind(); },
   onClear: () => { state.user = null; clearResult(); updateFind(); },
   onDirty: () => syncView(),
@@ -84,7 +86,7 @@ const picker = createPermissionPicker({
   onError: (message, raw) => showError(message, raw),
   afterUseSystem: () => {
     if (state.user) $("#find").focus();
-    else { combos.user.input.focus(); combos.user.close(); } // focusing the box opens its list; typing opens it again
+    else combos.user.focusQuietly(); // focusing quietly: typing opens the list
   },
 });
 const specNow = () => picker.specNow();
@@ -93,7 +95,15 @@ const specNow = () => picker.specNow();
 const anyDirty = () => combos.user.isDirty() || picker.isDirty();
 
 function updateFind() {
-  $("#find").disabled = !(state.user && specNow()) || state.busy || anyDirty();
+  const spec = specNow();
+  const find = $("#find");
+  let reason = "";
+  if (!state.user && !spec) reason = "Choose a user and a permission first.";
+  else if (!state.user) reason = "Choose a user first.";
+  else if (!spec) reason = "Choose a permission first.";
+  else if (anyDirty()) reason = "Choose from the lists, not typed text.";
+  setDisabledReason(find, reason);
+  if (!reason && state.busy) find.disabled = true;
 }
 
 /** Show the answer only while the boxes match it; Find waits too. Nothing is read again: the facts stay. */
@@ -209,18 +219,8 @@ $("#find").addEventListener("click", run);
 
 // ---------- connecting ----------
 
-function orgKind(o) {
-  if (o.isSandbox) return ["Sandbox", "sbx"];
-  if (/developer|trial/i.test(o.edition || "")) return [o.edition, "sbx"];
-  return ["Production", "prod"];
-}
-
-function showOrg(o, host, via) {
-  const [kind, cls] = orgKind(o);
-  const parts = [el("strong", { text: o.name || o.id }), " ", el("span", { class: `badge ${cls}`, text: kind })];
-  if (via) parts.push(el("span", { class: "badge demo", text: via }));
-  parts.push(el("span", { class: "host", text: host }));
-  $("#org").replaceChildren(...parts);
+function showOrgLine(o, host, dev) {
+  showOrg($("#org"), { org: o, host, dev });
   state.orgName = o.name || host || "";
   document.title = `Where does a user get this permission? – ${o.name || host}`;
 }
@@ -235,8 +235,9 @@ async function connect() {
   if (DEMO) {
     state.model = await (await fetch("../../samples/who_grants_demo.json")).json();
     state.orgName = state.model.org?.name || "Demo org";
-    $("#org").replaceChildren(el("span", { class: "badge demo", text: "DEMO" }), " Made-up org and users, no org connected");
+    showDemoOrg($("#org"));
     $("#demoHints").hidden = false;
+    $("#demoTrySummary").textContent = `Things to try in this demo (${state.model.hints.length})`;
     $("#demoHintList").replaceChildren(...state.model.hints.map((h) => el("li", { text: h })));
     return true;
   }
@@ -255,7 +256,7 @@ async function connect() {
     state.api = new SfApi(session);
     await useNewestVersion(state.api); // this page asks for the org's newest API version (the shared default stays 67.0)
     const org = await readOrg(state.api, DEV ? "local dev server" : session.apiHost);
-    showOrg(org, DEV ? "" : session.apiHost, DEV ? "Local dev server" : null);
+    showOrgLine(org, DEV ? "" : session.apiHost, DEV);
     return true;
   } catch (e) {
     state.api = null; // nothing may use a connection that did not come up
@@ -272,7 +273,8 @@ async function connect() {
 }
 
 picker.showKind();
-connect().then((ok) => { if (ok) combos.user.input.focus(); }).catch((e) => showError("Something went wrong while starting.", e?.message || String(e)));
+updateFind(); // the disabled button says why from the start
+connect().then((ok) => { if (ok) combos.user.focusQuietly(); }).catch((e) => showError("Something went wrong while starting.", e?.message || String(e)));
 startLiveReload();
 
 // Header links to GitHub's new-issue form. Only tool, extension version and browser go in the link.

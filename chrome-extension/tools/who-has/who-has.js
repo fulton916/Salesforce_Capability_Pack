@@ -11,6 +11,8 @@ import {
 } from "./who-has-logic.js";
 import { readOrgGrants } from "./who-has-read.js";
 import { createVirtualList } from "./who-has-list.js";
+import { showOrg, showDemoOrg } from "../../shared/org-line.js";
+import { setDisabledReason } from "../../shared/button-reason.js";
 import { startLiveReload } from "../../shared/livereload.js";
 import { issueUrl, FEEDBACK_TOOLS, versionText } from "../../shared/feedback.js";
 
@@ -68,7 +70,17 @@ const picker = createPermissionPicker({
 const specNow = () => picker.specNow();
 
 function updateFind() {
-  $("#find").disabled = !specNow() || state.busy || picker.isDirty();
+  const find = $("#find");
+  const reason = !specNow() ? "Choose a permission first." : picker.isDirty() ? "Choose from the list, not typed text." : "";
+  setDisabledReason(find, reason);
+  if (!reason && state.busy) find.disabled = true;
+  markQuick();
+}
+
+/** The quick button that matches the chosen system permission shows as selected; a typed-over or other choice clears it. */
+function markQuick() {
+  const chosen = picker.state.kind === "system" && !picker.combos.system.isDirty() ? picker.state.system?.api : null;
+  for (const b of document.querySelectorAll("#quick button")) b.setAttribute("aria-pressed", String(!!chosen && b.dataset.api === chosen));
 }
 
 /** Show the answer only while the boxes match it; Find waits too. Nothing is read again: the facts stay. */
@@ -298,18 +310,8 @@ $("#csv").addEventListener("click", () => {
 
 // ---------- connecting ----------
 
-function orgKind(o) {
-  if (o.isSandbox) return ["Sandbox", "sbx"];
-  if (/developer|trial/i.test(o.edition || "")) return [o.edition, "sbx"];
-  return ["Production", "prod"];
-}
-
-function showOrg(o, host, via) {
-  const [kind, cls] = orgKind(o);
-  const parts = [el("strong", { text: o.name || o.id }), " ", el("span", { class: `badge ${cls}`, text: kind })];
-  if (via) parts.push(el("span", { class: "badge demo", text: via }));
-  parts.push(el("span", { class: "host", text: host }));
-  $("#org").replaceChildren(...parts);
+function showOrgLine(o, host, dev) {
+  showOrg($("#org"), { org: o, host, dev });
   state.orgName = o.name || host || "";
   document.title = `Who has this permission? – ${o.name || host}`;
 }
@@ -325,7 +327,8 @@ async function showQuickPicks() {
   try { items = await picker.lists.system(); } catch { /* no buttons: the search box still works */ }
   const found = QUICK_PICKS.map((q) => items.find((i) => i.api === q.api)).filter(Boolean);
   $("#quickRow").hidden = !found.length;
-  $("#quick").replaceChildren(...found.map((i) => el("button", { type: "button", text: i.label, onclick: () => picker.useSystem(i) })));
+  $("#quick").replaceChildren(...found.map((i) => el("button", { type: "button", text: i.label, "aria-pressed": "false", "data-api": i.api, onclick: () => picker.useSystem(i) })));
+  markQuick();
 }
 
 /** Connect to the org. Returns true when the boxes can be used. */
@@ -333,8 +336,9 @@ async function connect() {
   if (DEMO) {
     state.model = await (await fetch("../../samples/who_has_demo.json")).json();
     state.orgName = state.model.org?.name || "Demo org";
-    $("#org").replaceChildren(el("span", { class: "badge demo", text: "DEMO" }), " Made-up org and users, no org connected");
+    showDemoOrg($("#org"));
     $("#demoHints").hidden = false;
+    $("#demoTrySummary").textContent = `Things to try in this demo (${state.model.hints.length})`;
     $("#demoHintList").replaceChildren(...state.model.hints.map((h) => el("li", { text: h })));
     await showQuickPicks();
     return true;
@@ -354,7 +358,7 @@ async function connect() {
     state.api = new SfApi(session);
     await useNewestVersion(state.api); // this page asks for the org's newest API version (the shared default stays 67.0)
     const org = await readOrg(state.api, DEV ? "local dev server" : session.apiHost);
-    showOrg(org, DEV ? "" : session.apiHost, DEV ? "Local dev server" : null);
+    showOrgLine(org, DEV ? "" : session.apiHost, DEV);
     showQuickPicks();
     return true;
   } catch (e) {
@@ -370,7 +374,8 @@ async function connect() {
 }
 
 picker.showKind();
-connect().then((ok) => { if (ok) picker.combos.system.input.focus(); }).catch((e) => showError("Something went wrong while starting.", e?.message || String(e)));
+updateFind(); // the disabled button says why from the start
+connect().then((ok) => { if (ok) picker.combos.system.focusQuietly(); }).catch((e) => showError("Something went wrong while starting.", e?.message || String(e)));
 startLiveReload();
 
 // Header links to GitHub's new-issue form. Only tool, extension version and browser go in the link.

@@ -492,6 +492,12 @@ export async function run(test) {
     assert.ok(!/\b(005|012|00e|01I|0M0|00h)[A-Za-z0-9]{12}/.test(text), "no Ids");
   });
 
+  await test("field visibility: the disabled button says why from the first load", () => {
+    const js = read(new URL("../tools/field-visibility/field-visibility.js", import.meta.url));
+    assert.ok(/updateFind\(\);[^\n]*\nconnect\(\)\.then/.test(js), "updateFind() runs before connect()");
+    assert.ok(js.includes('"Choose " +') || js.includes("Choose ${missing.length"), "reason text exists");
+  });
+
   await test("field visibility: every demo case in the hints exists and the five causes each come out", async () => {
     assert.ok(DEMO_HINTS.length >= 5);
     const causes = new Set();

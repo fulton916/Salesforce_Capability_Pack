@@ -812,7 +812,7 @@ export async function run(test) {
     assert.match(js, /target: "_blank", rel: "noopener noreferrer", "aria-label": l\.label/);
     assert.ok(/LINK_HOST = !DEMO && HOST && isSalesforceHost\(HOST\)/.test(js), "no links in demo mode, and only for a Salesforce host");
     assert.ok(js.includes("setupUrl(LINK_HOST"), "the address comes from the pure function");
-    assert.ok(/\$\("#find"\)\.disabled = [^;]*anyDirty\(\)/.test(js), "Find is disabled while a box is typed over");
+    assert.ok(/else if \(anyDirty\(\)\) reason = /.test(js) && /setDisabledReason\(find, reason\)/.test(js), "Find is disabled (with a reason) while a box is typed over");
     assert.ok(/\$\("#results"\)\.hidden = !state\.facts \|\| anyDirty\(\)/.test(js));
     assert.ok(/addEventListener\("blur", leave\)/.test(js) && /e\.key === "Escape"\) leave\(\)/.test(js));
     const leave = js.slice(js.indexOf("function leave()"), js.indexOf("c.open = "));
@@ -1700,14 +1700,19 @@ export async function run(test) {
     assert.match(catchPart, /#panelPermission"\)\.hidden = true/);
     assert.match(catchPart, /prepend\(\$\("#error"\)\)/);
     assert.match(catchPart, /return false/);
-    assert.match(js, /connect\(\)\.then\(\(ok\) => \{ if \(ok\) combos\.user\.input\.focus\(\)/);
+    assert.match(js, /connect\(\)\.then\(\(ok\) => \{ if \(ok\) combos\.user\.focusQuietly\(\)/);
     assert.match(html, /id="panelUser"/);
     assert.match(html, /id="panelPermission"/);
     // the error box and its panel are not org-only; every box, the kinds and Find are
     assert.ok(!/id="error"[^>]*org-only|org-only[^>]*id="error"/.test(html));
     for (const id of ["userInput", "systemInput", "find"]) assert.ok(html.indexOf(`id="${id}"`) > 0);
     assert.match(html, /<div class="actions org-only">/);
-    assert.match(html, /<p class="hint org-only">/);
+    assert.ok(!/Type part of a name or username/.test(html), "the placeholder says it; no hint");
+    assert.match(html, /<details class="demo-try" id="demoHints" hidden>/);
+    assert.match(html, /Find where they get it/);
+    assert.match(html, /<p class="footer">Read-only: nothing in Salesforce is changed\.<\/p>/);
+    assert.match(js, /Choose a user and a permission first\./);
+    assert.match(js, /showDemoOrg\(\$\("#org"\)\)/);
   });
 
 

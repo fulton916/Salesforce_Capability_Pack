@@ -18,14 +18,10 @@
 </header>
 
 <main>
-  <section class="panel" id="demoHints" hidden>
-    <h2 class="step">Things to try in this demo</h2>
-    <ul class="demo-hints" id="demoHintList"></ul>
-  </section>
-
   <section class="panel" id="panelUser">
     <h2 class="step">Choose the person who is leaving</h2>
-    <p class="hint org-only">Before you deactivate someone, this lists what stops working and what needs a new owner. It only reads: nothing is changed. Type part of a name or username; inactive users are found too.</p>
+    <p class="hint org-only">Before you deactivate someone, see what stops working and what needs a new owner. Type part of a name or username; inactive users are found too.</p>
+    <details class="demo-try" id="demoHints" hidden><summary id="demoHintTitle">Things to try in this demo</summary><ul class="demo-hints" id="demoHintList"></ul></details>
     <div class="field org-only">
       <label class="pick-label" for="userInput">User</label>
       <div class="combo">
@@ -89,7 +85,7 @@
     </details>
   </section>
 
-  <p class="footer" id="footer">Read-only: this page only reads from your org and never changes anything. Nothing about the user is saved.</p>
+  <p class="footer" id="footer">Read-only: nothing in Salesforce is changed.</p>
 </main>
 <script type="module" src="leaver-check.js"></script>
 </body>

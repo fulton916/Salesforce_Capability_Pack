@@ -537,18 +537,6 @@ export function userCardLines(result, key) {
   return [...lines, ...failed];
 }
 
-/** Header parts for the connected org: [{cls, text}]. Missing values are left out (never "null"). */
-export function orgParts(org, host, via) {
-  const [kind, cls] = org.isSandbox ? ["Sandbox", "sbx"]
-    : /developer|trial/i.test(org.edition || "") ? [org.edition, "sbx"] : ["Production", "prod"];
-  return [
-    { tag: "strong", cls: "", text: org.name || org.id },
-    { tag: "span", cls: `badge ${cls}`, text: kind },
-    via ? { tag: "span", cls: "badge demo", text: via } : null,
-    host ? { tag: "span", cls: "host", text: host } : null,
-  ].filter((p) => p && p.text);
-}
-
 function verdict(counts, names, person = null) {
   let onlyA = 0, onlyB = 0, differ = 0, renamed = 0;
   for (const c of Object.values(counts)) { onlyA += c.onlyA; onlyB += c.onlyB; differ += c.differ; renamed += c.renamed || 0; }

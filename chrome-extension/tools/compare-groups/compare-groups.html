@@ -18,37 +18,38 @@
 
 <main>
   <section class="panel">
-    <fieldset class="kind" id="kindChoice">
-      <legend>What do you want to look at?</legend>
+    <h2 class="step" id="stepHead">Choose a permission set group</h2>
+    <div class="kind" id="kindChoice" role="radiogroup" aria-label="What do you want to look at?">
       <label><input type="radio" name="kind" value="group" checked> Permission set groups</label>
       <label><input type="radio" name="kind" value="permissionSet"> Permission sets</label>
       <label><input type="radio" name="kind" value="profile"> Profiles</label>
-    </fieldset>
-    <h2 class="step" id="stepHead">Choose a permission set group</h2>
+    </div>
     <p class="hint" id="pickHint">Choose one group to see what it gives and which permission set gives each thing. Add a second group to compare the two.</p>
+    <details class="demo-try" id="demoTry" hidden>
+      <summary id="demoTrySummary">Things to try in this demo</summary>
+      <ul class="demo-hints" id="demoHints"></ul>
+    </details>
     <div class="pickers">
-      <div class="pickcol">
-        <div class="picker" data-side="a">
-          <label class="pick-label" for="input-a"><span class="side a">A</span> <span id="labelA">First group</span></label>
-          <div class="combo org-only">
-            <input type="text" id="input-a" class="psg-input" role="combobox" aria-expanded="false" aria-autocomplete="list" aria-controls="list-a" autocomplete="off" placeholder="Start typing a name, e.g. Sales">
-            <ul class="psg-list" id="list-a" role="listbox" hidden></ul>
-          </div>
-          <div class="chosen"></div>
+      <div class="picker" data-side="a">
+        <label class="pick-label" for="input-a"><span class="side a">A</span> <span id="labelA">First group</span></label>
+        <div class="combo org-only">
+          <input type="text" id="input-a" class="psg-input" role="combobox" aria-expanded="false" aria-autocomplete="list" aria-controls="list-a" autocomplete="off" placeholder="Start typing a name, for example Sales">
+          <ul class="psg-list" id="list-a" role="listbox" hidden></ul>
         </div>
-        <div class="actions">
-          <button id="compare" class="primary big" disabled>Show what it gives</button>
-          <span id="compareHint" class="hint">Choose a group first.</span>
-        </div>
+        <div class="chosen"></div>
       </div>
       <div class="picker" data-side="b">
         <label class="pick-label" for="input-b"><span class="side b">B</span> <span id="labelB">Second group (optional, to compare)</span></label>
         <div class="combo org-only">
-          <input type="text" id="input-b" class="psg-input" role="combobox" aria-expanded="false" aria-autocomplete="list" aria-controls="list-b" autocomplete="off" placeholder="Start typing a name, e.g. Service">
+          <input type="text" id="input-b" class="psg-input" role="combobox" aria-expanded="false" aria-autocomplete="list" aria-controls="list-b" autocomplete="off" placeholder="Start typing a name, for example Service">
           <ul class="psg-list" id="list-b" role="listbox" hidden></ul>
         </div>
         <div class="chosen"></div>
+        <button type="button" class="link remove-b" id="removeB" hidden>Remove B</button>
       </div>
+    </div>
+    <div class="actions">
+      <button id="compare" class="primary big" disabled>Show access</button>
     </div>
     <div id="progressBox" class="progress" hidden>
       <div class="pbar"><div class="pfill" id="pfill"></div></div>
@@ -153,7 +154,7 @@
     </details>
   </section>
 
-  <p class="footer">Read-only: this page only reads from your org and never changes anything.</p>
+  <p class="footer">Read-only: nothing in Salesforce is changed.</p>
 </main>
 <div id="reportHost" aria-hidden="true"></div>
 <script type="module" src="compare-groups.js"></script>
