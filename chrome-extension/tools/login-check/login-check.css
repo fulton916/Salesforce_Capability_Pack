@@ -22,7 +22,6 @@
 #copied { color: var(--good); font-size: 14px; }
 #copyFallback { margin-top: 12px; text-align: left; }
 #copyFallback textarea { width: 100%; font: 13px var(--mono); }
-.setup-link { font-size: 14px; }
 .panel h2 { margin-bottom: 4px; }
 .plainlist { list-style: none; padding-left: 12px; margin: 4px 0 12px; font-size: 14px; }
 .filter { display: inline-flex; gap: 6px; align-items: center; margin: 4px 0 8px; }

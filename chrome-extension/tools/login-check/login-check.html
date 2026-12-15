@@ -12,21 +12,20 @@
 <link rel="stylesheet" href="login-check.css">
 </head>
 <body>
-<header class="top">
+<header class="top sticky">
   <h1>Why can't this user log in?</h1>
   <div class="org" id="org">Not connected</div>
   <div class="feedback-links" id="feedback" aria-label="Feedback"></div>
 </header>
 
 <main>
-  <section class="panel" id="demoHints" hidden>
-    <h2 class="step">Things to try in this demo</h2>
-    <ul class="demo-hints" id="demoHintList"></ul>
-  </section>
-
   <section class="panel" id="panelUser">
     <h2 class="step">Choose the user</h2>
     <p class="hint org-only">Type part of a name or username. Inactive users are found too.</p>
+    <details class="demo-try" id="demoHints" hidden>
+      <summary id="demoTrySummary">Things to try in this demo</summary>
+      <ul class="demo-hints" id="demoHintList"></ul>
+    </details>
     <div class="field org-only">
       <label class="pick-label" for="userInput">User</label>
       <div class="combo">
@@ -109,7 +108,7 @@
     </details>
   </section>
 
-  <p class="footer" id="footer">Read-only: this page only reads from your org and never changes anything. Nothing about the user is saved.</p>
+  <p class="footer" id="footer">Read-only unless you turn on changes in Settings.</p>
 </main>
 <script type="module" src="login-check.js"></script>
 </body>

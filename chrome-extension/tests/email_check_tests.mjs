@@ -1472,21 +1472,46 @@ export async function run(test) {
 
   // ---------- the demo hint and the Apex line ----------
 
-  await test("email check: the demo does not say it reads anything, and the Apex line is near the top", () => {
+  await test("email check: one first-screen panel; the scope notes are inside the fold at normal weight; the Apex line is above the button", () => {
     const html = text("tools/email-check/email-check.html");
     const js = text("tools/email-check/email-check.js");
-    assert.ok(html.includes('id="readHint"'));
-    const demoBranch = js.slice(js.indexOf("if (DEMO) {", js.indexOf("async function connect")), js.indexOf("try {", js.indexOf("async function connect")));
-    assert.match(demoBranch, /#readHint"\)\.textContent = "This shows made-up senders\. Nothing is read from an org/);
-    assert.ok(!/reads your/i.test(demoBranch));
-    // the Apex line: the top panel, the line under the headline, and the copy for a ticket
-    assert.ok(html.indexOf('id="apexNote"') < html.indexOf('id="panelRead"'), "in the first panel, above the button");
+    const css = text("tools/email-check/email-check.css");
+    const main = html.slice(html.indexOf("<main>"), html.indexOf('id="results"'));
+    assert.equal((main.match(/<section class="panel"/g) || []).length, 1, "one panel before the results");
+    assert.ok(!html.includes('id="panelAbout"') && !html.includes("What this page checks"));
+    assert.match(html, /<h2 class="step">Find the sender addresses that will be blocked<\/h2>/);
+    const how = html.slice(html.indexOf('<details class="how">'), html.indexOf("</details>", html.indexOf('<details class="how">')));
+    assert.ok(!/<details class="how" open/.test(how) && how.includes("<summary>How this works</summary>"));
+    for (const id of ["checksSetup", "apexNote", "readHint"]) assert.ok(how.includes(`id="${id}"`), `${id} is in the fold`);
+    assert.ok(!html.includes("strong-note") && !css.includes("strong-note"), "the scope notes are not bold");
+    assert.ok(html.indexOf('id="apexNote"') < html.indexOf('id="check"'), "above the button");
     assert.match(js, /\$\("#apexNote"\)\.textContent = APEX_SENTENCE/);
     assert.match(js, /\$\{CHECKS_SETUP_SENTENCE\} \$\{APEX_SENTENCE\}/);
     assert.equal(APEX_SENTENCE, "Emails sent by Apex code are not covered.");
+    assert.ok(html.includes('A big org can take a minute.'));
     const lines = copyText(analyze(demoFacts({ now: NOW }))).split("\n");
     assert.ok(lines.indexOf(APEX_SENTENCE) > 0 && lines.indexOf(APEX_SENTENCE) < 5, "near the top of the copy");
     assert.ok(NOT_COVERED.includes(APEX_SENTENCE), "and still in the full list at the bottom");
+  });
+
+  await test("email check: the demo chooser is in the one panel with plain wording, and the org line is the shared one", () => {
+    const html = text("tools/email-check/email-check.html");
+    const js = text("tools/email-check/email-check.js");
+    assert.ok(html.indexOf('id="demoKind"') > html.indexOf('id="panelRead"') && html.indexOf('id="demoKind"') < html.indexOf('id="check"'));
+    assert.match(html, /<label class="pick-label" for="demoKind">Which made-up org<\/label>/);
+    assert.ok(!html.includes("What could be read") && !html.includes("This is a demo: nothing is read"));
+    assert.equal(DEMO_VARIANTS[0].label, "A normal org");
+    assert.ok(!DEMO_VARIANTS.some((v) => /Every list/.test(v.label)));
+    assert.match(js, /import \{ showOrg, showDemoOrg \} from "\.\.\/\.\.\/shared\/org-line\.js"/);
+    assert.match(js, /showDemoOrg\(\$\("#org"\)\)/);
+    assert.match(js, /showOrg\(\$\("#org"\), \{ org: o, host, dev: DEV \}\)/);
+    assert.ok(!/function orgKind/.test(js), "no page-own orgKind");
+    assert.ok(!js.includes("Made-up org and senders"));
+  });
+
+  await test("email check: the footer is the one shared sentence", () => {
+    const html = text("tools/email-check/email-check.html");
+    assert.match(html, /<p class="footer">Read-only: nothing in Salesforce is changed\.<\/p>/);
   });
 
   // ---------- registration and guards ----------

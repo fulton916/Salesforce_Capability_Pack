@@ -13,7 +13,7 @@
 import { FACTS_SCHEMA } from "./email-check-logic.js";
 
 export const DEMO_VARIANTS = [
-  { id: "all", label: "Every list could be read" },
+  { id: "all", label: "A normal org" },
   { id: "unreadable", label: "The DKIM keys and authorized domains could not be read" },
   { id: "nostatus", label: "The DKIM key Status column is missing in this org" },
 ];

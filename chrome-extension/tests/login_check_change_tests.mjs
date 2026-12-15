@@ -668,10 +668,10 @@ export async function run(test) {
   });
 
   await test("page: the footer says the truth in both states", () => {
-    assert.match(FOOTER_READ_ONLY, /^Read-only: this page only reads/);
+    assert.equal(FOOTER_READ_ONLY, "Read-only unless you turn on changes in Settings.");
     assert.match(FOOTER_CHANGES, /only after a preview and your confirmation/);
     assert.match(FOOTER_CHANGES, /never changes anything else about the user/);
-    assert.match(read("tools", "login-check", "login-check.html"), /id="footer">Read-only:/);
+    assert.match(read("tools", "login-check", "login-check.html"), /id="footer">Read-only unless you turn on changes in Settings\.</);
   });
 
   // ---------- the made-up org of the demo, running the real code ----------

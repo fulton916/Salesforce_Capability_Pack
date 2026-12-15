@@ -10,6 +10,9 @@ import { readLoginFacts } from "./login-check-read.js";
 import { createFixer } from "./login-check-change.js";
 import { STALE_LINE } from "./login-check-change-logic.js";
 import { createDemoOrg } from "./login-check-demo-org.js";
+import { makeCombo, renderUser, USER_NOT_FOUND } from "../../shared/combo.js";
+import { setDisabledReason } from "../../shared/button-reason.js";
+import { showOrg as drawOrg, showDemoOrg } from "../../shared/org-line.js";
 import { startLiveReload } from "../../shared/livereload.js";
 import { issueUrl, FEEDBACK_TOOLS, versionText } from "../../shared/feedback.js";
 
@@ -56,96 +59,30 @@ const setProgress = (t) => { $("#progress").textContent = t || ""; };
 
 // ---------- the user search box ----------
 
-const combo = { items: [], active: -1, seq: 0, timer: null, chosen: null };
 const input = $("#userInput");
-const list = $("#userList");
-const optId = (i) => `userList-opt-${i}`;
-
-function listMessage(msg) {
-  combo.items = [];
-  combo.active = -1;
-  list.replaceChildren(el("li", { class: "none", text: msg }));
-  list.hidden = false;
-  input.setAttribute("aria-expanded", "true");
-  input.removeAttribute("aria-activedescendant");
-}
-function closeList() {
-  clearTimeout(combo.timer);
-  combo.seq++;
-  list.hidden = true;
-  input.setAttribute("aria-expanded", "false");
-  input.removeAttribute("aria-activedescendant");
-}
-function highlight(i) {
-  if (i < 0 || i >= combo.items.length) return;
-  combo.active = i;
-  [...list.querySelectorAll("li[role=option]")].forEach((li, j) => li.setAttribute("aria-selected", String(j === i)));
-  const li = document.getElementById(optId(i));
-  if (li) { li.scrollIntoView({ block: "nearest" }); input.setAttribute("aria-activedescendant", li.id); }
-}
-function drawList(res) {
-  combo.items = res.users;
-  combo.active = res.users.length ? 0 : -1;
-  const lis = res.users.map((u, i) => el("li", {
-    role: "option", id: optId(i), "aria-selected": String(i === combo.active),
-    onmousedown: (e) => { e.preventDefault(); choose(u); }, onmousemove: () => highlight(i),
-  }, el("span", { class: "nm", text: u.name }), u.isActive ? null : el("span", { class: "tag-inactive", text: "Inactive" }),
-  el("span", { class: "dev plain", text: [u.username, u.profile].filter(Boolean).join(" · ") })));
-  if (!res.users.length) lis.push(el("li", { class: "none", text: "No user found. Try a different part of the name or username." }));
-  if (res.more) lis.push(el("li", { class: "none", text: `Showing the first ${res.users.length}. Keep typing to narrow the list.` }));
-  list.replaceChildren(...lis);
-  list.hidden = false;
-  input.setAttribute("aria-expanded", "true");
-  if (combo.active >= 0) input.setAttribute("aria-activedescendant", optId(0));
-}
-function openList() {
-  clearTimeout(combo.timer);
-  const typed = (combo.chosen && input.value === combo.chosen.name ? "" : input.value).trim();
-  const mine = ++combo.seq;
-  if (!DEMO && typed.length < MIN_CHARS) { listMessage(`Type at least ${MIN_CHARS} letters.`); return; }
-  const go = async () => {
-    try {
-      const r = DEMO ? matchUsers(state.demo.users, typed) : await searchUsers(state.api, typed);
-      if (mine === combo.seq) drawList(r);
-    } catch (e) {
-      if (mine !== combo.seq) return;
-      listMessage("The search did not work.");
-      const w = errorWords(e, "The search did not work. If you have been away a while, reload the Salesforce tab and try again.");
-      showError(w.message, w.raw);
-    }
-  };
-  if (DEMO) go(); else { listMessage("Searching…"); combo.timer = setTimeout(go, DEBOUNCE_MS); }
-}
-function choose(u) {
-  combo.chosen = u;
-  input.value = u.name;
-  closeList();
-  state.user = u;
-  state.demoOrg?.viewing(u.id);
-  clearResult();
-  showError("");
-  updateFind();
-}
-const isDirty = () => !!combo.chosen && input.value !== combo.chosen.name;
-input.addEventListener("focus", () => { input.select(); openList(); });
-input.addEventListener("click", () => { if (list.hidden) openList(); });
-input.addEventListener("input", () => { openList(); syncView(); });
-input.addEventListener("blur", () => {
-  closeList();
-  if (combo.chosen && input.value.trim() === "") { combo.chosen = null; state.user = null; clearResult(); }
-  else if (combo.chosen) input.value = combo.chosen.name;
-  syncView();
+const combo = makeCombo({
+  input, list: $("#userList"), minChars: DEMO ? 0 : MIN_CHARS, debounce: DEMO ? 0 : DEBOUNCE_MS,
+  text: (u) => u.name,
+  search: async (typed) => {
+    const r = DEMO ? matchUsers(state.demo.users, typed) : await searchUsers(state.api, typed);
+    return { rows: r.users, more: r.more, empty: USER_NOT_FOUND };
+  },
+  render: renderUser,
+  onPick: (u) => { state.user = u; state.demoOrg?.viewing(u.id); clearResult(); showError(""); updateFind(); },
+  onClear: () => { state.user = null; clearResult(); },
+  onDirty: () => syncView(),
+  onEnter: () => run(),
+  onError: (e) => {
+    const w = errorWords(e, "The search did not work. If you have been away a while, reload the Salesforce tab and try again.");
+    showError(w.message, w.raw);
+  },
 });
-input.addEventListener("keydown", (e) => {
-  if (list.hidden && (e.key === "ArrowDown" || e.key === "ArrowUp")) { openList(); e.preventDefault(); return; }
-  if (e.key === "ArrowDown") { highlight(Math.min(combo.active + 1, combo.items.length - 1)); e.preventDefault(); }
-  else if (e.key === "ArrowUp") { highlight(Math.max(combo.active - 1, 0)); e.preventDefault(); }
-  else if (e.key === "Enter" && !list.hidden && combo.active >= 0) { choose(combo.items[combo.active]); e.preventDefault(); }
-  else if (e.key === "Enter" && list.hidden) { run(); e.preventDefault(); }
-  else if (e.key === "Escape") closeList();
-});
+const isDirty = () => combo.isDirty();
 
-function updateFind() { $("#find").disabled = !state.user || state.busy || state.saving || isDirty(); }
+function updateFind() {
+  setDisabledReason($("#find"), !state.user ? "Choose a user first." : isDirty() ? "Choose a user from the list, not typed text." : "");
+  if (state.busy || state.saving) $("#find").disabled = true; // busy: disabled, no reason (the progress line says what is happening)
+}
 function syncView() { $("#results").hidden = !state.facts || isDirty(); updateFind(); }
 
 // ---------- the answer ----------
@@ -290,18 +227,8 @@ $("#find").addEventListener("click", run);
 
 // ---------- connecting ----------
 
-function orgKind(o) {
-  if (o.isSandbox) return ["Sandbox", "sbx"];
-  if (/developer|trial/i.test(o.edition || "")) return [o.edition, "sbx"];
-  return ["Production", "prod"];
-}
-
-function showOrg(o, host, via) {
-  const [kind, cls] = orgKind(o);
-  const parts = [el("strong", { text: o.name || o.id }), " ", el("span", { class: `badge ${cls}`, text: kind })];
-  if (via) parts.push(el("span", { class: "badge demo", text: via }));
-  parts.push(el("span", { class: "host", text: host }));
-  $("#org").replaceChildren(...parts);
+function showOrg(o, host, dev) {
+  drawOrg($("#org"), { org: o, host, dev });
   state.orgName = o.name || host || "";
   document.title = `Why can't this user log in? – ${o.name || host}`;
 }
@@ -314,8 +241,9 @@ async function connect() {
   if (DEMO) {
     state.demo = demoModel(new Date());
     state.orgName = state.demo.org.name;
-    $("#org").replaceChildren(el("span", { class: "badge demo", text: "DEMO" }), " Made-up org and users, no org connected");
+    showDemoOrg($("#org"));
     $("#demoHints").hidden = false;
+    $("#demoTrySummary").textContent = `Things to try in this demo (${state.demo.hints.length})`;
     $("#demoHintList").replaceChildren(...state.demo.hints.map((h) => el("li", { text: h })));
     state.demoOrg = createDemoOrg(state.demo.facts); // a made-up org in memory: the buttons run the real change code on it
     state.api = state.demoOrg.api;
@@ -336,7 +264,7 @@ async function connect() {
     state.api = new SfApi(session);
     await useNewestVersion(state.api);
     const org = await readOrg(state.api, DEV ? "local dev server" : session.apiHost);
-    showOrg(org, DEV ? "" : session.apiHost, DEV ? "Local dev server" : null);
+    showOrg(org, DEV ? "" : session.apiHost, DEV);
     return true;
   } catch (e) {
     state.api = null;
@@ -350,7 +278,7 @@ async function connect() {
   }
 }
 
-connect().then((ok) => { if (ok) { fixer.init(); input.focus(); } }).catch((e) => showError("Something went wrong while starting.", e?.message || String(e)));
+connect().then((ok) => { if (ok) { fixer.init(); updateFind(); combo.focusQuietly(); } }).catch((e) => showError("Something went wrong while starting.", e?.message || String(e)));
 startLiveReload();
 
 // Header links to GitHub's new-issue form. Only tool, extension version and browser go in the link.

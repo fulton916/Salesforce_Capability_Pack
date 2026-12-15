@@ -21,14 +21,14 @@ export const CHECKING_TEXT = "Checking whether you may do this…";
 export const PREVIEW_TEXT = "Preparing the preview…";
 export const READING_AGAIN_TEXT = "Reading the configuration again…";
 export const BUTTON_TEXT = "Add these people from here";
-export const FOOTER_READ_ONLY = "Read-only: this page only reads from your org and never changes anything. Changes are prepared as text for you to load yourself. Nothing about the users is saved.";
+export const FOOTER_READ_ONLY = "Read-only unless you turn on changes in Settings.";
 export const FOOTER_CHANGES = "This page reads from your org. Because \"Allow changes to Salesforce\" is on in Settings, it can also add the people on the Add list to one configuration, but only after a preview and your confirmation. Move and Remove are only prepared as text for you to load yourself. Nothing about the users is saved here.";
 export const AFTER_ADD_DONE = "The lists on this page were read again, so they show who is in the configuration now.";
 export const AGAIN_TEXT = "Yes, add these people again: they may be added twice";
 export const COMPARED_TEXT = "I compared this Id with the one in Setup";
 export const COMPARE_FIRST_TEXT = "Tick the box that says you compared the configuration Id with Setup first. Nothing was prepared.";
 /** The line about people sent earlier in this visit who are not in the configuration (yet): not offered again, so nobody is added twice. */
-export const HELD_TEXT = (n, pulled) => `${num(n)} ${n === 1 ? "person was" : "people were"} sent earlier in this visit and ${n === 1 ? "is" : "are"} still not shown in the configuration (or the answer was lost), so ${n === 1 ? "this person is" : "they are"} not offered again here: ${n === 1 ? "they" : "they"} may be in the configuration already, and sending again could add ${n === 1 ? "them" : "them"} twice. ${pulled ? "The lists were pulled again since. If you checked in Setup that they are not in it, tick the box to offer them again." : "Click Pull data again to read the org first; after that you can choose to offer them again."}`;
+export const HELD_TEXT = (n, pulled) => `${num(n)} ${n === 1 ? "person was" : "people were"} sent earlier in this visit and ${n === 1 ? "is" : "are"} still not shown in the configuration (or the answer was lost), so ${n === 1 ? "this person is" : "they are"} not offered again here: ${n === 1 ? "they" : "they"} may be in the configuration already, and sending again could add ${n === 1 ? "them" : "them"} twice. ${pulled ? "The lists were read again since. If you checked in Setup that they are not in it, tick the box to offer them again." : "Click Read again to read the org first; after that you can choose to offer them again."}`;
 export const OFFERED_TEXT = (n) => `${num(n)} ${n === 1 ? "person was" : "people were"} sent earlier in this visit and ${n === 1 ? "is" : "are"} offered again because you ticked the box below: ${n === 1 ? "they" : "they"} may be added twice.`;
 export const NEXT_PART_TEXT = (done, total) => `Part ${done} of ${total} is done. The next part is below, with a new preview.`;
 

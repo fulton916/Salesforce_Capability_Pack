@@ -17,23 +17,21 @@
 </header>
 
 <main>
-  <section class="panel" id="panelAbout">
-    <h2>What this page checks</h2>
-    <p>Salesforce no longer sends email from a sender address whose domain is not verified. A blocked email gives no error on screen. This page lists the sender addresses your org uses (org-wide addresses, active users, email alerts and flows), says which of their domains are verified, and names the flows and email alerts that use the ones that are not.</p>
-    <p class="strong-note" id="checksSetup"></p>
-    <p class="strong-note" id="apexNote"></p>
-  </section>
-
-  <section class="panel" id="demoPanel" hidden>
-    <h2 class="step">Made-up org</h2>
-    <p class="hint">This is a demo: nothing is read from an org.</p>
-    <label class="pick-label" for="demoKind">What could be read</label>
-    <select id="demoKind"></select>
-  </section>
-
   <section class="panel" id="panelRead">
-    <h2 class="step">Check the senders</h2>
-    <p class="hint org-only" id="readHint">This reads your DKIM keys, authorized domains, org-wide addresses, active users, email alerts and the contents of every active flow. A big org can take a minute. Nothing is changed in the org.</p>
+    <h2 class="step">Find the sender addresses that will be blocked</h2>
+    <p>Salesforce stops sending from an address whose domain is not verified, without any error on screen.</p>
+    <details class="how">
+      <summary>How this works</summary>
+      <p>This page lists the sender addresses your org uses (org-wide addresses, active users, email alerts and flows), says which of their domains are verified, and names the flows and email alerts that use the ones that are not.</p>
+      <p id="readHint">It reads your DKIM keys, authorized domains, org-wide addresses, active users, email alerts and the contents of every active flow. Nothing is changed in the org.</p>
+      <p id="checksSetup"></p>
+      <p id="apexNote"></p>
+    </details>
+    <div class="field" id="demoPanel" hidden>
+      <label class="pick-label" for="demoKind">Which made-up org</label>
+      <select id="demoKind"></select>
+    </div>
+    <p class="hint org-only" id="bigOrgHint">A big org can take a minute.</p>
     <div class="actions org-only">
       <button id="check" class="primary" disabled>Check the senders</button>
       <button id="stop" hidden>Stop</button>
@@ -120,7 +118,7 @@
     </details>
   </section>
 
-  <p class="footer">Read-only: this page only reads from your org and never changes anything. Nothing it reads is saved.</p>
+  <p class="footer">Read-only: nothing in Salesforce is changed.</p>
 </main>
 <script type="module" src="email-check.js"></script>
 </body>

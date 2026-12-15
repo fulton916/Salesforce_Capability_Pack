@@ -113,7 +113,7 @@ export async function run(test) {
 
   await test("gap: the page keeps the list only through holdNoConfig, in both reads, shows the reason in its place, and draws the notes beside the files", () => {
     const src = read("tools/eac/eac.js");
-    assert.equal((src.match(/\.\.\.keptNoConfig\(built\)/g) || []).length, 2, "after Pull data and after a save");
+    assert.equal((src.match(/\.\.\.keptNoConfig\(built\)/g) || []).length, 2, "after Read the users and after a save");
     assert.match(src, /eac\.noConfigWhy \|\| eac\.accessNote/);
     assert.match(src, /eacSummaryLine\(c, \{ statusesRead: eac\.statusesRead, missing \}\)/);
     assert.match(src, /groupGapNote\(missing\)/);

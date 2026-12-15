@@ -43,7 +43,7 @@ export async function run(test) {
     assert.equal(plan.heldBack, true);
   });
 
-  await test("held: with the tick (after Pull data again) they are offered again; without it, never", () => {
+  await test("held: with the tick (after Read again) they are offered again; without it, never", () => {
     const make = () => planChange({ action: "add", targetId: CONF, entries: [1, 2].map(entry), rows: [], configs: [] });
     const isHeld = (conf, user) => user === U(2);
     const a = make(); holdBack(a, isHeld, { again: true });
@@ -65,8 +65,10 @@ export async function run(test) {
   await test("held: the words say why, what to do and that they may be added twice", () => {
     assert.match(HELD_TEXT(2, false), /2 people/);
     assert.match(HELD_TEXT(1, false), /1 person was/);
-    assert.match(HELD_TEXT(2, false), /Pull data again/);
+    assert.match(HELD_TEXT(2, false), /Read again/);
     assert.match(HELD_TEXT(2, true), /tick/i);
+    assert.match(HELD_TEXT(2, true), /read again since/);
+    assert.doesNotMatch(HELD_TEXT(2, true), /pulled/);
     assert.equal(AGAIN_TEXT, "Yes, add these people again: they may be added twice");
   });
 

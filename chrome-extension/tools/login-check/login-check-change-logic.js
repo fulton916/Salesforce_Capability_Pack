@@ -14,7 +14,7 @@ export const FIXES = Object.freeze([
 
 const LOGIN_ID = /^0Yw[A-Za-z0-9]{12}(?:[A-Za-z0-9]{3})?$/;
 export const SETTINGS_LINE = "To unfreeze or unlock a user from this page, turn on \"Allow changes to Salesforce\" in the extension's Settings.";
-export const FOOTER_READ_ONLY = "Read-only: this page only reads from your org and never changes anything. Nothing about the user is saved.";
+export const FOOTER_READ_ONLY = "Read-only unless you turn on changes in Settings.";
 export const FOOTER_CHANGES = "This page reads from your org. Because \"Allow changes to Salesforce\" is on in Settings, it can also unfreeze or unlock the user you looked up, but only after a preview and your confirmation. It never changes anything else about the user. Nothing about the user is saved here.";
 export const CHECKING_TEXT = "Checking whether you may do this…";
 export const PREVIEW_TEXT = "Preparing the preview…";
