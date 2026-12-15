@@ -653,6 +653,6 @@ export async function run(test) {
     assert.match(READ_ONLY_NOTE, /Move and Remove are never done from here/);
     assert.ok(read("tools/eac/eac.html").includes(FOOTER_READ_ONLY), "the page starts with the read-only footer (the switch is read after it loads)");
     assert.match(read("settings.html"), /Einstein Activity Capture \(email and calendar\) \(its Add list can put people into one email and calendar configuration, at most 200 at a time; it never moves or removes anyone, and this has not been tried in a real org yet\)/);
-    assert.match(read("shared/tool-list.js"), /add users to a configuration from the page when changes are allowed/);
+    assert.match(read("shared/tool-list.js"), /See who is connected to email and calendar sync, and add people\./);
   });
 }

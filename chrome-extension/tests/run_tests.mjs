@@ -1483,7 +1483,7 @@ await test("layout: every tool folder has its page, and the manifest and menu po
   assert.ok(files.includes(manifest.action.default_popup));
   const list = readFileSync(path.join(extRoot, "shared/tool-list.js"), "utf-8");
   const pages = [...list.matchAll(/page: "([^"]+)"/g)].map((m) => m[1]);
-  const ids = [...list.matchAll(/id: "([^"]+)"/g)].map((m) => m[1]);
+  const ids = [...list.matchAll(/id: "([^"]+)",\s*\n\s*page: /g)].map((m) => m[1]);
   assert.deepEqual(ids, tools, "tool ids are the folder names, in menu order");
   assert.equal(pages.length, tools.length);
   assert.ok(!/page: "/.test(readFileSync(path.join(extRoot, "menu.js"), "utf-8")), "menu.js keeps no tool list of its own");

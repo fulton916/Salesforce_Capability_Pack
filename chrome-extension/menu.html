@@ -8,36 +8,50 @@
 <link rel="stylesheet" href="shared/pack.css">
 <style>
   body { width: 320px; padding: 16px; }
-  .popup-title { padding-bottom: 8px; border-bottom: 2px solid var(--rule); }
-  .host { font: 12px/16px var(--mono); color: var(--muted); word-break: break-all; margin: 8px 0 12px; }
-  #menu, #menu-dev { display: flex; flex-direction: column; gap: 0; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); }
-  #menu[hidden], #menu-dev[hidden], .group[hidden] { display: none; }
+  .title-row { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 2px 12px; padding-bottom: 8px; border-bottom: 2px solid var(--rule); }
+  .title-row .popup-title { margin: 0; }
+  #settings { font-size: 12px; line-height: 16px; }
+  #state { margin-top: 8px; }
+  #state.notice { padding: 8px 12px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); font-size: 13px; line-height: 18px; }
+  .host { font: 12px/16px var(--mono); color: var(--muted); word-break: break-all; margin: 2px 0 8px; }
+  #filter { width: 100%; margin: 4px 0 4px; }
+  .empty { margin: 12px 0 0; font-size: 13px; color: var(--muted); }
+  .hint { margin: 12px 0 0; font-size: 13px; }
+  .list { display: flex; flex-direction: column; gap: 0; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); overflow: hidden; }
+  .list[hidden], .group[hidden] { display: none; }
   .group { margin: 12px 0 4px; font-size: 12px; line-height: 16px; font-weight: 600; color: var(--muted); text-transform: none; }
-  #menu button, #menu-dev button { width: 100%; text-align: left; padding: 8px 12px; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; background: var(--panel); }
-  #menu button:first-child, #menu-dev button:first-child { border-radius: var(--radius) var(--radius) 0 0; }
-  #menu button:last-child, #menu-dev button:last-child { border-bottom: 0; border-radius: 0 0 var(--radius) var(--radius); }
-  #menu button:hover:not(:disabled), #menu-dev button:hover:not(:disabled) { background: var(--raised); }
-  #menu .tool-title, #menu-dev .tool-title { display: block; font-size: 14px; line-height: 20px; font-weight: 600; }
-  #menu .tool-desc, #menu-dev .tool-desc { display: block; font-size: 12px; line-height: 16px; color: var(--muted); }
+  .list button { width: 100%; text-align: left; padding: 6px 12px; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; background: var(--panel); }
+  .list button:last-child { border-bottom: 0; }
+  .list button:hover:not(:disabled) { background: var(--raised); }
+  .list button:focus-visible { outline-offset: -2px; }
+  .list .tool-title { display: block; font-size: 14px; line-height: 20px; font-weight: 600; }
+  .list .tool-desc { display: block; font-size: 12px; line-height: 16px; color: var(--muted); }
+  .list button:disabled .tool-title { font-weight: 500; }
+  #dev-details { margin-top: 12px; }
+  #dev-details summary { font-size: 12px; line-height: 16px; font-weight: 600; color: var(--muted); cursor: pointer; margin-bottom: 4px; }
   .footer { margin-top: 16px; text-align: left; font-size: 12px; color: var(--muted); }
   .footer a { color: var(--link); text-decoration: none; }
   .footer a:hover, .footer a:focus-visible { text-decoration: underline; }
-  #version { font-family: var(--mono); }
+  #version { font-family: var(--mono); color: var(--disabled-text); }
 </style>
 </head>
 <body>
-  <h1 class="popup-title">Salesforce Capability Pack</h1>
+  <div class="title-row">
+    <h1 class="popup-title">Salesforce Capability Pack</h1>
+    <button type="button" class="link" id="settings">Choose which tools show</button>
+  </div>
   <div id="state">Looking for a Salesforce tab…</div>
   <div class="host" id="host"></div>
+  <input type="search" id="filter" placeholder="Find a tool" aria-label="Find a tool" autocomplete="off" hidden>
   <div id="menu"></div>
-  <h2 class="group" id="dev-heading" hidden>Developer tools</h2>
-  <div id="menu-dev" hidden></div>
+  <details id="dev-details" hidden>
+    <summary id="dev-summary">Developer tools</summary>
+    <div class="list" id="menu-dev"></div>
+  </details>
   <div class="footer">
     <a id="report-bug" href="#">Report a bug</a>
     <span aria-hidden="true">·</span>
     <a id="suggest" href="#">Suggest an improvement</a>
-    <span aria-hidden="true">·</span>
-    <a id="settings" href="settings.html">Settings</a>
     <span aria-hidden="true">·</span>
     <span id="version"></span>
   </div>

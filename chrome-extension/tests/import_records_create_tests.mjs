@@ -269,7 +269,7 @@ export async function run(test) {
     assert.ok(/Salesforce's assignment rules do not run/.test(page) && /owned by \$\{who\}/.test(page));
     assert.ok(/newIdCell/.test(page) && /rel: "noopener noreferrer"/.test(page));
     assert.ok(!/innerHTML/.test(page));
-    assert.match(TOOLS.find((x) => x.id === "import-records").description, /create new ones/i);
+    assert.match(TOOLS.find((x) => x.id === "import-records").description, /update or create records/i);
     assert.ok(/\.filter\(\(o\) => \(creating\(\) \? o\.createable : o\.updateable\)/.test(page));
   });
 

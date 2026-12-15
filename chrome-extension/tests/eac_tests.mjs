@@ -635,8 +635,9 @@ export async function run(test) {
     assert.match(page, /<label for="eacConfig">Configuration<\/label>/);
     assert.ok(/^<!doctype html>\r?\n<!-- Copyright \(c\) 2026 Sean R Fulton\./.test(page));
     const tools = TOOLS.filter((t) => t.group !== "developer").map((t) => t.id); // the main group
-    assert.equal(tools.indexOf("eac"), tools.length - 3, "eac is third from the bottom of the main tools");
-    assert.deepEqual(tools.slice(-4), ["case-routing", "eac", "page-details", "error-tracer"]);
+    assert.equal(tools.indexOf("eac"), tools.length - 1, "eac is the last of the main tools");
+    assert.equal(TOOLS.find((t) => t.id === "eac").section, "setup", "in the Records, fields and setup section");
+    assert.deepEqual(tools.slice(-3), ["audit-trail", "hierarchy", "eac"]);
     assert.match(page, /<button id="eacLoad" class="primary">Pull data<\/button>/);
     assert.ok(!page.includes("Show everyone"));
     assert.match(page, /<p class="hint">Click Pull data first\. Then choose one configuration, filter or search the lists, and download them for Excel\./);

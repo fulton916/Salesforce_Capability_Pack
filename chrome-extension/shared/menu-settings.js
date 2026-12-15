@@ -77,6 +77,51 @@ export function menuSections(tools, hidden, order, showDeveloper = false) {
   return { main, developer, none: shown.length === 0, showDeveloperHeading: developer.length > 0 };
 }
 
+// The shown main tools, in the person's order, split under the section headings: a list of
+// { id, label, tools }. Headings are drawn only when each section's tools sit next to each other in that order
+// (always so in the default order). If the saved order mixes sections (or a tool has no known section), the
+// answer is one group with no label (`id` and `label` null): a flat list, still in the person's order. Pure.
+export function menuGroups(tools, sections) {
+  const list = Array.isArray(tools) ? tools : [];
+  if (list.length === 0) return [];
+  const known = new Map((Array.isArray(sections) ? sections : []).map((s) => [s.id, s]));
+  const flat = [{ id: null, label: null, tools: [...list] }];
+  const groups = [];
+  const closed = new Set();
+  for (const tool of list) {
+    const sec = known.get(tool?.section);
+    if (!sec) return flat;
+    const last = groups[groups.length - 1];
+    if (last && last.id === sec.id) { last.tools.push(tool); continue; }
+    if (closed.has(sec.id)) return flat; // the section came back after another one: mixed
+    if (last) closed.add(last.id);
+    groups.push({ id: sec.id, label: sec.label, tools: [tool] });
+  }
+  return groups;
+}
+
+// The tools that match what was typed in the menu's filter box. Case does not matter, and every word typed has
+// to be found in the title, the description or the keywords (not the section labels: "field" would bring up a whole section). Nothing typed = all of them. Pure.
+export function filterTools(tools, text) {
+  const list = Array.isArray(tools) ? tools : [];
+  const words = String(text ?? "").toLowerCase().split(/\s+/).filter(Boolean);
+  if (words.length === 0) return [...list];
+  return list.filter((t) => {
+    const hay = [t.title, t.description, t.keywords].filter((x) => typeof x === "string").join(" ").toLowerCase();
+    return words.every((w) => hay.includes(w));
+  });
+}
+
+// The menu's demo (menu.html?demo=1), for looking at it in a normal browser tab. It exists only outside the
+// extension: when `runtimeId` (chrome.runtime.id) is set, or could not be read, every demo parameter is ignored
+// and this gives null. Otherwise: &page=home pretends a page that is not a record, &devtools=1 shows the
+// developer tools, &off=1 pretends the tab is not Salesforce. Pure.
+export function demoOptions(search, runtimeId) {
+  const params = new URLSearchParams(search || "");
+  if (runtimeId || params.get("demo") !== "1") return null;
+  return { home: params.get("page") === "home", devtools: params.get("devtools") === "1", off: params.get("off") === "1" };
+}
+
 // What the Settings page draws. The developer section exists only if the list has a developer tool; its tool
 // rows are listed only while the switch is on. Ids are in the saved order. Pure.
 export function settingsSections(tools, order, showDeveloper = false) {

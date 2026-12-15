@@ -1716,7 +1716,7 @@ ${x.meta.hay}`;
     const t = TOOLS.find((x) => x.id === "audit-trail");
     assert.equal(t.page, "tools/audit-trail/audit-trail.html");
     assert.equal(t.title, "Search the Setup Audit Trail");
-    assert.equal(t.description, "Find who changed what in Setup, without downloading a file");
+    assert.equal(t.description, "Find who changed what in Setup, without downloading a file.");
     assert.equal(FEEDBACK_TOOLS.audit, "Search the Setup Audit Trail (extension)");
     for (const f of ["bug.yml", "enhancement.yml"]) {
       const y = read(path.join(here, "../..", ".github/ISSUE_TEMPLATE", f)).replace(/\r\n/g, "\n");

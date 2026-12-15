@@ -76,3 +76,19 @@ the same change.
 - Deferred because: tool files are out of #246's scope.
 - Belongs to: #251
 - Added by: #246 project manager
+
+### Docs for the new toolbar menu (#247)
+- Date: 2026-12-15
+- File(s): chrome-extension/README.md ("Choose which tools show in the menu"), chrome-extension/docs/tools/files.md (the `shared/tool-list.js`, `shared/menu-settings.js` and `menu.js` lines), chrome-extension/CLAUDE.md ("Adding a tool", item 1)
+- Change: README: Settings opens from the "Choose which tools show" button at the top of the menu, next to the title (no longer a link at the bottom). The default order is now three sections: Who can see or do what (Why can a user see this record?, Where does a user get this permission?, Why can't this user see this field?, Who has this permission?, User access summary and comparison, Compare profiles, permission sets or groups, Why can't this user log in?), Problems and tickets (What broke since yesterday?, Error Tracer: read a debug log, Why does this case have this owner?, Will this email be delivered?, What breaks if this person leaves?, Did everything reach production?, Page details for a ticket), and Records, fields and setup (All fields of this record, Where is it used?, Field list for Excel, Search the Setup Audit Trail, Territory & role hierarchy, Einstein Activity Capture (email and calendar)); developer tools last. Describe the menu: a "Find a tool" box on a Salesforce tab (Enter opens the only match), section headings (only while each section's tools stay together in your order), one-line descriptions, developer tools in a closed "Developer tools (N)" fold, and on other tabs "Open a Salesforce page, then click this icon again." with titles only. files.md: tool-list.js exports `SECTIONS`, each main tool has a `section` and optional `keywords`, descriptions 12 words or fewer, order no longer "Page details and Error Tracer last"; menu-settings.js has pure `menuGroups`, `filterTools`, `demoOptions`; menu.js has the title-row Settings button, filter, headings, developer fold and the `menu.html?demo=1` demo (`&page=home`, `&devtools=1`, `&off=1`; ignored inside the extension). CLAUDE.md "Adding a tool" item 1: give a main tool a `section` from `SECTIONS`, a description of 12 words or fewer, and optional `keywords`.
+- Deferred because: docs and READMEs are out of #247's scope.
+- Belongs to: a tiny docs PR after #247 merges
+- Added by: #247 project manager
+
+### Error Tracer menu title in question style (#247)
+- Date: 2026-12-15
+- File(s): chrome-extension/shared/tool-list.js (title), shared/feedback.js (FEEDBACK_TOOLS label), .github/ISSUE_TEMPLATE/bug.yml and enhancement.yml, README.md, chrome-extension/README.md, root CLAUDE.md, chrome-extension/CLAUDE.md, tools/error-tracer/error-tracer.html if it repeats the title
+- Change: the review (#245, finding 9) suggests renaming "Error Tracer: read a debug log" to a plain question, for example "Why did this fail? Read a debug log". All six places that name it change together (the test "tool list: every tool is named ..." checks them).
+- Deferred because: the title change reaches files outside #247's scope; the group headings from #247 cover the mixed title styles meanwhile.
+- Belongs to: #252 (error-tracer page) or a small PR of its own
+- Added by: #247 project manager
