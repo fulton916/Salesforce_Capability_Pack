@@ -612,4 +612,23 @@ export async function run(test) {
     assert.ok(/td\.from-cell \.from-label \{ display: none; \}/.test(css), "the label is hidden above 640px");
     assert.ok(/setAttribute\("role", "table"\)/.test(page) && /\["th", "columnheader"\]/.test(page), "roles keep the table meaning while it is drawn as blocks");
   });
+  await test("#259: demo samples have distinct ids, and a list row picks its own item", () => {
+    const page = src("compare-groups.js");
+    const m = page.match(/const DEMO_FILES = (\{[^\n]*\});/);
+    assert.ok(m, "DEMO_FILES found");
+    const files = Function(`return ${m[1]}`)();
+    let pairs = 0;
+    for (const [kind, [fa, fb]] of Object.entries(files)) {
+      const a = JSON.parse(readFileSync(path.join(here, "..", "samples", fa), "utf8"));
+      const b = JSON.parse(readFileSync(path.join(here, "..", "samples", fb), "utf8"));
+      const [ka, kb] = kind === "group" ? [a.psg, b.psg] : [a.psg || a.item || a, b.psg || b.item || b];
+      assert.notEqual(ka.id, kb.id, `${kind}: ids differ`);
+      if (ka.aggregatePermissionSetId) assert.notEqual(ka.aggregatePermissionSetId, kb.aggregatePermissionSetId, `${kind}: aggregate ids differ`);
+      pairs++;
+    }
+    assert.equal(pairs, Object.keys(files).length);
+    const pick = page.slice(page.indexOf("function pick(side, p"), page.indexOf("function clearSide"));
+    assert.ok(/s\.psgId = p\.id/.test(pick) && /s\.snapshot = p\.demo/.test(pick) && /s\.status = p\.status/.test(pick), "pick stores the clicked item");
+    assert.ok(!/state\.psgs\.find/.test(pick), "no lookup by id after the click");
+  });
 }

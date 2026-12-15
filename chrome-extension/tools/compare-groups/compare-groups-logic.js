@@ -1416,7 +1416,7 @@ export function toRows(result, onlySection = null, opts = {}) {
 /** Does a change to one side throw away the results on screen? Only a real change does (picking the same thing again does not). */
 export function changeClearsResults(hasResult, before, after) {
   if (!hasResult) return false;
-  // groupName (the API name) is compared too, so two picks whose Ids collide (the demo samples share one) still count as a change.
+  // groupName (the API name) is compared too, so two picks whose Ids collide (a real org or an older saved file can repeat one) still count as a change.
   return (before?.psgId || "") !== (after?.psgId || "") || (before?.fileName || "") !== (after?.fileName || "")
     || String(before?.groupName || "").toLowerCase() !== String(after?.groupName || "").toLowerCase();
 }
