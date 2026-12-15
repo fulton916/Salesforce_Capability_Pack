@@ -3,6 +3,8 @@
 /* Additions for the "Why can't this user see this field?" page. pack.css and user-picker.css (shared) come first. */
 .field { margin: 12px 0; max-width: 560px; }
 .field .combo input { width: 100%; }
+/* A thin line between "who" (User) and "what" (Object, Field). */
+.field.what-first { margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--line); }
 #rtSelect { padding: 8px 12px; font-size: 15px; min-width: 260px; max-width: 100%; }
 .psg-list li.none { color: var(--muted); cursor: default; }
 .psg-list .dev.api { font: 12px var(--mono); }

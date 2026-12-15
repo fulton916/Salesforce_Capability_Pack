@@ -1125,6 +1125,13 @@ export async function run(test) {
     assert.ok(/QUICK_PICKS/.test(js) && /picker\.useSystem/.test(js), "the quick row");
     assert.ok(/createVirtualList/.test(js) && /shouldStop/.test(js));
     assert.ok(/LINK_HOST = !DEMO && HOST && isSalesforceHost\(HOST\)/.test(js), "Setup links only from a Salesforce host, never in demo");
+    assert.ok(html.includes("Common permissions") && !html.includes("Often asked about"));
+    assert.match(html, /<details class="demo-try" id="demoHints" hidden>/);
+    assert.match(html, /<p class="footer">Read-only: nothing in Salesforce is changed\.<\/p>/);
+    assert.ok(/setDisabledReason\(find, reason\)/.test(js) && js.includes("Choose a permission first."));
+    assert.ok(/"aria-pressed": "false"/.test(js) && /setAttribute\("aria-pressed"/.test(js), "a quick button shows as selected");
+    assert.ok(/picker\.combos\.system\.focusQuietly\(\)/.test(js), "page load does not open the list");
+    assert.ok(/aria-pressed="true"/.test(read(ext("tools/who-has/who-has.css"))), "a visible selected style");
   });
 
   await test("who-has: both tools use the shared picker and the shared rules (the tool files do not define their own copies)", () => {

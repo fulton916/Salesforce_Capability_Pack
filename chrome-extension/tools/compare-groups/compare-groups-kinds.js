@@ -57,11 +57,10 @@ export function pageTexts(kind) {
     hintOne: k === "group"
       ? "Choose one group to see what it gives and which permission set gives each thing. Add a second group to compare the two."
       : `Choose one ${w.one} to see what it gives. Add a second ${w.one} to compare the two.`,
-    hintTwo: `Two ${w.ones} are chosen. Take one away to see what a single ${w.one} gives.`,
     labelA: `First ${w.one}`,
     labelB: `Second ${w.one} (optional, to compare)`,
-    placeholderA: "Start typing a name, e.g. Sales",
-    placeholderB: "Start typing a name, e.g. Service",
+    placeholderA: "Start typing a name, for example Sales",
+    placeholderB: "Start typing a name, for example Service",
     noMatch: `No ${w.one} matches that name.`,
     noneLoaded: `No ${w.ones} loaded yet.`,
     loading: `Loading the list of ${w.ones}…`,
@@ -73,7 +72,6 @@ export function pageTexts(kind) {
     fileB: `Saved ${w.file} file for the second ${w.one} (optional)`,
     notAFile: (name) => `${name} is not a ${w.file} file saved by this tool. Pick a file made with Download → Save … to a file.`,
     noOrg: `No org connected. Open this page from the Salesforce Capability Pack button on a Salesforce tab, or compare two saved ${w.file} files.`,
-    demoOrg: `Made-up sample ${w.ones}, no org connected`,
     listFail: (msg) => `Connected, but could not read the list of ${k === "group" ? "permission set groups" : w.ones}: ${msg}.`,
     extraTitle: `What each ${w.one} has extra`,
     extraHint: `What one ${w.one} gives that the other does not. Click a box to see the list.`,

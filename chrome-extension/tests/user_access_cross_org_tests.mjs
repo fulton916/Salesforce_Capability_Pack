@@ -13,7 +13,7 @@ import {
 } from "../tools/user-access/user-access-logic.js";
 import {
   groupTabsByOrg, hostOfTab, sameOrg, choiceLabel, orgSideNames, SAME_ORG_TEXT, NO_OTHER_ORG_TEXT, CROSS_ORG_NOTE,
-  crossPickerLabels, orgListMessage, SAME_DEV_ORG_TEXT,
+  crossPickerLabels, otherPersonReason, orgListMessage, SAME_DEV_ORG_TEXT,
 } from "../tools/user-access/user-access-orgs.js";
 import { apiFor, userRoutes } from "./user_access_tests.mjs";
 
@@ -119,6 +119,11 @@ export async function run(test) {
   await test("orgSideNames: orgs with the same name are told apart by host", () => {
     assert.deepEqual(orgSideNames({ name: "Acme", host: "a.example.com" }, { name: "acme", host: "b.example.com" }), { a: "Acme (a.example.com)", b: "acme (b.example.com)" });
     assert.deepEqual(orgSideNames({ name: "Acme" }, { name: "Acme" }), { a: "Acme (A)", b: "Acme (B)" });
+  });
+
+  await test("the button waits for a picked person in the other org, named like the picker", () => {
+    assert.equal(otherPersonReason({ name: "Example Production" }, { name: "Example Sandbox" }), "Choose the person in Example Sandbox from the list.");
+    assert.equal(otherPersonReason({ name: "Example Corp", host: "x" }, { name: "Example Corp", host: "y" }), "Choose the person in Example Corp (y) from the list.");
   });
 
   await test("picker labels tell same-named orgs apart by host, like the results", () => {
@@ -348,7 +353,7 @@ export async function run(test) {
     assert.equal(CROSS_ORG_NOTE.startsWith("Items are matched by API name, not Id. If the same item has a different name (label) in each org, it is flagged as named differently."), true);
     assert.ok(!/shows as the same/.test(CROSS_ORG_NOTE));
     const html = readFileSync(ext("tools", "user-access", "user-access.html"), "utf-8");
-    assert.ok(html.includes("If the same item has a different name (label) in each org, it is flagged as named differently."));
+    assert.ok(html.includes("Items are matched by their code name (API name); a different label is flagged."));
     assert.ok(!/shows as the same/.test(html));
   });
 

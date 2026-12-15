@@ -18,13 +18,12 @@
 </header>
 
 <main>
-  <section class="panel" id="demoHints" hidden>
-    <h2 class="step">Things to try in this demo</h2>
-    <ul class="demo-hints" id="demoHintList"></ul>
-  </section>
-
   <section class="panel" id="panelPick">
-    <h2 class="step">Choose the user and the field</h2>
+    <h2 class="step">Choose the user, object and field</h2>
+    <details class="demo-try" id="demoHints" hidden>
+      <summary id="demoHintTitle">Things to try in this demo</summary>
+      <ul class="demo-hints" id="demoHintList"></ul>
+    </details>
     <div class="field org-only">
       <label class="pick-label" for="userInput">User</label>
       <div class="combo">
@@ -32,10 +31,10 @@
         <ul class="psg-list" id="userList" role="listbox" hidden></ul>
       </div>
     </div>
-    <div class="field org-only">
+    <div class="field org-only what-first">
       <label class="pick-label" for="objectInput">Object</label>
       <div class="combo">
-        <input type="text" id="objectInput" class="psg-input" role="combobox" aria-expanded="false" aria-autocomplete="list" aria-controls="objectList" autocomplete="off" placeholder="Search by label or API name, for example Account">
+        <input type="text" id="objectInput" class="psg-input" role="combobox" aria-expanded="false" aria-autocomplete="list" aria-controls="objectList" autocomplete="off" placeholder="Search by name, for example Account">
         <ul class="psg-list" id="objectList" role="listbox" hidden></ul>
       </div>
     </div>
@@ -62,7 +61,7 @@
     <div class="panel hero">
       <p class="headline" id="headline"></p>
       <div class="resultactions">
-        <button id="copy">Copy the answer</button>
+        <button id="copy">Copy for a ticket</button>
         <span id="copied" role="status"></span>
       </div>
       <div id="copyFallback" hidden>
@@ -88,7 +87,7 @@
     </details>
   </section>
 
-  <p class="footer">Read-only: this page only reads from your org and never changes anything. Nothing about the user is saved.</p>
+  <p class="footer">Read-only: nothing in Salesforce is changed.</p>
 </main>
 <script type="module" src="field-visibility.js"></script>
 </body>

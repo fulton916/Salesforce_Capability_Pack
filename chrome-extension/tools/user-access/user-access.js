@@ -5,16 +5,19 @@ import { SfApi, findSession } from "../../shared/sfconn.js";
 import { readOrg } from "../../shared/sfread.js";
 import { searchUsers } from "../../shared/users-read.js";
 import { matchUsers } from "../../shared/users-logic.js";
+import { makeCombo, renderUser, USER_NOT_FOUND } from "../../shared/combo.js";
+import { showOrg as drawOrg, showDemoOrg } from "../../shared/org-line.js";
+import { setDisabledReason } from "../../shared/button-reason.js";
 import { readUserAccess } from "./user-access-read.js";
 import { eacApiLine, EAC_KEY } from "../../shared/eac-logic.js";
 import {
   SECTIONS, SECTION_KEYS, SECTION_TITLES, SECTION_HELP, validateAccess, compareUsers, compareAcrossOrgs, singleRows,
   statusText, plural, countText, toRows, toRowsSingle, toCsv, itemsOf, hasDetails,
-  userCardLines, orgParts, SINGLE_VALUE_KEYS, customSettingsLine, customSettingsSkippedNote, customSettingsFailedNote, customSettingsHiddenNote,
+  userCardLines, SINGLE_VALUE_KEYS, customSettingsLine, customSettingsSkippedNote, customSettingsFailedNote, customSettingsHiddenNote,
 } from "./user-access-logic.js";
 import { choiceLabel, sameOrg, id15, orgListMessage, SAME_ORG_TEXT } from "../../shared/orgs-logic.js";
 import { findOtherOrgs as findOtherOrgsShared } from "../../shared/orgs-read.js";
-import { crossPickerLabels } from "./user-access-orgs.js";
+import { crossPickerLabels, otherPersonReason } from "./user-access-orgs.js";
 import { startLiveReload } from "../../shared/livereload.js";
 import { issueUrl, FEEDBACK_TOOLS, versionText } from "../../shared/feedback.js";
 
@@ -58,6 +61,7 @@ const state = {
   diffOnly: true,
   showApi: false,
   search: "",
+  busy: false, // reading the access for "Show access"
 };
 
 /** The org a side reads from: side B reads from the other org when comparing across orgs. */
@@ -88,16 +92,15 @@ function setProgress(text) {
 
 // ---------- connecting ----------
 
-function showOrg(o, host, via) {
-  // Built from orgParts() so a missing value is left out: replaceChildren(null) would print "null".
-  const parts = orgParts(o, host, via).map((p) => el(p.tag, { class: p.cls, text: p.text }));
-  $("#org").replaceChildren(...parts.flatMap((n, i) => (i ? [" ", n] : [n])));
-  document.title = `User access summary and comparison – ${o.name || host}`;
+function showOrg(o, host, dev) {
+  const r = drawOrg($("#org"), { org: o, host, dev });
+  document.title = `User access summary and comparison – ${r.name || host}`;
 }
 
 async function connect() {
   if (DEMO) {
-    $("#org").replaceChildren(el("span", { class: "badge demo", text: "DEMO" }), " Made-up sample users, no org connected");
+    showDemoOrg($("#org"));
+    $("#demoTry").hidden = false;
     state.orgA = DEMO_ORG_A;
     await loadDemo();
     return;
@@ -118,8 +121,8 @@ async function connect() {
     state.api = new SfApi(session);
     const org = await readOrg(state.api, DEV ? "local dev server" : session.apiHost);
     state.orgA = { id: org.id, name: org.name, host: DEV ? "local dev server" : session.apiHost, isSandbox: org.isSandbox };
-    showOrg(org, DEV ? "" : session.apiHost, DEV ? "Local dev server" : null);
-    $("#input-a").focus();
+    showOrg(org, DEV ? "" : session.apiHost, DEV);
+    combos.a.focusQuietly();
   } catch (e) {
     $("#org").textContent = `Could not connect${HOST ? " to " + HOST : ""}.`;
     showError(plainError(e, "Could not connect to the org. If you have been away a while, reload the Salesforce tab and try again."), rawOf(e));
@@ -133,8 +136,9 @@ async function loadDemo() {
   }
   const other = await (await fetch("../../samples/user_access_other_org.json")).json();
   state.cross.demoOrgs = (other.orgs || []).map((o) => ({ ...o, users: (o.users || []).map(validateAccess) }));
-  await pick("a", summaryOf(state.demoUsers[0]), { quiet: true });
-  await pick("b", summaryOf(state.demoUsers[1]), { quiet: true });
+  pick("a", summaryOf(state.demoUsers[0]), { quiet: true });
+  pick("b", summaryOf(state.demoUsers[1]), { quiet: true });
+  await runAccess(); // the demo opens on its result
 }
 
 const summaryOf = (acc) => ({
@@ -150,141 +154,107 @@ function setupCombo(side) {
   const root = $(`.picker[data-side="${side}"]`);
   const input = $(".psg-input", root);
   const list = $(".psg-list", root);
-  const c = (combos[side] = { input, list, items: [], active: -1, timer: null, seq: 0 });
-
-  // Draw the list for what is typed. Org searches wait for a pause in typing and run in the org.
-  c.open = () => {
-    clearTimeout(c.timer);
-    const chosen = state.sides[side].user;
-    const text = (chosen && input.value === chosen.name ? "" : input.value).trim();
-    c.seq++;
-    if (DEMO) { draw(matchUsers(demoPool(side).map((a) => summaryOf(a)), text)); return; }
-    if (text.length < MIN_CHARS) { c.items = []; c.active = -1; drawMessage(`Type at least ${MIN_CHARS} letters of a name or username.`); return; }
-    drawMessage("Searching…");
-    const mine = c.seq;
-    c.timer = setTimeout(async () => {
-      try {
-        const res = await searchUsers(sideApi(side), text);
-        if (mine === c.seq) draw(res);
-      } catch (e) {
-        if (mine === c.seq) {
-          const plain = plainError(e, "The search did not work. If you have been away a while, reload the Salesforce tab and try again.");
-          drawMessage(plain);
-          showError(plain, rawOf(e));
-        }
-      }
-    }, DEBOUNCE_MS);
-  };
-
-  function drawMessage(msg) {
-    c.items = [];
-    c.active = -1;
-    list.replaceChildren(el("li", { class: "none", text: msg }));
-    list.hidden = false;
-    input.setAttribute("aria-expanded", "true");
-  }
-
-  function draw({ users, more }) {
-    c.items = users;
-    c.active = users.length ? 0 : -1;
-    const lis = users.map((u, i) => el("li", {
-      role: "option", id: `${side}-opt-${i}`, "aria-selected": String(i === c.active),
-      onmousedown: (e) => { e.preventDefault(); pick(side, u); },
-      onmousemove: () => highlight(side, i),
-    }, el("span", { class: "nm", text: u.name }),
-       u.isActive ? null : el("span", { class: "tag-inactive", text: "Inactive" }),
-       el("span", { class: "dev plain", text: [u.username, u.profile].filter(Boolean).join(" · ") })));
-    if (!users.length) lis.push(el("li", { class: "none", text: "No user found. Try a different part of the name or username." }));
-    if (more) lis.push(el("li", { class: "none", text: `Showing the first ${users.length}. Keep typing to narrow the list.` }));
-    list.replaceChildren(...lis);
-    list.hidden = false;
-    input.setAttribute("aria-expanded", "true");
-    if (c.active >= 0) input.setAttribute("aria-activedescendant", `${side}-opt-0`);
-  }
-
-  c.close = () => {
-    clearTimeout(c.timer);
-    c.seq++;
-    list.hidden = true;
-    input.setAttribute("aria-expanded", "false");
-    input.removeAttribute("aria-activedescendant");
-  };
-
+  const c = (combos[side] = makeCombo({
+    input, list, minChars: DEMO ? 0 : MIN_CHARS, debounce: DEMO ? 0 : DEBOUNCE_MS,
+    emptyHint: "Type part of a name or username.",
+    render: renderUser,
+    text: (u) => u.name,
+    onPick: (u) => pick(side, u),
+    onClear: () => removeSide(side),
+    onDirty: () => syncView(),
+    onError: (e) => {
+      const plain = plainError(e, "The search did not work. If you have been away a while, reload the Salesforce tab and try again.");
+      showError(plain, rawOf(e));
+    },
+    search: async (text) => {
+      const res = DEMO ? matchUsers(demoPool(side).map((a) => summaryOf(a)), text) : await searchUsers(sideApi(side), text);
+      return { rows: res.users, more: res.more, empty: USER_NOT_FOUND };
+    },
+  }));
+  // The demo has only a few users, so it lists them without any letters typed (minChars 0).
   input.addEventListener("focus", () => {
     // Comparing across orgs: start the search for the other org with the first person's name.
-    if (side === "b" && state.cross.on && !state.sides.b.user && !input.value && state.sides.a.user) input.value = state.sides.a.user.name;
-    input.select();
-    // Focus moved here by the page: an empty hint list would shift the layout under a click about to land.
-    if (c.skipOpen) { c.skipOpen = false; return; }
-    c.open();
-  });
-  input.addEventListener("click", () => { if (list.hidden) c.open(); });
-  input.addEventListener("input", c.open);
-  input.addEventListener("blur", () => {
-    c.close();
-    // Leaving the box without picking puts the chosen user's name back.
-    input.value = state.sides[side].user?.name || "";
-  });
-  input.addEventListener("keydown", (e) => {
-    if (list.hidden && (e.key === "ArrowDown" || e.key === "ArrowUp")) { c.open(); e.preventDefault(); return; }
-    if (e.key === "ArrowDown") { highlight(side, Math.min(c.active + 1, c.items.length - 1)); e.preventDefault(); }
-    else if (e.key === "ArrowUp") { highlight(side, Math.max(c.active - 1, 0)); e.preventDefault(); }
-    else if (e.key === "Enter" && !list.hidden && c.active >= 0) { pick(side, c.items[c.active]); e.preventDefault(); }
-    else if (e.key === "Escape") c.close();
+    if (side === "b" && state.cross.on && !state.sides.b.user && !input.value && state.sides.a.user) { input.value = state.sides.a.user.name; input.select(); }
   });
 }
 
-function highlight(side, i) {
-  const c = combos[side];
-  if (i < 0) return;
-  c.active = i;
-  $$("li[role=option]", c.list).forEach((li, j) => li.setAttribute("aria-selected", String(j === i)));
-  const li = document.getElementById(`${side}-opt-${i}`);
-  if (li) { li.scrollIntoView({ block: "nearest" }); c.input.setAttribute("aria-activedescendant", li.id); }
-}
-
-/** Choose a user for side A or B and read their access from the org. */
-async function pick(side, u, { quiet = false } = {}) {
+/** Choose a user for side A or B. Nothing is read yet: the "Show access" button reads the access. */
+function pick(side, u, { quiet = false } = {}) {
   const s = state.sides[side];
-  const token = ++s.token;
+  s.token++;
   Object.assign(s, { user: u, access: null });
-  combos[side].input.value = u.name;
-  combos[side].close();
+  combos[side].set(u);
   showError("");
   renderChosen(side);
-  try {
-    let access;
-    if (DEMO) {
-      access = demoPool(side).find((a) => a.user.id === u.id);
-    } else {
-      setProgress(`Reading ${u.name}…`);
-      access = await readUserAccess(sideApi(side), u.id, { progress: (t) => setProgress(`${u.name}: ${t.toLowerCase()}…`) });
-    }
-    if (token !== s.token) return; // another pick replaced this one
-    s.access = access;
-  } catch (e) {
-    if (token !== s.token) return;
-    Object.assign(s, { user: null, access: null });
-    combos[side].input.value = "";
-    showError(plainError(e, `Could not read ${u.name}. If you have been away a while, reload the Salesforce tab and try again.`), rawOf(e));
-  } finally {
-    if (token === s.token) setProgress("");
-  }
-  renderChosen(side);
   refresh();
-  if (!quiet && side === "a" && s.access && !state.sides.b.user) {
-    combos.b.skipOpen = !state.cross.on; // across orgs the box opens with the first name filled in, which is useful
-    combos.b.input.focus();
-    combos.b.skipOpen = false;
-  }
+  if (!quiet && side === "a" && !state.sides.b.user) combos.b.focusQuietly(); // across orgs the box fills in the first name
 }
 
 function removeSide(side) {
   state.sides[side].token++;
   Object.assign(state.sides[side], { user: null, access: null });
-  combos[side].input.value = "";
+  combos[side].set(null);
   renderChosen(side);
   refresh();
+}
+
+/** Read the access of the chosen user(s) and show it. */
+async function runAccess() {
+  if (state.busy || runReason()) return;
+  state.busy = true;
+  $("#run").disabled = true;
+  showError("");
+  const jobs = ["a", "b"].filter((side) => state.sides[side].user && !state.sides[side].access); // a side already read is not read again
+  const tokens = Object.fromEntries(jobs.map((side) => [side, state.sides[side].token]));
+  try {
+    await Promise.all(jobs.map(async (side) => {
+      const s = state.sides[side];
+      const u = s.user;
+      try {
+        let access;
+        if (DEMO) {
+          access = demoPool(side).find((a) => a.user.id === u.id);
+        } else {
+          setProgress(`Reading ${u.name}…`);
+          access = await readUserAccess(sideApi(side), u.id, { progress: (t) => setProgress(`${u.name}: ${t.toLowerCase()}…`) });
+        }
+        if (tokens[side] === s.token) s.access = access;
+      } catch (e) {
+        if (tokens[side] !== s.token) return;
+        Object.assign(s, { user: null, access: null });
+        combos[side].set(null);
+        renderChosen(side);
+        showError(plainError(e, `Could not read ${u.name}. If you have been away a while, reload the Salesforce tab and try again.`), rawOf(e));
+      }
+    }));
+  } finally {
+    state.busy = false;
+    setProgress("");
+  }
+  refresh();
+}
+
+/** Why "Show access" cannot run now, or "". */
+function runReason() {
+  if (anyDirty()) return "Choose from the list, not typed text.";
+  if (!state.sides.a.user) return "Choose a user first.";
+  if (state.cross.on && !state.cross.chosen) return "Choose the other org first.";
+  if (state.cross.on && !state.sides.b.user) return otherPersonReason(state.orgA, state.cross.chosen); // typed text is only a search start
+  return "";
+}
+
+/** A box holds typed text that is not its chosen user. */
+const anyDirty = () => !!combos.a && !!combos.b && (combos.a.isDirty() || combos.b.isDirty());
+
+/** Typed-over boxes hide the shown result (it comes back when the box is restored or a user is picked). */
+function syncView() {
+  if (!combos.a || !combos.b) return;
+  $("#results").hidden = !state.sides.a.access || anyDirty();
+  updateRun();
+}
+
+function updateRun() {
+  if (!state.busy) setDisabledReason($("#run"), runReason());
 }
 
 function renderChosen(side) {
@@ -293,7 +263,7 @@ function renderChosen(side) {
   if (!s.user) { box.replaceChildren(); return; }
   const nodes = [];
   if (side === "b") nodes.push(el("button", { class: "link", text: "Stop comparing", onclick: () => removeSide("b") }));
-  if (side === "b" && !state.sides.a.access) nodes.push(el("div", { class: "sub", text: "Choose the first user to see the comparison." }));
+  if (side === "b" && !state.sides.a.user) nodes.push(el("div", { class: "sub", text: "Choose the first user to see the comparison." }));
   box.replaceChildren(...nodes);
 }
 
@@ -350,36 +320,37 @@ function chooseOrg(choice) {
   removeSide("b");
   $("#orgMsg").textContent = orgListMessage(x.choices.length, x.skipped); // keeps any "could not be read" lines
   setCrossLabels();
-  combos.b.input.disabled = !choice;
-  combos.b.input.placeholder = choice ? "Start typing a name or username" : "Choose the other org first";
-  if (choice && state.sides.a.user) combos.b.input.focus();
+  combos.b.disable(!choice, choice ? "Start typing a name or username" : "Choose the other org first");
+  if (choice && state.sides.a.user) combos.b.focusQuietly();
+  updateRun();
 }
 
 function setCrossLabels() {
   const x = state.cross;
   const l = crossPickerLabels(state.orgA, x.chosen);
-  $("#labelA").textContent = x.on ? l.a : "First user";
-  $("#labelB").textContent = x.on ? l.b : "Second user (optional, to compare)";
+  $("#labelA").textContent = x.on ? l.a : "User";
+  $("#labelB").textContent = x.on ? l.b : "Second user (optional)";
 }
 
 function setMode(cross) {
   const x = state.cross;
   if (x.on === cross) return;
   x.on = cross;
-  $("#modeSame").setAttribute("aria-pressed", String(!cross));
-  $("#modeOther").setAttribute("aria-pressed", String(cross));
+  $("#modeSame").hidden = !cross;
+  $("#modeOther").hidden = cross;
   $("#orgPick").hidden = !cross;
   Object.assign(x, { chosen: null, api: null, demoUsers: [] });
   removeSide("b");
   setCrossLabels();
-  combos.b.input.disabled = cross;
-  combos.b.input.placeholder = cross ? "Choose the other org first" : "Start typing a name or username";
+  combos.b.disable(cross, cross ? "Choose the other org first" : "Start typing a name or username");
   if (cross) refreshOrgs();
+  updateRun();
 }
 
 $("#modeSame").addEventListener("click", () => setMode(false));
 $("#modeOther").addEventListener("click", () => setMode(true));
 $("#orgRefresh").addEventListener("click", refreshOrgs);
+$("#run").addEventListener("click", runAccess);
 $("#orgB").addEventListener("change", (e) => chooseOrg(state.cross.choices.find((c) => id15(c.id) === e.target.value) || null));
 
 // ---------- results ----------
@@ -390,7 +361,8 @@ function refresh() {
   const a = state.sides.a.access;
   const b = state.sides.b.access;
   state.result = a && b ? (state.cross.on ? compareAcrossOrgs(a, b, state.orgA, state.cross.chosen) : compareUsers(a, b)) : null;
-  $("#results").hidden = !a;
+  $("#results").hidden = !a || anyDirty();
+  updateRun();
   renderChosen("b");
   if (!a) return;
   if (!TAB_ORDER.includes(state.tab)) state.tab = "overview";

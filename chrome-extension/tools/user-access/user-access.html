@@ -19,16 +19,23 @@
 
 <main>
   <section class="panel">
-    <h2 class="step">Choose a user to look at</h2>
-    <p class="hint">Type part of a name or username. You can add a second user to compare the two side by side. It covers profile, role, call center, permission sets and groups, licenses, public groups, queues, territories, email and calendar connection (Einstein Activity Capture), and custom settings that have a different value for the user or their profile. To see everyone's email and calendar connection at once, open the &ldquo;Einstein Activity Capture (email and calendar)&rdquo; tool from the Salesforce Capability Pack menu.</p>
-    <div class="mode org-only" role="group" aria-label="What to compare">
-      <div class="seg">
-        <button id="modeSame" aria-pressed="true">Users in this org</button>
-        <button id="modeOther" aria-pressed="false">The same person in another org</button>
-      </div>
-    </div>
+    <h2 class="step">Choose a user</h2>
+    <p class="hint">Type part of a name or username. Add a second user to compare the two.</p>
+    <details class="how">
+      <summary>What is covered</summary>
+      <p>Profile, role, call center, permission sets and groups, licenses, public groups, queues, territories, email and calendar connection (Einstein Activity Capture), and custom settings that have a different value for the user or their profile. To see everyone's email and calendar connection at once, open the &ldquo;Einstein Activity Capture (email and calendar)&rdquo; tool from the Salesforce Capability Pack menu.</p>
+    </details>
+    <details class="demo-try" id="demoTry" hidden>
+      <summary>Things to try in this demo (4)</summary>
+      <ul class="demo-hints">
+        <li>The demo opens with Alex Example and Blake Sample already compared. Click one of the cards to see its list.</li>
+        <li>Click &ldquo;Stop comparing&rdquo; under the second box to see Alex Example alone.</li>
+        <li>Click the second box and choose another made-up user, then press &ldquo;Show access&rdquo;.</li>
+        <li>Click &ldquo;Compare with the same person in another org&rdquo;, choose Example Sandbox, pick a person there and press &ldquo;Show access&rdquo;.</li>
+      </ul>
+    </details>
     <div class="orgpick" id="orgPick" hidden>
-      <p class="hint">Pick the other org from the ones open in this browser. It is read live from its tab and nothing is saved. Items are matched by API name. If the same item has a different name (label) in each org, it is flagged as named differently.</p>
+      <p class="hint">Pick the other org from the ones open in this browser. It is read live from its tab and nothing is saved. Items are matched by their code name (API name); a different label is flagged.</p>
       <label class="pick-label" for="orgB"><span class="side b">B</span> The other org</label>
       <div class="actions"><select id="orgB" aria-label="The other org"></select><button id="orgRefresh">Refresh</button><span id="orgStatus" role="status"></span></div>
       <p class="help" id="orgMsg"></p>
@@ -36,7 +43,7 @@
     </div>
     <div class="pickers">
       <div class="picker" data-side="a">
-        <label class="pick-label" for="input-a"><span class="side a">A</span> <span id="labelA">First user</span></label>
+        <label class="pick-label" for="input-a"><span class="side a">A</span> <span id="labelA">User</span></label>
         <div class="combo org-only">
           <input type="text" id="input-a" class="psg-input" role="combobox" aria-expanded="false" aria-autocomplete="list" aria-controls="list-a" autocomplete="off" placeholder="Start typing a name or username">
           <ul class="psg-list" id="list-a" role="listbox" hidden></ul>
@@ -44,7 +51,7 @@
         <div class="chosen"></div>
       </div>
       <div class="picker" data-side="b">
-        <label class="pick-label" for="input-b"><span class="side b">B</span> <span id="labelB">Second user (optional, to compare)</span></label>
+        <label class="pick-label" for="input-b"><span class="side b">B</span> <span id="labelB">Second user (optional)</span></label>
         <div class="combo org-only">
           <input type="text" id="input-b" class="psg-input" role="combobox" aria-expanded="false" aria-autocomplete="list" aria-controls="list-b" autocomplete="off" placeholder="Start typing a name or username">
           <ul class="psg-list" id="list-b" role="listbox" hidden></ul>
@@ -52,7 +59,11 @@
         <div class="chosen"></div>
       </div>
     </div>
-    <div class="actions"><span id="progress" role="status"></span></div>
+    <div class="actions org-only"><button id="run" class="primary">Show access</button><span id="progress" role="status"></span></div>
+    <p class="mode org-only">
+      <button id="modeOther" class="link">Compare with the same person in another org</button>
+      <button id="modeSame" class="link" hidden>Compare two users in this org</button>
+    </p>
     <div id="error" class="error" hidden></div>
   </section>
 
@@ -95,7 +106,7 @@
     </details>
   </section>
 
-  <p class="footer">Read-only: this page only reads from your org and never changes anything. Nothing about the users is saved.</p>
+  <p class="footer">Read-only: nothing in Salesforce is changed.</p>
 </main>
 <script type="module" src="user-access.js"></script>
 </body>

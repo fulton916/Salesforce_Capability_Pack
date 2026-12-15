@@ -15,7 +15,7 @@ import {
   listPermissionSets, listProfiles, takeKindSnapshot, validateSnapshot, ACCEPTED_SCHEMAS, SNAPSHOT_SCHEMA,
 } from "../tools/compare-groups/compare-groups-read.js";
 import {
-  compareSnapshots, areaSummary, cellInfo, powerfulAccess, reportModel, toRows, sameGroupOnBothSides, isHiddenPick, sideNames, connectFailureText, sectionHelp, showLabel, filterRows,
+  compareSnapshots, areaSummary, cellInfo, powerfulAccess, reportModel, toRows, sameGroupOnBothSides, isHiddenPick, isTypedNotPicked, TYPED_NOT_PICKED_REASON, sideNames, connectFailureText, sectionHelp, showLabel, filterRows,
 } from "../tools/compare-groups/compare-groups-logic.js";
 import { oneGroup, oneSentence, oneAreaSummary, onePowerful, oneToRows, oneReportModel, oneAreasOf } from "../tools/compare-groups/compare-groups-one-logic.js";
 import { buildReport, buildOneReport, reportFileText, serializeNode } from "../tools/compare-groups/compare-groups-report.js";
@@ -380,7 +380,7 @@ export async function run(test) {
     const g = pageTexts("group");
     assert.equal(g.stepOne, "Choose a permission set group");
     assert.equal(g.stepTwo, "Compare two permission set groups");
-    assert.equal(g.hintTwo, "Two groups are chosen. Take one away to see what a single group gives.");
+    assert.equal(g.hintTwo, undefined, "the faint take-one-away hint is gone; a Remove B button does it");
     assert.equal(g.hintOne, "Choose one group to see what it gives and which permission set gives each thing. Add a second group to compare the two.");
     assert.equal(g.riskHint, "This access lets people see or change a lot of data, or change how the org works. If the people in the group need it, there is nothing to do. If they don't, take it out of the group's permission sets, or mute it.");
     assert.equal(g.extraTitle, "What each group has extra");
@@ -485,7 +485,8 @@ export async function run(test) {
 
   await test("page: three kinds as radio buttons in a labelled fieldset, groups first and chosen; the demo takes ?kind=", () => {
     const html = file("tools/compare-groups/compare-groups.html");
-    assert.match(html, /<fieldset class="kind" id="kindChoice">\s*<legend>What do you want to look at\?<\/legend>/);
+    assert.match(html, /<div class="kind" id="kindChoice" role="radiogroup" aria-label="What do you want to look at\?">/);
+    assert.ok(html.indexOf('id="stepHead"') < html.indexOf('id="kindChoice"') && !/<legend/.test(html), "the radios sit under the h2 and repeat nothing");
     const radios = [...html.matchAll(/<label><input type="radio" name="kind" value="(\w+)"( checked)?> ([^<]+)<\/label>/g)].map((m) => [m[1], !!m[2], m[3]]);
     assert.deepEqual(radios, [["group", true, "Permission set groups"], ["permissionSet", false, "Permission sets"], ["profile", false, "Profiles"]]);
     const js = file("tools/compare-groups/compare-groups.js");
@@ -628,6 +629,24 @@ export async function run(test) {
     assert.match(js, /dropHiddenPicks\(\);\s*if \(fileKind !== state\.kind\)/, "checked before the kind clash");
     assert.match(js, /if \(state\.running\) return;[^]*dropHiddenPicks\(\);/, "Compare also ignores an emptied box");
     assert.match(js, /Emptying the box and leaving it takes the pick away/, "groups behaviour (emptying the box clears the pick) is the same");
+  });
+
+  await test("typed text that is not a picked group disables the button with a reason; Remove B does not open the list", () => {
+    assert.equal(isTypedNotPicked({ psgId: "" }, "Sal", ""), true, "typed, nothing picked");
+    assert.equal(isTypedNotPicked({ psgId: "00e1" }, "Sal", "Sales Rep"), true, "typed over a picked group");
+    assert.equal(isTypedNotPicked({ psgId: "00e1" }, "Sales Rep", "Sales Rep"), false, "the picked name");
+    assert.equal(isTypedNotPicked({ psgId: "" }, "  ", ""), false, "an empty box is not chosen, not typed");
+    assert.equal(isTypedNotPicked({ psgId: "", fileName: "a.json" }, "", ""), false, "a loaded file has an empty box");
+    assert.equal(TYPED_NOT_PICKED_REASON, "Choose from the list, not typed text.");
+    // Two sides with the same id (the two samples share one) each compare with their own stored label, never an id lookup.
+    assert.equal(isTypedNotPicked({ psgId: "0PGSAME" }, "Sales Rep", "Sales Rep"), false, "side A, shared id");
+    assert.equal(isTypedNotPicked({ psgId: "0PGSAME" }, "Sales Manager", "Sales Manager"), false, "side B, same id");
+    const pjs = file("tools/compare-groups/compare-groups.js");
+    assert.doesNotMatch(pjs.slice(pjs.indexOf("function isTyped(")).split("\n}")[0], /state\.psgs\.find/, "isTyped does not look the group up by id");
+    assert.match(pjs, /s\.label = p\.label/, "the label is kept at pick time");
+    const js = file("tools/compare-groups/compare-groups.js");
+    assert.match(js, /anyTyped\(\) \? TYPED_NOT_PICKED_REASON/, "the button shows the reason");
+    assert.match(js, /combos\.b\.skipOpen = true; combos\.b\.input\.focus\(\)/, "Remove B leaves the list closed");
   });
 
   await test("wording: a group file is 'a saved permission set group' in the refusal, on any page", () => {

@@ -1459,6 +1459,14 @@ export function isHiddenPick(side, boxText) {
   return !!(side?.psgId && !side.fileName && !String(boxText || "").trim());
 }
 
+/** Does the box hold typed text that is not its picked group? (empty is "not chosen", not typed; a saved file has an empty box by design) */
+export function isTypedNotPicked(side, boxText, chosenLabel) {
+  const text = String(boxText || "").trim();
+  if (!text) return false;
+  return !(side?.psgId && chosenLabel && text === String(chosenLabel).trim());
+}
+export const TYPED_NOT_PICKED_REASON = "Choose from the list, not typed text.";
+
 export const SAME_GROUP_NOTE = "You picked the same group on both sides, so there is nothing to compare. Pick a different group on one side.";
 export const sameNote = (kind) => pageTexts(kind).sameNote;
 

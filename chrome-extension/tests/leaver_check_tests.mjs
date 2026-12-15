@@ -583,4 +583,19 @@ export async function run(test) {
     }
     assert.ok(!/DeleteToken/.test(strip(read)), "the OAuth token column is never read");
   });
+
+  await test("leaver check: page wording and shared parts (#248)", () => {
+    const html = text("tools", "leaver-check", "leaver-check.html");
+    const js = text("tools", "leaver-check", "leaver-check.js");
+    const hints = (text("tools", "leaver-check", "leaver-check-demo.js").match(/export const DEMO_HINTS = \[([\s\S]*?)\n\];/)[1].match(/^  "/gm) || []).length;
+    assert.ok(hints >= 1 && html.includes('<summary id="demoHintTitle">') && !/Things to try in this demo \(\d+\)/.test(html), "the demo fold count is not hard-coded");
+    assert.ok(js.includes("`Things to try in this demo (${DEMO_HINTS.length})`"), "the count comes from DEMO_HINTS");
+    assert.ok(/<details class="demo-try"[^>]*hidden>/.test(html));
+    assert.ok(html.includes('<p class="footer" id="footer">Read-only: nothing in Salesforce is changed.</p>'));
+    assert.ok(!html.includes("It only reads"));
+    assert.ok(js.includes("makeCombo(") && js.includes("renderUser") && js.includes("USER_NOT_FOUND") && js.includes("focusQuietly"));
+    assert.ok(js.includes('setDisabledReason($("#find")') && js.includes("Choose a user first."));
+    assert.ok(!js.includes("input.focus()") && !js.includes('"focus", () =>'), "no list opens on focus");
+    assert.ok(js.includes("showDemoOrg") && !js.includes("function orgKind"));
+  });
 }

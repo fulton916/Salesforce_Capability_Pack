@@ -20,3 +20,9 @@ export function crossPickerLabels(orgA, chosen) {
   const n = orgSideNames(orgA || { name: "this org" }, chosen);
   return { a: `Person in ${n.a}`, b: `The same person in ${n.b}` };
 }
+
+/** Reason "Show access" waits when comparing across orgs and the person in the other org is not picked yet. */
+export function otherPersonReason(orgA, chosen) {
+  const n = orgSideNames(orgA || { name: "this org" }, chosen);
+  return `Choose the person in ${n.b} from the list.`;
+}
