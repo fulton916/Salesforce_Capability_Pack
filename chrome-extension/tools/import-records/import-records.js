@@ -10,8 +10,9 @@ import { currentUserId } from "../../shared/current-user.js";
 import { readOrg } from "../../shared/sfread.js";
 import { readAllowChanges, watchAllowChanges } from "../../shared/menu-settings.js";
 import { blockedByName, canChangeObject, planUpdate, planCreate, WriteError } from "../../shared/org-write.js";
-import { mountChangePanel, OFF_TEXT } from "../../shared/change-panel.js";
+import { mountChangePanel } from "../../shared/change-panel.js";
 import { receiveHandover, isKey } from "../../shared/records-handover.js";
+import { showOrg, showDemoOrg, orgKind } from "../../shared/org-line.js";
 import { startLiveReload } from "../../shared/livereload.js";
 import { issueUrl, FEEDBACK_TOOLS, versionText } from "../../shared/feedback.js";
 import {
@@ -99,7 +100,7 @@ const idsAtRisk = () => idCount() > 0 && !S.idsDownloaded;
 /** Asks before something throws the new Ids away (`what` says what the person is about to do). True when it may go on (the file was downloaded, nothing was created, or the person said yes). */
 function confirmKeepIds(what) {
   if (!idsAtRisk()) return true;
-  const n = idCount(), button = S.outcomes && S.phase === "saved" ? "\"Download all rows with their result (.csv)\" in step 6" : "\"Download the new Ids so far (.csv)\" at the top of the page";
+  const n = idCount(), button = S.outcomes && S.phase === "saved" ? "\"Download CSV\" in step 6" : "\"Download CSV: new Ids so far\" at the top of the page";
   return confirm(`${what} would lose the new Ids of ${plural(n, "record", "records")} this page created. They are only in the results file, and it has not been downloaded. Without them a mistake cannot be undone. Press Cancel, then press the button ${button}, and come back. Go on without the file?`);
 }
 function forgetIds() { S.earlier = []; S.idsDownloaded = true; renderIdsBox(); }
@@ -127,8 +128,9 @@ const setRadio = (m) => { for (const r of document.querySelectorAll('input[name=
 /** The texts of the page that depend on the way of working. */
 function modeTexts() {
   const c = creating();
-  $("#modeHint").textContent = c ? "Each row becomes a new record. Nothing is sent before you have checked the rows, looked at the preview and typed the number to confirm. Rows that hold Ids of records that exist, and rows that are completely equal, need your yes first." : "Every row must hold the Id of a record that exists; its values are written to that record.";
-  $("#objectHint").textContent = `Only ordinary business records (accounts, contacts, cases, opportunities and your own objects) can be ${c ? "created" : "changed"} here; users, profiles, permissions, groups and sharing cannot.`;
+  $("#modeHint").hidden = !c;
+  $("#modeHint").textContent = c ? "Each row becomes a new record. Nothing is sent before you have checked the rows, looked at the preview and typed the number to confirm. Rows that hold Ids of records that exist, and rows that are completely equal, need your yes first." : "";
+  $("#objectHint").textContent = "Works for accounts, contacts, cases, opportunities and your own objects. Not for users, profiles, permissions, groups or sharing.";
   $("#rowsHintMode").textContent = c ? "to be created as a new record" : "to be updated";
   $("#paste").placeholder = c ? "Account Name\tPhone\nNew Co\t+1 555 0100" : "Id\tPhone\n001...\t+1 555 0100";
   $("#matchHint").textContent = c
@@ -141,7 +143,7 @@ function modeTexts() {
   $("#checkHint").textContent = c ? "The check reads from your org (it does not change anything). It looks at every row: every value, the required fields, and that the records a column points to exist." : "The check reads from your org (it does not change anything). It looks at every row: the Id, whether the record is there, and every value.";
   $("#saveHint").textContent = c ? "The preview shows each new record with its fields and values. Nothing is created until you confirm in the preview." : "The preview reads the records again and shows, for each one, the old and the new value. Nothing is saved until you confirm in the preview.";
   $("#preview").textContent = c ? "Preview the new records" : "Preview the changes";
-  $("#notSavedDownload").textContent = c ? "Download the rows that were not created (.csv)" : "Download the rows that were not saved (.csv)";
+  $("#notSavedDownload").textContent = c ? "Download CSV: rows not created" : "Download CSV: rows not saved";
   if (S.table) renderCreateNote();
 }
 function renderCreateNote() {
@@ -188,11 +190,11 @@ function renderOwner() {
 const recordHref = (id) => (S.linkHost && /^[A-Za-z0-9]{15}(?:[A-Za-z0-9]{3})?$/.test(String(id)) ? `https://${S.linkHost}/${id}` : "");
 
 // ---------- the switch ----------
+const SWITCH_OFF_TEXT = "Saving is turned off. Turn on \"Allow changes to Salesforce\" in Settings to preview and save. You can still load and check rows.";
 function offNote() {
-  const mark = "the extension's Settings", at = OFF_TEXT.indexOf(mark);
-  const link = el("a", { href: new URL("../../settings.html", import.meta.url).href, target: "_blank", rel: "noopener", text: mark });
+  const link = el("a", { class: "open-settings", href: new URL("../../settings.html", import.meta.url).href, target: "_blank", rel: "noopener", text: "Open Settings" });
   link.addEventListener("click", (e) => { try { if (globalThis.chrome?.runtime?.openOptionsPage) { e.preventDefault(); chrome.runtime.openOptionsPage(); } } catch { /* the plain link still works */ } });
-  return [OFF_TEXT.slice(0, at), link, OFF_TEXT.slice(at + mark.length), " You can still load rows and check them here, but not preview or save."];
+  return [SWITCH_OFF_TEXT, link];
 }
 async function readSwitch() {
   const t = ++switchSeq, v = await readAllowChanges();
@@ -231,7 +233,7 @@ async function useObject(text) {
     objNote("Reading the kinds of record in your org...");
     const ok = await listGate.wait();
     if (my !== objSeq) return false; // a later choice wins
-    if (!ok) { objNote(`The kinds of record in your org could not be read: ${listGate.error}. Press Go to try again.`, "bad"); return false; }
+    if (!ok) { objNote(`The kinds of record in your org could not be read: ${listGate.error}. Press Continue to try again.`, "bad"); return false; }
   }
   const r = resolveObject(text, S.objects);
   if (r.error) { objNote(r.error, "bad"); return false; }
@@ -648,7 +650,7 @@ function renderPreviewRows(plan, sent) {
   $("#previewRows").hidden = false;
 }
 
-function lock(on) { $("#lockable").disabled = on; for (const b of document.querySelectorAll("#demoHintList button")) b.disabled = on; gates(); }
+function lock(on) { $("#lockable").disabled = on; for (const b of document.querySelectorAll("#demoHints button")) b.disabled = on; gates(); }
 function onPress() { S.phase = "saving"; $("#previewStatus").textContent = ""; lock(true); }
 function onAbort() { S.phase = "setup"; lock(false); if (!S.allowed) closePreview("Changes to Salesforce were turned off in Settings just as you pressed Save, so nothing was sent. The preview was closed."); }
 function done(result) {
@@ -735,11 +737,6 @@ function startOver() {
 }
 
 // ---------- the connection ----------
-function showOrg(name, sandbox, demo, edition = "") {
-  $("#org").replaceChildren(...(demo ? [el("span", { class: "badge demo", text: "DEMO" }), " "] : []), el("strong", { text: name }), " ",
-    sandbox === null ? el("span", { class: "badge prod", text: "Sandbox or production: not known" }) : el("span", { class: `badge ${sandbox ? "sbx" : "prod"}`, text: sandbox ? "Sandbox" : edition === "Developer Edition" ? "Developer Edition (not a sandbox)" : "Production" }));
-}
-
 function readObjects() {
   return listGate.load(async () => {
     S.objects = await readObjectList(S.api);
@@ -754,7 +751,10 @@ async function start() {
   if (DEMO) {
     S.api = demoApi({ prod: params.has("prod"), fast: params.has("fast"), slow: Number(params.get("slow")) || 0, slowsave: Number(params.get("slowsave")) || 0 });
     $("#demoHints").hidden = false;
-    $("#demoHintList").replaceChildren(...DEMO_HINTS.map(([text, kind]) => el("li", {}, el("button", { type: "button", class: "mini", text: "Use", onclick: () => useDemo(kind) }), el("span", { text }))));
+    $("#demoTrySummary").textContent = `Things to try in this demo (${DEMO_HINTS.length})`;
+    const hintRow = ([text, kind]) => el("li", {}, el("button", { type: "button", class: "mini demo-use", text: "Use", onclick: () => useDemo(kind) }), el("span", { text: text.replace(/^CREATE: /, "Create: ") }));
+    $("#demoHintListUpdate").replaceChildren(...DEMO_HINTS.filter(([, k]) => demoMode(k) === "update").map(hintRow));
+    $("#demoHintListCreate").replaceChildren(...DEMO_HINTS.filter(([, k]) => demoMode(k) === "create").map(hintRow));
   } else {
     let session;
     try {
@@ -771,13 +771,15 @@ async function start() {
   const host = DEMO ? DEMO_ORG.host : DEV ? (HOST || "") : (HOST || S.api.base);
   S.linkHost = DEMO ? DEMO_ORG.host : HOST && isSalesforceHost(HOST) ? HOST : "";
   currentUserId(S.api).then((u) => { S.userName = typeof u.chatter?.name === "string" ? u.chatter.name : ""; renderOwner(); }).catch(() => { /* the note then says "the person signed in here" */ });
-  $("#org").textContent = DEV && !DEMO ? "Local dev server" : host;
+  if (DEMO) showDemoOrg($("#org"));
+  else $("#org").textContent = DEV ? "Local dev server" : host;
   try {
     const org = await readOrg(S.api, host);
     S.orgName = org.name || host; S.isSandbox = org.isSandbox === true;
-    showOrg(S.orgName, S.isSandbox, DEMO, org.edition);
-  } catch { S.isSandbox = null; showOrg(DEV ? "Local dev server" : host, null, DEMO); }
-  if (!(await readObjects())) objNote(`The list of kinds of record could not be read: ${listGate.error}. Press Go to try again.`, "bad");
+    if (!DEMO) showOrg($("#org"), { org, host: DEV ? "" : host, dev: DEV });
+    else { const k = orgKind(org); $("#org").append(" ", el("span", { class: `badge ${k.cls}`, text: k.label })); }
+  } catch { S.isSandbox = null; if (!DEMO) showOrg($("#org"), { org: null, host: DEV ? "" : host, dev: DEV }); }
+  if (!(await readObjects())) objNote(`The list of kinds of record could not be read: ${listGate.error}. Press Continue to try again.`, "bad");
   if (isKey(key)) {
     objNote("Waiting for the rows from the query page...");
     const r = await receiveHandover({ key, opener: window.opener, listen: (fn) => { addEventListener("message", fn); return () => removeEventListener("message", fn); }, origin: location.origin });

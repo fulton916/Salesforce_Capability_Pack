@@ -18,10 +18,8 @@ details.tech div { margin-top: 4px; font-family: var(--mono); white-space: pre-w
 .sidebox .side-host { font: 12px var(--mono); color: var(--muted); overflow-wrap: anywhere; }
 .dirnote { color: var(--warn); font-weight: 500; min-height: 1.2em; margin: 8px 0 0; }
 
-fieldset.kinds { border: 0; padding: 0; margin: 16px 0 8px; }
-fieldset.kinds legend { font-weight: 600; padding: 0; margin-bottom: 8px; }
-#kindButtons { display: flex; gap: 8px; flex-wrap: wrap; }
-#kindButtons button[aria-checked="true"] { background: var(--accent); color: var(--accent-text); }
+.seg-field.kinds { margin: 16px 0 8px; }
+.seg-field.kinds .pick-label { margin-bottom: 0; }
 #search { width: 100%; max-width: 520px; padding: 8px 12px; font-size: 15px; }
 .itemlist { list-style: none; margin: 0; padding: 4px 0; max-height: 320px; overflow-y: auto; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); }
 .itemlist li.none { padding: 8px 12px; color: var(--muted); }

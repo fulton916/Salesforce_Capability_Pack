@@ -771,11 +771,51 @@ export async function run(test) {
   });
   await test("import: the demo's Use buttons are off while a save runs, the preview lists the file's row for each record, and narrow screens stack the tables", () => {
     const page = read("tools/import-records/import-records.js"), css = read("tools/import-records/import-records.css"), html = read("tools/import-records/import-records.html");
-    assert.ok(/function lock\(on\) \{[^\n]*#demoHintList button[^\n]*disabled = on/.test(page) && /async function useDemo\(kind\) \{\s*if \(S\.phase !== "setup"\) return;/.test(page));
+    assert.ok(/function lock\(on\) \{[^\n]*#demoHints button[^\n]*disabled = on/.test(page) && /async function useDemo\(kind\) \{\s*if \(S\.phase !== "setup"\) return;/.test(page));
     assert.ok(/id="previewRows"/.test(html) && /Row in your file, record, Id/.test(page) && /PREVIEW_LIST = 100/.test(page) && /sent\.slice\(0, PREVIEW_LIST\)/.test(page));
     for (const id of ["resultsTable", "problems", "previewRowsTable"]) assert.match(html, new RegExp(`class="tablewrap stack"[^>]*><table id="${id}"`));
     assert.ok(/@media \(max-width: 480px\) \{[\s\S]*\.tablewrap\.stack td::before \{ content: attr\(data-label\)/.test(css));
     for (const h of ["Row", "Record Id", "Result", "Why", "Salesforce says"]) assert.ok(page.includes(`"data-label": "${h}"`), h);
+  });
+  await test("import: first screen wording (#253): demo fold with two groups, shared org line, step count, switch note, button names, footer", () => {
+    const html = read("tools/import-records/import-records.html"), page = read("tools/import-records/import-records.js"), css = read("tools/import-records/import-records.css");
+    // the demo panel is the shared closed fold, under step 1's heading, with the rows in two groups
+    assert.match(html, /<details class="demo-try" id="demoHints" hidden>/);
+    assert.ok(!/<details class="demo-try"[^>]*\bopen\b/.test(html), "the fold is closed");
+    assert.ok(html.indexOf('id="demoHints"') > html.indexOf("1. Choose what to do") && html.indexOf('id="demoHints"') < html.indexOf('id="modeChoice"'));
+    assert.match(html, /<h3 class="demo-group">Update<\/h3>[\s\S]*id="demoHintListUpdate"[\s\S]*<h3 class="demo-group">Create<\/h3>[\s\S]*id="demoHintListCreate"/);
+    assert.match(page, /Things to try in this demo \(\$\{DEMO_HINTS\.length\}\)/);
+    assert.ok(/replace\(\/\^CREATE: \/, "Create: "\)/.test(page));
+    assert.ok(/class: "mini demo-use"/.test(page) && /button\.mini\.demo-use/.test(css), "the demo buttons look like links");
+    assert.ok(!/&amp;changes=1|&amp;prod=1|&amp;slow|&amp;fast|address flags/.test(html));
+    // the org line is the shared one
+    assert.match(page, /import \{ showOrg, showDemoOrg, orgKind \} from "\.\.\/\.\.\/shared\/org-line\.js"/);
+    assert.ok(/else \{ const k = orgKind\(org\); \$\("#org"\)\.append\(" ", el\("span", \{ class: `badge \$\{k\.cls\}`, text: k\.label \}\)\); \}/.test(page), "demo adds the kind badge after the demo line");
+    assert.ok(!/^function showOrg\(/m.test(page) && /showDemoOrg\(\$\("#org"\)\)/.test(page) && /showOrg\(\$\("#org"\), \{ org, host/.test(page));
+    // sticky header: the class on the page, the rule only in pack.css
+    assert.match(html, /<header class="top sticky">/);
+    assert.ok(!/header\.top\.sticky/.test(css) && /header\.top\.sticky/.test(read("shared/pack.css")));
+    // step 1 wording
+    assert.match(html, /<h2 class="step">1\. Choose what to do /);
+    assert.match(html, /<legend class="plain">Action<\/legend>/);
+    assert.match(html, /Update existing records \(usual\): each row has the record's Id/);
+    assert.match(html, /Create new records: each row becomes a new record</);
+    assert.ok(!/What do you want to do/.test(html) && !/Every row must hold the Id/.test(page));
+    assert.match(html, /Works for accounts, contacts, cases, opportunities and your own objects\. Not for users, profiles, permissions, groups or sharing\./);
+    assert.match(html, /for="objectInput">Object<\/label>/); assert.match(html, /placeholder="For example Account"/);
+    assert.match(html, /id="objectGo">Continue<\/button>/); assert.ok(!/Use this kind of record/.test(html + page));
+    // step count on every step
+    for (const [n, t] of [[1, "1. Choose what to do"], [2, "2. Your rows"], [3, "3. Which column goes where?"], [4, "4. Check the rows"], [5, "5. Preview and save"], [6, "6. What happened to each row"]]) assert.ok(html.includes(`${t} <span class="stepof">Step ${n} of 6</span>`), t);
+    // switch note: calm, with an Open Settings link
+    assert.match(html, /<p class="note-soft switch-note"/);
+    assert.ok(page.includes('Saving is turned off. Turn on \\"Allow changes to Salesforce\\" in Settings to preview and save. You can still load and check rows.') && /text: "Open Settings"/.test(page));
+    assert.ok(!/import \{[^}]*\bOFF_TEXT/.test(page));
+    // download buttons
+    for (const t of [">Download CSV</button>", ">Download CSV: rows with problems</button>", ">Download CSV: rows not saved</button>", ">Download CSV: new Ids so far</button>"]) assert.ok(html.includes(t), t);
+    assert.ok(page.includes("Download CSV: rows not created") && !/\(\.csv\)/.test(html + page));
+    // footer and the safety promise next to the save step
+    assert.match(html, /<p class="footer">Read-only unless you turn on changes in Settings\.<\/p>/);
+    assert.ok(html.indexOf("never deletes records and never sends anything twice by itself") > html.indexOf('id="stepSave"') && html.indexOf("never deletes records and never sends anything twice by itself") < html.indexOf('id="stepResults"'));
   });
   await test("import: the demo can be slowed down for reads and for the save, and says so", async () => {
     const t0 = Date.now(), api = demoApi({ slow: 60, fast: true, origin: "http://x.test" });
@@ -791,7 +831,8 @@ export async function run(test) {
     assert.deepEqual(waits, [], "a fast read sets no timer");
     const demo = read("tools/import-records/import-records-demo.js"), html = read("tools/import-records/import-records.html"), page = read("tools/import-records/import-records.js");
     assert.ok(/slowsave > 0\) await new Promise\(\(r\) => setTimeout\(r, slowsave\)\)/.test(demo) && /slow=1500/.test(demo) && /slowsave=2500/.test(demo));
-    assert.ok(/slow=1500/.test(html) && /slowsave=2500/.test(html) && /params\.get\("slow"\)/.test(page) && /params\.get\("slowsave"\)/.test(page));
+    assert.ok(!/slow=1500|slowsave=2500|changes=1|prod=1|fast=1/.test(html), "the page no longer shows the address flags");
+    assert.ok(/params\.get\("slow"\)/.test(page) && /params\.get\("slowsave"\)/.test(page));
   });
 
   // ---------- short rows, time zone in the preview, preview while checking ----------
@@ -858,6 +899,6 @@ export async function run(test) {
     assert.equal(g.state, "ready");
     assert.equal(await g.wait(), true);
     const page = read("tools/import-records/import-records.js");
-    assert.ok(/listGate\.state !== "ready"[\s\S]*Reading the kinds of record in your org\.\.\.[\s\S]*await listGate\.wait\(\)[\s\S]*my !== objSeq[\s\S]*Press Go to try again[\s\S]*resolveObject\(text/.test(page), "useObject waits for the list before it looks for the name");
+    assert.ok(/listGate\.state !== "ready"[\s\S]*Reading the kinds of record in your org\.\.\.[\s\S]*await listGate\.wait\(\)[\s\S]*my !== objSeq[\s\S]*Press Continue to try again[\s\S]*resolveObject\(text/.test(page), "useObject waits for the list before it looks for the name");
   });
 }

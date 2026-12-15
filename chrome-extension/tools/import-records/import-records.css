@@ -1,12 +1,17 @@
 /* Copyright (c) 2026 Sean R Fulton. All rights reserved. No permission is granted to use, copy, modify,
    or distribute this software without written permission. */
 /* Additions for the Import or update records page. pack.css and change-panel.css (shared) are loaded first. */
-header.top.sticky { position: sticky; top: 0; z-index: 5; }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 fieldset.bare { border: 0; padding: 0; margin: 0; min-width: 0; }
-.switch-note { margin: 0 0 16px; padding: 8px 12px; background: var(--warn-bg); border: 1px solid var(--line); border-left: 3px solid var(--warn); border-radius: var(--radius); }
+.note-soft.switch-note { margin: 0 0 16px; border-left-color: var(--line); }
+.switch-note a.open-settings { margin-left: 8px; white-space: nowrap; display: inline-block; padding: 2px 10px; border: 1px solid var(--line); border-radius: var(--radius); color: var(--link); text-decoration: none; }
+.switch-note a.open-settings:hover { color: var(--text); }
 .switch-note:focus { outline: none; }
-.demo-hints { margin: 8px 0 0; padding-left: 0; list-style: none; font-size: 14px; }
+.demo-hints { margin: 0 0 4px; padding-left: 0; list-style: none; font-size: 14px; }
+.demo-group { margin: 8px 0 2px; font-size: 13px; font-weight: 600; color: var(--muted); }
+.stepof { margin-left: 8px; font-size: 13px; font-weight: 400; color: var(--muted); white-space: nowrap; }
+fieldset.choice legend.plain { font-weight: 400; color: var(--muted); font-size: 13px; }
+button.mini.demo-use { background: none; border: 0; color: var(--link); padding: 0; text-decoration: underline; font-size: 14px; }
 .demo-hints li { margin: 8px 0; display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
 .demo-hints span { flex: 1 1 260px; min-width: 0; }
 .inputrow { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }

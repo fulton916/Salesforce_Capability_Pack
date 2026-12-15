@@ -17,34 +17,29 @@
 </header>
 
 <main>
-  <section class="panel" id="demoHints" hidden>
-    <h2 class="step">Things to try in this demo</h2>
-    <ul class="demo-hints" id="demoHintList"></ul>
-  </section>
-
   <section class="panel" id="pickPanel">
-    <h2 class="step">Which flow?</h2>
-    <p class="hint">Pick one flow, or check every active flow. The page looks inside each flow for risky steps and tells you which step, why it matters and what to do. It only reads: it never changes a flow.</p>
+    <h2 class="step">Pick a flow</h2>
+    <p class="hint">Check one flow, or all active flows, for risky steps.</p>
+    <details class="demo-try" id="demoHints" hidden>
+      <summary id="demoTrySummary">Things to try in this demo</summary>
+      <ul class="demo-hints" id="demoHintList"></ul>
+    </details>
     <div class="field">
-      <label class="pick-label" for="flowSearch">Find a flow</label>
+      <label class="pick-label" for="flowSearch">Search</label>
       <input type="search" id="flowSearch" autocomplete="off" placeholder="Part of the name, for example case or sync" disabled>
     </div>
-    <p class="hint" id="flowCount" role="status"></p>
     <ul class="flowlist" id="flowList" aria-label="Flows"></ul>
     <p class="more" id="flowMore" hidden><button id="flowMoreBtn" type="button"></button></p>
-    <div class="chosenrow">
-      <span class="chosenlabel">Chosen:</span>
-      <span id="chosen" role="status">no flow yet</span>
-    </div>
+    <p class="hint flowstatus" id="flowStatus" role="status"><span id="flowCount"></span> <span class="chosenlabel">Selected:</span> <span id="chosen">none</span></p>
     <div class="actions">
-      <button id="checkOne" class="primary" disabled>Check this flow</button>
-      <button id="checkAll" disabled>Check all active flows</button>
+      <button id="checkOne" disabled>Check this flow</button>
+      <button id="checkAll" class="primary" disabled>Check all active flows</button>
       <button id="stop" hidden>Stop</button>
     </div>
     <p id="progress" role="status"></p>
     <div id="error" class="error" role="alert" hidden></div>
     <details class="how" id="rules">
-      <summary>What this page checks, and what it does not</summary>
+      <summary id="rulesSummary">What is checked (5 checks)</summary>
       <ol id="ruleList"></ol>
       <p class="hint">Not checked:</p>
       <ul id="notList"></ul>
@@ -66,12 +61,12 @@
           <select id="checkFilter"></select>
         </div>
         <div class="field grow">
-          <label class="pick-label" for="textFilter">Search the flows with problems</label>
+          <label class="pick-label" for="textFilter">Search</label>
           <input type="search" id="textFilter" autocomplete="off" placeholder="Part of a flow name">
         </div>
       </div>
       <div class="actionrow">
-        <button id="csv" class="primary">Download all results (CSV for Excel)</button>
+        <button id="csv" class="primary">Download CSV</button>
         <span class="hint" id="csvNote"></span>
       </div>
 
@@ -83,7 +78,7 @@
     </div>
   </section>
 
-  <p class="footer">This page only reads your org (it never changes anything and saves nothing). It finds common risks; a flow with no problems found here can still have other problems, so keep testing flows in a sandbox.</p>
+  <p class="footer">Read-only: nothing in Salesforce is changed. No problems found does not mean no problems: keep testing flows in a sandbox.</p>
 </main>
 <script type="module" src="flow-check.js"></script>
 </body>

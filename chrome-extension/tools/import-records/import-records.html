@@ -18,40 +18,41 @@
 </header>
 
 <main>
-  <p class="switch-note" id="switchNote" role="status" tabindex="-1" hidden></p>
-
-  <section class="panel" id="demoHints" hidden>
-    <h2 class="step">Things to try in this demo</h2>
-    <ul class="demo-hints" id="demoHintList"></ul>
-    <p class="hint">Each button puts made-up rows into the box in step 2. Add <code>&amp;changes=1</code> to the address to turn on saving, <code>&amp;prod=1</code> to make the made-up org a production org. To try the waits: <code>&amp;slow=1500</code> makes every read take that many milliseconds longer, <code>&amp;slowsave=2500</code> makes the save take that long (<code>&amp;fast=1</code> removes the wait on a save).</p>
-  </section>
+  <p class="note-soft switch-note" id="switchNote" role="status" tabindex="-1" hidden></p>
 
   <div class="note-soft" id="idsBox" hidden>
     <p id="idsText" role="status"></p>
-    <button type="button" id="idsDownload">Download the new Ids so far (.csv)</button>
+    <button type="button" id="idsDownload">Download CSV: new Ids so far</button>
   </div>
 
   <fieldset class="bare" id="lockable">
     <section class="panel" id="stepObject">
-      <h2 class="step">1. What do you want to do, and with which records?</h2>
+      <h2 class="step">1. Choose what to do <span class="stepof">Step 1 of 6</span></h2>
+      <details class="demo-try" id="demoHints" hidden>
+        <summary id="demoTrySummary">Things to try in this demo</summary>
+        <h3 class="demo-group">Update</h3>
+        <ul class="demo-hints" id="demoHintListUpdate"></ul>
+        <h3 class="demo-group">Create</h3>
+        <ul class="demo-hints" id="demoHintListCreate"></ul>
+      </details>
       <fieldset class="choice" id="modeChoice">
-        <legend>What do you want to do?</legend>
-        <label class="check"><input type="radio" name="mode" value="update" checked> <span>Update records that exist (usual choice): every row holds the Id of a record, and its values are written to that record</span></label>
-        <label class="check"><input type="radio" name="mode" value="create"> <span>Create new records: every row becomes a new record. No Id column is needed</span></label>
+        <legend class="plain">Action</legend>
+        <label class="check"><input type="radio" name="mode" value="update" checked> <span>Update existing records (usual): each row has the record's Id</span></label>
+        <label class="check"><input type="radio" name="mode" value="create"> <span>Create new records: each row becomes a new record</span></label>
         <p class="hint" id="modeHint" role="status"></p>
       </fieldset>
-      <p class="hint" id="objectHint">Only ordinary business records (accounts, contacts, cases, opportunities and your own objects) can be changed here; users, profiles, permissions, groups and sharing cannot.</p>
+      <p class="hint" id="objectHint">Works for accounts, contacts, cases, opportunities and your own objects. Not for users, profiles, permissions, groups or sharing.</p>
       <div id="objectForm" class="inputrow">
-        <label class="pick-label" for="objectInput">Kind of record (name or API name)</label>
-        <input type="text" id="objectInput" list="objectList" spellcheck="false" aria-describedby="objectNote" autocapitalize="off">
+        <label class="pick-label" for="objectInput">Object</label>
+        <input type="text" id="objectInput" list="objectList" spellcheck="false" aria-describedby="objectNote" autocapitalize="off" placeholder="For example Account">
         <datalist id="objectList"></datalist>
-        <button type="button" id="objectGo">Use this kind of record</button>
+        <button type="button" id="objectGo">Continue</button>
       </div>
       <p class="objnote" id="objectNote" role="status"></p>
     </section>
 
     <section class="panel" id="stepRows" hidden>
-      <h2 class="step">2. Your rows</h2>
+      <h2 class="step">2. Your rows <span class="stepof">Step 2 of 6</span></h2>
       <p class="hint">Paste rows copied from Excel, or choose a CSV file. The first row holds the column names; every row after it is one record (<span id="rowsHintMode">to be updated</span>). The rows are read in this page only: nothing is uploaded, and nothing is kept when you close the page.</p>
       <label class="pick-label" for="paste">Paste rows here</label>
       <textarea id="paste" rows="6" spellcheck="false" autocomplete="off" autocapitalize="off" placeholder="Id&#9;Phone&#10;001...&#9;+1 555 0100"></textarea>
@@ -73,7 +74,7 @@
     </section>
 
     <section class="panel" id="stepMatch" hidden>
-      <h2 class="step">3. Which column goes where?</h2>
+      <h2 class="step">3. Which column goes where? <span class="stepof">Step 3 of 6</span></h2>
       <p class="hint" id="matchHint">One column must be the record Id. Every other column can go to one field, or be left out with "Do not use". Matching by API name or label is done for you; check it. Spaces and line breaks at the start and end of a cell are removed, as Salesforce does.</p>
       <div class="note-soft" id="idOnlyBox" role="status" hidden>
         <p>These rows were read from your org a moment ago, so only the Id column is matched and the other columns are on "Do not use". Otherwise a value read earlier could be written back over a newer one by accident (someone may have changed the record since). Choose the columns you want to write, or take them all:</p>
@@ -111,7 +112,7 @@
     </section>
 
     <section class="panel" id="stepCheck" hidden>
-      <h2 class="step">4. Check the rows</h2>
+      <h2 class="step">4. Check the rows <span class="stepof">Step 4 of 6</span></h2>
       <p class="hint" id="checkHint">The check reads from your org (it does not change anything). It looks at every row: the Id, whether the record is there, and every value.</p>
       <div class="actions tight"><button type="button" class="primary" id="check">Check the rows</button><span class="hint" id="checkWhy"></span></div>
       <p id="checkProgress" role="status" class="progress-line"></p>
@@ -137,7 +138,7 @@
           <h3 class="sub-h">Rows with problems</h3>
           <div class="tablewrap stack" tabindex="0" role="region" aria-label="Rows with problems"><table id="problems"></table></div>
           <p class="more" id="problemsMore" hidden><button type="button" id="problemsShowMore"></button></p>
-          <div class="actions tight"><button type="button" id="problemsDownload">Download the rows with problems (.csv)</button></div>
+          <div class="actions tight"><button type="button" id="problemsDownload">Download CSV: rows with problems</button></div>
           <label class="check leave"><input type="checkbox" id="leaveOut"> <span id="leaveOutText"></span></label>
           <p class="hint">Or correct the rows in Excel and paste them again in step 2.</p>
         </div>
@@ -146,8 +147,9 @@
   </fieldset>
 
   <section class="panel" id="stepSave" hidden>
-    <h2 class="step">5. Preview and save</h2>
+    <h2 class="step">5. Preview and save <span class="stepof">Step 5 of 6</span></h2>
     <p class="hint" id="saveHint">The preview reads the records again and shows, for each one, the old and the new value. Nothing is saved until you confirm in the preview.</p>
+    <p class="hint" id="safetyNote">This page never deletes records and never sends anything twice by itself.</p>
     <p class="hint" id="ownerNote" role="status" hidden></p>
     <div class="actions tight"><button type="button" class="primary" id="preview">Preview the changes</button><span class="hint" id="previewWhy"></span></div>
     <p id="previewStatus" role="status" class="progress-line"></p>
@@ -160,14 +162,14 @@
   </section>
 
   <section class="panel" id="stepResults" hidden>
-    <h2 class="step" id="resultsHead" tabindex="-1">6. What happened to each row</h2>
+    <h2 class="step" id="resultsHead" tabindex="-1">6. What happened to each row <span class="stepof">Step 6 of 6</span></h2>
     <p class="statusline" id="resultsSummary" role="status"></p>
     <div class="toolbar">
       <label class="pick-label inline" for="resultFilter">Show</label>
       <select id="resultFilter"></select>
       <span class="statusbtns">
-        <button type="button" class="primary" id="resultsDownload">Download all rows with their result (.csv)</button>
-        <button type="button" id="notSavedDownload">Download the rows that were not saved (.csv)</button>
+        <button type="button" class="primary" id="resultsDownload">Download CSV</button>
+        <button type="button" id="notSavedDownload">Download CSV: rows not saved</button>
       </span>
     </div>
     <div class="tablewrap stack" tabindex="0" role="region" aria-label="Result of each row"><table id="resultsTable"></table></div>
@@ -181,7 +183,7 @@
     <p class="hint" id="resultsNote"></p>
   </section>
 
-  <p class="footer"><b>What this page does:</b> it updates existing records or creates new ones, only after you check the rows, preview the changes and confirm. It never deletes records, never sends anything twice by itself, and keeps nothing after you close it. Changing records must be turned on in the extension's Settings ("Allow changes to Salesforce").</p>
+  <p class="footer">Read-only unless you turn on changes in Settings.</p>
 </main>
 <script type="module" src="import-records.js"></script>
 </body>
