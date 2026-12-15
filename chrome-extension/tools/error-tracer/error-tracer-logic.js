@@ -726,10 +726,27 @@ export function whatRan(row) {
   return op || req || "Not stated";
 }
 
+// Words an ApexLog Status can hold when the run succeeded. Salesforce stores the word in the log
+// user's language when the log was made. Each word here was seen in a real log
+// (Success: English; Reussite with an acute e: French, sf-dev-org, 2026-12-14). An unknown word
+// stays a problem on purpose: a wrong "OK" is worse than a false alarm.
+const SUCCESS_WORDS = ["Success", "Réussite"];
+const nfcLower = (t) => String(t).normalize("NFC").toLowerCase();
+const SUCCESS_KEYS = new Set(SUCCESS_WORDS.map(nfcLower));
+// What statusWords itself returns for a translated word, so its own output is accepted again
+// (the page passes that text on to resultWords and summaryText).
+const SUCCESS_OWN_TEXT = new Map(SUCCESS_WORDS.slice(1).map((w) => [nfcLower(`Success (${w})`), `Success (${w})`]));
+
 export function statusWords(row) {
   const s = collapse(row && row.status);
   if (!s) return { ok: null, text: "Not stated" };
-  if (/^success$/i.test(s)) return { ok: true, text: "Success" };
+  const k = nfcLower(s);
+  if (k === "success") return { ok: true, text: "Success" };
+  if (SUCCESS_KEYS.has(k)) {
+    const word = SUCCESS_WORDS.find((w) => nfcLower(w) === k);
+    return { ok: true, text: `Success (${word})` };
+  }
+  if (SUCCESS_OWN_TEXT.has(k)) return { ok: true, text: SUCCESS_OWN_TEXT.get(k) };
   return { ok: false, text: s };
 }
 

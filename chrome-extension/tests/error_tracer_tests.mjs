@@ -1062,6 +1062,33 @@ export async function run(test) {
     assert.ok(!detailLines(a.findings[0]).some((d) => /Shown at/.test(d)));
   });
 
+  await test("errors 241: a translated Success word counts as success; real failures stay problems", () => {
+    const R = "Réussite";
+    assert.deepEqual(statusWords({ status: R }), { ok: true, text: "Success (Réussite)" });
+    assert.deepEqual(statusWords({ status: "  rÉUSSITE " }), { ok: true, text: "Success (Réussite)" });
+    assert.deepEqual(statusWords({ status: "Réussite" }), { ok: true, text: "Success (Réussite)" });
+    assert.deepEqual(statusWords({ status: "success" }), { ok: true, text: "Success" });
+    // its own output is accepted again (the page passes it on)
+    assert.equal(statusWords({ status: "Success (Réussite)" }).ok, true);
+    for (const bad of ["System.NullPointerException: x", "Réussite partielle", "Success: but it failed", "Reussite", "Success (Other)", "Erfolg"]) {
+      assert.equal(statusWords({ status: bad }).ok, false, bad);
+    }
+    const rows = [
+      { id: "1", userId: "U1", status: "Success" },
+      { id: "2", userId: "U1", status: R },
+      { id: "3", userId: "U1", status: "Réussite" },
+      { id: "4", userId: "U1", status: "System.NullPointerException: x" },
+    ];
+    assert.deepEqual(filterLogs(rows, { problemsOnly: true }).map((r) => r.id), ["4"]);
+    const badLog = analyzeLog(RULE_LOG("03d000000000001"));
+    const shown = statusWords({ status: R }).text;
+    for (const st of [R, shown]) {
+      assert.match(resultWords(st, badLog), /^Success \(the log ran to the end; this does not mean the save worked/);
+    }
+    assert.equal(resultWords(shown, analyzeLog(mk(t(5, "USER_DEBUG|[1]|DEBUG|hello")))), "Success (Réussite)");
+    assert.match(summaryText(badLog, { status: shown }), /Result: Success \(the log ran to the end/);
+  });
+
   await test("errors 239: the Success note appears only with Success and a problem that was not handled", () => {
     const bad = analyzeLog(RULE_LOG("03d000000000001"));
     const note = resultWords("Success", bad);
