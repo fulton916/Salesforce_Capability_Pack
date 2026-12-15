@@ -1,5 +1,14 @@
 /* Copyright (c) 2026 Sean R Fulton. All rights reserved. No permission is granted to use, copy, modify,
    or distribute this software without written permission. */
+/* Page rules (UX review #245), in plain words:
+   - One sentence above the first input; the rest of the explanation goes in a closed details.how.
+   - Demo help goes in a closed details.demo-try, right under the intro.
+   - Number step headings only when there are 2 or more ordered steps, written as commands ("1. Choose the user").
+   - One run button per page: button.primary, under all the inputs.
+   - Button names: "Download CSV" and "Copy for a ticket".
+   - Footer: "Read-only: nothing in Salesforce is changed." or, on pages that can change something,
+     "Read-only unless you turn on changes in Settings."
+*/
 /* "Case file" look: warm paper, ink, manila folder tabs, ruled lines. Flat, 4px corners. Fonts: shared/fonts (no outside URL). */
 @font-face { font-family: "IBM Plex Sans"; font-weight: 400; font-style: normal; font-display: swap; src: url("fonts/ibm-plex-sans-latin-400-normal.woff2") format("woff2"); }
 @font-face { font-family: "IBM Plex Sans"; font-weight: 500; font-style: normal; font-display: swap; src: url("fonts/ibm-plex-sans-latin-500-normal.woff2") format("woff2"); }
@@ -33,6 +42,9 @@
   --good-bg: #e9efe1;
   --warn: #a4461a;
   --warn-bg: #fbece0;
+  --disabled-text: #6b6256;
+  --disabled-bg: #ebe6db;
+  --disabled-line: rgba(31, 27, 22, .10);
   --shadow: none;
   --shadow-pop: none;
   --scroll-shadow: inset -12px 0 8px -8px rgba(31, 27, 22, .14);
@@ -68,6 +80,9 @@
     --good-bg: #212a1d;
     --warn: #e59a6a;
     --warn-bg: #36231a;
+    --disabled-text: #a0968a;
+    --disabled-bg: #24211c;
+    --disabled-line: rgba(239, 233, 222, .10);
     --shadow: none;
     --shadow-pop: none;
     --scroll-shadow: inset -12px 0 8px -8px rgba(0, 0, 0, .6);
@@ -101,7 +116,11 @@ button, select, input[type="text"], input[type="search"], .button {
 }
 button, .button { cursor: pointer; }
 button:hover:not(:disabled), .button:hover { border-color: var(--text); }
-button:disabled { opacity: .45; cursor: default; }
+button:disabled, button.primary:disabled { background: var(--disabled-bg); color: var(--disabled-text); border-color: var(--disabled-line); font-weight: inherit; cursor: not-allowed; }
+button.link:disabled { background: none; border: 0; color: var(--disabled-text); text-decoration: none; }
+button.sorthead:disabled { background: none; color: var(--disabled-text); cursor: default; }
+.tabs button:disabled { background: var(--disabled-bg); color: var(--disabled-text); }
+.seg button:disabled { background: var(--disabled-bg); color: var(--disabled-text); }
 button.primary { background: var(--accent); color: var(--accent-text); border-color: var(--accent); font-weight: 600; }
 button.primary:hover:not(:disabled) { background: var(--muted); border-color: var(--muted); color: var(--panel); }
 button.big { padding: 12px 24px; }
@@ -110,6 +129,7 @@ button.link { border: 0; background: none; color: var(--link); padding: 0; text-
 input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
 ::placeholder { color: var(--muted); opacity: 1; }
 
+header.top.sticky { position: sticky; top: 0; z-index: 5; background: var(--bg); } /* above sticky table headers (th z-index 1) */
 header.top {
   display: flex; align-items: center; gap: 16px; flex-wrap: wrap;
   padding: 16px 24px; background: var(--bg); border-bottom: 2px solid var(--rule);
@@ -119,11 +139,13 @@ header.top h1 { font-size: 20px; }
 .org strong { color: var(--text); }
 .org .host { font: 12px var(--mono); }
 .feedback-links { margin-left: auto; font-size: 12px; color: var(--muted); white-space: nowrap; }
-.feedback-links a { color: var(--muted); }
-.feedback-links a:hover { color: var(--text); }
+.feedback-links a { color: var(--link); text-decoration: underline; }
+.feedback-links a:hover, .feedback-links a:focus-visible { color: var(--text); text-decoration-thickness: 2px; }
 .badge { display: inline-block; font-size: 12px; line-height: 20px; font-weight: 500; padding: 0 8px; border-radius: var(--radius); border: 1px solid currentColor; }
 .badge.prod { color: var(--risk); }
 .badge.sbx { color: var(--good); }
+/* sandbox or production not known: a warning, never the red Production style */
+.badge.unknown { color: var(--warn); background: var(--warn-bg); }
 .badge.demo { color: var(--muted); text-transform: lowercase; }
 .badge.demo::first-letter { text-transform: uppercase; }
 
@@ -166,6 +188,8 @@ main { max-width: 1200px; margin: 0 auto; padding: 24px 24px 40px; }
 .chosen { font-size: 14px; margin-top: 8px; min-height: 1.4em; }
 .chosen .sub { color: var(--muted); font-size: 13px; }
 .warn-text { color: var(--warn); }
+.disabled-reason { color: var(--muted); font-size: 14px; overflow-wrap: anywhere; flex: 1 1 200px; min-width: 0; }
+.actions .disabled-reason { margin: 0; }
 .actions { display: flex; align-items: center; gap: 16px; margin-top: 16px; flex-wrap: wrap; }
 .progress { margin-top: 16px; padding: 12px 16px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--accent-bg); }
 .pbar { height: 8px; border-radius: var(--radius); background: var(--line); overflow: hidden; }
@@ -173,6 +197,18 @@ main { max-width: 1200px; margin: 0 auto; padding: 24px 24px 40px; }
 .ptext { font: 500 13px var(--mono); margin-top: 8px; }
 .progress .hint { margin: 4px 0 0; }
 .error { color: var(--risk); background: var(--risk-bg); border: 1px solid var(--risk); border-radius: var(--radius); padding: 8px 12px; margin-top: 12px; white-space: pre-wrap; }
+/* closed folds: "How this works" and the demo help */
+details.how { margin: 8px 0 12px; }
+details.how > summary { cursor: pointer; color: var(--link); font-size: 14px; text-decoration: underline; text-underline-offset: 2px; }
+details.how > summary:hover { color: var(--text); }
+details.how[open] > summary { margin-bottom: 4px; }
+details.how > :not(summary) { font-size: 15px; margin-top: 4px; }
+details.demo-try { margin: 8px 0 12px; padding: 4px 12px; background: var(--raised); border: 1px solid var(--line); border-radius: var(--radius); }
+details.demo-try > summary { cursor: pointer; color: var(--link); font-size: 14px; font-weight: 500; line-height: 24px; }
+details.demo-try > summary:hover { color: var(--text); }
+details.demo-try[open] > summary { margin-bottom: 4px; }
+.demo-hints { margin: 0; padding-left: 20px; font-size: 14px; }
+.demo-hints li { margin: 4px 0; }
 details.files { margin-top: 16px; font-size: 14px; }
 details.files summary { cursor: pointer; color: var(--link); }
 .file-row { display: flex; align-items: center; gap: 8px; margin: 8px 0; }
@@ -247,7 +283,10 @@ details.files summary { cursor: pointer; color: var(--link); }
 .toolbar input[type="search"] { flex: 1 1 220px; }
 .seg { display: inline-flex; border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
 .seg button { border: 0; border-radius: 0; }
-.seg button[aria-pressed="true"] { background: var(--accent); color: var(--accent-text); }
+.seg button[aria-pressed="true"] { background: var(--accent-bg); color: var(--text); font-weight: 600; box-shadow: inset 0 0 0 1px var(--text), inset 0 -3px 0 var(--text); }
+.seg button[aria-pressed="true"]:disabled { box-shadow: none; }
+.seg-field { display: inline-flex; align-items: center; gap: 8px; }
+.seg-label { color: var(--muted); font-size: 14px; }
 .check { display: inline-flex; align-items: center; gap: 8px; font-size: 14px; color: var(--muted); cursor: pointer; }
 .menu { position: relative; }
 .menu summary { list-style: none; }

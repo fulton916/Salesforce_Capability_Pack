@@ -886,7 +886,9 @@ export async function run(test) {
     const css = read(path.join(dir, "recent-changes.css"));
     assert.match(css, /\.actionrow button:disabled, \.actionrow button\.primary:disabled[^{]*\{[^}]*not-allowed/);
     assert.match(css, /\.actionrow button\.primary:disabled[^{]*\{[^}]*background: transparent/, "the primary Copy button gets no solid fill when disabled (in dark mode that reads as pressed)");
-    assert.match(read(ext("shared", "pack.css")), /button:disabled \{ opacity/);
+    const packCss = read(ext("shared", "pack.css"));
+    assert.match(packCss, /button:disabled, button\.primary:disabled \{[^}]*background: var\(--disabled-bg\)[^}]*color: var\(--disabled-text\)/, "disabled buttons use the disabled colours");
+    assert.ok(!/button(\.primary)?:disabled[^{]*\{[^}]*opacity/.test(packCss), "disabled buttons are not drawn with opacity");
     // phone widths: an empty cell (no object) is left out, with its label
     assert.match(css, /table\.comps td:empty \{ display: none; \}/);
     // nothing forces the table wider than the page
