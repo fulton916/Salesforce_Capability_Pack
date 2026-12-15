@@ -8,6 +8,7 @@ import { SfApi, findSession } from "../../shared/sfconn.js";
 import { readOrg } from "../../shared/sfread.js";
 import { choiceLabel, sameOrg, id15, orgListMessage, SAME_ORG_TEXT, orgSideNames } from "../../shared/orgs-logic.js";
 import { findOtherOrgs } from "../../shared/orgs-read.js";
+import { showOrg, showDemoOrg } from "../../shared/org-line.js";
 import { startLiveReload } from "../../shared/livereload.js";
 import { issueUrl, FEEDBACK_TOOLS, versionText } from "../../shared/feedback.js";
 import { readOrgFacts, readPermissionable, readFieldLabels } from "./go-live-check-read.js";
@@ -93,14 +94,15 @@ function orgBadge(o) {
   return el("span", { class: `badge ${k === "production" ? "prod" : k === "unknown" ? "demo" : "sbx"}`, text });
 }
 
-function showOrg(o) {
-  fill($("#org"), el("strong", { text: o.name || o.host }), " ", orgBadge(o), o.host ? " " : null, o.host ? el("span", { class: "host", text: o.host }) : null);
-  document.title = `Did everything reach production? – ${o.name || o.host}`;
+function showOrgLine(o) {
+  const host = DEV ? "" : o.host;
+  showOrg($("#org"), { org: o, host, dev: DEV });
+  document.title = `Did everything reach production? – ${o.name || host}`;
 }
 
 async function connect() {
   if (DEMO) {
-    $("#org").replaceChildren(el("span", { class: "badge demo", text: "DEMO" }), " Made-up sample orgs, no org connected");
+    showDemoOrg($("#org"));
     const sample = await (await fetch("../../samples/go_live_check_demo.json")).json();
     state.demo.orgs = sample.orgs || [];
     const mine = state.demo.orgs.find((o) => o.name === DEMO_THIS) || state.demo.orgs[0];
@@ -123,7 +125,7 @@ async function connect() {
     state.api = new SfApi(session);
     const org = await readOrg(state.api, DEV ? "local dev server" : session.apiHost);
     state.orgThis = { id: org.id, name: org.name, host: DEV ? "local dev server" : session.apiHost, isSandbox: org.isSandbox, edition: org.edition, trial: org.trial };
-    showOrg(state.orgThis);
+    showOrgLine(state.orgThis);
     refreshOrgs();
   } catch (e) {
     $("#org").textContent = `Could not connect${HOST ? " to " + HOST : ""}.`;

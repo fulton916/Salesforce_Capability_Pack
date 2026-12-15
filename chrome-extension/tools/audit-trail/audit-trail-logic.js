@@ -1075,7 +1075,7 @@ export function ticketText(e, { orgName = "", tz } = {}) {
 export function contextLines({ periodDetail, typeLabel = typeOf(DEFAULT_TYPE).label, who, filters, people, cov, tz }) {
   const lines = [`Period: ${periodDetail}`, `Time zone: ${tz || timeZoneName()}`, `Type of change: ${typeLabel}`, `Person searched for: ${personWords(who?.person)}`];
   if (who) {
-    lines.push(`Which changes: ${CHOICE_LABELS[who.choice]}`);
+    lines.push(`Their part in the change: ${CHOICE_LABELS[who.choice]}`);
     if (who.choice !== "by") lines.push(`How it was searched: ${SEARCH_LIMIT_NOTE}`);
   }
   const chips = filters ? filterChips(filters, people).map((c) => c.text) : [];

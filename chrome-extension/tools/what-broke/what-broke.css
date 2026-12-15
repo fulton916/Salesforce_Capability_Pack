@@ -14,6 +14,9 @@
 
 .answer { border-left: 4px solid var(--text); }
 .answer-text { font-size: 18px; font-weight: 600; margin: 0; overflow-wrap: anywhere; }
+.answer-text p { margin: 0 0 6px; }
+.answer-text p.reading { color: var(--muted); font-weight: 500; }
+.answer .actions { margin: 12px 0 0; }
 
 .wb { border-left: 4px solid var(--line); }
 .wb[data-tone="failed"] { border-left-color: var(--risk); }

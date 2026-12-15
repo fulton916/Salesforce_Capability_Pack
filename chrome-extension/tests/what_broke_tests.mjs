@@ -88,7 +88,7 @@ export async function run(test) {
     assert.equal(tokyo.from, Date.UTC(2026, 11, 8, 15, 0), "midnight of Dec 9 in Tokyo is 15:00 UTC the day before");
     const la = periodBounds("yesterday", new Date(Date.UTC(2026, 11, 9, 5, 0)), "", "America/Los_Angeles"); // 9:00 PM Dec 8 in LA
     assert.equal(la.from, Date.UTC(2026, 11, 7, 8, 0), "still Dec 8 in Los Angeles: yesterday is Dec 7");
-    assert.match(utc.detail, /from 2026-12-08 12:00 AM until now\. Time zone: UTC\./);
+    assert.match(utc.detail, /from Dec 8, 2026, 12:00 AM until now\. Time zone: UTC\./);
     assert.match(ny.detail, /Time zone: America\/New_York\./);
   });
 
@@ -97,7 +97,7 @@ export async function run(test) {
     const mon = new Date(Date.UTC(2026, 9, 26, 8, 0)); // Monday 09:00 in Berlin
     const b = periodBounds("yesterday", mon, "", "Europe/Berlin");
     assert.equal(b.from, Date.UTC(2026, 9, 24, 22, 0), "Sunday 00:00 in Berlin was still summer time (UTC+2)");
-    assert.match(b.detail, /from 2026-10-25 12:00 AM/);
+    assert.match(b.detail, /from Oct 25, 2026, 12:00 AM/);
     // New York starts summer time on 2026-03-08: Sunday has 23 hours; asked on Monday, yesterday is Sunday 00:00 EST (UTC-5).
     const ny = periodBounds("yesterday", new Date(Date.UTC(2026, 2, 9, 14, 0)), "", "America/New_York");
     assert.equal(ny.from, Date.UTC(2026, 2, 8, 5, 0));
@@ -145,10 +145,10 @@ export async function run(test) {
 
   await test("what broke: the Read at line asks for a new reading once the day has changed", () => {
     const at = Date.UTC(2026, 11, 9, 15, 30);
-    assert.equal(readAtText(at, at + 3600000, "UTC"), "Read at 2026-12-09 3:30 PM.");
-    assert.match(readAtText(at, Date.UTC(2026, 11, 10, 0, 5), "UTC"), /^Read at 2026-12-09 3:30 PM\. The day has changed since then: press Refresh for a new reading\.$/);
+    assert.equal(readAtText(at, at + 3600000, "UTC"), "Read at Dec 9, 2026, 3:30 PM.");
+    assert.match(readAtText(at, Date.UTC(2026, 11, 10, 0, 5), "UTC"), /^Read at Dec 9, 2026, 3:30 PM\. The day has changed since then: press Refresh for a new reading\.$/);
     // the day is the person's own: 23:30 UTC is already the next day in a zone ahead of UTC
-    assert.match(readAtText(Date.UTC(2026, 11, 9, 23, 0), Date.UTC(2026, 11, 9, 23, 40), "Asia/Tokyo"), /^Read at 2026-12-10 8:00 AM\.$/);
+    assert.match(readAtText(Date.UTC(2026, 11, 9, 23, 0), Date.UTC(2026, 11, 9, 23, 40), "Asia/Tokyo"), /^Read at Dec 10, 2026, 8:00 AM\.$/);
     assert.match(readAtText(Date.UTC(2026, 11, 9, 14, 0), Date.UTC(2026, 11, 9, 16, 0), "Asia/Tokyo"), /press Refresh/);
     assert.equal(readAtText(null, at, "UTC"), "");
     const page = read("tools/what-broke/what-broke.js");

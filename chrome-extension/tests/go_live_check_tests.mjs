@@ -1149,6 +1149,22 @@ export async function run(test) {
     assert.ok(page.includes('"data-label": "What to do"'), "every cell has its label for the narrow layout");
   });
 
+  await test("go-live: intro is one sentence with a closed fold, no B badge, command headings, short footer, shared org line", () => {
+    const html = read(ext("tools", "go-live-check", "go-live-check.html"));
+    const js = read(ext("tools", "go-live-check", "go-live-check.js"));
+    assert.ok(html.includes("<p>Open both orgs in this browser, each in its own tab and signed in, then pick the other one here.</p>"));
+    assert.ok(/<details class="how">\s*<summary>How this works<\/summary>/.test(html), "a closed How this works fold");
+    assert.ok(!/<details class="how" open/.test(html));
+    assert.ok(!/API name, not Id/.test(html), "no developer words");
+    assert.ok(!/class="side b"/.test(html) && !/>B<\/span>/.test(html), "no B badge");
+    assert.ok(html.includes('for="orgB">The other org</label>'));
+    assert.ok(html.includes(">1. Pick the other org<") && html.includes(">2. Confirm From and To<"));
+    assert.ok(!html.includes("Check the direction"));
+    assert.ok(html.includes('<p class="footer">Read-only: nothing in Salesforce is changed.</p>'));
+    assert.ok(js.includes('from "../../shared/org-line.js"') && js.includes("showDemoOrg($(\"#org\"))") && js.includes("showOrg($(\"#org\"), { org: o, host, dev: DEV })"));
+    assert.ok(!js.includes('text: "DEMO"'), "no page-own demo badge");
+  });
+
   // ---------- scheduled jobs: what each left-out group is ----------
 
   await test("go-live: left-out scheduled jobs are named only where the look of the name proves it; everything else is 'other scheduled jobs whose names cannot be matched'", () => {
@@ -1437,7 +1453,7 @@ export async function run(test) {
   await test("go-live: the page never hands null, undefined or false to replaceChildren (it would write the word null)", () => {
     const page = readFileSync(new URL("../tools/go-live-check/go-live-check.js", import.meta.url), "utf8");
     assert.ok(/function fill\(/.test(page), "the filtering helper exists");
-    assert.ok(/fill\(\$\("#notes"\)/.test(page) && /fill\(\$\("#org"\)/.test(page));
+    assert.ok(/fill\(\$\("#notes"\)/.test(page));
     const calls = [...page.matchAll(/\.replaceChildren\(([\s\S]*?)\);\r?\n/g)].map((m) => m[1]);
     assert.ok(calls.length > 3);
     for (const c of calls) assert.ok(!/:\s*(null|undefined|false)\s*[,)]/.test(c) && !/:\s*(null|undefined|false)\s*$/.test(c), `a possible null child in: ${c.slice(0, 80)}`);
