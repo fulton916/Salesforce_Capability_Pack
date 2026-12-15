@@ -243,23 +243,42 @@ function pickBox(entry) {
 }
 const addSel = (entry) => { eac.sel.set(entryKey(entry), entry); selectionChanged(); };
 
+/** An address as text nodes with a line-break point (<wbr>) after each "@" and ".", built with the DOM (never parsed as HTML), so it breaks at sensible places and not one letter per line. */
+function breakable(text) {
+  const out = [];
+  String(text ?? "").split(/(?<=[@.])/).forEach((part) => { out.push(document.createTextNode(part), document.createElement("wbr")); });
+  out.pop();
+  return out;
+}
+
+/** Username, and the email on a second muted line only when it differs, in one cell. */
+function whoCell(u, label) {
+  const same = !u.email || u.email === u.username;
+  return el("td", { class: "eac-who", "data-label": label }, el("div", {},
+    el("div", {}, breakable(u.username)),
+    same ? null : el("div", { class: "how" }, breakable(u.email))));
+}
+
+function syncLines(r) {
+  const parts = [["Contacts", syncCell(r, r.contactsSynced)], ["Events", syncCell(r, r.eventsSynced)]].filter(([, v]) => v);
+  return parts.length ? el("div", {}, parts.map(([k, v]) => el("div", { text: `${k}: ${v}` }))) : null;
+}
+
 function memberTable(rows, limit) {
-  const head = ["", "Name", "Username", "Email", "Active", "How assigned", "Connection status", "Contacts synced", "Events synced"];
+  const head = ["", "Name", "Username and email", "Active", "How assigned", "Connection status", "Synced"];
   // each cell carries its column's name (data-label): on a narrow screen a row is one block and the name is drawn in front of each value
   const body = rows.slice(0, limit).map((r) => el("tr", {},
     el("td", { class: "eac-pick" }, pickBox(entryFromRow(r))),
     el("td", { class: "item", "data-label": head[1], text: r.name }),
-    el("td", { class: "how", "data-label": head[2], text: r.username }),
-    el("td", { class: "how", "data-label": head[3], text: r.email }),
-    el("td", { "data-label": head[4] }, r.isActive ? "Yes" : el("span", { class: "eac-bad", text: INACTIVE_TEXT })),
-    el("td", { "data-label": head[5], text: assignedText(r) }),
-    el("td", { "data-label": head[6] },
+    whoCell(r, head[2]),
+    el("td", { "data-label": head[3] }, r.isActive ? "Yes" : el("span", { class: "eac-bad", text: INACTIVE_TEXT })),
+    el("td", { "data-label": head[4], text: assignedText(r) }),
+    el("td", { "data-label": head[5] },
       el("span", { class: r.connected ? "eac-ok" : "eac-bad", text: r.statusText }),
       r.nothingSynced ? el("div", { class: "eac-flag", text: flagText({ isActive: true, nothingSynced: true }) }) : null,
       r.recommendedTitle ? el("div", { class: "how", text: r.recommendedTitle }) : null,
       eac.showApi && r.hasRow ? el("div", { class: "api", text: r.status || "(blank)" }) : null),
-    el("td", { "data-label": head[7], text: syncCell(r, r.contactsSynced) }),
-    el("td", { "data-label": head[8], text: syncCell(r, r.eventsSynced) })));
+    el("td", { "data-label": head[6] }, syncLines(r))));
   return el("div", { class: "tablewrap" }, el("table", {}, el("thead", {}, el("tr", {}, head.map((h) => el("th", {}, h)))), el("tbody", {}, body)));
 }
 
@@ -288,8 +307,8 @@ function configSection(group, total) {
 
 function noConfigSection(list) {
   const limit = eac.limits.get(NO_CONFIG_KEY) || EAC_PAGE;
-  const head = ["", "Name", "Username", "Email", "Active"];
-  const body = list.slice(0, limit).map((u) => el("tr", {}, el("td", { class: "eac-pick" }, pickBox(entryFromUser(u))), el("td", { class: "item", "data-label": head[1], text: u.name }), el("td", { class: "how", "data-label": head[2], text: u.username }), el("td", { class: "how", "data-label": head[3], text: u.email }), el("td", { "data-label": head[4], text: u.isActive ? "Yes" : "No" })));
+  const head = ["", "Name", "Username and email", "Active"];
+  const body = list.slice(0, limit).map((u) => el("tr", {}, el("td", { class: "eac-pick" }, pickBox(entryFromUser(u))), el("td", { class: "item", "data-label": head[1], text: u.name }), whoCell(u, head[2]), el("td", { "data-label": head[3], text: u.isActive ? "Yes" : "No" })));
   const total = eac.noConfig.length;
   return el("div", { class: "eac-group" },
     el("div", { class: "eac-group-head" },
