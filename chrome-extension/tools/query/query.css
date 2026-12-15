@@ -5,6 +5,7 @@
 .demo-hints li { margin: 4px 0; }
 fieldset.modes { border: 0; padding: 0; margin: 0 0 8px; display: flex; flex-wrap: wrap; gap: 4px 24px; align-items: center; }
 fieldset.modes legend { float: left; margin: 0 16px 0 0; padding: 0; }
+fieldset.modes .check { color: var(--text); }
 .qbox { margin-top: 8px; }
 #q { width: 100%; font: 14px/1.5 var(--mono); padding: 8px 12px; background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: var(--radius); resize: vertical; tab-size: 2; }
 #q:focus { border-color: var(--text); }

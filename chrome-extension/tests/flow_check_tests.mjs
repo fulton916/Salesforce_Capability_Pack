@@ -16,6 +16,7 @@ import {
   CHECKS, RULES, NOT_CHECKED, OLD_BY, API_RULE_TEXT, connectorsOf, buildGraph, loopBodies, checkLoops, checkFaultPaths, looksLikeRecordId, idsInText, checkTypedIds,
   checkApiVersion, checkDescription, checkFlow, judge, orderResults, summarize, summaryLine, csvRows, csvText, csvFileName, filterProblems, CSV_HEADER,
 } from "../tools/flow-check/flow-check-logic.js";
+import { actionState } from "../tools/flow-check/flow-check-logic.js";
 import { readNewestVersion, readFlowList, jobsFor, readFlowContents } from "../tools/flow-check/flow-check-read.js";
 import { createDemoFetch } from "../tools/flow-check/flow-check-demo.js";
 
@@ -751,6 +752,41 @@ export async function run(test) {
     assert.ok(!/\.my\.salesforce\.com|\.force\.com|00D[A-Za-z0-9]{12}|sk-|Bearer /.test(text));
     for (const m of text.matchAll(/[A-Za-z0-9._-]+@[A-Za-z0-9.-]+/g)) assert.ok(/@example\.com$/.test(m[0]), m[0]);
     for (const f of sample.flows) assert.ok(/^300000000000\d{3}AAA$/.test(f.def.DurableId), f.def.DurableId);
+  });
+
+  // ---------- the page (issue #253) ----------
+
+  await test("flow check: the filled primary button follows the choice, and 'Check this flow' says why it waits", () => {
+    const none = actionState({ running: false, ready: true, chosen: false, active: 13 });
+    assert.equal(none.primary, "all");
+    assert.equal(none.oneReason, "Pick a flow in the list first.");
+    assert.equal(none.allDisabled, false);
+    const some = actionState({ running: false, ready: true, chosen: true, active: 13 });
+    assert.equal(some.primary, "one");
+    assert.equal(some.oneReason, "");
+    assert.equal(actionState({ running: true, ready: true, chosen: true, active: 13 }).allDisabled, true);
+    assert.equal(actionState({ running: false, ready: true, chosen: true, active: 0 }).allDisabled, true);
+    const js = read(ext("tools", "flow-check", "flow-check.js"));
+    assert.ok(js.includes("setDisabledReason($(\"#checkOne\")") && js.includes("actionState("));
+  });
+
+  await test("flow check: page wording - demo fold, org line, heading, search labels, one status line, fold count, Download CSV, footer", () => {
+    const html = read(ext("tools", "flow-check", "flow-check.html"));
+    const js = read(ext("tools", "flow-check", "flow-check.js"));
+    assert.ok(/<details class="demo-try" id="demoHints" hidden>/.test(html));
+    assert.ok(js.includes("Things to try in this demo (${DEMO_HINTS.length})"));
+    assert.ok(js.includes("showDemoOrg(") && js.includes("showOrg("));
+    assert.ok(html.includes("Pick a flow</h2>") && !html.includes("Which flow?"));
+    assert.ok(html.includes("Check one flow, or all active flows, for risky steps."));
+    assert.ok(/for="flowSearch">Search</.test(html) && /for="textFilter">Search</.test(html));
+    assert.ok(html.includes('placeholder="Part of the name, for example case or sync"'));
+    assert.ok(html.includes("Selected:") && !html.includes("Chosen:") && !html.includes("chosenrow"));
+    assert.ok(html.includes('<button id="checkAll" class="primary"') && !/id="checkOne" class="primary"/.test(html));
+    assert.ok(js.includes("What is checked (${RULES.length} checks)") && RULES.length === 5);
+    assert.ok(html.includes(">Download CSV<") && !html.includes("CSV for Excel"));
+    assert.ok(html.includes("Read-only: nothing in Salesforce is changed. No problems found does not mean no problems: keep testing flows in a sandbox."));
+    const css = read(ext("tools", "flow-check", "flow-check.css"));
+    assert.ok(/\.flowrow:hover/.test(css) && /cursor: pointer/.test(css));
   });
 
   // ---------- the guards ----------

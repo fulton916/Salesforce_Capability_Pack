@@ -7,8 +7,10 @@ import { searchWords, matchesWords } from "../../shared/pick.js";
 import { plainFlowType, versionWords } from "../../shared/flow-scan.js";
 import { readNewestVersion, readFlowList, jobsFor, readFlowContents, plainProblem } from "./flow-check-read.js";
 import {
-  CHECKS, RULES, NOT_CHECKED, checkName, judge, orderResults, summarize, summaryLine, filterProblems, csvText, csvFileName, localStamp, flowKey,
+  CHECKS, RULES, actionState, NOT_CHECKED, checkName, judge, orderResults, summarize, summaryLine, filterProblems, csvText, csvFileName, localStamp, flowKey,
 } from "./flow-check-logic.js";
+import { showOrg, showDemoOrg } from "../../shared/org-line.js";
+import { setDisabledReason } from "../../shared/button-reason.js";
 import { createDemoFetch, DEMO_ORG } from "./flow-check-demo.js";
 import { startLiveReload } from "../../shared/livereload.js";
 import { issueUrl, FEEDBACK_TOOLS, versionText } from "../../shared/feedback.js";
@@ -84,7 +86,7 @@ function drawList() {
       el("span", { class: "nm", text: flowTitle(d) }),
       el("span", { class: "api", text: fullApi(d) }),
       el("span", { class: "tag", text: d.isActive ? "Active" : "Not active" }),
-      el("span", { class: "api", text: plainFlowType(d) })));
+      el("span", { class: "api kind", text: plainFlowType(d) })));
   }) : [el("li", { class: "none", text: state.defs.length ? "No flow matches. Try a different part of the name." : "This org has no flows." })]));
   const active = state.defs.filter((d) => d.isActive).length;
   $("#flowCount").textContent = `${nf(hits.length)} of ${nf(state.defs.length)} flows${hits.length > rows.length ? `, ${nf(rows.length)} shown` : ""}. ${nf(active)} ${active === 1 ? "is" : "are"} active.`;
@@ -103,8 +105,11 @@ function choose(d) {
 function drawButtons() {
   const ready = !!state.defs && (!!state.api || DEMO);
   const active = state.defs ? state.defs.filter((d) => d.isActive).length : 0;
-  $("#checkOne").disabled = state.running || !ready || !state.chosen;
-  $("#checkAll").disabled = state.running || !ready || !active;
+  const a = actionState({ running: state.running, ready, chosen: !!state.chosen, active });
+  setDisabledReason($("#checkOne"), a.oneReason);
+  $("#checkAll").disabled = a.allDisabled;
+  $("#checkOne").classList.toggle("primary", a.primary === "one");
+  $("#checkAll").classList.toggle("primary", a.primary === "all");
   $("#checkAll").textContent = state.defs ? `Check all ${nf(active)} active flows` : "Check all active flows";
   $("#stop").hidden = !state.running;
   $("#stop").disabled = false;
@@ -303,6 +308,7 @@ const DEMO_HINTS = [
 ];
 
 async function start() {
+  $("#rulesSummary").textContent = `What is checked (${RULES.length} checks)`;
   $("#ruleList").replaceChildren(...RULES.map((t) => el("li", { text: t })));
   $("#notList").replaceChildren(...NOT_CHECKED.map((t) => el("li", { text: t })));
   drawButtons();
@@ -311,8 +317,9 @@ async function start() {
     if (!res.ok) throw new Error("Could not load samples/flow_check_demo.json");
     state.demoSample = await res.json();
     state.api = new SfApi({ apiHost: DEMO_ORG.host, sessionId: "demo", fetchImpl: createDemoFetch(state.demoSample, { delayMs: 350 }) });
-    $("#org").replaceChildren(el("span", { class: "badge demo", text: "DEMO" }), " Made-up org, no org connected");
+    showDemoOrg($("#org"));
     $("#demoHints").hidden = false;
+    $("#demoTrySummary").textContent = `Things to try in this demo (${DEMO_HINTS.length})`;
     $("#demoHintList").replaceChildren(...DEMO_HINTS.map((h) => el("li", { text: h })));
   } else {
     let session;
@@ -333,9 +340,10 @@ async function start() {
     }
     state.api = new SfApi(session);
     const host = DEV ? (HOST || "") : (HOST || session.apiHost);
-    $("#org").textContent = DEV ? "Local dev server" : host;
+    showOrg($("#org"), { org: null, host: DEV ? "" : host, dev: DEV });
     readOrg(state.api, host).then((org) => {
-      $("#org").replaceChildren(el("strong", { text: org.name || host }), " ", el("span", { class: `badge ${org.isSandbox ? "sbx" : "prod"}`, text: org.isSandbox ? "Sandbox" : "Production" }));
+      const shown = showOrg($("#org"), { org, host: DEV ? "" : host, dev: DEV });
+      document.title = `Check a flow for common problems – ${shown.name || host}`;
     }).catch(() => { /* the header keeps the host */ });
   }
   $("#flowCount").textContent = "Reading the list of flows...";

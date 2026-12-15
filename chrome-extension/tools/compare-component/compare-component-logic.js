@@ -7,6 +7,8 @@
 // list of both orgs, and the plain words for "Not in <org>" and "Could not be read in <org>".
 // Pure: no DOM, no fetch, no timers. Tests call it directly.
 
+import { searchWords, matchesWords } from "../../shared/pick.js";
+
 // ---------- the kinds ----------
 
 export const KINDS = [
@@ -21,7 +23,7 @@ export const kindById = (id) => KINDS.find((k) => k.id === id) || null;
 export const HIDDEN_BODY = "(hidden)";
 export const isHiddenBody = (body) => typeof body === "string" && body.trim() === HIDDEN_BODY;
 
-export const HIDDEN_PLAIN = "Salesforce hides the code of managed packages, so it cannot be read here.";
+export const HIDDEN_PLAIN = "Salesforce hides the code of managed packages, so it cannot be read here. You can still compare the other names.";
 
 // ---------- matching by API name (never by Id) ----------
 
@@ -79,6 +81,20 @@ export function unionItems(kindId, la, lb) {
   return rows;
 }
 
+/**
+ * The row that pressing Enter in the "Search" box means: the one row whose label or API name is exactly what was typed
+ * (any capitals), or else the only row the text leaves. null when the box is empty, nothing matches, or several do without one exact match.
+ */
+export function enterRow(rows, text) {
+  const t = String(text || "").trim().toLowerCase();
+  if (!t) return null;
+  const exact = rows.filter((r) => String(r.label).toLowerCase() === t || String(r.api).toLowerCase() === t);
+  if (exact.length === 1) return exact[0];
+  const words = searchWords(t);
+  const hits = rows.filter((r) => matchesWords(r.search, words));
+  return hits.length === 1 ? hits[0] : null;
+}
+
 /** Which org(s) have this item, in words: "In both orgs", "Only in <name>", or a sentence saying a list could not be read. */
 export function presenceText(row, names) {
   if (row.inA === true && row.inB === true) return "In both orgs";
@@ -118,6 +134,11 @@ export function defaultSides(thisOrg, otherOrg) {
   if (b === "production" && known(a) && a !== "production") return { left: thisOrg, right: otherOrg, note: "" };
   if (a === "production" && b === "production") return { left: thisOrg, right: otherOrg, note: "Both orgs are production orgs. Use Swap if you want them the other way round." };
   return { left: thisOrg, right: otherOrg, note: "The page cannot tell which of the two is production. Use Swap if you want them the other way round." };
+}
+
+/** The only other org, when exactly one was found (it is picked for the person); null for none or several. */
+export function onlyOtherOrg(choices) {
+  return Array.isArray(choices) && choices.length === 1 ? choices[0] : null;
 }
 
 // ---------- text lines ----------

@@ -17,14 +17,14 @@
 </header>
 
 <main>
-  <section class="panel" id="demoHints" hidden>
-    <h2 class="step">Things to try in this demo</h2>
-    <ul class="demo-hints" id="demoHintList"></ul>
-  </section>
-
   <section class="panel org-only">
     <h2 class="step">1. Pick the other org</h2>
-    <p class="hint">Is it the same in production? Open both orgs in this browser (each in its own tab, logged in), then pick the other one here. It is read live from its tab and nothing is saved. Things are matched by API name, not Id. The page only reads: it never changes anything.</p>
+    <p class="hint">Is it the same in production? Open the other org in a tab of this browser, logged in, then pick it here.</p>
+    <details class="how" id="howWorks"><summary>How this works</summary><p>The other org is read live from its tab and nothing is saved. Things are matched by API name, not Id.</p></details>
+    <details class="demo-try" id="demoTry" hidden>
+      <summary id="demoTrySummary">Things to try in this demo</summary>
+      <ul class="demo-hints" id="demoHintList"></ul>
+    </details>
     <label class="pick-label" for="orgB">The other org</label>
     <div class="actions"><select id="orgB" aria-label="The other org"></select><button id="orgRefresh" type="button">Refresh</button><span id="orgStatus" role="status"></span></div>
     <p class="help" id="orgMsg"></p>
@@ -33,7 +33,7 @@
   </section>
 
   <section class="panel org-only" id="pickPanel" hidden>
-    <h2 class="step">2. Pick one thing to compare</h2>
+    <h2 class="step">2. Choose what to compare</h2>
     <div class="sides">
       <div class="sidebox left" id="boxLeft"></div>
       <button id="swap" type="button" aria-label="Swap the left and right org">Swap</button>
@@ -41,14 +41,15 @@
     </div>
     <p class="dirnote" id="sideNote" role="status"></p>
 
-    <fieldset class="kinds">
-      <legend>What kind of thing?</legend>
-      <div id="kindButtons" role="radiogroup" aria-label="Kind"></div>
-    </fieldset>
+    <div class="seg-field kinds">
+      <span class="pick-label" id="kindLabel">Kind</span>
+      <div class="seg" id="kindButtons" role="group" aria-labelledby="kindLabel"></div>
+    </div>
 
     <div class="field">
-      <label class="pick-label" for="search">Find it by name</label>
-      <input type="search" id="search" autocomplete="off" placeholder="Part of the name" disabled>
+      <label class="pick-label" for="search">Search</label>
+      <input type="search" id="search" autocomplete="off" placeholder="Part of the name, for example Account" disabled>
+      <p class="help" id="searchHint">Type a name and press Enter to compare it.</p>
     </div>
     <p class="hint" id="listCount" role="status"></p>
     <div id="listProblems"></div>
@@ -69,20 +70,20 @@
         <div class="controls" id="controls">
           <fieldset class="viewmode">
             <legend>Show</legend>
-            <label><input type="radio" name="view" value="changes" checked> Only the changes, with a few lines around them</label>
-            <label><input type="radio" name="view" value="all"> The whole thing</label>
+            <label><input type="radio" name="view" value="changes" checked> Only the changes</label>
+            <label><input type="radio" name="view" value="all"> Everything</label>
           </fieldset>
           <div class="switches">
-            <label><input type="checkbox" id="ignoreSpace"> Ignore extra spaces, tabs and blank lines</label>
+            <label title="Ignore extra spaces, tabs and blank lines"><input type="checkbox" id="ignoreSpace"> Ignore spacing</label>
             <label id="posLabel" hidden><input type="checkbox" id="positions"> Include canvas positions</label>
           </div>
         </div>
         <p class="settingsline" id="settingsLine" role="status"></p>
 
         <div class="actions" id="actions">
-          <button id="copy" type="button" class="primary">Copy the differences</button>
-          <button id="dlDiff" type="button">Download as .diff</button>
-          <button id="dlTxt" type="button">Download as .txt</button>
+          <button id="copy" type="button" class="primary">Copy for a ticket</button>
+          <button id="dlDiff" type="button">Download (.diff)</button>
+          <button id="dlTxt" type="button">Download (.txt)</button>
           <span class="help" id="copied" role="status"></span>
         </div>
         <p class="legend" id="legend" hidden><span class="lg removed">&minus;</span> only on the left <span class="lg added">+</span> only on the right <span class="lg changed">~</span> changed (the part that differs is underlined)</p>
@@ -91,7 +92,7 @@
     </div>
   </section>
 
-  <p class="footer">Read-only: this page only reads from your orgs and never changes anything. Nothing is saved.</p>
+  <p class="footer">Read-only: nothing in Salesforce is changed.</p>
 </main>
 <script type="module" src="compare-component.js"></script>
 </body>

@@ -3,6 +3,7 @@
 
 import { SfApi, findSession, isSalesforceHost } from "../../shared/sfconn.js";
 import { readOrg } from "../../shared/sfread.js";
+import { showOrg, showDemoOrg, orgKind } from "../../shared/org-line.js";
 import { toCsv } from "../../shared/csv.js";
 import { contextFromParams } from "../../shared/urlcontext.js";
 import { startLiveReload } from "../../shared/livereload.js";
@@ -531,7 +532,7 @@ qBox.addEventListener("keydown", (e) => {
 // ---------- the list of queries run in this session ----------
 
 function renderHistory() {
-  $("#historyEmpty").hidden = state.history.length > 0;
+  $("#historyPanel").hidden = state.history.length === 0;
   $("#history").replaceChildren(...state.history.map((e) => el("li", {},
     el("code", { text: historyLabel(e), title: e.soql }),
     el("span", { class: "tagged", text: [e.tooling ? "Setup data" : "", historyRowsText(e)].filter(Boolean).join(" · ") }),
@@ -610,9 +611,10 @@ async function start() {
     state.api = demoApi({ delayMs: 120 }); // a short wait per request, so Stop can be tried
     state.orgName = DEMO_ORG.name;
     state.linkHost = DEMO_ORG.host;
-    $("#org").replaceChildren(el("span", { class: "badge demo", text: "DEMO" }), " Made-up org, no org connected");
+    showDemoOrg($("#org"));
     $("#orgNear").textContent = `Runs against: ${DEMO_ORG.name}`;
     $("#demoHints").hidden = false;
+    $("#demoTrySummary").textContent = `Things to try in this demo (${DEMO_HINTS.length})`;
     $("#demoHintList").replaceChildren(...DEMO_HINTS.map((h) => el("li", { text: h })));
     return;
   }
@@ -642,8 +644,9 @@ async function start() {
   try {
     const org = await readOrg(state.api, host);
     state.orgName = org.name || host;
-    $("#org").replaceChildren(el("strong", { text: org.name || host }), " ", el("span", { class: `badge ${org.isSandbox ? "sbx" : "prod"}`, text: org.isSandbox ? "Sandbox" : "Production" }));
-    $("#orgNear").textContent = `Runs against: ${org.name || host} (${org.isSandbox ? "sandbox" : "production"})`;
+    showOrg($("#org"), { org, host: DEV ? "" : host, dev: DEV });
+    const kind = orgKind(org);
+    $("#orgNear").textContent = `Runs against: ${org.name || host} (${kind.label.toLowerCase()})`;
   } catch { /* the header keeps the host */ }
 }
 

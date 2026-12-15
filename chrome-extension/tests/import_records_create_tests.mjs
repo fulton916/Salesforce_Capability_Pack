@@ -259,7 +259,7 @@ export async function run(test) {
   await test("create: the page has the choice before the rows, plain words, and every part of the way of working is wired", () => {
     const html = read("tools/import-records/import-records.html"), page = read("tools/import-records/import-records.js");
     assert.ok(html.indexOf('name="mode"') < html.indexOf('id="paste"'), "the choice comes before the rows");
-    assert.match(html, /Update records that exist \(usual choice\)/); assert.match(html, /name="mode" value="update" checked/); assert.match(html, /Create new records/);
+    assert.match(html, /Update existing records \(usual\): each row has the record's Id/); assert.match(html, /name="mode" value="update" checked/); assert.match(html, /Create new records/);
     for (const id of ["existingBox", "ackExisting", "repeatBox", "ackRepeats", "ownerNote", "unknownHelp", "takeUnknown", "createNote"]) assert.match(html, new RegExp(`id="${id}"`), id);
     assert.match(html, /An empty cell means "not set"[^<]*Salesforce's own default applies/);
     assert.match(html, /names of related records are not looked up/);

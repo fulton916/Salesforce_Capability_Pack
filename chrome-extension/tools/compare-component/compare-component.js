@@ -9,12 +9,13 @@ import { readOrg } from "../../shared/sfread.js";
 import { choiceLabel, sameOrg, id15, orgListMessage, SAME_ORG_TEXT, orgSideNames } from "../../shared/orgs-logic.js";
 import { findOtherOrgs } from "../../shared/orgs-read.js";
 import { searchWords, matchesWords } from "../../shared/pick.js";
+import { showOrg, showDemoOrg } from "../../shared/org-line.js";
 import { startLiveReload } from "../../shared/livereload.js";
 import { issueUrl, FEEDBACK_TOOLS, versionText } from "../../shared/feedback.js";
 import { readNames, readSide } from "./compare-component-read.js";
 import { createDemoFetch } from "./compare-component-demo.js";
 import {
-  KINDS, kindById, unionItems, presenceText, defaultSides, orgKind, orgKindLabel, compareSides, copyText, diffFileName, foldPlan, inlineParts, sideNote,
+  KINDS, kindById, unionItems, presenceText, defaultSides, onlyOtherOrg, orgKind, orgKindLabel, compareSides, copyText, enterRow, diffFileName, foldPlan, inlineParts, sideNote,
 } from "./compare-component-logic.js";
 
 const params = new URLSearchParams(location.search);
@@ -47,7 +48,7 @@ const DEMO_HINTS = [
   "Apex class: Invoice_Totals differs in several places (a changed line, a new method, a removed method). Account_Helper is the same. Sandbox_Only_Class is only in the sandbox. Billing_Engine is from an installed package, so Salesforce hides its code. Legacy_Export could not be read in production.",
   "Flow: Update_Account_Rating differs only by canvas positions, so it says the two versions are the same; tick \"Include canvas positions\" to see them. Lead_Routing has a real change. Case_Escalation is active in the sandbox and not active in production (the page says which version it shows).",
   "Validation rule: Account.Require_Industry differs. Contact.Require_Phone and Account.Require_Phone share a rule name but are different rules on different objects.",
-  "Try \"Ignore extra spaces, tabs and blank lines\", \"Copy the differences\" and the two Download buttons.",
+  "Try \"Ignore spacing\", \"Copy for a ticket\" and the two Download buttons.",
 ];
 
 const state = {
@@ -98,8 +99,9 @@ function orgBadge(o) {
 
 async function connect() {
   if (DEMO) {
-    $("#org").replaceChildren(el("span", { class: "badge demo", text: "DEMO" }), " Made-up sample orgs, no org connected");
-    $("#demoHints").hidden = false;
+    showDemoOrg($("#org"));
+    $("#demoTry").hidden = false;
+    $("#demoTrySummary").textContent = `Things to try in this demo (${DEMO_HINTS.length})`;
     $("#demoHintList").replaceChildren(...DEMO_HINTS.map((h) => el("li", { text: h })));
     const res = await fetch("../../samples/compare_component_demo.json");
     if (!res.ok) throw new Error("Could not load samples/compare_component_demo.json");
@@ -125,7 +127,7 @@ async function connect() {
     state.api = new SfApi(session);
     const org = await readOrg(state.api, DEV ? "local dev server" : session.apiHost);
     state.orgThis = { id: org.id, name: org.name, host: DEV ? "local dev server" : session.apiHost, isSandbox: org.isSandbox, edition: org.edition, trial: org.trial };
-    $("#org").replaceChildren(el("strong", { text: org.name || state.orgThis.host }), " ", orgBadge(state.orgThis), " ", el("span", { class: "host", text: state.orgThis.host }));
+    showOrg($("#org"), { org: state.orgThis, host: state.orgThis.host, dev: DEV });
     document.title = `Compare one flow, class or rule between two orgs – ${org.name || state.orgThis.host}`;
     refreshOrgs();
   } catch (e) {
@@ -169,6 +171,9 @@ async function refreshOrgs() {
   $("#orgMsg").textContent = orgListMessage(state.choices.length, state.skipped, found.message);
   $("#orgTech").hidden = !state.skipped.length;
   $("#orgTechText").textContent = state.skipped.map((s) => `${s.host}: ${s.reason}`).join("\n");
+  // Exactly one other org found: pick it, as if the person had (step 2 opens). Two or more: the person chooses.
+  const only = onlyOtherOrg(state.choices);
+  if (only && !state.chosen) { sel.value = id15(only.id); chooseOrg(only); }
 }
 
 /** A new org, a swap or a new kind: the earlier result goes and any read still going is ignored when it ends. */
@@ -191,6 +196,7 @@ function chooseOrg(choice) {
     return;
   }
   state.chosen = choice;
+  state.focusSearch = !!choice; // step 2 opens now: the cursor goes in Search once the names have loaded
   state.lists = new Map();
   state.listsDone = new Map();
   state.rows = [];
@@ -216,10 +222,16 @@ function drawSides() {
     el("div", { class: "side-host", text: o.host || "" }));
   box("#boxLeft", "Left", leftOrg(), n.a);
   box("#boxRight", "Right", rightOrg(), n.b);
-  $("#kindButtons").replaceChildren(...KINDS.map((k) => el("button", {
-    type: "button", role: "radio", "aria-checked": k.id === state.kind ? "true" : "false", text: k.title,
-    onclick: () => { if (state.kind !== k.id) { state.kind = k.id; $("#search").value = ""; clearResult(); drawSides(); loadNames(); } },
-  })));
+  const seg = $("#kindButtons");
+  if (seg.children.length !== KINDS.length) {
+    seg.replaceChildren(...KINDS.map((k) => el("button", {
+      type: "button", "data-kind": k.id, "aria-pressed": k.id === state.kind ? "true" : "false", text: k.title,
+      onclick: () => { if (state.kind !== k.id) { state.kind = k.id; $("#search").value = ""; clearResult(); drawSides(); loadNames(); } },
+    })));
+  } else {
+    // Keep the same buttons so keyboard focus stays where it is.
+    for (const b of seg.children) b.setAttribute("aria-pressed", b.getAttribute("data-kind") === state.kind ? "true" : "false");
+  }
 }
 
 $("#orgRefresh").addEventListener("click", refreshOrgs);
@@ -268,7 +280,13 @@ function buildRows() {
   const lb = settled(rightOrg(), kindId);
   if (!la || !lb) return;
   state.rows = unionItems(kindId, la, lb);
-  $("#search").disabled = false;
+  const search = $("#search");
+  search.disabled = false;
+  if (state.focusSearch) {
+    state.focusSearch = false;
+    // Only when the other org was just chosen, and not when focus is already on a control in step 2 (kind, Swap).
+    if (!$("#pickPanel").contains(document.activeElement)) search.focus(); // a plain input: no list opens
+  }
   const n = names();
   const problems = [];
   for (const [list, name] of [[la, n.a], [lb, n.b]]) {
@@ -308,6 +326,11 @@ function drawList() {
 }
 
 $("#search").addEventListener("input", () => { state.listShown = LIST_ROWS; drawList(); });
+$("#search").addEventListener("keydown", (e) => {
+  if (e.key !== "Enter") return;
+  const row = enterRow(state.rows, e.target.value); // one name left, or one exact name: compare it now; otherwise Enter does nothing
+  if (row) { e.preventDefault(); pick(row); }
+});
 $("#listMoreBtn").addEventListener("click", () => { state.listShown += LIST_ROWS; drawList(); });
 
 // ---------- reading one item from both orgs ----------

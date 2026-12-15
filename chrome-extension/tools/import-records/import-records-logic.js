@@ -749,7 +749,7 @@ export function resultsFileText(info, mode = "update") {
   const made = `This file is a results file made by this page (its first columns are ${info.hasIds ? "Row, Result, New record Id, Reason, Salesforce says" : "Row, Result, Reason, Salesforce says"}).`;
   const done = info.created ? `${plural(info.created, "row is", "rows are")} marked "Created": ${info.created === 1 ? "that record exists" : "those records exist"} already${info.hasIds ? ", with the new Id in the column \"New record Id\"" : " (the column with the new Ids is not in this file)"}.`
     : info.saved ? `${plural(info.saved, "row is", "rows are")} marked "Saved": ${info.saved === 1 ? "that record was" : "those records were"} changed already.` : "No row is marked \"Created\" or \"Saved\".";
-  const other = `The file for another try is the other download, "Download the rows that were not ${mode === "create" || info.created ? "created" : "saved"}": it holds only the rows that did not work, in your own columns.`;
+  const other = `The file for another try is the other download, "Download CSV: rows not ${mode === "create" || info.created ? "created" : "saved"}": it holds only the rows that did not work, in your own columns.`;
   if (mode === "create") return `${made} ${done} Creating from it would make ${info.created ? "each of those records a second time, and also new records from the rows that did not work" : "new records from all its rows, also the ones that did not work"}. ${other}`;
   return `${made} ${done} ${info.hasIds ? "The page does not use its columns. To change the records that were created, choose \"The record Id\" for the column \"New record Id\", and match the columns with the values to write. " : ""}${other}`;
 }

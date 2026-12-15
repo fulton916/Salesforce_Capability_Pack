@@ -93,7 +93,7 @@ export async function run(test) {
     assert.match(existingNoticeText(n, "Account", 2), /in the column "New record Id"/);
     const text = resultsFileText(info, "create");
     assert.match(text, /results file made by this page/); assert.match(text, /2 rows are marked "Created": those records exist already/); assert.match(text, /each of those records a second time/);
-    assert.match(text, /The file for another try is the other download, "Download the rows that were not created"/);
+    assert.match(text, /The file for another try is the other download, "Download CSV: rows not created"/);
     assert.equal(mayPreview({ problem: 0, ready: 3 }, false, { ...n, existing: [] }, { existing: true }).ok, false, "a yes to the results file is a separate yes");
     assert.match(mayPreview({ problem: 0, ready: 3 }, false, { ...n, existing: [] }, {}).why, /results file/);
     assert.equal(mayPreview({ problem: 0, ready: 3 }, false, { ...n, existing: [] }, { results: true }).ok, true);
@@ -152,7 +152,7 @@ export async function run(test) {
     assert.match(page, /const idsAtRisk = \(\) => idCount\(\) > 0 && !S\.idsDownloaded;/);
     assert.match(page, /function confirmKeepIds\(what\) \{\s*if \(!idsAtRisk\(\)\) return true;/, "no question without created records, none once downloaded");
     assert.match(page, /would lose the new Ids of \$\{plural\(n, "record", "records"\)\} this page created\. They are only in the results file, and it has not been downloaded\./);
-    assert.match(page, /Press Cancel, then press the button \$\{button\}/); assert.ok(page.includes('\\"Download all rows with their result (.csv)\\" in step 6')); assert.ok(page.includes('\\"Download the new Ids so far (.csv)\\" at the top of the page'));
+    assert.match(page, /Press Cancel, then press the button \$\{button\}/); assert.ok(page.includes('\\"Download CSV\\" in step 6')); assert.ok(page.includes('\\"Download CSV: new Ids so far\\" at the top of the page'));
     assert.match(fn("function startOver"), /confirmKeepIds\("Starting over"\)/);
     assert.match(fn("function onModeChange"), /confirmKeepIds\(`Switching to/);
     assert.match(fn("async function useObject"), /confirmKeepIds\("Changing the kind of record"\)/);

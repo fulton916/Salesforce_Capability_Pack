@@ -18,16 +18,15 @@
 </header>
 
 <main>
-  <section class="panel" id="demoHints" hidden>
-    <h2 class="step">Things to try in this demo</h2>
-    <ul class="demo-hints" id="demoHintList"></ul>
-  </section>
-
   <section class="panel" id="readPanel">
-    <h2 class="step">What changed, and when?</h2>
+    <h2 class="step">Pick a period</h2>
+    <details class="demo-try" id="demoHints" hidden>
+      <summary id="demoTrySummary">Things to try in this demo</summary>
+      <ul class="demo-hints" id="demoHintList"></ul>
+    </details>
     <div class="readrow">
       <div class="field">
-        <label class="pick-label" for="period">When</label>
+        <label class="pick-label" for="period">Period</label>
         <select id="period" disabled></select>
       </div>
       <div class="field" id="datesBox" hidden>
@@ -35,27 +34,30 @@
         <input type="date" id="dateFrom">
       </div>
       <div class="field" id="datesBox2" hidden>
-        <label class="pick-label" for="dateTo">To (this day is included)</label>
+        <label class="pick-label" for="dateTo">To (including this day)</label>
         <input type="date" id="dateTo">
       </div>
       <div class="field person">
-        <label class="pick-label" for="personInput">Changed last by <span class="optional">(optional, empty means everyone)</span></label>
+        <label class="pick-label" for="personInput">Changed by <span class="optional">(optional)</span></label>
         <div class="combo">
-          <input type="text" id="personInput" class="psg-input" role="combobox" aria-expanded="false" aria-autocomplete="list" aria-controls="personList" autocomplete="off" placeholder="Name, username or email">
+          <input type="text" id="personInput" class="psg-input" role="combobox" aria-expanded="false" aria-autocomplete="list" aria-controls="personList" autocomplete="off" placeholder="Anyone: name, username or email">
           <ul class="psg-list" id="personList" role="listbox" hidden></ul>
         </div>
         <div id="personError" class="error" role="alert" hidden></div>
       </div>
-      <div class="actions">
-        <button id="read" class="primary" disabled>Find what changed</button>
-        <button id="stop" hidden>Stop</button>
+      <div class="field actions">
+        <span class="pick-label" aria-hidden="true">&nbsp;</span>
+        <div class="btnrow">
+          <button id="read" class="primary" disabled>Find what changed</button>
+          <button id="stop" hidden>Stop</button>
+        </div>
       </div>
     </div>
     <p class="hint" id="periodNote"></p>
     <p id="progress" role="status"></p>
     <div id="error" class="error" role="alert" hidden></div>
-    <details class="how" open>
-      <summary>What to know before you trust the list</summary>
+    <details class="how">
+      <summary id="limitSummary">Limits of this list</summary>
       <ul id="limitList"></ul>
     </details>
   </section>
@@ -69,12 +71,12 @@
 
       <div class="filters">
         <div class="field">
-          <label class="pick-label" for="typeFilter">Kind of component</label>
+          <label class="pick-label" for="typeFilter">Kind</label>
           <select id="typeFilter"></select>
         </div>
         <div class="field grow">
-          <label class="pick-label" for="textFilter">Words to look for</label>
-          <input type="search" id="textFilter" autocomplete="off" placeholder="Part of a label, API name, object or person">
+          <label class="pick-label" for="textFilter">Search</label>
+          <input type="search" id="textFilter" autocomplete="off" placeholder="Part of the name, for example Account">
         </div>
       </div>
       <div class="ticks">
@@ -91,11 +93,12 @@
         <span class="sep"></span>
         <button id="copyXml" class="primary">Copy package.xml</button>
         <button id="downloadXml">Download package.xml</button>
-        <button id="csv">Download the list (CSV for Excel)</button>
-        <button id="copyList">Copy the list shown</button>
+        <button id="csv">Download CSV</button>
+        <button id="copyList">Copy for a ticket</button>
         <span id="copied" role="status"></span>
       </div>
       <p class="hint" id="tickLine" role="status"></p>
+      <p class="hint" id="xmlHint">Use the package.xml with Salesforce CLI, Workbench or an IDE.</p>
       <div id="copyFallback" hidden>
         <p class="hint">Your browser did not allow copying. Select all and copy it yourself.</p>
         <textarea id="copyText" rows="8" readonly spellcheck="false" aria-label="Text to copy"></textarea>
@@ -115,7 +118,7 @@
     </div>
   </section>
 
-  <p class="footer">This page only reads your org (it never changes anything and saves nothing). The package.xml is text this page builds from the names you ticked; to use it, retrieve or deploy with Salesforce CLI, Workbench or your IDE.</p>
+  <p class="footer">Read-only: nothing in Salesforce is changed.</p>
 </main>
 <script type="module" src="recent-changes.js"></script>
 </body>

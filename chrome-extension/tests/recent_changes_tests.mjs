@@ -91,6 +91,27 @@ const by = (n) => ({ Name: n });
 export async function run(test) {
   // ---------- names, one trap at a time ----------
 
+  await test("recent changes: the Find button is top-aligned with the boxes (empty label above it), never bottom-aligned, so the open person list cannot move it", () => {
+    const html = read(ext("tools", "recent-changes", "recent-changes.html"));
+    const css = read(ext("tools", "recent-changes", "recent-changes.css"));
+    assert.match(html, /<div class="field actions">\s*<span class="pick-label" aria-hidden="true">/);
+    assert.match(css, /\.readrow, \.filters \{[^}]*align-items:\s*flex-start/);
+    assert.ok(!/\.readrow \.actions[^{]*\{[^}]*align-self:\s*flex-end/.test(css), "button is not bottom-aligned to the row");
+  });
+
+  await test("recent changes: the person list floats over the content (absolute, full width, above) so it never moves the Find button; the button field has no indent", () => {
+    const css = read(ext("tools", "recent-changes", "recent-changes.css"));
+    const rule = (css.match(/\.readrow \.field\.person \.psg-list \{([^}]*)\}/) || [])[1] || "";
+    assert.match(rule, /position:\s*absolute/);
+    assert.match(rule, /top:\s*100%/);
+    assert.match(rule, /left:\s*0/);
+    assert.match(rule, /right:\s*0/);
+    assert.match(rule, /z-index:\s*\d+/);
+    assert.match(rule, /background:\s*var\(--panel\)/);
+    assert.match(rule, /border:\s*1px solid var\(--line\)/);
+    assert.match(css, /\.readrow \.field\.actions \{[^}]*padding:\s*0/);
+  });
+
   await test("recent changes: a field on a custom object is named Object.Field__c with the object's API name, not its Id", () => {
     const ctx = ctxOf({ objects: { "01Ixx0000000001": { api: "ZZ_Invoice__c", label: "Invoice" } } });
     assert.ok(isObjectId("01Ixx0000000001AAA") && isObjectId("01Ixx0000000001"));
@@ -791,9 +812,9 @@ export async function run(test) {
   await test("recent changes: no org connected: looking up a person says so and sends no read; the installed-package text never says it cannot be retrieved", () => {
     const dir = ext("tools", "recent-changes");
     const js = read(path.join(dir, "recent-changes.js"));
-    assert.match(js, /if \(!DEMO && !state\.api\) \{ message\(NOT_CONNECTED\); return; \}/, "search() checks before it reads");
+    assert.match(js, /if \(!DEMO && !state\.api\) return \{ rows: \[\], empty: NOT_CONNECTED \};/, "search() checks before it reads");
     assert.match(js, /NOT_CONNECTED = "Not connected to a Salesforce org/);
-    assert.ok(js.indexOf("NOT_CONNECTED); return; }") < js.indexOf("await searchUsers("));
+    assert.ok(js.indexOf("empty: NOT_CONNECTED };") < js.indexOf("await searchUsers("));
     assert.ok(!/cannot be retrieved|cannot give an installed/i.test(INSTALLED_WHY), INSTALLED_WHY);
     for (const f of ["recent-changes-logic.js", "recent-changes-types.js", "recent-changes-read.js", "recent-changes-demo.js"]) {
       assert.ok(!/cannot be put in a package/.test(read(path.join(dir, f))), `${f}: the false claim`);
@@ -831,11 +852,16 @@ export async function run(test) {
     // Find and When are off until the page has connected (or is the demo)
     assert.match(html, /<button id="read" class="primary" disabled>/);
     assert.match(html, /<select id="period" disabled>/);
-    assert.match(js, /state\.api = new SfApi\(session\);\s*\$\("#read"\)\.disabled = false/);
-    assert.match(js, /\$\("#demoHintList"\)[^]*\$\("#read"\)\.disabled = false;\s*return;/);
+    assert.match(js, /state\.api = new SfApi\(session\);\s*readOffReason = "";\s*setReadReason\(""\)/);
+    assert.match(js, /\$\("#demoHintList"\)[^]*setReadReason\(""\);\s*return;/);
+    // while it is off, a reason is said next to the button
+    assert.match(js, /import \{ setDisabledReason \} from "\.\.\/\.\.\/shared\/button-reason\.js"/);
+    assert.match(js, /readOff\("Not connected to a Salesforce org\."\)/);
+    assert.match(js, /readOff\("Connecting to the org\.\.\."\)/);
+    assert.match(js, /Reading now\. Press Stop to end it\./);
     assert.match(js, /if \(state\.reading \|\| \(!state\.api && !DEMO\)\) return;/, "Enter in the person box cannot start a search before the page is connected");
-    // both package.xml buttons (and the others in the row) look disabled the same way
-    assert.match(css, /\.actionrow button:disabled, \.actionrow button\.primary:disabled, #read:disabled \{[^}]*dashed/);
+    // disabled buttons use the shared look: this page's css has no disabled rule of its own and no opacity
+    assert.ok(!/:disabled/.test(css) && !/opacity/.test(css), "the page css leaves disabled buttons to pack.css");
   });
 
   await test("recent changes: a report in Unfiled Public stays tickable and says a retrieve may leave it out; reports elsewhere carry no such note", async () => {
@@ -884,8 +910,7 @@ export async function run(test) {
     assert.match(js, /\$\("#copyXml"\)\.disabled = !ticked\.length/);
     assert.match(js, /\$\("#downloadXml"\)\.disabled = !ticked\.length/);
     const css = read(path.join(dir, "recent-changes.css"));
-    assert.match(css, /\.actionrow button:disabled, \.actionrow button\.primary:disabled[^{]*\{[^}]*not-allowed/);
-    assert.match(css, /\.actionrow button\.primary:disabled[^{]*\{[^}]*background: transparent/, "the primary Copy button gets no solid fill when disabled (in dark mode that reads as pressed)");
+    assert.ok(!/:disabled/.test(css), "no page rule for disabled buttons");
     const packCss = read(ext("shared", "pack.css"));
     assert.match(packCss, /button:disabled, button\.primary:disabled \{[^}]*background: var\(--disabled-bg\)[^}]*color: var\(--disabled-text\)/, "disabled buttons use the disabled colours");
     assert.ok(!/button(\.primary)?:disabled[^{]*\{[^}]*opacity/.test(packCss), "disabled buttons are not drawn with opacity");
@@ -974,5 +999,52 @@ export async function run(test) {
     assert.ok(!JSON.stringify(manifest).includes("recent-changes"), "the manifest does not name this tool");
     const meta = read(ext("shared", "metadata-read.js"));
     assert.ok(!/Layout|Profile|CustomField|WorkflowRule/.test(meta.split("META_TYPES")[1] || ""), "the allow-list of Metadata API types is unchanged");
+  });
+
+  await test("recent changes: the page follows the shared look: demo fold, org line, makeCombo person box, plain wording, closed limits fold, short footer", () => {
+    const dir = ext("tools", "recent-changes");
+    const html = read(path.join(dir, "recent-changes.html"));
+    const js = read(path.join(dir, "recent-changes.js"));
+    const css = read(path.join(dir, "recent-changes.css"));
+    // demo help: the shared closed fold with a count, inside the first panel (after the h2), not its own panel
+    assert.match(html, /<details class="demo-try" id="demoHints" hidden>\s*<summary id="demoTrySummary">/);
+    assert.ok(html.indexOf('id="demoHints"') > html.indexOf('id="readPanel"') && html.indexOf('id="demoHints"') < html.indexOf('id="period"'));
+    assert.ok(!/<details class="demo-try"[^>]*\sopen/.test(html), "closed");
+    assert.match(js, /Things to try in this demo \(\$\{DEMO_HINTS\.length\}\)/);
+    // the org line is the shared one
+    assert.match(js, /showDemoOrg\(\$\("#org"\)\)/);
+    assert.match(js, /showOrg\(\$\("#org"\), \{ org, host: DEV \? "" : host, dev: DEV \}\)/);
+    assert.ok(!/class: "badge demo"|class: `badge \$\{org/.test(js), "no page-own org line");
+    // the person box is the shared combo
+    assert.match(js, /makeCombo\(\{/);
+    assert.match(js, /render: \(u\) => .*renderUser\(u\)/s);
+    assert.match(js, /empty: USER_NOT_FOUND/);
+    assert.match(js, /minChars: DEMO \? 0 : 2/);
+    assert.ok(!/const message = \(m\)|aria-selected/.test(js), "the page keeps no list code of its own");
+    // wording
+    assert.match(html, /<h2 class="step">Pick a period<\/h2>/);
+    assert.match(html, /for="period">Period</);
+    assert.deepEqual(PERIODS.map((p) => p.label), ["Last 24 hours", "Last 7 days", "Last 30 days", "Last 90 days", "Choose dates"]);
+    assert.match(html, /To \(including this day\)/);
+    assert.match(html, /Changed by <span class="optional">\(optional\)<\/span>/);
+    assert.match(html, /placeholder="Anyone: name, username or email"/);
+    assert.match(js, /`Times use your time zone \(\$\{TZ\}\)\.`/);
+    assert.match(html, />Kind<\/label>/);
+    assert.match(html, />Search<\/label>/);
+    assert.match(html, /placeholder="Part of the name, for example Account"/);
+    assert.match(html, />Download CSV</);
+    assert.match(html, />Copy for a ticket</, "the copied list is plain lines, not tab-separated");
+    assert.ok(!/\t/.test(ticketText({ components: [comp({ member: "A" })], periodDetail: "x", personName: "", cov: coverage([]), tz: "UTC", orgName: "" })), "no tabs in the copied list");
+    assert.match(html, />Copy package\.xml</);
+    assert.match(html, />Download package\.xml</);
+    for (const old of ["What changed, and when?", "Kind of component", "Words to look for", "Download the list (CSV for Excel)", "Copy the list shown", "empty means everyone", "What to know before you trust the list"]) assert.ok(!html.includes(old), old);
+    // the limits fold: closed, counted from the real list, shared look
+    assert.match(html, /<details class="how">\s*<summary id="limitSummary">/);
+    assert.match(js, /Limits of this list \(\$\{limits\.length\}\)/);
+    assert.match(js, /const limits = \[\.\.\.LIMITS, /);
+    assert.ok(!/\.how summary/.test(css), "the summary uses the shared details.how look");
+    // footer
+    assert.match(html, /<p class="footer">Read-only: nothing in Salesforce is changed\.<\/p>/);
+    assert.match(html, /id="xmlHint">Use the package\.xml with Salesforce CLI, Workbench or an IDE\./);
   });
 }

@@ -1,8 +1,6 @@
 /* Copyright (c) 2026 Sean R Fulton. All rights reserved. No permission is granted to use, copy, modify,
    or distribute this software without written permission. */
 /* Additions for the What changed recently, with package.xml page. pack.css and user-picker.css (shared) are loaded first. */
-.demo-hints { margin: 0; padding-left: 20px; font-size: 14px; }
-.demo-hints li { margin: 4px 0; }
 .readrow, .filters { display: flex; gap: 16px; flex-wrap: wrap; align-items: flex-start; }
 .readrow .field, .filters .field { margin: 0; min-width: 0; max-width: 100%; }
 .readrow select, .readrow input[type="date"], .filters select { padding: 8px 12px; font-size: 15px; max-width: 100%; }
@@ -12,11 +10,15 @@
 .filters input[type="search"] { width: 100%; padding: 8px 12px; font-size: 15px; }
 .optional { color: var(--muted); font-weight: 400; }
 .field .combo input { width: 100%; }
-.readrow .actions { margin: 0; align-self: flex-end; }
+/* The row is top-aligned and the button has an empty label above it, so it lines up with the boxes. The person box's list floats over the content under its box, so opening or closing it never moves the button (a moving button loses the first click), however the row wraps. */
+.readrow .field.person { position: relative; }
+.readrow .field.person .combo { position: relative; }
+.readrow .field.person .psg-list { position: absolute; top: 100%; left: 0; right: 0; margin-top: 4px; z-index: 20; background: var(--panel); border: 1px solid var(--line); box-shadow: var(--shadow-pop); }
+.readrow .field.actions { margin: 0; padding: 0; gap: 0; display: block; }
+.readrow .actions .btnrow { display: flex; gap: 8px; }
+.readrow .actions button { margin: 0; }
 #progress { color: var(--muted); font-size: 14px; margin: 8px 0 0; min-height: 1.2em; }
 #periodNote { margin: 8px 0 0; }
-.how { margin-top: 12px; font-size: 14px; }
-.how summary { cursor: pointer; color: var(--muted); }
 .how ul { margin: 8px 0 0; padding-left: 20px; }
 .how li { margin: 4px 0; }
 .alert.partial { margin: 0 0 16px; background: var(--warn-bg); color: var(--text); border-color: var(--warn); border-left-color: var(--warn); }
@@ -58,9 +60,7 @@ td .tagpkg { display: inline-block; font-size: 12px; line-height: 18px; color: v
 tr.cannot td { color: var(--muted); }
 td .why.warn { color: var(--text); }
 td .why.warn::before { content: "Note: "; font-weight: 600; }
-/* Every disabled button of the row looks the same, in light and dark mode: no fill (the primary one is a solid light block in dark mode and then
-   reads as pressed), muted text, a dashed edge */
-.actionrow button:disabled, .actionrow button.primary:disabled, #read:disabled { background: transparent; color: var(--muted); border: 1px dashed var(--muted); font-weight: 400; opacity: .75; cursor: not-allowed; }
+/* Disabled buttons use the shared look in pack.css (--disabled-text, --disabled-bg), with the reason next to the button where there is one */
 #canLine { margin: 4px 0 0; }
 .more { text-align: center; margin: 8px 0; }
 #notCoveredList b { font-weight: 600; }

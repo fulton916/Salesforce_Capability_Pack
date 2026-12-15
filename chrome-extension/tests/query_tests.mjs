@@ -1071,9 +1071,32 @@ export async function run(test) {
     for (const f of ["query.html", "query.js", "query-read.js", "query-logic.js", "query.css"]) assert.ok(read(ext("tools", "query", f)).length > 100, f);
     const html = read(ext("tools", "query", "query.html"));
     for (const id of ["q", "run", "stop", "feedback", "csv", "copyExcel", "filter", "readMore", "history", "error"]) assert.ok(html.includes(`id="${id}"`), id);
-    assert.ok(html.includes("What this page does not do"));
-    assert.ok(/Nothing is saved/.test(html));
-    assert.ok(html.includes("Ordinary data") && html.includes("Setup data"));
+    assert.ok(html.includes('<p class="footer">Read-only: nothing in Salesforce is changed.</p>'));
+    assert.ok(!html.includes("What this page does not do"));
+    assert.ok(html.includes("Which data?") && html.includes("Business data (accounts, contacts, your own objects)") && html.includes("Setup data (Apex classes, custom fields, flows)"));
+    assert.ok(!/Ordinary data|What to query/.test(html));
+    assert.ok(html.includes("Tooling API") && !/Setup data \(Tooling API/.test(html));
+    assert.ok(html.includes("Type after FROM for object names, or a few letters for field names."));
+    assert.ok(html.includes("Queries you ran here") && html.includes("Kept only while this page is open.") && !/page session/.test(html));
+  });
+
+  await test("demo help is the shared closed fold with a count; the org line and history follow the shared rules", () => {
+    const html = read(ext("tools", "query", "query.html"));
+    const js = read(ext("tools", "query", "query.js"));
+    const css = read(ext("tools", "query", "query.css"));
+    assert.match(html, /<details class="demo-try" id="demoHints" hidden>\s*<summary id="demoTrySummary">/);
+    assert.ok(!/<details class="demo-try"[^>]*\bopen\b/.test(html));
+    assert.ok(html.indexOf('id="demoHints"') > html.indexOf('id="queryPanel"') && html.indexOf('id="demoHints"') < html.indexOf('id="q"'));
+    assert.match(js, /Things to try in this demo \(\$\{DEMO_HINTS\.length\}\)/);
+    assert.match(js, /import \{ showOrg, showDemoOrg, orgKind \} from "..\/..\/shared\/org-line\.js"/);
+    assert.match(js, /showDemoOrg\(\$\("#org"\)\)/);
+    assert.match(js, /showOrg\(\$\("#org"\), \{ org/);
+    assert.ok(!js.includes('text: "DEMO"') && !/org\.isSandbox \? "Sandbox"/.test(js));
+    assert.match(js, /orgKind\(org\)/);
+    assert.match(html, /id="historyPanel" hidden>/);
+    assert.ok(!html.includes('id="historyEmpty"'));
+    assert.match(js, /\$\("#historyPanel"\)\.hidden = state\.history\.length === 0/);
+    assert.match(css, /fieldset\.modes \.check \{ color: var\(--text\)/);
     for (const f of ["query.html", "query.css", "query.js", "query-logic.js", "query-read.js", "query-demo.js"]) assert.ok(read(ext("tools", "query", f)).includes("Copyright (c) 2026 Sean R Fulton"), f);
   });
 }

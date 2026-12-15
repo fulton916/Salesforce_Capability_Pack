@@ -48,6 +48,12 @@ export const RULES = [
   "No description: the flow's version has no description.",
 ];
 
+/** Which button is the filled primary and why "Check this flow" waits. Pure. */
+export function actionState({ running, ready, chosen, active }) {
+  const oneReason = running ? "Reading flows." : !ready ? "The list of flows is not ready yet." : !chosen ? "Pick a flow in the list first." : "";
+  return { oneReason, allDisabled: !!running || !ready || !active, primary: chosen ? "one" : "all" };
+}
+
 /** What this page does not look at (said on the page). */
 export const NOT_CHECKED = [
   "Flows from installed packages: Salesforce does not let us look inside them. They are listed as \"Could not be checked\", never as fine.",

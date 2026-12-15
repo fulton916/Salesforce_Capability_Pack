@@ -12,6 +12,9 @@ import {
   csvText, csvFileName, ticketText, notCovered, tickSummary,
 } from "./recent-changes-logic.js";
 import { demoRead, DEMO_USERS, DEMO_ORG } from "./recent-changes-demo.js";
+import { makeCombo, renderUser, USER_NOT_FOUND } from "../../shared/combo.js";
+import { showOrg, showDemoOrg } from "../../shared/org-line.js";
+import { setDisabledReason } from "../../shared/button-reason.js";
 import { startLiveReload } from "../../shared/livereload.js";
 import { issueUrl, FEEDBACK_TOOLS, versionText } from "../../shared/feedback.js";
 
@@ -83,7 +86,7 @@ function setupPeriod() {
   };
   $("#period").addEventListener("change", sync);
   sync();
-  $("#periodNote").textContent = `Times are shown and chosen in your time zone: ${TZ}.`;
+  $("#periodNote").textContent = `Times use your time zone (${TZ}).`;
 }
 
 const periodNow = () => periodBounds($("#period").value, new Date(), { from: $("#dateFrom").value, to: $("#dateTo").value }, TZ);
@@ -94,8 +97,13 @@ function setBusy(on) {
   state.reading = on;
   $("#stop").hidden = !on;
   $("#stop").disabled = false;
-  $("#read").disabled = on || (!state.api && !DEMO);
+  setReadReason(on ? "Reading now. Press Stop to end it." : (!state.api && !DEMO ? readOffReason : ""));
 }
+
+// Why "Find what changed" is off: set while connecting or when there is no org, and shown next to the button.
+let readOffReason = "Connecting to the org...";
+function setReadReason(reason) { setDisabledReason($("#read"), reason); }
+function readOff(reason) { readOffReason = reason; setReadReason(reason); }
 
 /** Forget the last search: its lists, ticks, problem box and any copy messages, so nothing old stays under a new message. */
 function clearResults() {
@@ -355,86 +363,58 @@ $("#stop").addEventListener("click", () => { if (state.control) state.control.ca
 
 // ---------- the person picker ----------
 
-{
-  const input = $("#personInput");
-  const list = $("#personList");
-  let seq = 0;
-  let timer = null;
-  let items = [];
-  let active = -1;
-  const words = (p) => p.name || p.username || p.email || p.id;
-  const message = (m) => { items = []; active = -1; list.replaceChildren(el("li", { class: "none", text: m })); list.hidden = false; input.setAttribute("aria-expanded", "true"); };
-  const close = () => { clearTimeout(timer); seq++; list.hidden = true; input.setAttribute("aria-expanded", "false"); };
-  const restore = () => { input.value = state.person ? words(state.person) : ""; };
-  const choose = (u) => { state.person = { id: u.id, name: u.name || "", username: u.username || "", email: u.email || "" }; restore(); close(); };
-  const mark = (i) => { active = i; [...list.querySelectorAll("li[role=option]")].forEach((li, j) => li.setAttribute("aria-selected", String(j === i))); };
-  async function search() {
-    const text = input.value.trim();
-    const mine = ++seq;
-    if (text.length < (DEMO ? 1 : 2)) { message("Type at least 2 letters."); return; }
-    if (!DEMO && !state.api) { message(NOT_CONNECTED); return; } // no org: say so and send no read
-    message("Searching...");
-    try {
-      const r = DEMO ? matchUsers(DEMO_USERS, text, 50, { emailAndId: true }) : await searchUsers(state.api, text, 50, { emailAndId: true });
-      if (mine !== seq) return;
-      showError("", "", "#personError");
-      items = r.users.slice();
-      const pasted = pastedUserId(text);
-      if (pasted && !items.some((u) => u.id.slice(0, 15) === pasted.slice(0, 15))) items.push({ id: pasted, name: "", username: "", email: "", idOnly: true });
-      active = items.length ? 0 : -1;
-      const lis = items.map((u, i) => el("li", { role: "option", "aria-selected": String(i === 0), onmousedown: (e) => { e.preventDefault(); choose(u); }, onmousemove: () => mark(i) },
-        el("span", { class: "nm", text: u.idOnly ? `Use this Id as the person: ${u.id}` : u.name }),
-        u.idOnly || u.isActive ? null : el("span", { class: "tag-inactive", text: "Inactive" }),
-        el("span", { class: "dev plain", text: u.idOnly ? "No user with this Id was found, but components can still carry it" : [u.username, u.email && u.email !== u.username ? u.email : ""].filter(Boolean).join(" · ") })));
-      if (!lis.length) lis.push(el("li", { class: "none", text: "No user found. Try a different part of the name, username or email, or paste a user Id." }));
-      if (r.more) lis.push(el("li", { class: "none", text: "Showing the first matches. Keep typing to narrow the list." }));
-      list.replaceChildren(...lis);
-      list.hidden = false;
-    } catch (e) {
-      if (mine !== seq) return;
-      message("The search did not work.");
-      const p = plainProblem(e);
-      showError(p.message, p.raw, "#personError");
-    }
-  }
-  input.addEventListener("input", () => {
-    clearTimeout(timer);
-    if (!input.value.trim()) { close(); state.person = null; return; } // emptying the box removes the person
-    if (!DEMO && !state.api) { message(NOT_CONNECTED); return; }
-    message("Searching...");
-    timer = setTimeout(search, DEMO ? 0 : 300);
-  });
-  input.addEventListener("blur", () => { close(); restore(); });
-  input.addEventListener("keydown", (e) => {
-    if (e.key === "ArrowDown" && items.length) { mark(Math.min(active + 1, items.length - 1)); e.preventDefault(); }
-    else if (e.key === "ArrowUp" && items.length) { mark(Math.max(active - 1, 0)); e.preventDefault(); }
-    else if (e.key === "Enter" && !list.hidden && active >= 0) { choose(items[active]); e.preventDefault(); }
-    else if (e.key === "Enter" && list.hidden) runSearch();
-    else if (e.key === "Escape") { close(); restore(); }
-  });
-}
+const toPerson = (u) => ({ id: u.id, name: u.name || "", username: u.username || "", email: u.email || "" });
+const personInput = $("#personInput");
+const personCombo = makeCombo({
+  input: personInput, list: $("#personList"), minChars: DEMO ? 0 : 2, debounce: DEMO ? 0 : 300,
+  text: (u) => u.name || u.username || u.email || u.id,
+  search: async (typed) => {
+    if (!typed.trim()) return { rows: [] };
+    if (!DEMO && !state.api) return { rows: [], empty: NOT_CONNECTED }; // no org: say so and send no read
+    const r = DEMO ? matchUsers(DEMO_USERS, typed, 50, { emailAndId: true }) : await searchUsers(state.api, typed, 50, { emailAndId: true });
+    showError("", "", "#personError");
+    const rows = r.users.slice();
+    const pasted = pastedUserId(typed);
+    if (pasted && !rows.some((u) => u.id.slice(0, 15) === pasted.slice(0, 15))) rows.push({ id: pasted, name: "", username: "", email: "", idOnly: true });
+    return { rows, more: r.more, empty: USER_NOT_FOUND };
+  },
+  render: (u) => (u.idOnly
+    ? { main: `Use this Id as the person: ${u.id}`, small: "No user with this Id was found, but components can still carry it" }
+    : { ...renderUser(u), small: [u.username, u.email && u.email !== u.username ? u.email : ""].filter(Boolean).join(" \u00b7 ") }), // this search has no profile, so the second line is username, email
+  onPick: (u) => { state.person = toPerson(u); },
+  onClear: () => { state.person = null; },
+  onEnter: () => runSearch(),
+  onError: (e) => {
+    const p = plainProblem(e);
+    showError(p.message, p.raw, "#personError");
+  },
+});
 
 // ---------- connecting ----------
 
 const DEMO_HINTS = [
   "The list holds every name trap: a field on an object whose API name is not its label, layouts with brackets and an ampersand, profiles whose package.xml name is not their label (System Administrator is Admin), a flow with three changed versions as one row, email templates with their folder, a global and an object quick action.",
   "Tick a few rows and open \"The package.xml\": it holds exactly those names, with the API version. Rows that cannot be ticked say why.",
-  "Choose \"Changed last by\" Priya Shah and find again: Lightning pages move to their own group, \"changed in this period, by whom is not known\".",
+  "Choose \"Changed by\" Priya Shah and find again: Lightning pages move to their own group, \"changed in this period, by whom is not known\".",
   "Two kinds of component could not be read completely in this demo (named credentials and remote site settings). The page says so instead of saying nothing changed.",
   "Installed-package components are left out until you tick \"Show components from installed packages\".",
 ];
 
 async function start() {
   setupPeriod();
-  $("#limitList").replaceChildren(...LIMITS.map((t) => el("li", { text: t })), el("li", { text: "Permission sets that Salesforce makes itself (one for each profile, and the combined set of each permission set group) are not components and are not listed." }));
+  const limits = [...LIMITS, "Permission sets that Salesforce makes itself (one for each profile, and the combined set of each permission set group) are not components and are not listed."];
+  $("#limitSummary").textContent = `Limits of this list (${limits.length})`;
+  $("#limitList").replaceChildren(...limits.map((t) => el("li", { text: t })));
   if (DEMO) {
     state.orgName = DEMO_ORG.name;
-    $("#org").replaceChildren(el("span", { class: "badge demo", text: "DEMO" }), " Made-up org, no org connected");
+    showDemoOrg($("#org"));
     $("#demoHints").hidden = false;
+    $("#demoTrySummary").textContent = `Things to try in this demo (${DEMO_HINTS.length})`;
     $("#demoHintList").replaceChildren(...DEMO_HINTS.map((h) => el("li", { text: h })));
-    $("#read").disabled = false;
+    setReadReason("");
     return;
   }
+  readOff("Connecting to the org...");
   let session;
   try {
     if (DEV) {
@@ -444,23 +424,24 @@ async function start() {
       session = await findSession(HOST, chrome.cookies);
     } else {
       $("#org").textContent = "No org connected. Open this page from the Salesforce Capability Pack button on a Salesforce tab.";
-      $("#read").disabled = true;
+      readOff("Not connected to a Salesforce org.");
       return;
     }
   } catch (e) {
     $("#org").textContent = `Could not connect${HOST ? " to " + HOST : ""}.`;
-    $("#read").disabled = true;
+    readOff("Could not connect to the org.");
     showError(e?.status === 401 || /session/i.test(e?.message || "") ? e.message : "Could not connect to the org. If you have been away a while, reload the Salesforce tab and try again.", e?.message);
     return;
   }
   state.api = new SfApi(session);
-  $("#read").disabled = false; // Find stays off until the page is connected
+  readOffReason = "";
+  setReadReason(""); // Find stays off until the page is connected
   const host = DEV ? (HOST || "") : (HOST || session.apiHost);
   $("#org").textContent = DEV ? "Local dev server" : host;
   try {
     const org = await readOrg(state.api, host);
     state.orgName = org.name || host;
-    $("#org").replaceChildren(el("strong", { text: org.name || host }), " ", el("span", { class: `badge ${org.isSandbox ? "sbx" : "prod"}`, text: org.isSandbox ? "Sandbox" : "Production" }));
+    showOrg($("#org"), { org, host: DEV ? "" : host, dev: DEV });
   } catch { /* the header keeps the host */ }
 }
 

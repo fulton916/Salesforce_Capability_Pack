@@ -18,25 +18,29 @@
 </header>
 
 <main>
-  <section class="panel" id="demoHints" hidden>
-    <h2 class="step">Things to try in this demo</h2>
-    <ul class="demo-hints" id="demoHintList"></ul>
-  </section>
-
   <section class="panel" id="queryPanel">
     <h2 class="step">Your query</h2>
+    <details class="demo-try" id="demoHints" hidden>
+      <summary id="demoTrySummary">Things to try in this demo</summary>
+      <ul class="demo-hints" id="demoHintList"></ul>
+    </details>
     <fieldset class="modes">
-      <legend class="pick-label">What to query</legend>
-      <label class="check"><input type="radio" name="mode" value="data" checked> Ordinary data (accounts, contacts, your own objects)</label>
-      <label class="check"><input type="radio" name="mode" value="tooling"> Setup data (Tooling API: Apex classes, custom fields, flows)</label>
+      <legend class="pick-label">Which data?</legend>
+      <label class="check"><input type="radio" name="mode" value="data" checked> Business data (accounts, contacts, your own objects)</label>
+      <label class="check"><input type="radio" name="mode" value="tooling"> Setup data (Apex classes, custom fields, flows)</label>
     </fieldset>
+    <p class="hint" id="modeNote">Setup data is read through the Tooling API.</p>
     <p class="hint" id="starterNote"></p>
     <div class="combo qbox">
       <label class="pick-label" for="q">Query</label>
       <textarea id="q" rows="7" spellcheck="false" autocomplete="off" autocapitalize="off" role="combobox" aria-expanded="false" aria-autocomplete="list" aria-controls="sugList" aria-describedby="sugNote"></textarea>
       <ul class="psg-list" id="sugList" role="listbox" hidden></ul>
     </div>
-    <p class="hint" id="sugNote" role="status">Suggestions: type after FROM for object names, and a few letters (or Ctrl+Space) for field names; type Owner. for the owner's fields. Arrow keys choose, Enter or Tab accepts, Escape closes.</p>
+    <p class="hint" id="sugNote" role="status">Type after FROM for object names, or a few letters for field names.</p>
+    <details class="how" id="keyHelp">
+      <summary>More about suggestions</summary>
+      <p>Press Ctrl+Space for field names, or type Owner. for the owner's fields. Arrow keys choose, Enter or Tab accepts, Escape closes.</p>
+    </details>
     <div class="actions">
       <button id="run" class="primary">Run (Ctrl+Enter)</button>
       <button id="stop" hidden>Stop</button>
@@ -84,14 +88,13 @@
     </div>
   </section>
 
-  <section class="panel" id="historyPanel">
-    <h2 class="step">Queries you ran in this page session</h2>
-    <p class="hint">The list lives only while this page is open. Nothing is saved: close the page and it is gone.</p>
-    <p class="hint" id="historyEmpty">No query run yet.</p>
+  <section class="panel" id="historyPanel" hidden>
+    <h2 class="step">Queries you ran here</h2>
+    <p class="hint">Kept only while this page is open.</p>
     <ul class="history" id="history"></ul>
   </section>
 
-  <p class="footer"><b>What this page does not do:</b> it only reads. It cannot change, create or delete data, and it refuses clauses that would change "recently viewed" data. Nothing is saved. The session id is never kept.</p>
+  <p class="footer">Read-only: nothing in Salesforce is changed.</p>
 </main>
 <script type="module" src="query.js"></script>
 </body>

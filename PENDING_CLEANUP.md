@@ -39,7 +39,7 @@ the same change.
 
 ### Pages switch to the shared org line (#246)
 - Date: 2026-12-15
-- File(s): the `showOrg`/`orgKind` copies and demo lines in case-routing (both pages), compare-component, error-tracer, field-list, flow-check, flow-usage, hierarchy, import-records, page-details, query, recent-changes, record-access, record-fields (the `.js` file of each); then `shared/pack.css`. Done by #248: compare-groups, field-visibility, leaver-check, user-access, who-grants, who-has. Done by #249: eac, email-check, login-check. Done by #251: what-broke, go-live-check, audit-trail. Done by #252: hierarchy, flow-usage, field-list, error-tracer.
+- File(s): the `showOrg`/`orgKind` copies and demo lines in case-routing (both pages), compare-component, error-tracer, field-list, flow-check, flow-usage, hierarchy, import-records, page-details, query, recent-changes, record-access, record-fields (the `.js` file of each); then `shared/pack.css`. Done by #248: compare-groups, field-visibility, leaver-check, user-access, who-grants, who-has. Done by #249: eac, email-check, login-check. Done by #251: what-broke, go-live-check, audit-trail. Done by #252: hierarchy, flow-usage, field-list, error-tracer. Done by #253: query, import-records, recent-changes, flow-check, compare-component (compare-component keeps its own stricter `orgKind` in compare-component-logic.js for choosing sides; only its header line uses the shared one).
 - Change: replace each page's own `showOrg`/`orgKind` and its demo line with `showOrg(target, {org, host, dev})`, `showDemoOrg(target)` and `orgKind` from `shared/org-line.js` (one demo wording, "Demo: made-up data, no org connected"; "not known" uses `.badge.unknown`). what-broke gains the host and dev-server badge; import-records puts the name first. When no page writes "DEMO" any more, remove the `.badge.demo` lowercase trick (`text-transform` and `::first-letter`) from `shared/pack.css`.
 - Deferred because: tool files are out of #246's scope; each page issue (#247 to #253) does its own pages.
 - Belongs to: #247 to #253
@@ -47,7 +47,7 @@ the same change.
 
 ### Sticky header on pages that change records (#246)
 - Date: 2026-12-15
-- File(s): tools/record-fields/record-fields.html, tools/login-check/login-check.html, tools/eac/eac.html, tools/import-records/import-records.css. Done by #249: login-check and eac.
+- File(s): tools/record-fields/record-fields.html, tools/login-check/login-check.html, tools/eac/eac.html, tools/import-records/import-records.css. Done by #249: login-check and eac. Done by #253: import-records (duplicate rule removed; its header was already sticky).
 - Change: `<header class="top">` becomes `<header class="top sticky">` on the three pages (the style is now in `shared/pack.css`); delete the duplicate `header.top.sticky` rule from import-records.css.
 - Deferred because: tool files are out of #246's scope.
 - Belongs to: #249 (login-check, eac), #250 (record-fields), #253 (import-records)
@@ -55,7 +55,7 @@ the same change.
 
 ### Pages use the shared search box, folds and disabled reason (#246)
 - Date: 2026-12-15
-- File(s): tools/record-access, recent-changes (own user lists); every page with a long intro or a demo panel; pages with a disabled run button (page-details, flow-check and the access tools not yet done). Done by #248: leaver-check and user-access user lists, who-grants `focusQuietly`, and the intro, demo fold and disabled reason on compare-groups, user-access, who-grants, field-visibility, who-has and leaver-check. Done by #249: the intro, demo fold and disabled reason on login-check, email-check and eac, and login-check's own user list. Done by #251: the audit-trail user list (makeCombo with renderUser), the demo folds on what-broke and audit-trail, and go-live-check's intro fold. Done by #252: the hierarchy switch label (`.seg-field`/`.seg-label`), flow-usage's "How this works" fold, field-list's demo fold and disabled reason on "Get the fields".
+- File(s): tools/record-access, recent-changes (own user lists); every page with a long intro or a demo panel; pages with a disabled run button (page-details, flow-check and the access tools not yet done). Done by #248: leaver-check and user-access user lists, who-grants `focusQuietly`, and the intro, demo fold and disabled reason on compare-groups, user-access, who-grants, field-visibility, who-has and leaver-check. Done by #249: the intro, demo fold and disabled reason on login-check, email-check and eac, and login-check's own user list. Done by #251: the audit-trail user list (makeCombo with renderUser), the demo folds on what-broke and audit-trail, and go-live-check's intro fold. Done by #252: the hierarchy switch label (`.seg-field`/`.seg-label`), flow-usage's "How this works" fold, field-list's demo fold and disabled reason on "Get the fields". Done by #253: the recent-changes user list (makeCombo with renderUser) and its disabled-button style, the demo folds on query, import-records, recent-changes, flow-check and compare-component, the disabled reasons on flow-check and recent-changes, and compare-component's kind switch (`.seg` with `.seg-field`/`.seg-label`).
 - Change: switch own user lists to `makeCombo` with `render: renderUser` and `empty: USER_NOT_FOUND` (shared/combo.js); leaver-check stops its list opening on load. who-grants can use `focusQuietly()` and drop the `close()` after focus (update the test regex). Intros: one sentence, the rest in `<details class="how"><summary>How this works</summary>...`; demo help in `<details class="demo-try"><summary>Things to try in this demo (n)</summary>...`, closed, under the intro. Disabled run buttons say why with `setDisabledReason` (shared/button-reason.js). Pressed `.seg` switches get a visible label with `.seg-field`/`.seg-label`. Local `.setup-link` overrides (login-check.css) and the recent-changes disabled-button style should be checked against the shared ones.
 - Deferred because: tool files are out of #246's scope.
 - Belongs to: #247 to #253
@@ -69,13 +69,19 @@ the same change.
 - Belongs to: the first page issue that adopts them, or a tiny docs PR after #246 merges
 - Added by: #246 project manager
 
-### recent-changes: disabled buttons without opacity (#246)
+### Docs: developer tools wording (#253)
 - Date: 2026-12-15
-- File(s): chrome-extension/tools/recent-changes/recent-changes.css (line 63), chrome-extension/tests/recent_changes_tests.mjs
-- Change: drop `opacity: .75` from the disabled `.actionrow` buttons and use the shared `--disabled-text` / `--disabled-bg` tokens (shared/pack.css); update the test that expects that rule.
-- Deferred because: tool files are out of #246's scope.
-- Belongs to: #253
-- Added by: #246 project manager
+- File(s): chrome-extension/README.md (query lines 346, 366, 368; import-records lines 374, 381; recent-changes line 409; flow-check line 428; compare-component lines 447, 448), chrome-extension/docs/tools/import-records.md (line 17), chrome-extension/docs/tools/recent-changes.md (line 12), chrome-extension/docs/tools/compare-component.md (line 15)
+- Change:
+  - README query: line 346 "Choose **Ordinary data** or **Setup data (Tooling API)**" becomes "Choose **Business data** or **Setup data** (read through the Tooling API)" under the label "Which data?"; line 366 "**Queries you ran** in this page session ... Nothing is saved: closing the page clears the list." becomes "**Queries you ran here** (shown after the first run), kept only while the page is open."; line 368 footer becomes "Read-only: nothing in Salesforce is changed." (the refusal of "recently viewed" clauses stays in line 350). Demo help is a closed "Things to try in this demo (9)" fold; the key help is one line plus a closed "More about suggestions" fold.
+  - README import-records: line 374 "**Update records that exist** (the usual choice)" becomes "**Update existing records** (usual)"; step 1 is "1. Choose what to do" with an "Object" box and a **Continue** button (was "Use this kind of record"); each step shows "Step n of 6"; line 381 "Download all rows with their result, or only the rows that were not saved" becomes "**Download CSV** (all rows with their result) or **Download CSV: rows not saved**"; the off note reads "Saving is turned off. Turn on "Allow changes to Salesforce" in Settings to preview and save. You can still load and check rows." with an **Open Settings** link; the new-Ids button is "Download CSV: new Ids so far"; footer "Read-only unless you turn on changes in Settings."; demo help is a closed fold grouped into Update and Create.
+  - README recent-changes line 409: "**Download the list** gives a CSV for Excel; **Copy the list shown** gives plain text for a ticket." becomes "**Download CSV** gives a CSV for Excel; **Copy for a ticket** gives plain text for a ticket." Labels are now "Pick a period", "Period", "Choose dates", "To (including this day)", "Changed by (optional)", and in the results "Kind" and "Search"; the limits fold "Limits of this list (6)" is closed.
+  - README flow-check line 428: "**Download all results (CSV for Excel)**" becomes "**Download CSV**". Until a flow is picked, "Check all N active flows" is the main button; heading "Pick a flow", search label "Search", one status line ending "Selected: ...", fold "What is checked (5 checks)".
+  - README compare-component line 447: "**Only the changes, with a few lines around them**" / "**The whole thing**" / "**Ignore extra spaces, tabs and blank lines**" become "**Only the changes**" / "**Everything**" / "**Ignore spacing**"; line 448: "**Copy the differences**" / "**Download as .diff**" / "**Download as .txt**" become "**Copy for a ticket**" / "**Download (.diff)**" / "**Download (.txt)**". When exactly one other org is open it is picked by itself; step 2 is "2. Choose what to compare" with a "Kind" switch and "Search".
+  - docs/tools/import-records.md line 17: "Go" becomes "Continue". docs/tools/recent-changes.md line 12: "Changed last by" becomes "Changed by". docs/tools/compare-component.md line 15: the option names as in README line 447; mention `onlyOtherOrg` (pre-selects the single other org).
+- Deferred because: README and docs are outside #253's file list.
+- Belongs to: a tiny docs PR after #253 merges
+- Added by: #253 project manager
 
 ### Docs for the new toolbar menu (#247)
 - Date: 2026-12-15
@@ -122,3 +128,11 @@ the same change.
 - Deferred because: README and docs are outside #252's file list.
 - Belongs to: a tiny docs PR after #252 merges
 - Added by: #252 project manager
+
+### Preview download name in the change panel (#253)
+- Date: 2026-12-15
+- File(s): chrome-extension/shared/change-panel.js (the "Download old values (.csv)" button), plus the tests that expect that text
+- Change: rename to "Download CSV: old values", to match the "Download CSV" rule from #246 (N5) used on import-records.
+- Deferred because: shared/ is outside #253's file list.
+- Belongs to: a small PR after #253 merges
+- Added by: #253 project manager

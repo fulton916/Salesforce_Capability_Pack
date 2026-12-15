@@ -13,7 +13,7 @@ import { TOOLS } from "../shared/tool-list.js";
 import { FEEDBACK_TOOLS } from "../shared/feedback.js";
 import {
   KINDS, classKey, flowKey, ruleKey, itemKey, fullName, unionItems, presenceText, textLines, flowToLines, ruleToLines, isHiddenBody, sideNote, sideMessage, detailDiffs,
-  lcsMatches, diffLines, foldPlan, inlineParts, unifiedHunks, compareSides, copyText, diffFileName, defaultSides, orgKind, HIDDEN_PLAIN,
+  lcsMatches, diffLines, foldPlan, inlineParts, unifiedHunks, compareSides, copyText, diffFileName, defaultSides, onlyOtherOrg, enterRow, orgKind, HIDDEN_PLAIN,
 } from "../tools/compare-component/compare-component-logic.js";
 import { readNames, readSide, plainReason } from "../tools/compare-component/compare-component-read.js";
 import { createDemoFetch } from "../tools/compare-component/compare-component-demo.js";
@@ -676,5 +676,57 @@ export async function run(test) {
     const d = diffLines(["<script>alert(1)</script>"], ["<img src=x onerror=alert(1)>"]);
     assert.equal(d.rows[0].ta, "<script>alert(1)</script>");
     assert.equal(inlineParts(d.rows[0].ta, d.rows[0].tb).midA.includes("script"), true);
+  });
+
+  await test("compare component: exactly one other org is picked for the person; none or several are not", () => {
+    const a = { id: "1", name: "A" };
+    const b = { id: "2", name: "B" };
+    assert.equal(onlyOtherOrg([a]), a);
+    assert.equal(onlyOtherOrg([a, b]), null);
+    assert.equal(onlyOtherOrg([]), null);
+    assert.equal(onlyOtherOrg(undefined), null);
+    const page = read(ext("tools", "compare-component", "compare-component.js"));
+    assert.ok(/onlyOtherOrg\(state\.choices\)/.test(page) && /No other org found/.test(page) && /Choose the other org/.test(page));
+    assert.ok(/orgListMessage\(state\.choices\.length/.test(page), "the no-other-org help text stays");
+  });
+
+  await test("compare component: page wording, demo fold, kind switch, org line and footer", () => {
+    const dir = ext("tools", "compare-component");
+    const html = read(path.join(dir, "compare-component.html"));
+    const page = read(path.join(dir, "compare-component.js"));
+    assert.ok(html.includes("Is it the same in production? Open the other org in a tab of this browser, logged in, then pick it here."));
+    assert.ok(/<details class="how"[^>]*><summary>How this works<\/summary>[\s\S]*?matched by API name/.test(html));
+    assert.ok(/<details class="demo-try" id="demoTry" hidden>/.test(html) && !/id="demoHints"/.test(html));
+    assert.ok(page.includes("Things to try in this demo (${DEMO_HINTS.length})") && /showDemoOrg\(\$\("#org"\)\)/.test(page) && /showOrg\(\$\("#org"\)/.test(page));
+    assert.ok(html.includes("2. Choose what to compare") && html.includes(">Kind<") && html.includes(">Search</label>"));
+    assert.ok(html.includes('placeholder="Part of the name, for example Account"'));
+    assert.ok(/class="seg" id="kindButtons"/.test(html) && /"aria-pressed": k\.id === state\.kind/.test(page));
+    // Kind switch keeps its buttons (focus stays) and the label looks like the other labels.
+    assert.ok(/seg\.children\.length !== KINDS\.length/.test(page) && /setAttribute\("aria-pressed"/.test(page));
+    assert.ok(/<span class="pick-label" id="kindLabel">Kind<\/span>/.test(html) && !html.includes("seg-label"));
+    for (const t of ["Only the changes</label>", "Everything</label>", "Ignore spacing", "Copy for a ticket", "Download (.diff)", "Download (.txt)"]) assert.ok(html.includes(t), t);
+    for (const old of ["What kind of thing", "Find it by name", "Pick one thing", "few lines around", "The whole thing", "Copy the differences", "Download as"]) assert.ok(!html.includes(old), old);
+    assert.ok(html.includes('<p class="footer">Read-only: nothing in Salesforce is changed.</p>'));
+    assert.ok(!/DEMO_HINTS[\s\S]{0,900}Ignore extra spaces/.test(page));
+  });
+
+  await test("compare component: Enter in the Search box compares when one name is left or one matches exactly", () => {
+    const rows = unionItems("class", { status: "ok", items: [{ name: "Invoice_Totals" }, { name: "Invoice" }, { name: "Account_Helper" }, { name: "Account_Helper2" }] }, { status: "ok", items: [] });
+    assert.equal(enterRow(rows, "totals")?.api, "Invoice_Totals", "one name left");
+    assert.equal(enterRow(rows, "helper2")?.api, "Account_Helper2");
+    assert.equal(enterRow(rows, "INVOICE")?.api, "Invoice", "exact, any capitals, though two names contain it");
+    assert.equal(enterRow(rows, "account_helper")?.api, "Account_Helper", "exact API name");
+    assert.equal(enterRow(rows, "invoi"), null, "several match, none exact");
+    assert.equal(enterRow(rows, "nothing"), null);
+    assert.equal(enterRow(rows, "  "), null);
+    assert.equal(enterRow([], "x"), null);
+    const page = read(ext("tools", "compare-component", "compare-component.js"));
+    assert.ok(read(ext("tools", "compare-component", "compare-component.html")).includes("Type a name and press Enter to compare it."));
+    assert.match(page, /enterRow\(state\.rows, e\.target\.value\)[\s\S]*pick\(row\)/);
+    assert.ok(!/wasDisabled/.test(page), "focus does not follow the box going from disabled to enabled");
+    assert.match(page, /state\.focusSearch = !!choice/, "the flag is set where the org is chosen");
+    assert.match(page, /if \(state\.focusSearch\) \{\s*state\.focusSearch = false;[\s\S]*?#pickPanel"\)\.contains\(document\.activeElement\)[\s\S]*?search\.focus\(\)/, "consumed after the names load, skipped when focus is in step 2");
+    assert.equal((page.match(/search\.focus\(\)/g) || []).length, 1, "one place moves focus to Search");
+    assert.ok(HIDDEN_PLAIN.includes("compare the other names"));
   });
 }
