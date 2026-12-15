@@ -87,6 +87,20 @@ export function formatClock(ms, tz = timeZoneName()) {
   return `${p.year}-${p.month}-${p.day} ${Number(p.hour)}:${p.minute} ${String(p.dayPeriod || "").toUpperCase()}`;
 }
 
+/** "Dec 8, 2026, 12:00 AM" in time zone `tz`: the plain form for lines on the page (copy and CSV keep formatClock). */
+export function formatPlain(ms, tz = timeZoneName()) {
+  if (!Number.isFinite(ms)) return "not recorded";
+  const key = `plain|${tz}`;
+  let f = formatters.get(key);
+  if (!f) {
+    f = new Intl.DateTimeFormat("en-US", { timeZone: tz, hour12: true, year: "numeric", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+    formatters.set(key, f);
+  }
+  const p = {};
+  for (const x of f.formatToParts(new Date(ms))) p[x.type] = x.value;
+  return `${p.month} ${p.day}, ${p.year}, ${Number(p.hour)}:${p.minute} ${String(p.dayPeriod || "").toUpperCase()}`;
+}
+
 /** "2026-12-08 00:00:00 UTC": for CSV files. */
 export function formatUtc(ms) {
   return Number.isFinite(ms) ? new Date(ms).toISOString().replace("T", " ").replace(/\.\d{3}Z$/, " UTC") : "";
@@ -148,7 +162,7 @@ export function periodBounds(period, now, custom, tz = timeZoneName()) {
     if (from >= n) return { ok: false, error: "The start must be before now." };
     phrase = `since ${formatClock(from, tz)}`;
   }
-  return { ok: true, from, tz, phrase, detail: `Looking at everything from ${formatClock(from, tz)} until now. Time zone: ${tz}.` };
+  return { ok: true, from, tz, phrase, detail: `Looking at everything from ${formatPlain(from, tz)} until now. Time zone: ${tz}.` };
 }
 
 // ---------- text from the org ----------
@@ -412,58 +426,62 @@ export function tally(sections, states) {
 
 export const SESSION_EXPIRED_TEXT = "Your Salesforce session has expired. Reload the Salesforce tab, then press Refresh.";
 
-/** The answer in one sentence (or a few). Never calls a section clean that could not be read or was only partly read. When only
- * some sections lost the login, what the others found comes first and the expiry follows; when all did, only the expiry.
- * Two kinds of finding are told apart: what FAILED in the period and what NEEDS ATTENTION now (see the section contract). */
-export function topSentence(sections, states, bounds, vi = { gap: false }) {
+/** The answer as up to three short lines: what failed, what needs attention, what could not be checked (only the lines that
+ * apply). The all-clear and the session-expired cases are one line. Never calls a section clean that could not be read or was
+ * only partly read. When only some sections lost the login, what the others found comes first and the expiry follows; when
+ * all did, only the expiry. Two kinds of finding are told apart: what FAILED in the period and what NEEDS ATTENTION now. */
+export function answerLines(sections, states, bounds, vi = { gap: false }) {
   const t = tally(sections, states);
   const since = bounds?.phrase || "in this period";
-  if (t.login && t.loginShorts.length === sections.length) return SESSION_EXPIRED_TEXT;
+  if (t.login && t.loginShorts.length === sections.length) return [SESSION_EXPIRED_TEXT];
   const capTexts = t.partial.map((p) => p.text).filter(Boolean);
   const things = t.total === 1 ? "1 thing" : `${nf(t.total)} things`;
   const failed = t.failing.length ? `${things} failed ${since}: ${joinWords(t.failing.map((f) => countOf(f.things, f.section.noun)))}.` : "";
   const attn = t.attention.length ? `${t.attentionTotal === 1 ? "1 thing needs" : `${nf(t.attentionTotal)} things need`} attention now: ${joinWords(t.attention.flatMap((f) => f.phrases))}.` : "";
   const expired = t.loginShorts.length ? `Your Salesforce session expired, so we could not check ${joinWords(t.loginShorts)}. Reload the Salesforce tab, then press Refresh.` : "";
-  const bits = [];
+  const join = (list) => list.filter(Boolean).join(" ");
+  const out = (...groups) => groups.map(join).filter(Boolean);
   if (t.pending) {
-    bits.push(`Still checking: ${t.done} of ${sections.length} done.`);
-    if (failed) bits.push(`So far ${failed}`);
-    if (attn) bits.push(`${failed ? "Also" : "So far"} ${attn.charAt(0).toLowerCase()}${attn.slice(1)}`);
-    if (capTexts.length) bits.push(`We have not checked everything so far: ${joinWords(capTexts)}.`);
-    if (expired) bits.push(expired);
-    return bits.join(" ");
+    return out([`Still checking: ${t.done} of ${sections.length} done.`], [failed && `So far ${failed}`], [attn && `${failed ? "Also" : "So far"} ${attn.charAt(0).toLowerCase()}${attn.slice(1)}`],
+      [capTexts.length ? `We have not checked everything so far: ${joinWords(capTexts)}.` : "", expired]);
   }
   const notFull = capTexts.length || t.partial.length || t.couldNot.length || t.loginShorts.length;
   const fk = t.by.failed;
   const ak = t.by.attention;
   // A kind is "wholly looked at" when it has sections and every one was read in full with nothing found.
   const whole = (k) => k.has > 0 && k.clean.length === k.has;
+  const g1 = []; // what failed (or the all-clear)
+  const g2 = []; // what needs attention
+  const g3 = []; // what could not be checked
   if (failed || attn) {
-    if (failed) bits.push(failed);
-    if (attn) bits.push(attn);
-    if (capTexts.length) bits.push(`We did not check everything: ${joinWords(capTexts)}.`);
-    if (failed && !attn && whole(ak)) bits.push("Nothing needs attention now.");
-    if (attn && !failed && whole(fk)) bits.push(`Nothing failed ${since}.`);
+    g1.push(failed || (whole(fk) ? `Nothing failed ${since}.` : ""));
+    g2.push(attn || (whole(ak) ? "Nothing needs attention now." : ""));
+    if (capTexts.length) g3.push(`We did not check everything: ${joinWords(capTexts)}.`);
   } else if (t.clean.length || t.partial.length) {
     const nothing = (needsClean) => {
       const has = (k) => (needsClean ? k.clean.length > 0 : k.clean.length + k.partial > 0);
       return joinWords([has(fk) && `nothing that failed ${since}`, has(ak) && "nothing that needs attention now"].filter(Boolean));
     };
-    if (!notFull && vi.gap) bits.push(`We found ${nothing(true)} in ${joinWords(t.clean)}, but ${NEWER_FEATURES_TEXT.charAt(0).toLowerCase()}${NEWER_FEATURES_TEXT.slice(1)}`);
+    if (!notFull && vi.gap) g1.push(`We found ${nothing(true)} in ${joinWords(t.clean)}, but ${NEWER_FEATURES_TEXT.charAt(0).toLowerCase()}${NEWER_FEATURES_TEXT.slice(1)}`);
     else if (!notFull) {
       const both = fk.has > 0 && ak.has > 0;
-      bits.push(`${both ? `Nothing failed ${since} and nothing needs attention now` : fk.has > 0 ? `Nothing failed ${since}` : "Nothing needs attention now"}. We checked ${joinWords(t.clean)}.`);
-    } else if (!t.partial.length) bits.push(`We found ${nothing(true)} in ${joinWords(t.clean)}.`);
+      g1.push(`${both ? `Nothing failed ${since} and nothing needs attention now` : fk.has > 0 ? `Nothing failed ${since}` : "Nothing needs attention now"}. We checked ${joinWords(t.clean)}.`);
+    } else if (!t.partial.length) g1.push(`We found ${nothing(true)} in ${joinWords(t.clean)}.`);
     else {
-      bits.push(`We found ${nothing(false)}, but we did not check everything${capTexts.length ? `: ${joinWords(capTexts)}` : ""}.`);
-      if (t.clean.length) bits.push(`We checked ${joinWords(t.clean)} in full.`);
+      g1.push(`We found ${nothing(false)}, but we did not check everything${capTexts.length ? `: ${joinWords(capTexts)}` : ""}.`);
+      if (t.clean.length) g1.push(`We checked ${joinWords(t.clean)} in full.`);
     }
   }
-  if (t.couldNot.length) bits.push(`We could not check ${joinWords([...new Set(t.couldNot)])}.`);
-  if (expired) bits.push(expired);
-  if (t.capped) bits.push("Some lists were cut short, so the real numbers may be higher.");
-  if (vi.gap && (failed || attn || notFull)) bits.push(NEWER_FEATURES_TEXT);
-  return bits.join(" ");
+  if (t.couldNot.length) g3.push(`We could not check ${joinWords([...new Set(t.couldNot)])}.`);
+  if (expired) g3.push(expired);
+  if (t.capped) g3.push("Some lists were cut short, so the real numbers may be higher.");
+  if (vi.gap && (failed || attn || notFull)) g3.push(NEWER_FEATURES_TEXT);
+  return out(g1, g2, g3);
+}
+
+/** The answer as one text (the lines joined by a space): for the copy and for tests. */
+export function topSentence(sections, states, bounds, vi = { gap: false }) {
+  return answerLines(sections, states, bounds, vi).join(" ");
 }
 
 /** What is missing or cut from one section's answer, as the plain sentences the page shows under its heading (and the
@@ -593,11 +611,11 @@ export function sectionCsv(section, st, extra = []) {
 
 // ---------- a reading that has gone stale ----------
 
-/** "Read at 2026-12-09 3:30 PM." and, when the day (in `tz`) is no longer the day of the reading, a prompt to refresh:
+/** "Read at Dec 9, 2026, 3:30 PM." and, when the day (in `tz`) is no longer the day of the reading, a prompt to refresh:
  * "since yesterday" is counted from today, so a page left open past midnight is out of date. */
 export function readAtText(readAt, now, tz = timeZoneName()) {
   if (!Number.isFinite(readAt)) return "";
   const day = (ms) => { const c = clockParts(ms, tz); return `${c.y}-${c.mo}-${c.d}`; };
   const stale = Number.isFinite(now) && day(now) !== day(readAt);
-  return `Read at ${formatClock(readAt, tz)}.${stale ? " The day has changed since then: press Refresh for a new reading." : ""}`;
+  return `Read at ${formatPlain(readAt, tz)}.${stale ? " The day has changed since then: press Refresh for a new reading." : ""}`;
 }

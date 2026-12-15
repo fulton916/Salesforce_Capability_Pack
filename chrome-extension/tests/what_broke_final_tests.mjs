@@ -6,10 +6,13 @@
 // a query that timed out, singular and plural, and who / when / state for every listed item on the page, in the copy and in the
 // CSV. Called from run_tests.mjs with its shared `test` function. All data is made up.
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 
 import { SalesforceError } from "../shared/sfconn.js";
 import {
-  topSentence, sectionHeadline, sectionTone, toneLabel, groupWhen, summaryText, sectionCsv, sectionNotes, plainProblem, isPartial, csvFileName,
+  topSentence, answerLines, formatPlain, sectionHeadline, sectionTone, toneLabel, groupWhen, summaryText, sectionCsv, sectionNotes, plainProblem, isPartial, csvFileName,
 } from "../tools/what-broke/what-broke-logic.js";
 import { runSections } from "../tools/what-broke/what-broke-read.js";
 import { SECTIONS } from "../tools/what-broke/what-broke-sections.js";
@@ -21,8 +24,10 @@ import { loginsSection, buildLoginResult } from "../tools/what-broke/what-broke-
 import { quietSection, buildQuietResult } from "../tools/what-broke/what-broke-quiet.js";
 import { buildFlowResult } from "../tools/what-broke/what-broke-flows.js";
 import { buildDeployResult } from "../tools/what-broke/what-broke-deploys.js";
-import { demoApi } from "../tools/what-broke/what-broke-demo.js";
+import { demoApi, DEMO_KINDS } from "../tools/what-broke/what-broke-demo.js";
 
+const here = path.dirname(fileURLToPath(import.meta.url));
+const readExt = (p) => readFileSync(path.join(here, "..", p), "utf-8");
 const MIN = 60000;
 const DAY = 86400000;
 const NOW = Date.UTC(2026, 11, 9, 15, 30, 0);
@@ -177,7 +182,7 @@ export async function run(test) {
     };
     const approvals = okState(1, { phrase: "1 approval waiting on an inactive person" });
     const quiet = okState(2);
-    const top = (over) => topSentence(SECTIONS, states(over), BOUNDS).replace(/ Nothing failed.*$/, "");
+    const top = (over) => answerLines(SECTIONS, states(over), BOUNDS).filter((l) => !/^Nothing failed/.test(l)).join(" ");
     // one item
     assert.equal(top({ approvals }), "1 thing needs attention now: 1 approval waiting on an inactive person.");
     assert.equal(top({ limits: limitsN(1) }), "1 thing needs attention now: the daily API requests limit is used up.");
@@ -198,7 +203,7 @@ export async function run(test) {
     const pending = { status: "pending" };
     assert.match(topSentence(SECTIONS, states({ flows: pending, approvals, limits: limitsN(2) }), BOUNDS), /So far 3 things need attention now: 1 approval waiting on an inactive person, the daily API requests limit is used up and the data storage limit is 90% used\./);
     // a limits result without the list still works (older results, other sections)
-    assert.match(topSentence(SECTIONS, states({ limits: okState(1, { phrase: "the data storage limit is 86% used" }) }), BOUNDS), /^1 thing needs attention now: the data storage limit is 86% used\./);
+    assert.match(topSentence(SECTIONS, states({ limits: okState(1, { phrase: "the data storage limit is 86% used" }) }), BOUNDS), /^Nothing failed since yesterday, 12:00 AM\. 1 thing needs attention now: the data storage limit is 86% used\./);
   });
 
   // ---------- 5. nothing read: said, not "0 of 0" ----------
@@ -363,5 +368,61 @@ export async function run(test) {
     assert.ok(csv.slice(1).every((row) => row[5] === "not recorded" && row[2]), "who and state in the CSV");
     const load = buildLoadResult([loadDetail({ createdById: "" })], new Map(), { tz: "UTC" });
     assert.equal(sectionCsv(loadsSection, { status: "ok", result: load })[1][3], "not recorded");
+  });
+
+  // ---------- UX review (issue 251): the answer in short lines, plain dates, the page ----------
+  await test("answer lines: failed, needs attention and could not check are separate short lines; the copy text joins them", () => {
+    const flows = okState(2, { phrase: "2 flows" });
+    const approvals = okState(1, { phrase: "1 approval waiting on an inactive person" });
+    const bad = { status: "unreadable", problem: { message: "x" } };
+    const lines = answerLines(SECTIONS, states({ flows, approvals, jobs: bad }), BOUNDS);
+    assert.equal(lines.length, 3);
+    assert.match(lines[0], /^2 things failed since yesterday, 12:00 AM: 2 flows\.$/);
+    assert.match(lines[1], /^1 thing needs attention now: /);
+    assert.match(lines[2], /^We could not check background jobs\.$/);
+    assert.equal(topSentence(SECTIONS, states({ flows, approvals, jobs: bad }), BOUNDS), lines.join(" "));
+    // only the lines that apply
+    assert.deepEqual(answerLines(SECTIONS, states({ flows }), BOUNDS).length, 2);
+    assert.ok(summaryText(SECTIONS, states({ flows, approvals }), BOUNDS, { tz: "UTC" }).includes(answerLines(SECTIONS, states({ flows, approvals }), BOUNDS).join(" ")));
+  });
+
+  await test("answer lines: the all-clear and the expired session are one line; pending starts with the progress", () => {
+    assert.equal(answerLines(SECTIONS, states(), BOUNDS).length, 1);
+    const lost = new Map(SECTIONS.map((s) => [s.id, { status: "login", problem: { message: "x" } }]));
+    assert.equal(answerLines(SECTIONS, lost, BOUNDS).length, 1);
+    const pend = new Map(SECTIONS.map((s) => [s.id, { status: "pending" }]));
+    assert.deepEqual(answerLines(SECTIONS, pend, BOUNDS), ["Still checking: 0 of 8 done."]);
+    // while reading: progress, failed, attention and what could not be checked are each their own line, only the ones that apply
+    const approvalsOne = okState(1, { phrase: "1 approval waiting on an inactive person" });
+    assert.deepEqual(answerLines(SECTIONS, states({ flows: okState(1), approvals: approvalsOne, limits: { status: "pending" } }), BOUNDS), [
+      "Still checking: 7 of 8 done.", "So far 1 thing failed since yesterday, 12:00 AM: 1 flow.", "Also 1 thing needs attention now: 1 approval waiting on an inactive person."]);
+    assert.deepEqual(answerLines(SECTIONS, states({ approvals: approvalsOne, flows: { status: "pending" } }), BOUNDS), [
+      "Still checking: 7 of 8 done.", "So far 1 thing needs attention now: 1 approval waiting on an inactive person."]);
+  });
+
+  await test("plain dates: a short local form, in the given time zone, with no ISO date", () => {
+    assert.equal(formatPlain(Date.UTC(2026, 11, 15, 9, 23), "UTC"), "Dec 15, 2026, 9:23 AM");
+    assert.equal(formatPlain(Date.UTC(2026, 11, 14, 0, 0), "UTC"), "Dec 14, 2026, 12:00 AM");
+    assert.equal(formatPlain(Date.UTC(2026, 11, 15, 23, 5), "Asia/Tokyo"), "Dec 16, 2026, 8:05 AM");
+    assert.equal(formatPlain(NaN), "not recorded");
+  });
+
+  await test("page: reading says so, copy sits in the answer panel, demo hints fold, shared org line, plain footer", () => {
+    const html = readExt("tools/what-broke/what-broke.html");
+    const js = readExt("tools/what-broke/what-broke.js");
+    assert.ok(html.includes("Choose the period") && !html.includes("What to look at"));
+    assert.ok(html.includes("Copy for a ticket") && !html.includes("Copy a summary"));
+    const answerPanel = html.slice(html.indexOf('id="answerPanel"'), html.indexOf('id="sections"'));
+    for (const id of ['id="copy"', 'id="copied"', 'id="copyFallback"', 'id="copyText"']) assert.ok(answerPanel.includes(id), id);
+    assert.ok(/<details class="demo-try">\s*<summary id="demoTrySummary">/.test(html));
+    assert.ok(html.includes('<p class="footer">Read-only: nothing in Salesforce is changed.</p>'));
+    assert.ok(js.includes("showDemoOrg($(\"#org\"))") && js.includes("showOrg($(\"#org\"), { org, host, dev: DEV })"));
+    assert.ok(!js.includes('"DEMO"'));
+    assert.ok(js.includes("Reading your org...") && js.includes("DEMO_HINTS.length"));
+    assert.ok(!/\.innerHTML|insertAdjacentHTML/.test(js));
+  });
+
+  await test("demo: the made-up org list has short labels", () => {
+    assert.deepEqual(DEMO_KINDS.map((k) => k.label), ["Things failed", "Several parts could not be read", "Nothing failed", "Nothing failed, one list only partly checked"]);
   });
 }

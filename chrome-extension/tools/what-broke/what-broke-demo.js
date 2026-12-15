@@ -7,10 +7,10 @@
 import { SalesforceError } from "../../shared/sfconn.js";
 
 export const DEMO_KINDS = [
-  { value: "failures", label: "An org where things failed (every kind, repeats, one part that could not be read)" },
-  { value: "unreadable", label: "An org where several parts could not be read" },
-  { value: "quiet", label: "An org where nothing failed" },
-  { value: "partial", label: "An org where nothing failed, but a long list was only partly checked (400 data loads, 100 checked)" },
+  { value: "failures", label: "Things failed" },
+  { value: "unreadable", label: "Several parts could not be read" },
+  { value: "quiet", label: "Nothing failed" },
+  { value: "partial", label: "Nothing failed, one list only partly checked" },
 ];
 export const DEMO_HINTS = [
   "Change the period to see the start and the time zone change. The sentence at the top counts things, and each section says how many times.",

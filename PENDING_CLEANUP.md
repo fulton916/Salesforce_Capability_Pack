@@ -29,9 +29,17 @@ the same change.
 
 ## Open items
 
+### audit-trail demo: drop the address hint (#251)
+- Date: 2026-12-15
+- File(s): chrome-extension/samples/audit_trail_demo.json
+- Change: remove the last item of `hints` ("Add &fail=1 to the address to lose the connection part way, or &many=650000 for a very long list."); then the filter `!/&(fail|many)=/.test(h)` in tools/audit-trail/audit-trail.js start() can go.
+- Deferred because: samples/ is outside #251's file list.
+- Belongs to: a tiny PR after #251 merges
+- Added by: #251 project manager
+
 ### Pages switch to the shared org line (#246)
 - Date: 2026-12-15
-- File(s): the `showOrg`/`orgKind` copies and demo lines in tools/audit-trail, case-routing (both pages), compare-component, error-tracer, field-list, flow-check, flow-usage, go-live-check, hierarchy, import-records, page-details, query, recent-changes, record-access, record-fields, what-broke (the `.js` file of each); then `shared/pack.css`. Done by #248: compare-groups, field-visibility, leaver-check, user-access, who-grants, who-has. Done by #249: eac, email-check, login-check.
+- File(s): the `showOrg`/`orgKind` copies and demo lines in case-routing (both pages), compare-component, error-tracer, field-list, flow-check, flow-usage, hierarchy, import-records, page-details, query, recent-changes, record-access, record-fields (the `.js` file of each); then `shared/pack.css`. Done by #248: compare-groups, field-visibility, leaver-check, user-access, who-grants, who-has. Done by #249: eac, email-check, login-check. Done by #251: what-broke, go-live-check, audit-trail.
 - Change: replace each page's own `showOrg`/`orgKind` and its demo line with `showOrg(target, {org, host, dev})`, `showDemoOrg(target)` and `orgKind` from `shared/org-line.js` (one demo wording, "Demo: made-up data, no org connected"; "not known" uses `.badge.unknown`). what-broke gains the host and dev-server badge; import-records puts the name first. When no page writes "DEMO" any more, remove the `.badge.demo` lowercase trick (`text-transform` and `::first-letter`) from `shared/pack.css`.
 - Deferred because: tool files are out of #246's scope; each page issue (#247 to #253) does its own pages.
 - Belongs to: #247 to #253
@@ -47,7 +55,7 @@ the same change.
 
 ### Pages use the shared search box, folds and disabled reason (#246)
 - Date: 2026-12-15
-- File(s): tools/record-access, audit-trail, recent-changes (own user lists); every page with a long intro or a demo panel; pages with a disabled run button (page-details, flow-check and the access tools not yet done). Done by #248: leaver-check and user-access user lists, who-grants `focusQuietly`, and the intro, demo fold and disabled reason on compare-groups, user-access, who-grants, field-visibility, who-has and leaver-check. Done by #249: the intro, demo fold and disabled reason on login-check, email-check and eac, and login-check's own user list.
+- File(s): tools/record-access, recent-changes (own user lists); every page with a long intro or a demo panel; pages with a disabled run button (page-details, flow-check and the access tools not yet done). Done by #248: leaver-check and user-access user lists, who-grants `focusQuietly`, and the intro, demo fold and disabled reason on compare-groups, user-access, who-grants, field-visibility, who-has and leaver-check. Done by #249: the intro, demo fold and disabled reason on login-check, email-check and eac, and login-check's own user list. Done by #251: the audit-trail user list (makeCombo with renderUser), the demo folds on what-broke and audit-trail, and go-live-check's intro fold.
 - Change: switch own user lists to `makeCombo` with `render: renderUser` and `empty: USER_NOT_FOUND` (shared/combo.js); leaver-check stops its list opening on load. who-grants can use `focusQuietly()` and drop the `close()` after focus (update the test regex). Intros: one sentence, the rest in `<details class="how"><summary>How this works</summary>...`; demo help in `<details class="demo-try"><summary>Things to try in this demo (n)</summary>...`, closed, under the intro. Disabled run buttons say why with `setDisabledReason` (shared/button-reason.js). Pressed `.seg` switches get a visible label with `.seg-field`/`.seg-label`. Local `.setup-link` overrides (login-check.css) and the recent-changes disabled-button style should be checked against the shared ones.
 - Deferred because: tool files are out of #246's scope.
 - Belongs to: #247 to #253
@@ -66,7 +74,7 @@ the same change.
 - File(s): chrome-extension/tools/recent-changes/recent-changes.css (line 63), chrome-extension/tests/recent_changes_tests.mjs
 - Change: drop `opacity: .75` from the disabled `.actionrow` buttons and use the shared `--disabled-text` / `--disabled-bg` tokens (shared/pack.css); update the test that expects that rule.
 - Deferred because: tool files are out of #246's scope.
-- Belongs to: #251
+- Belongs to: #253
 - Added by: #246 project manager
 
 ### Docs for the new toolbar menu (#247)
@@ -92,3 +100,11 @@ the same change.
 - Deferred because: README and docs are out of #249's scope.
 - Belongs to: a tiny docs PR after #249 merges
 - Added by: #249 project manager
+
+### Docs: new button and label names (#251)
+- Date: 2026-12-15
+- File(s): chrome-extension/README.md (line 660: "**Copy a summary** gives plain text for the morning call" in the what-broke section; line 689: "**Copy the list shown** puts up to 100 changes in plain text" in the audit-trail section), chrome-extension/docs/tools/audit-trail.md (line 16: hides "Which changes" ...)
+- Change: "Copy a summary" becomes "Copy for a ticket" and sits under the answer; "Copy the list shown" becomes "Copy for a ticket"; "Which changes" becomes "Their part in the change". Also, where the README describes them: what-broke's answer is up to three lines and its first panel is "Choose the period"; go-live-check's step 2 is "2. Confirm From and To" with a "How this works" fold under step 1; audit-trail's heading is "Find a change" with Search on its own row and the person label "Person (leave empty for everyone)"; the three footers are "Read-only: nothing in Salesforce is changed."
+- Deferred because: README and docs are out of #251's file list.
+- Belongs to: a tiny docs PR after #251 merges
+- Added by: #251 project manager

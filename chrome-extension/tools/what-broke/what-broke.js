@@ -4,10 +4,11 @@
 import { SfApi, findSession, isSalesforceHost } from "../../shared/sfconn.js";
 import { readOrg } from "../../shared/sfread.js";
 import { toCsv } from "../../shared/csv.js";
+import { showOrg, showDemoOrg } from "../../shared/org-line.js";
 import { startLiveReload } from "../../shared/livereload.js";
 import { issueUrl, FEEDBACK_TOOLS, versionText } from "../../shared/feedback.js";
 import {
-  PERIODS, DEFAULT_PERIOD, MAX_GROUPS_SHOWN, timeZoneName, periodBounds, formatClock, topSentence, sectionHeadline, sectionTone, toneLabel, groupWhen,
+  PERIODS, DEFAULT_PERIOD, MAX_GROUPS_SHOWN, timeZoneName, periodBounds, answerLines, sectionHeadline, sectionTone, toneLabel, groupWhen,
   summaryText, sectionCsv, sectionNotes, pageNotes, csvFileName, csvButtonNote, versionInfo, readAtText, nf,
 } from "./what-broke-logic.js";
 import { runSections } from "./what-broke-read.js";
@@ -154,8 +155,14 @@ function drawVersionNote() {
   box.hidden = !note;
 }
 
+/** The answer: up to three short lines. While a read runs the first line says it is reading, never "Not read yet.". */
 function drawAnswer() {
-  $("#answer").textContent = state.bounds ? topSentence(SECTIONS, state.states, state.bounds, vinfo()) : "Not read yet.";
+  const lines = state.bounds ? answerLines(SECTIONS, state.states, state.bounds, vinfo()) : [];
+  const out = [];
+  if (state.reading) out.push(el("p", { class: "reading", text: "Reading your org..." }));
+  if (!lines.length && !state.reading) out.push(el("p", { text: "Not read yet." }));
+  for (const l of lines) out.push(el("p", { text: l }));
+  $("#answer").replaceChildren(...out);
 }
 
 function drawAll() {
@@ -211,7 +218,7 @@ async function refresh() {
   const got = DEMO ? { api: demoApi(state.demoKind, new Date(), { delayMs: 250 }) } : await connector.next();
   if (token !== state.run) return; // a newer reading took over while connecting
   if (got.problem) { clearReading(got.problem.message, got.problem.raw, "Nothing is read yet."); return; }
-  if (!state.orgKnown && !DEMO) await showOrg(got.api);
+  if (!state.orgKnown && !DEMO) await showOrgName(got.api);
   if (token !== state.run) return;
   await runSections(got.api, SECTIONS, bounds, {
     isCurrent: () => token === state.run,
@@ -294,16 +301,17 @@ $("#copy").addEventListener("click", copyNow);
 async function start() {
   if (DEMO) {
     state.orgName = "Made-up demo org";
-    $("#org").replaceChildren(el("span", { class: "badge demo", text: "DEMO" }), " Made-up failures, no org connected");
+    showDemoOrg($("#org"));
     $("#demoHints").hidden = false;
     $("#demoKind").replaceChildren(...DEMO_KINDS.map((k) => el("option", { value: k.value, text: k.label })));
     $("#demoKind").value = state.demoKind;
     $("#demoKind").addEventListener("change", () => { state.demoKind = $("#demoKind").value; refresh(); });
+    $("#demoTrySummary").textContent = `Things to try in this demo (${DEMO_HINTS.length})`;
     $("#demoHintList").replaceChildren(...DEMO_HINTS.map((h) => el("li", { text: h })));
     return true;
   }
-  if (DEV) { $("#org").textContent = "Local dev server"; return true; }
-  if (HOST && typeof chrome !== "undefined" && chrome.cookies) { $("#org").textContent = HOST; return true; }
+  if (DEV) { showOrg($("#org"), { org: null, host: HOST || "", dev: true }); return true; }
+  if (HOST && typeof chrome !== "undefined" && chrome.cookies) { showOrg($("#org"), { org: null, host: HOST, dev: false }); return true; }
   $("#org").textContent = "No org connected. Open this page from the Salesforce Capability Pack button on a Salesforce tab.";
   $("#refresh").disabled = true;
   $("#copy").disabled = true;
@@ -319,13 +327,13 @@ const connector = createConnector({
 });
 
 /** The org's name and kind in the header, once it could be read. A failure keeps the host and is tried again at the next Refresh. */
-async function showOrg(api) {
+async function showOrgName(api) {
   const host = HOST || "";
   try {
     const org = await readOrg(api, host);
     state.orgName = org.name || host;
     state.orgKnown = true;
-    $("#org").replaceChildren(el("strong", { text: org.name || host }), " ", el("span", { class: `badge ${org.isSandbox ? "sbx" : "prod"}`, text: org.isSandbox ? "Sandbox" : "Production" }));
+    showOrg($("#org"), { org, host, dev: DEV });
   } catch { /* the header keeps the host; the sections report their own problems */ }
 }
 

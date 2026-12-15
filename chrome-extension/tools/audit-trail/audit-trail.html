@@ -18,13 +18,12 @@
 </header>
 
 <main>
-  <section class="panel" id="demoHints" hidden>
-    <h2 class="step">Things to try in this demo</h2>
-    <ul class="demo-hints" id="demoHintList"></ul>
-  </section>
-
   <section class="panel" id="readPanel">
-    <h2 class="step">What are you looking for?</h2>
+    <h2 class="step">Find a change</h2>
+    <details class="demo-try" id="demoHints" hidden>
+      <summary id="demoTrySummary">Things to try in this demo</summary>
+      <ul class="demo-hints" id="demoHintList"></ul>
+    </details>
     <div class="searchrow">
       <label class="pick-label" for="search">Words to look for</label>
       <input type="search" id="search" autocomplete="off" placeholder="For example: renamed, or a flow name">
@@ -47,7 +46,7 @@
         <select id="type"></select>
       </div>
       <div class="field person">
-        <label class="pick-label" for="personInput">Person <span class="optional">(optional, empty means everyone)</span></label>
+        <label class="pick-label" for="personInput">Person <span class="optional">(leave empty for everyone)</span></label>
         <div class="combo">
           <input type="text" id="personInput" class="psg-input" role="combobox" aria-expanded="false" aria-autocomplete="list" aria-controls="personList" autocomplete="off" placeholder="Name, username or email">
           <ul class="psg-list" id="personList" role="listbox" hidden></ul>
@@ -55,13 +54,13 @@
         <div id="personError" class="error" role="alert" hidden></div>
       </div>
       <div class="field" id="choiceBox" hidden>
-        <label class="pick-label" for="choice">Which changes</label>
+        <label class="pick-label" for="choice">Their part in the change</label>
         <select id="choice"></select>
       </div>
-      <div class="actions">
-        <button id="read" class="primary">Search</button>
-        <button id="stop" hidden>Stop</button>
-      </div>
+    </div>
+    <div class="actions runrow">
+      <button id="read" class="primary">Search</button>
+      <button id="stop" hidden>Stop</button>
     </div>
     <p class="hint" id="typeTip" hidden></p>
     <p class="hint" id="choiceHint" hidden></p>
@@ -112,7 +111,7 @@
         <span id="status" role="status" class="statusline"></span>
         <span class="statusbtns">
           <button id="clear" hidden>Clear the filters</button>
-          <button id="copyShown">Copy the list shown</button>
+          <button id="copyShown">Copy for a ticket</button>
           <button id="csv">Download the list shown (CSV for Excel)</button>
           <span id="copied" role="status"></span>
         </span>
@@ -141,7 +140,7 @@
     </div>
   </section>
 
-  <p class="footer">This page only looks at the Setup Audit Trail in your org. It never changes anything and saves nothing.</p>
+  <p class="footer">Read-only: nothing in Salesforce is changed.</p>
 </main>
 <script type="module" src="audit-trail.js"></script>
 </body>

@@ -20,8 +20,12 @@
 <main>
   <section class="panel org-only">
     <h2 class="step">1. Pick the other org</h2>
-    <p class="hint">After a go-live, find what did not arrive or arrived switched off: flows, validation rules, scheduled jobs and custom fields. Open both orgs in this browser (each in its own tab, logged in), then pick the other one here. It is read live from its tab and nothing is saved. Things are matched by API name, not Id.</p>
-    <label class="pick-label" for="orgB"><span class="side b">B</span> The other org</label>
+    <p>Open both orgs in this browser, each in its own tab and signed in, then pick the other one here.</p>
+    <details class="how">
+      <summary>How this works</summary>
+      <p>After a go-live, this page finds what did not arrive or arrived switched off: flows, validation rules, scheduled jobs and custom fields. The other org is read live from its tab, and nothing is saved.</p>
+    </details>
+    <label class="pick-label" for="orgB">The other org</label>
     <div class="actions"><select id="orgB" aria-label="The other org"></select><button id="orgRefresh">Refresh</button><span id="orgStatus" role="status"></span></div>
     <p class="help" id="orgMsg"></p>
     <details class="tech" id="orgTech" hidden><summary>Technical details</summary><div id="orgTechText"></div></details>
@@ -29,7 +33,7 @@
   </section>
 
   <section class="panel org-only" id="dirPanel" hidden>
-    <h2 class="step">2. Check the direction</h2>
+    <h2 class="step">2. Confirm From and To</h2>
     <p class="hint">&ldquo;From&rdquo; is the org the work was built in. &ldquo;To&rdquo; is the org it should have reached. The page lists what is in &ldquo;From&rdquo; but missing or switched off in &ldquo;To&rdquo;.</p>
     <div class="direction">
       <div class="dirbox from" id="dirFrom"></div>
@@ -90,7 +94,7 @@
     </details>
   </section>
 
-  <p class="footer">Read-only: this page only reads from your orgs and never changes anything. Nothing is saved.</p>
+  <p class="footer">Read-only: nothing in Salesforce is changed.</p>
 </main>
 <script type="module" src="go-live-check.js"></script>
 </body>

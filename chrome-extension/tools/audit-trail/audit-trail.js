@@ -5,6 +5,8 @@ import { SfApi, findSession } from "../../shared/sfconn.js";
 import { readOrg } from "../../shared/sfread.js";
 import { searchUsers } from "../../shared/users-read.js";
 import { matchUsers, pastedUserId } from "../../shared/users-logic.js";
+import { makeCombo, renderUser, USER_NOT_FOUND } from "../../shared/combo.js";
+import { showOrg, showDemoOrg } from "../../shared/org-line.js";
 import { toCsv } from "../../shared/csv.js";
 import { readAuditTrail, plainProblem, plainUserSearchProblem } from "./audit-trail-read.js";
 import { createPipeline } from "./audit-trail-pipeline.js";
@@ -61,7 +63,7 @@ try { manifestVersion = chrome.runtime.getManifest().version; } catch { /* dev s
 // Kept in memory for this page only.
 const state = {
   api: null, demo: null, orgName: "",
-  keptChoice: null, // the "Which changes" choice made before Flow name changes was chosen (it is brought back with another type)
+  keptChoice: null, // the "Their part in the change" choice made before Flow name changes was chosen (it is brought back with another type)
   choice: "by", // which changes to find for the picked person (the person itself is `filters.who.person`)
   entries: [], total: null, cov: null, ctx: null, cover: null, // what was found, and what it was asked for
   control: null, run: 0, reading: false, readQuery: null, readSig: "", was: "", asked: null, bounds: null, startedAt: 0, // readQuery, readSig, was: what the changes held were asked for
@@ -104,7 +106,7 @@ function keepFocus(container, rebuild, { prefer = null, fallback = null } = {}) 
   if (target && !target.hidden) target.focus({ preventScroll: true });
 }
 
-/** "Which changes" does not apply to flow name changes (only changes made by the person are listed), so its box is hidden for them. */
+/** "Their part in the change" does not apply to flow name changes (only changes made by the person are listed), so its box is hidden for them. */
 const flowLocked = () => $("#type").value === FLOW_NAMES_TYPE; // the Person box follows the type chosen in the box now
 /** The progress line while it searches (flow name changes count name changes). */
 const progress = (o) => (flowView() ? flowProgressText(o) : progressText(o));
@@ -370,7 +372,7 @@ function drawEarlier() {
   box.textContent = on ? earlierChoiceText(state.was) : "";
 }
 
-/** The line under the results heading: the search, and which changes the person is picked for (it follows the Which changes box). */
+/** The line under the results heading: the search, and which changes the person is picked for (it follows the "Their part in the change" box). */
 function drawReadLine() {
   if (!state.ctx) return;
   $("#readLine").textContent = readLineText({ detail: state.readDetail, typeLabel: state.ctx.typeLabel, who: whoOf(), tz: TZ });
@@ -812,7 +814,7 @@ drawHead();
 
 // ---------- the person picker ----------
 
-/** Show or hide "Which changes", and (when `text`) put the picked person's words back in the box. */
+/** Show or hide "Their part in the change", and (when `text`) put the picked person's words back in the box. */
 function syncWho(text) {
   const who = state.filters.who;
   const locked = flowLocked();
@@ -824,7 +826,7 @@ function syncWho(text) {
     $("#choiceHint").textContent = locked ? FLOW_PERSON_HINT : who.choice === "by" ? BY_HINT : SEARCH_LIMIT_NOTE;
     drawReadLine();
   }
-  if (text) $("#personInput").value = who ? personWords(who.person) : "";
+  if (text) personCombo.set(who ? who.person : null);
 }
 
 function setPerson(p) {
@@ -843,57 +845,42 @@ $("#choice").addEventListener("change", () => {
   if (searchedBefore()) refilter();
 });
 
-{
-  const input = $("#personInput");
-  const list = $("#personList");
-  let seq = 0;
-  let timer = null;
-  let items = [];
-  let active = -1;
-  const message = (m) => { items = []; active = -1; list.replaceChildren(el("li", { class: "none", text: m })); list.hidden = false; input.setAttribute("aria-expanded", "true"); };
-  const close = () => { clearTimeout(timer); seq++; list.hidden = true; input.setAttribute("aria-expanded", "false"); };
-  const restore = () => { input.value = state.filters.who ? personWords(state.filters.who.person) : ""; };
-  const choose = (u) => { setPerson({ id: u.id, name: u.name || "", username: u.username || "", email: u.email || "" }); close(); };
-  const mark = (i) => { active = i; [...list.querySelectorAll("li[role=option]")].forEach((li, j) => li.setAttribute("aria-selected", String(j === i))); };
-  async function search() {
-    const text = input.value.trim();
-    const mine = ++seq;
-    if (text.length < (DEMO ? 1 : 2)) { message("Type at least 2 letters."); return; }
-    message("Searching...");
-    try {
-      const r = DEMO ? matchUsers(state.demo.users, text, 50, { emailAndId: true }) : await searchUsers(state.api, text, 50, { emailAndId: true });
-      if (mine !== seq) return;
-      showError("", "", "#personError");
-      items = r.users.slice();
-      const pasted = pastedUserId(text);
-      if (pasted && !items.some((u) => id15(u.id) === id15(pasted))) items.push({ id: pasted, name: "", username: "", email: "", idOnly: true });
-      active = items.length ? 0 : -1;
-      const lis = items.map((u, i) => el("li", { role: "option", "aria-selected": String(i === 0), onmousedown: (e) => { e.preventDefault(); choose(u); }, onmousemove: () => mark(i) },
-        el("span", { class: "nm", text: u.idOnly ? `Use this Id as the person: ${u.id}` : u.name }),
-        u.idOnly || u.isActive ? null : el("span", { class: "tag-inactive", text: "Inactive" }),
-        el("span", { class: "dev plain", text: u.idOnly ? "No user with this Id was found, but changes can still carry it" : [u.username, u.email && u.email !== u.username ? u.email : ""].filter(Boolean).join(" · ") })));
-      if (!lis.length) lis.push(el("li", { class: "none", text: "No user found. Try a different part of the name, username or email, or paste a user Id." }));
-      if (r.more) lis.push(el("li", { class: "none", text: "Showing the first matches. Keep typing to narrow the list." }));
-      list.replaceChildren(...lis);
-      list.hidden = false;
-    } catch (e) {
-      if (mine !== seq) return;
-      message("The search did not work.");
-      const p = plainUserSearchProblem(e);
-      showError(p.message, p.raw, "#personError"); // the changes already on screen stay as they are
-    }
-  }
-  // Typing over the box does not change the picked person until another one is chosen; emptying the box removes the person at once.
-  input.addEventListener("input", () => { clearTimeout(timer); if (!input.value.trim()) { close(); if (personEmptied(input.value, state.filters.who)) setPerson(null); return; } message("Searching..."); timer = setTimeout(search, DEMO ? 0 : 300); });
-  input.addEventListener("blur", () => { close(); restore(); });
-  input.addEventListener("keydown", (e) => {
-    if (e.key === "ArrowDown" && items.length) { mark(Math.min(active + 1, items.length - 1)); e.preventDefault(); }
-    else if (e.key === "ArrowUp" && items.length) { mark(Math.max(active - 1, 0)); e.preventDefault(); }
-    else if (e.key === "Enter" && !list.hidden && active >= 0) { choose(items[active]); e.preventDefault(); }
-    else if (e.key === "Enter" && list.hidden) runSearch(false);
-    else if (e.key === "Escape") { close(); restore(); }
-  });
-}
+const toPerson = (u) => ({ id: u.id, name: u.name || "", username: u.username || "", email: u.email || "" });
+const personInput = $("#personInput");
+const personCombo = makeCombo({
+  input: personInput, list: $("#personList"), minChars: DEMO ? 0 : 2, debounce: DEMO ? 0 : 300,
+  text: (u) => personWords(toPerson(u)),
+  search: async (typed) => {
+    if (!typed.trim()) return { rows: [] }; // clicking a box that already holds the picked person must not list everyone
+    const r = DEMO ? matchUsers(state.demo.users, typed, 50, { emailAndId: true }) : await searchUsers(state.api, typed, 50, { emailAndId: true });
+    showError("", "", "#personError");
+    const rows = r.users.slice();
+    const pasted = pastedUserId(typed);
+    if (pasted && !rows.some((u) => id15(u.id) === id15(pasted))) rows.push({ id: pasted, name: "", username: "", email: "", idOnly: true });
+    return { rows, more: r.more, empty: USER_NOT_FOUND };
+  },
+  render: (u) => (u.idOnly
+    ? { main: `Use this Id as the person: ${u.id}`, small: "No user with this Id was found, but changes can still carry it" }
+    : { ...renderUser(u), small: [u.username, u.email && u.email !== u.username ? u.email : ""].filter(Boolean).join(" · ") }), // this search has no profile, so the second line is username · email
+  onPick: (u) => setPerson(toPerson(u)),
+  onClear: () => { if (state.filters.who) setPerson(null); },
+  onEnter: () => runSearch(false),
+  onError: (e) => {
+    const p = plainUserSearchProblem(e);
+    showError(p.message, p.raw, "#personError"); // the changes already on screen stay as they are
+  },
+});
+// Enter that the list did not use runs the search, but only when the box is empty or still shows the picked person.
+// New text typed inside the 300 ms wait ("Searching...") must not search with the old person: the list keeps loading and a row is picked.
+personInput.addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && !e.defaultPrevented && (!personInput.value.trim() || (personCombo.chosen && !personCombo.isDirty()))) { e.preventDefault(); personCombo.close(); runSearch(false); }
+});
+// Typing over the box does not change the picked person until another one is chosen; emptying the box removes the person at once.
+personInput.addEventListener("input", () => {
+  if (personInput.value.trim()) return;
+  personCombo.close();
+  if (personEmptied(personInput.value, state.filters.who)) setPerson(null);
+});
 
 // ---------- connecting ----------
 
@@ -904,9 +891,12 @@ async function start() {
     const records = MANY ? demoManyRecords(state.demo, new Date(), MANY) : demoRecords(state.demo, new Date());
     // Small pages and a short wait, so progress, Stop and Keep searching can be tried. ?fail=1 loses the connection part way (the first search only).
     state.api = demoApi(records, { pageSize: MANY ? 2000 : 20, delayMs: MANY ? 15 : 700, failAtOffset: params.has("fail") ? (MANY ? 20000 : 200) : null });
-    $("#org").replaceChildren(el("span", { class: "badge demo", text: "DEMO" }), " Made-up audit trail, no org connected");
+    showDemoOrg($("#org"));
+    // Hints that tell people to edit the address are left out (the address options still work).
+    const hints = [...state.demo.hints.filter((h) => !/&(fail|many)=/.test(h)), ...(MANY ? [`This demo has ${nf(MANY)} made-up changes. Search everything Salesforce keeps, then type in the words box.`] : [])];
     $("#demoHints").hidden = false;
-    $("#demoHintList").replaceChildren(...state.demo.hints.map((h) => el("li", { text: h })), ...(MANY ? [el("li", { text: `This demo has ${nf(MANY)} made-up changes (the address has many=${MANY}). Search everything Salesforce keeps, then type in the words box.` })] : []));
+    $("#demoTrySummary").textContent = `Things to try in this demo (${hints.length})`;
+    $("#demoHintList").replaceChildren(...hints.map((h) => el("li", { text: h })));
     return;
   }
   let session;
@@ -933,7 +923,7 @@ async function start() {
   try {
     const org = await readOrg(state.api, host);
     state.orgName = org.name || host;
-    $("#org").replaceChildren(el("strong", { text: org.name || host }), " ", el("span", { class: `badge ${org.isSandbox ? "sbx" : "prod"}`, text: org.isSandbox ? "Sandbox" : "Production" }));
+    showOrg($("#org"), { org, host: DEV ? "" : host, dev: DEV });
   } catch { /* the header keeps the host */ }
 }
 

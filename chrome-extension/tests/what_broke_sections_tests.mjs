@@ -365,7 +365,7 @@ export async function run(test) {
     const three = buildLimitsResult({ DataStorageMB: lim(100, 5), DailyApiRequests: lim(100, 0), SingleEmail: lim(100, 10) });
     assert.match(three.phrase, /^3 limits at 80% or more \(the fullest: the daily API requests limit is used up\)$/);
     const top = topSentence(SECTIONS, states({ limits: { status: "ok", result: one } }), BOUNDS);
-    assert.equal(top, "1 thing needs attention now: the data storage limit is 86% used. Nothing failed since yesterday, 12:00 AM.");
+    assert.equal(top, "Nothing failed since yesterday, 12:00 AM. 1 thing needs attention now: the data storage limit is 86% used.");
     assert.ok(!/failed since yesterday, 12:00 AM: .*limit/.test(top));
     assert.equal(toneLabel(limitsSection, "failed"), "Needs attention");
     assert.equal(toneLabel(limitsSection, "clean"), "Nothing needs attention");
@@ -879,7 +879,7 @@ export async function run(test) {
     // 3: both kinds (the example of the brief)
     assert.equal(top({ flows: okState(2), loads: okState(1), approvals: approvalsOne, limits: storage }), "3 things failed since yesterday, 12:00 AM: 2 flows and 1 data load. 2 things need attention now: 1 approval waiting on an inactive person and the data storage limit is 86% used.");
     // 4: only things that need attention: not "failed"
-    assert.equal(top({ limits: storage, quiet: okState(2) }), "3 things need attention now: the data storage limit is 86% used and 2 integrations that went quiet. Nothing failed since yesterday, 12:00 AM.");
+    assert.equal(top({ limits: storage, quiet: okState(2) }), "Nothing failed since yesterday, 12:00 AM. 3 things need attention now: the data storage limit is 86% used and 2 integrations that went quiet.");
     // 5: a failure, an attention item, a section that could not be read and one that was cut short
     assert.equal(top({ flows: okState(1), approvals: approvalsOne, logins: bad, quiet: okState(0, { caps: ["cut"] }) }),
       "1 thing failed since yesterday, 12:00 AM: 1 flow. 1 thing needs attention now: 1 approval waiting on an inactive person. We did not check everything: integrations that went quiet were only partly checked. We could not check failed sign-ins.");
@@ -913,7 +913,7 @@ export async function run(test) {
       }
       // a finding says the right kind of thing
       const found = topSentence(SECTIONS, mine(okState(1, { phrase: `one ${s.id}` })), BOUNDS);
-      if (kindOf(s) === "attention") assert.ok(/^1 thing needs attention now: /.test(found) && !/ failed since /.test(found.split("Nothing")[0]), `${s.id}: ${found}`);
+      if (kindOf(s) === "attention") assert.ok(/1 thing needs attention now: /.test(found) && !/ failed since /.test(found.split("Nothing")[0]) && !/[1-9] things? failed/.test(found), `${s.id}: ${found}`);
       else assert.ok(/^1 thing failed since yesterday, 12:00 AM: /.test(found), `${s.id}: ${found}`);
       // the badge never says "Failed" for something that only needs attention
       assert.equal(toneLabel(s, "failed"), kindOf(s) === "attention" ? "Needs attention" : "Failed");
@@ -1081,10 +1081,10 @@ export async function run(test) {
   await test("top sentence: only attention items and nothing failed says both, and never 'failed'", () => {
     const st = states({ approvals: okState(2, { phrase: "2 approvals wait on people who cannot act" }), limits: okState(1, { phrase: "the data storage limit is 86% used" }) });
     const t = topSentence(SECTIONS, st, BOUNDS);
-    assert.equal(t, "3 things need attention now: 2 approvals wait on people who cannot act and the data storage limit is 86% used. Nothing failed since yesterday, 12:00 AM.");
+    assert.equal(t, "Nothing failed since yesterday, 12:00 AM. 3 things need attention now: 2 approvals wait on people who cannot act and the data storage limit is 86% used.");
     assert.ok(!/things failed/.test(t));
     const one = topSentence(SECTIONS, states({ limits: okState(1, { phrase: "the data storage limit is 86% used" }) }), BOUNDS);
-    assert.equal(one, "1 thing needs attention now: the data storage limit is 86% used. Nothing failed since yesterday, 12:00 AM.");
+    assert.equal(one, "Nothing failed since yesterday, 12:00 AM. 1 thing needs attention now: the data storage limit is 86% used.");
   });
 
   await test("limits: a Max or Remaining that is null, empty or not a number is not read as 0 ('Used up'): it is skipped, counted and said", () => {

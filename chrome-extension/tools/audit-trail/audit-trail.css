@@ -11,7 +11,8 @@
 .readrow input[type="date"] { font-family: var(--mono); font-size: 14px; }
 .optional { color: var(--muted); font-weight: 400; }
 .field .combo input { width: 100%; }
-.readrow .actions { margin: 0; align-self: flex-end; }
+.runrow { margin-top: 16px; justify-content: flex-start; }
+.runrow button { margin: 0; }
 #progress { color: var(--muted); font-size: 14px; margin: 8px 0 0; min-height: 1.2em; }
 
 .alert.partial { margin: 0 0 16px; background: var(--warn-bg); color: var(--text); border-color: var(--warn); border-left-color: var(--warn); font-weight: 500; }

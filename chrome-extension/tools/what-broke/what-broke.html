@@ -18,16 +18,18 @@
 
 <main>
   <section class="panel" id="demoHints" hidden>
-    <h2 class="step">Things to try in this demo</h2>
     <div class="field">
       <label class="pick-label" for="demoKind">Made-up org</label>
       <select id="demoKind"></select>
     </div>
-    <ul class="demo-hints" id="demoHintList"></ul>
+    <details class="demo-try">
+      <summary id="demoTrySummary">Things to try in this demo</summary>
+      <ul class="demo-hints" id="demoHintList"></ul>
+    </details>
   </section>
 
   <section class="panel" id="readPanel">
-    <h2 class="step">What to look at</h2>
+    <h2 class="step">Choose the period</h2>
     <div class="readrow">
       <div class="field">
         <label class="pick-label" for="period">Period</label>
@@ -39,28 +41,30 @@
       </div>
       <div class="actions">
         <button id="refresh" class="primary">Refresh</button>
-        <button id="copy">Copy a summary</button>
-        <span id="copied" role="status"></span>
       </div>
     </div>
     <p class="hint" id="periodLine"></p>
     <p class="hint" id="readAt" role="status"></p>
     <p class="hint warn-text" id="versionNote" role="status" hidden></p>
     <div id="error" class="error" role="alert" hidden></div>
+  </section>
+
+  <section class="panel answer" id="answerPanel">
+    <h2 class="step">The answer</h2>
+    <div id="answer" class="answer-text" role="status" aria-live="polite">Not read yet.</div>
+    <div class="actions">
+      <button id="copy">Copy for a ticket</button>
+      <span id="copied" role="status"></span>
+    </div>
     <div id="copyFallback" hidden>
       <p class="hint">Your browser did not allow copying. Select all and copy it yourself.</p>
       <textarea id="copyText" rows="8" readonly spellcheck="false" aria-label="Text to copy"></textarea>
     </div>
   </section>
 
-  <section class="panel answer" id="answerPanel">
-    <h2 class="step">The answer</h2>
-    <p id="answer" class="answer-text" role="status" aria-live="polite">Not read yet.</p>
-  </section>
-
   <div id="sections"></div>
 
-  <p class="footer">Read-only: this page only reads from your org and never changes anything. Nothing is saved. The session id is never kept.</p>
+  <p class="footer">Read-only: nothing in Salesforce is changed.</p>
 </main>
 <script type="module" src="what-broke.js"></script>
 </body>
