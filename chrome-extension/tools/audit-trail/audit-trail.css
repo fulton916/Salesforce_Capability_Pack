@@ -11,8 +11,13 @@
 .readrow input[type="date"] { font-family: var(--mono); font-size: 14px; }
 .optional { color: var(--muted); font-weight: 400; }
 .field .combo input { width: 100%; }
-.runrow { margin-top: 16px; justify-content: flex-start; }
-.runrow button { margin: 0; }
+/* The row is top-aligned and the button has an empty label above it, so it lines up with the boxes. The person box's list floats over the content under its box, so opening or closing it never moves the button (a moving button loses the first click), however the row wraps. */
+.readrow .field.person { position: relative; }
+.readrow .field.person .combo { position: relative; }
+.readrow .field.person .psg-list { position: absolute; top: 100%; left: 0; right: 0; margin-top: 4px; z-index: 20; background: var(--panel); border: 1px solid var(--line); box-shadow: var(--shadow-pop); }
+.readrow .field.actions { margin: 0; padding: 0; gap: 0; display: block; }
+.readrow .actions .btnrow { display: flex; gap: 8px; }
+.readrow .actions button { margin: 0; }
 #progress { color: var(--muted); font-size: 14px; margin: 8px 0 0; min-height: 1.2em; }
 
 .alert.partial { margin: 0 0 16px; background: var(--warn-bg); color: var(--text); border-color: var(--warn); border-left-color: var(--warn); font-weight: 500; }

@@ -2429,14 +2429,35 @@ ${x.meta.hay}`;
     assert.equal(li.replace(/<[^>]+>/g, "").split(". ").length, 2, li);
   });
 
-  await test("audit: UX review fixes (#251): run row under the inputs, labels, heading, footer, copy name, demo fold, shared org line and person list", () => {
+  await test("audit: Search button is top-aligned with the boxes (empty label above it), never bottom-aligned, so the open person list cannot move it (#265)", () => {
+    const html = read(ext("tools/audit-trail/audit-trail.html"));
+    const css = read(ext("tools/audit-trail/audit-trail.css"));
+    assert.match(html, /<div class="field actions">\s*<span class="pick-label" aria-hidden="true">/);
+    assert.match(css, /\.readrow \{[^}]*align-items:\s*flex-start/);
+    assert.ok(!/\.readrow \.actions[^{]*\{[^}]*align-self:\s*flex-end/.test(css), "button is not bottom-aligned to the row");
+  });
+
+  await test("audit: the person list floats over the content (absolute, full width, above) so it never moves the Search button (#265)", () => {
+    const css = read(ext("tools/audit-trail/audit-trail.css"));
+    const rule = (css.match(/\.readrow \.field\.person \.psg-list \{([^}]*)\}/) || [])[1] || "";
+    assert.match(rule, /position:\s*absolute/);
+    assert.match(rule, /top:\s*100%/);
+    assert.match(rule, /left:\s*0/);
+    assert.match(rule, /right:\s*0/);
+    assert.match(rule, /z-index:\s*\d+/);
+    assert.match(rule, /background:\s*var\(--panel\)/);
+    assert.match(rule, /border:\s*1px solid var\(--line\)/);
+    assert.match(css, /\.readrow \.field\.actions \{[^}]*padding:\s*0/);
+  });
+
+  await test("audit: UX review fixes (#251): buttons in the row of boxes, labels, heading, footer, copy name, demo fold, shared org line and person list", () => {
     const html = read(ext("tools/audit-trail/audit-trail.html"));
     const page = read(ext("tools/audit-trail/audit-trail.js"));
-    const readrow = html.match(/<div class="readrow">[\s\S]*?<div class="actions runrow"/)?.[0] ?? "";
-    assert.ok(readrow && !readrow.includes('id="read"') && !readrow.includes('id="stop"'), "Search and Stop are not in the row of boxes");
-    const run = html.match(/<div class="actions runrow">[\s\S]*?<\/div>/)?.[0] ?? "";
-    assert.ok(run.includes('id="read" class="primary"') && run.includes('id="stop"'), "Search and Stop sit in their own row");
-    assert.ok(html.indexOf('id="choice"') < html.indexOf('class="actions runrow"'), "the run row is under every box");
+    const readrow = html.match(/<div class="readrow">[\s\S]*?<div class="field actions">/)?.[0] ?? "";
+    assert.ok(readrow && !readrow.includes('id="read"') && !readrow.includes('id="stop"'), "Search and Stop come after the boxes");
+    const run = html.match(/<div class="field actions">[\s\S]*?<\/div>\s*<\/div>/)?.[0] ?? "";
+    assert.ok(run.includes('id="read" class="primary"') && run.includes('id="stop"'), "Search and Stop sit in the last field of the row");
+    assert.ok(html.indexOf('id="choice"') < html.indexOf('class="field actions"'), "the buttons come after every box");
     assert.ok(html.includes("<h2 class=\"step\">Find a change</h2>") && !html.includes("What are you looking for?"));
     assert.ok(html.includes(">Their part in the change</label>") && !html.includes(">Which changes<"));
     assert.ok(html.includes(">Copy for a ticket</button>") && !html.includes("Copy the list shown") && html.includes("Download the list shown (CSV for Excel)"));
