@@ -4,16 +4,14 @@
 // "All fields of this record": pure logic (no browser, no network). Turns a field description plus one record
 // into rows an admin can read, filters them, and makes the copy text and the CSV rows.
 // Each row keeps the field's whole description in `field` (including `updateable`), so later work can use it.
-import { looksLikeId, recordIdFromUrl } from "../../shared/recordid.js";
+import { looksLikeId } from "../../shared/recordid.js";
+import { MASTER_RECORD_TYPE_ID, NAME_RE, formatDateTime } from "../../shared/field-edit-logic.js";
 import { searchWords } from "../../shared/pick.js";
 import { csvGuards } from "../../shared/csv.js";
 
-export const NAME_RE = /^[A-Za-z][A-Za-z0-9_]*$/; // an object or field API name: the only kind that goes into a path or a query
 export const EMPTY_WORD = "(empty)";
 export const NOT_RETURNED = "Not returned by Salesforce";
 export const HIDDEN_NOTE = "Salesforce only returns the fields you are allowed to see. A field that is not in this list may be hidden from you by field-level security.";
-/** The "master" record type: what Salesforce puts in RecordTypeId when the record has no record type of its own. */
-export const MASTER_RECORD_TYPE_ID = "012000000000000AAA";
 export const NO_RECORD_TYPE = "No record type";
 const isMasterType = (v) => typeof v === "string" && v.slice(0, 15) === MASTER_RECORD_TYPE_ID.slice(0, 15);
 const NAME_UNREAD = "The name of this record could not be read, so its Id is shown.";
@@ -21,14 +19,6 @@ const NAME_UNREAD = "The name of this record could not be read, so its Id is sho
 /** An error whose message is already plain words for the person; `raw` goes under "Technical details". */
 export class PlainError extends Error {
   constructor(message, raw = "") { super(message); this.raw = raw; }
-}
-
-/** The Id in what was typed or pasted (an Id of 15 or 18 characters, or the address of a record page): {id} or {error}. */
-export function parseInput(text) {
-  const s = String(text ?? "").trim();
-  if (!s) return { error: "Paste a record Id (15 or 18 letters and digits) or the address of a record page." };
-  const id = recordIdFromUrl(s);
-  return id ? { id } : { error: "That is not a record Id or the address of a record page. An Id has 15 or 18 letters and digits, for example 001xx000003DGb2AAG." };
 }
 
 /** Which lookup is the current one. Only the newest lookup may change the page: an older one that answers (or fails)
@@ -113,13 +103,6 @@ export function formatDate(s, locale) {
   const m = /^(\d{4})-(\d\d)-(\d\d)/.exec(s);
   if (!m) return String(s);
   return new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeZone: "UTC" }).format(new Date(Date.UTC(+m[1], +m[2] - 1, +m[3])));
-}
-
-/** A date and time as the viewer's own clock shows it, with the zone's short name. */
-export function formatDateTime(s, locale, timeZone) {
-  const d = new Date(String(s).replace(/([+-]\d\d)(\d\d)$/, "$1:$2"));
-  if (Number.isNaN(d.getTime())) return String(s);
-  return new Intl.DateTimeFormat(locale, { year: "numeric", month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZoneName: "short", timeZone }).format(d);
 }
 
 /** A time of day ("20:00:00.000Z"), as stored: there is no date, so nothing to move it by. */

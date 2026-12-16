@@ -10,7 +10,8 @@ import { issueUrl, FEEDBACK_TOOLS, versionText } from "../../shared/feedback.js"
 import { readRecord } from "./record-fields-read.js";
 import { DEMO_HINTS, IDS, makeDemoFetch } from "./record-fields-demo.js";
 import { createEditor } from "./record-fields-edit.js";
-import { buildRows, filterRows, countText, topFacts, copyText, csvRows, guardedCount, guardNote, parseInput, createRunTracker, runLookup, recordHeading, errorWords, linkProblemText, notReturnedText, versionNoteText, EMPTY_WORD, HIDDEN_NOTE } from "./record-fields-logic.js";
+import { parseInput } from "../../shared/field-edit-logic.js";
+import { buildRows, filterRows, countText, topFacts, copyText, csvRows, guardedCount, guardNote, createRunTracker, runLookup, recordHeading, errorWords, linkProblemText, notReturnedText, versionNoteText, EMPTY_WORD, HIDDEN_NOTE } from "./record-fields-logic.js";
 
 const params = new URLSearchParams(location.search);
 const DEMO = params.has("demo");

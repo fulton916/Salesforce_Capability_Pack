@@ -12,9 +12,10 @@ import { FEEDBACK_TOOLS } from "../shared/feedback.js";
 import { SfApi } from "../shared/sfconn.js";
 import { toCsv, csvGuards } from "../shared/csv.js";
 import {
-  parseInput, createRunTracker, runLookup, recordHeading, errorWords, PlainError, formatValue, formatDate, formatDateTime, formatTime, plainFromHtml, typeWords, buildRows, filterRows, countText,
+  createRunTracker, runLookup, recordHeading, errorWords, PlainError, formatValue, formatDate, formatTime, plainFromHtml, typeWords, buildRows, filterRows, countText,
   topFacts, copyText, csvRows, guardedCount, guardNote, lookupTargets, linkProblemText, notReturnedText, versionNoteText, NO_RECORD_TYPE, EMPTY_WORD, NOT_RETURNED, HIDDEN_NOTE,
 } from "../tools/record-fields/record-fields-logic.js";
+import { parseInput, formatDateTime } from "../shared/field-edit-logic.js";
 import { readRecord, splitFields } from "../tools/record-fields/record-fields-read.js";
 import { demoFetch, IDS, DEMO_HINTS, OBJECTS } from "../tools/record-fields/record-fields-demo.js";
 
@@ -615,7 +616,7 @@ export async function run(test) {
     assert.ok(html.includes("<title>All fields of this record</title>") && html.includes('id="feedback"') && html.includes("../../shared/pack.css"));
     for (const id of ["recordInput", "show", "search", "hideEmpty", "count", "copyAll", "csv", "rows", "refresh", "error", "facts"]) assert.ok(html.includes(`id="${id}"`), id);
     assert.ok(html.includes("Hide empty fields") && html.includes(">Download CSV<") && !html.includes("Download for Excel"));
-    for (const f of ["record-fields.js", "record-fields-read.js", "record-fields-logic.js", "record-fields-demo.js", "record-fields-edit.js", "record-fields-edit-read.js", "record-fields-edit-logic.js"]) {
+    for (const f of ["record-fields.js", "record-fields-read.js", "record-fields-logic.js", "record-fields-demo.js", "record-fields-edit.js", "record-fields-edit-logic.js", "../../shared/field-edit-read.js", "../../shared/field-edit-logic.js"]) {
       const s = read(ext("tools/record-fields", f));
       for (const bad of ["innerHTML", "insertAdjacentHTML", "outerHTML", "eval(", "new Function", "localStorage", "chrome.storage", "sessionStorage", "document.write"]) assert.ok(!s.includes(bad), `${f} uses ${bad}`);
       assert.ok(s.startsWith("// Copyright (c) 2026 Sean R Fulton"), f);

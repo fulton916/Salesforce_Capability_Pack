@@ -4,7 +4,7 @@
 // Offline tests for the line breaks of a long text on "All fields of this record" (issue 135): what the person did not touch is sent back
 // byte for byte as it was stored. Called from run_tests.mjs with its shared `test` function. Made-up texts only.
 import assert from "node:assert/strict";
-import { sentLongText, sentLongTextPlan, longTextCount, readInput, BREAKS_NOTE, TRIM_NOTE } from "../tools/record-fields/record-fields-edit-logic.js";
+import { sentLongText, sentLongTextPlan, longTextCount, readInput, BREAKS_NOTE, TRIM_NOTE } from "../shared/field-edit-logic.js";
 
 const F = (o = {}) => ({ name: "Description", label: "Description", type: "textarea", length: 131072, updateable: true, nillable: true, picklistValues: [], referenceTo: [], ...o });
 const box = (stored) => String(stored).replace(/\r\n?/g, "\n"); // what the browser's box holds

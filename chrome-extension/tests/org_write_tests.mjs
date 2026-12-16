@@ -881,7 +881,11 @@ export async function run(test) {
     assert.deepEqual(used.filter((r) => !allowed(r) && r !== "settings.js" && r !== "settings-logic.js"), []);
     // and the shared files that may import them are only these
     const importers = sourceFiles().map((f) => path.relative(ext(), f).replace(/\\/g, "/")).filter((r) => /^shared\//.test(r) && /from\s+["']\.\/(org-write|change-panel)\.js["']/.test(readFileSync(ext(r), "utf-8")));
-    assert.deepEqual(importers, ["shared/change-panel.js"]);
+    assert.deepEqual(importers, ["shared/change-panel.js", "shared/field-edit-logic.js"]);
+    // shared/field-edit-logic.js only borrows the comparison sameValue: exactly that one import, and nothing about plans, saving or the panel
+    const rules = readFileSync(ext("shared/field-edit-logic.js"), "utf-8");
+    assert.deepEqual(rules.match(/^import .*org-write.*$/gm), ['import { sameValue } from "./org-write.js";']);
+    assert.ok(!/change-panel|planUpdate|planCreate|savePlan|mountChangePanel/.test(rules), "shared/field-edit-logic.js names the panel or a plan")
   });
 
   await test("scan: the new files are plain: no innerHTML, no remote code, no storage of their own, copyright line first", () => {

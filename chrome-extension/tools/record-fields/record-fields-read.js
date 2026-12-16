@@ -7,7 +7,8 @@
 // would set the record's LastViewedDate and change the person's "Recently viewed", and this page must not.
 // Nothing is written or stored.
 import { soqlString, chunk, useNewestVersion } from "../../shared/sfconn.js";
-import { NAME_RE, PlainError, lookupTargets } from "./record-fields-logic.js";
+import { PlainError, lookupTargets } from "./record-fields-logic.js";
+import { NAME_RE } from "../../shared/field-edit-logic.js";
 import { looksLikeId } from "../../shared/recordid.js";
 
 const NAME_BATCH = 100; // Ids per name query
