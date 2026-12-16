@@ -120,6 +120,7 @@ const EVENT_LOG = [
   F("Occurred__c", "Occurred", "datetime"),
   F("Is_Test__c", "Test Entry", "boolean", { nillable: false, defaultedOnCreate: true, defaultValue: false }),
   F("Message__c", "Message", "textarea", { length: 32768, extraTypeInfo: "plaintextarea" }),
+  F("Channels__c", "Channels", "multipicklist", { picklistValues: ["Email", "Phone", "Chat", "Post"].map((v) => ({ label: v, value: v, active: true, defaultValue: false })) }),
 ];
 
 const BROKEN_DEFS = [
@@ -205,7 +206,7 @@ function definitionRows(name, fields) {
 const TOTALS = { Account: 5000, Case: 40000, Invoice__c: 0, Big_Demo__c: 90000, Support_Ticket__c: 120 };
 /** Chosen counts, so the page shows every case: all, almost all, less than 1%, none at all. */
 const FILLED = {
-  "Account.Id": 5000, "Account.Name": 5000, "Account.Type": 4100, "Account.Industry": 3200, "Account.AnnualRevenue": 1204, "Account.Phone": 4985,
+  "Account.Id": 5000, "Account.Name": 5000, "Account.Type": 4100, "Account.Industry": 3103, "Account.AnnualRevenue": 1204, "Account.Phone": 4985,
   "Account.Website": 49, "Account.Customer_Since__c": 3, "Account.Legacy_Code__c": 0, "Account.Review_Note__c": 0, "Account.Contract_Ref__c": 5000,
   "Account.IsPartner": 310, "Account.Is_VIP__c": 4, "Account.Do_Not_Call__c": 0, "Account.Legacy_Flag__c": 0, "Account.Interests__c": 87,
   "Case.IsClosed": 31000, "Case.Subject": 39000, "Case.Priority": 20000, "Case.Product_Area__c": 15, "Case.Resolution_Hours__c": 0,
@@ -252,6 +253,110 @@ async function countAnswer(q) {
   return reply(200, { totalSize: 1, done: true, records: [row] });
 }
 
+// ---------- the value counts (issue 273) ----------
+
+/** Records per stored value for the picklists the demo fills by hand (a value missing here has none; the rest of the records have no value). */
+const VALUE_DATA = {
+  "Account.Industry": { Technology: 1180, Banking: 640, Healthcare: 510, Retail: 402, Education: 188, Energy: 97, Construction: 55, Telecom: 31 }, // Telecom is not an active value
+};
+/** A stored value that is no longer active: its label (what toLabel gives). */
+const INACTIVE_LABELS = { "Account.Industry": { Telecom: "Telecommunications" } };
+/** Multi-select counts: records holding each value (a record can hold several), records with no value, and records holding only values outside the known list. */
+const MULTI_DATA = {
+  "Account.Interests__c": { values: { Golf: 41, Sailing: 30, Opera: 22, Polo: 4 }, none: 4913, onlyOutside: 2, onlyInactive: 1 },
+};
+/** What the records of Account.Interests__c hold (87 records, each as Salesforce stores it): the counts above come out of these. Polo is inactive;
+ *  Croquet was never in the list, and sits alone on two records and in a mixed record with Golf on two more. */
+function interestRecords() {
+  const rec = [];
+  const add = (n, v) => { for (let i = 0; i < n; i++) rec.push(v); };
+  add(1, "Polo"); add(2, "Croquet"); add(3, "Golf;Polo"); add(2, "Golf;Croquet"); add(9, "Sailing;Opera");
+  add(36, "Golf"); add(21, "Sailing"); add(13, "Opera");
+  return rec;
+}
+const STORED = { "Account.Interests__c": interestRecords };
+
+/** The inactive values the fake Tooling API lists for a custom multi-select picklist. */
+const INACTIVE_META = { "Account.Interests__c": [{ label: "Polo", valueName: "Polo" }] };
+
+/** Every active value gets a share of 80% of the records (by a fixed weight), so a picklist the demo does not fill by hand still shows something. */
+function shareOf(obj, field, values, total) {
+  const w = values.map((v) => 1 + (hash(`${obj}.${field}.${v.value}`) % 5));
+  const sum = w.reduce((a, b) => a + b, 0) || 1;
+  const nonNull = Math.floor(total * 0.8);
+  const counts = new Map(values.map((v, i) => [v.value, Math.floor((nonNull * w[i]) / sum)]));
+  return counts;
+}
+
+/** The GROUP BY question, the multi-select questions and the Tooling questions; null for anything else. */
+async function valueAnswer(q, tooling) {
+  await wait(DEMO_DELAY.ms);
+  const rd = /^SELECT ([A-Za-z0-9_]+) FROM ([A-Za-z0-9_]+) WHERE \1 != null$/.exec(q); // "Find values outside the list": the field on every record that has a value
+  if (rd) {
+    const s0 = SPECIAL[rd[2]];
+    if (s0?.countTimesOut) return fail(500, "Your query request was running for too long. (demo)", "QUERY_TIMEOUT");
+    const list = STORED[`${rd[2]}.${rd[1]}`];
+    const records = list ? list().map((v) => ({ attributes: { type: rd[2] }, [rd[1]]: v })) : [];
+    return reply(200, { totalSize: records.length, done: true, records });
+  }
+  let m = /^SELECT ([A-Za-z0-9_]+) v, toLabel\(\1\) l, COUNT\(Id\) c FROM ([A-Za-z0-9_]+) GROUP BY \1$/.exec(q);
+  const multi = /^SELECT COUNT\(\) FROM ([A-Za-z0-9_]+) WHERE ([A-Za-z0-9_]+) (INCLUDES \('((?:[^'\\]|\\.)*)'\)|= null|!= null((?: AND \2 EXCLUDES \('(?:[^'\\]|\\.)*'\))+))$/.exec(q);
+  const obj = m ? m[2] : multi ? multi[1] : "";
+  const s = SPECIAL[obj];
+  if (s?.countTimesOut) return fail(500, "Your query request was running for too long. (demo)", "QUERY_TIMEOUT");
+  const total = TOTALS[obj] ?? 200;
+  const fields = s ? (s.fields || []) : plainFields(obj);
+  if (m) {
+    const d = fields.find((x) => x.name === m[1]);
+    if (!d || d.type !== "picklist") return fail(400, `No such column '${m[1]}' on entity '${obj}'.`, "INVALID_FIELD");
+    const key = `${obj}.${m[1]}`;
+    const active = d.picklistValues.filter((v) => v.active);
+    const counts = VALUE_DATA[key] ? new Map(Object.entries(VALUE_DATA[key])) : shareOf(obj, m[1], active, total);
+    const records = [];
+    let used = 0;
+    for (const [value, n] of counts) {
+      if (!n) continue;
+      used += n;
+      const lab = INACTIVE_LABELS[key]?.[value] || active.find((v) => v.value === value)?.label || value;
+      records.push({ attributes: { type: "AggregateResult" }, v: value, l: lab, c: n });
+    }
+    if (total - used > 0) records.push({ attributes: { type: "AggregateResult" }, v: null, l: null, c: total - used });
+    return reply(200, { totalSize: records.length, done: true, records });
+  }
+  if (multi) {
+    const d = fields.find((x) => x.name === multi[2]);
+    const data = MULTI_DATA[`${obj}.${multi[2]}`];
+    if (!d || d.type !== "multipicklist") return fail(400, `No such column '${multi[2]}' on entity '${obj}'.`, "INVALID_FIELD");
+    let n;
+    if (multi[4] !== undefined) {
+      const v = multi[4].replace(/\\(.)/g, "$1");
+      n = data ? (data.values[v] ?? 0) : hash(`${obj}.${multi[2]}.${v}`) % 50;
+    } else if (multi[3] === "= null") n = data ? data.none : total;
+    else {
+      const list = [...(multi[5] || "").matchAll(/EXCLUDES \('((?:[^'\\]|\\.)*)'\)/g)].map((x) => x[1].replace(/\\(.)/g, "$1"));
+      n = data ? data.onlyOutside + (list.includes("Polo") ? 0 : data.onlyInactive) : 0;
+    }
+    return reply(200, { totalSize: n, done: true, records: [] });
+  }
+  return null;
+}
+
+/** The Tooling questions for the inactive values of a custom picklist. */
+function toolingAnswer(q) {
+  const f = /^SELECT Id, NamespacePrefix FROM CustomField WHERE DeveloperName = '([A-Za-z0-9_]+)' AND EntityDefinition\.QualifiedApiName = '([A-Za-z0-9_]+)'$/.exec(q);
+  if (f) {
+    const key = `${f[2]}.${f[1]}__c`;
+    const records = INACTIVE_META[key] ? [{ Id: "00N000000000001AAA", NamespacePrefix: null }] : [];
+    return reply(200, { totalSize: records.length, done: true, records });
+  }
+  const md = /^SELECT Metadata FROM CustomField WHERE Id = '(00N000000000001AAA)'$/.exec(q);
+  if (md) {
+    const value = [{ label: "Golf", valueName: "Golf", isActive: null }, { label: "Sailing", valueName: "Sailing", isActive: null }, { label: "Opera", valueName: "Opera", isActive: null }, ...INACTIVE_META["Account.Interests__c"].map((v) => ({ ...v, isActive: false }))];
+    return reply(200, { totalSize: 1, done: true, records: [{ Metadata: { valueSet: { valueSetDefinition: { value } } } }] });
+  }
+  return fail(400, "The demo answers only the custom field questions.", "INVALID_QUERY");
+}
+
 /** A stand-in for fetch. `base` is where the page thinks the org is; any path under /services/data/ is understood. */
 export function demoFetch(url) {
   const u = new URL(url, "https://demo.invalid");
@@ -268,8 +373,12 @@ export function demoFetch(url) {
     if (!o) return Promise.resolve(fail(404, `The requested resource does not exist`, "NOT_FOUND"));
     return Promise.resolve(reply(200, { name, label: o.label, custom: o.custom, fields: s ? s.fields : plainFields(name) }));
   }
+  if (rest === "/tooling/query/") {
+    return Promise.resolve(toolingAnswer(decodeURIComponent(String(u.searchParams.get("q") || "").replace(/\+/g, " "))));
+  }
   if (rest === "/query/") {
     const q = decodeURIComponent(String(u.searchParams.get("q") || "").replace(/\+/g, " "));
+    if (/^SELECT .* (GROUP BY |INCLUDES |EXCLUDES )/.test(q) || /^SELECT [A-Za-z0-9_]+ FROM [A-Za-z0-9_]+ WHERE [A-Za-z0-9_]+ != null$/.test(q) || / WHERE [A-Za-z0-9_]+ = null$/.test(q)) return valueAnswer(q).then((r) => r || fail(400, "The demo does not answer this question.", "INVALID_QUERY"));
     if (/^SELECT COUNT/.test(q)) return countAnswer(q);
     const mm = /FROM FieldDefinition WHERE EntityDefinition\.QualifiedApiName = '([A-Za-z0-9_]+)'/.exec(q);
     if (!mm) return Promise.resolve(fail(400, "The demo answers only the field definition query.", "INVALID_QUERY"));

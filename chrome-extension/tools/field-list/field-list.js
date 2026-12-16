@@ -15,6 +15,8 @@ import {
   fieldsCsv, fieldsTsv, fieldTable, splitNote, csvFileName,
   countCell, countSummary, noValuesNote, COUNT_WHO_NOTE, COUNT_COST_NOTE, COUNT_RULE_NOTE,
 } from "./field-list-logic.js";
+import { readValueCounts, readOutsideValues, readCost } from "./field-list-values-read.js";
+import { valueFields, valueTable, valueSummary, valuesCsv, valuesFileName, multiNote, VALUE_RULE_NOTE, outsideNotes, canFindOutside, costWords } from "./field-list-values-logic.js";
 import { demoFetch, DEMO_ORG } from "./field-list-demo.js";
 
 const params = new URLSearchParams(location.search);
@@ -67,6 +69,7 @@ const state = {
   filter: { words: [], text: "", object: "", type: "", custom: false, noDescription: false, required: false, noValues: false },
   counts: new Map(), // object API name -> the result of counting it (see countCell in the logic file); this page only, never stored
   counting: false, countControl: null, countRun: 0,
+  values: null, // the last count of each value of a picklist: { obj, field, res }; this page only, never stored
   shown: [],
   drawn: 0,
 };
@@ -201,6 +204,7 @@ function resetFilter() {
 function showResult(result) {
   state.result = result;
   state.counts = new Map(); // a new read: the counts of the old one no longer match its fields
+  state.values = null;
   resetFilter();
   $("#copyFallback").hidden = true;
   $("#copied").textContent = "";
@@ -222,6 +226,8 @@ function showResult(result) {
   $("#countProgress").textContent = "";
   showCountError("");
   drawCountLines();
+  drawValueFields();
+  drawValues();
   const multi = okObjects.length > 1;
   $("#objectBox").hidden = !multi;
   updateAllTable();
@@ -424,6 +430,8 @@ async function runCount() {
   state.countControl = control;
   state.counting = true;
   $("#countBtn").disabled = true;
+  $("#valueBtn").disabled = true;
+  $("#valueField").disabled = true;
   $("#countObject").disabled = true;
   $("#countStop").hidden = false;
   $("#countStop").disabled = false;
@@ -451,12 +459,169 @@ async function runCount() {
     if (run === state.countRun) {
       state.counting = false;
       $("#countBtn").disabled = false;
+      $("#valueField").disabled = false;
       $("#countObject").disabled = false;
       $("#countStop").hidden = true;
+      drawValueFields();
       drawChosen();
     }
   }
 }
+
+// ---------- counting each value of a picklist (issue 273) ----------
+
+function showValueError(msg, raw) {
+  const box = $("#valueError");
+  box.hidden = !msg;
+  box.replaceChildren();
+  if (!msg) return;
+  box.append(msg);
+  if (raw) box.append(el("details", { class: "tech" }, el("summary", { text: "Technical details" }), el("div", { text: raw })));
+}
+
+/** The picklist and multi-select fields of the object chosen in "Object to count". */
+function drawValueFields() {
+  const objApi = $("#countObject").value;
+  const list = state.result ? valueFields(state.result.rows, objApi) : [];
+  const keep = $("#valueField").value;
+  $("#valueField").replaceChildren(...list.map((f) => el("option", { value: f.api, text: f.text, disabled: !f.can })));
+  const first = list.find((f) => f.can);
+  if (first) $("#valueField").value = list.some((f) => f.api === keep && f.can) ? keep : first.api;
+  $("#valueBtn").disabled = !first || state.counting;
+  $("#valueWhy").textContent = !list.length ? "This object has no picklist fields." : !first ? "None of its picklists can be counted by value." : "";
+}
+
+function drawValues() {
+  const v = state.values;
+  $("#valueResult").hidden = !v;
+  if (!v) return;
+  const { res, obj, field } = v;
+  const failed = res.state === "failed";
+  $("#valueSummary").textContent = valueSummary(res, obj, field);
+  $("#valueMulti").hidden = res.kind !== "multi" || res.state !== "ok";
+  $("#valueMulti").textContent = res.kind === "multi" ? `${multiNote(res)} ${VALUE_RULE_NOTE}` : "";
+  const cost = readCost(res);
+  $("#valueOutside").hidden = !canFindOutside(res, cost) || (!!res.outside && res.outside.state !== "failed");
+  $("#valueOutsideCost").textContent = costWords(field, cost);
+  const notes = [...res.notes, ...outsideNotes(res)].map((n) => el("li", {}, n.text, n.raw ? el("details", { class: "tech" }, el("summary", { text: "Technical details" }), el("div", { text: n.raw })) : null));
+  if (res.total && res.total.state === "failed") notes.push(el("li", {}, `The number of records could not be read, so no percent is shown. ${res.total.problem}`, res.total.raw ? el("details", { class: "tech" }, el("summary", { text: "Technical details" }), el("div", { text: res.total.raw })) : null));
+  if (res.gaveUp) notes.push(el("li", { text: "Salesforce kept failing on this object, so the values that were not asked say so." }));
+  $("#valueNotes").hidden = !notes.length;
+  $("#valueNoteList").replaceChildren(...notes);
+  $("#valueCsv").hidden = failed || res.state === "norecords";
+  const table = $("#valueTable");
+  table.hidden = failed || res.state === "norecords";
+  if (table.hidden) { $("#valueRows").replaceChildren(); return; }
+  const t = valueTable(res);
+  $("#valueRows").replaceChildren(...t.rows.map((r) => el("tr", {},
+    el("td", {}, r.label, r.marker ? el("span", { class: "mark", text: r.marker }) : null),
+    el("td", { class: "stored", text: r.stored }),
+    el("td", { class: r.entry.state === "counted" ? "num" : "warn", text: r.records }),
+    el("td", { class: "num", text: r.percent }),
+    el("td", { class: "quiet small", text: r.note }),
+  )));
+}
+
+/** "Find values outside the list": reads the field on every record that has a value (only when pressed). */
+async function runOutside() {
+  if (state.counting || state.reading || !state.values) return;
+  const { obj, field, res } = state.values;
+  const row = state.result.rows.find((r) => r.object === obj.api && r.api === field.api && r.valueCount && r.valueCount.can);
+  if (!row || res.kind !== "multi") return;
+  showValueError("");
+  const run = ++state.countRun;
+  const control = { cancel: false };
+  state.countControl = control;
+  state.counting = true;
+  for (const id of ["#countBtn", "#valueBtn", "#valueField", "#countObject", "#outsideBtn"]) $(id).disabled = true;
+  $("#outsideStop").hidden = false;
+  $("#outsideStop").disabled = false;
+  drawChosen();
+  $("#outsideProgress").textContent = "Reading the records...";
+  try {
+    const out = await readOutsideValues(state.api, obj, row, res, {
+      control,
+      onProgress: (p) => { if (run === state.countRun) $("#outsideProgress").textContent = `Read ${nf(p.read)}${p.total !== null && p.total !== undefined ? ` of ${nf(p.total)}` : ""} records...`; },
+    });
+    if (run !== state.countRun) return;
+    res.outside = out;
+    $("#outsideProgress").textContent = out.stopped ? "Stopped. The values found come from the records read so far." : "";
+    drawValues();
+  } catch (e) {
+    if (run !== state.countRun) return;
+    const p = plainProblem(e, "the records");
+    $("#outsideProgress").textContent = "";
+    showValueError(p.auth ? p.message : "The values stored on the records could not be read.", p.raw);
+  } finally {
+    if (run === state.countRun) {
+      state.counting = false;
+      $("#countBtn").disabled = false;
+      $("#countObject").disabled = false;
+      $("#valueField").disabled = false;
+      $("#outsideBtn").disabled = false;
+      $("#outsideStop").hidden = true;
+      drawValueFields();
+      drawChosen();
+    }
+  }
+}
+
+async function runValues() {
+  if (state.counting || state.reading || !state.result) return;
+  const obj = state.result.objects.find((o) => o.api === $("#countObject").value && o.state === "ok");
+  const row = state.result.rows.find((r) => r.object === $("#countObject").value && r.api === $("#valueField").value && r.valueCount && r.valueCount.can);
+  if (!obj || !row) return;
+  showValueError("");
+  const run = ++state.countRun;
+  const control = { cancel: false };
+  state.countControl = control;
+  state.counting = true;
+  for (const id of ["#countBtn", "#valueBtn", "#valueField", "#countObject"]) $(id).disabled = true;
+  $("#valueStop").hidden = false;
+  $("#valueStop").disabled = false;
+  drawChosen();
+  $("#valueProgress").textContent = `Counting the records of ${obj.label}...`;
+  try {
+    const res = await readValueCounts(state.api, obj, row, {
+      control,
+      onProgress: (p) => { if (run === state.countRun) $("#valueProgress").textContent = p.stage === "total" ? `Counting the records of ${obj.label}...` : `Counted ${nf(p.done)} of ${nf(p.total)} values of ${row.label}...`; },
+    });
+    if (run !== state.countRun) return;
+    state.values = { obj, field: { api: row.api, label: row.label }, res };
+    $("#valueProgress").textContent = res.stopped ? "Stopped. The values that were not counted say so." : "";
+    if (res.state === "failed") showValueError(res.problem, res.raw);
+    drawValues();
+  } catch (e) {
+    if (run !== state.countRun) return;
+    const p = plainProblem(e, "the counts");
+    $("#valueProgress").textContent = "";
+    showValueError(p.auth ? p.message : "The values could not be counted. Nothing was counted for this field.", p.raw);
+  } finally {
+    if (run === state.countRun) {
+      state.counting = false;
+      $("#countBtn").disabled = false;
+      $("#countObject").disabled = false;
+      $("#valueField").disabled = false;
+      $("#valueStop").hidden = true;
+      drawValueFields();
+      drawChosen();
+    }
+  }
+}
+
+$("#valueBtn").addEventListener("click", runValues);
+$("#outsideBtn").addEventListener("click", runOutside);
+$("#outsideStop").addEventListener("click", () => { if (state.countControl) state.countControl.cancel = true; $("#outsideStop").disabled = true; $("#outsideProgress").textContent = "Stopping after the page being read..."; });
+$("#valueStop").addEventListener("click", () => { if (state.countControl) state.countControl.cancel = true; $("#valueStop").disabled = true; $("#valueProgress").textContent = "Stopping after the question being asked..."; });
+// a new choice of object or field: the table above belongs to the old choice, so it goes (and the CSV button with it)
+function forgetValues() { if (state.counting) return; state.values = null; showValueError(""); $("#valueProgress").textContent = ""; $("#outsideProgress").textContent = ""; drawValues(); }
+$("#countObject").addEventListener("change", () => { forgetValues(); drawValueFields(); });
+$("#valueField").addEventListener("change", forgetValues);
+$("#valueCsv").addEventListener("click", () => {
+  const v = state.values;
+  if (!v) return;
+  download(valuesFileName(v.obj.api, v.field.api, new Date()), valuesCsv(v.res, v.obj, v.field), "text/csv;charset=utf-8");
+});
 
 $("#countBtn").addEventListener("click", runCount);
 $("#countStop").addEventListener("click", () => { if (state.countControl) state.countControl.cancel = true; $("#countStop").disabled = true; $("#countProgress").textContent = "Stopping after the question being asked..."; });
@@ -518,6 +683,7 @@ const DEMO_HINTS = [
   "Search for \"finance\" or \"Code\": the search looks in labels, API names, descriptions, help text and picklist values.",
   "Also pick \"Support Ticket\" (its descriptions cannot be read here, and the cells say so), \"Archive Entry\" (cannot be read at all, listed as failed) and \"Big Demo Object\" (522 fields).",
   "Pick Account, Case and Event Log, get the fields, then use \"Count how many records have a value\" for each object. Account shows every case, from all records to none, and Event Log times out (no field is shown as 0). Each question takes a moment, so you can press Stop.",
+  "Pick Account and get the fields, then under \"Count each value of a picklist\" choose Industry and press Count each value: one value is no longer active but holds records, and most records have no value. Choose Interests (multi-select) for a record counted under several values; Event Log's Channels times out and gives up. Invoice's Stage has no records.",
   "Help text with commas, quotes and line breaks, and a note that starts with an equals sign, come out right in the CSV and in the Excel text.",
 ];
 

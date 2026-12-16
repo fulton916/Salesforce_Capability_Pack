@@ -85,6 +85,7 @@ const TEST_FILES = [
   "recent_changes_tests.mjs",
   "field_list_tests.mjs",
   "field_list_counts_tests.mjs",
+  "field_list_values_tests.mjs",
   "field_list_tidy_tests.mjs",
   "flow_check_tests.mjs",
   "go_live_check_tests.mjs",
