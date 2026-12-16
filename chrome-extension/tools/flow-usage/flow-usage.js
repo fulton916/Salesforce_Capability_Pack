@@ -8,7 +8,9 @@ import { readFlowList, versionsToRead, readFlowVersion, readVersions, whyUnreada
 import { scanFlow, startInfo, stepName, buildResults, summaryLine, possibleTitle, plainFlowType, versionWords, nameWithApi, uniqueSteps, looksLikeId, csvFileName, localStamp, startSearchNotes } from "./flow-usage-scan.js";
 import { buildObjectView, RUN_ORDER_RULE, noOrderBlockText, metaWords, objectSummary, objectCsvRows, objectCsvFileName } from "./flow-usage-object.js";
 import { readPlaces, unreadResult } from "./flow-usage-places-read.js";
-import { placesModel, ticketText, flowLists, withPlaces, missedHeading, missedHelp, versionsNote } from "./flow-usage-places.js";
+import { placesModel, ticketText, withPlaces, missedHeading, missedHelp, versionsNote } from "./flow-usage-places.js";
+import { coverageModel, statusText, flowCounts, fieldHeadline, fieldEmptyText, coverageTicketText, withCoverage, HOW_WORDS, REASONS } from "./flow-usage-coverage.js";
+import { runReaders } from "./flow-usage-readers.js";
 import { toCsv } from "../../shared/csv.js";
 import { afterPress } from "../../shared/combo.js";
 import { csvRows } from "./flow-usage-scan.js";
@@ -58,7 +60,12 @@ const state = {
   placesCache: new Map(), // "Object.Field" -> what the dependency list returned; memory only, for the page session
   places: null, // {target, result} for the search on screen
   flowsDone: null, // the target whose flow results are on screen
-  model: null, // what the "other places" panel shows now
+  model: null, // what the "other places" panel shows now (object searches)
+  cov: null, // {target, dep, readers}: what the coverage list needs besides the flows (field searches)
+  coverage: null, // the coverage list on screen (field searches)
+  readersCache: new Map(), // "Object.Field" -> what the place readers returned; memory only, for the page session
+  flowCounts: null, // {total, read, unread} flows of the search on screen
+  flowsRaw: "", // technical text of a failed flow read
 };
 
 // ---------- where the data comes from: the org, or the made-up sample in demo mode ----------
@@ -97,6 +104,9 @@ const source = {
     const key = target.kind === "field" ? `${target.object}.${target.field}` : target.object;
     const e = d[key] || { rows: [] };
     return { status: "ok", rows: e.rows, objectOf: e.objectOf || {}, capped: !!e.capped };
+  },
+  async readerDemo() {
+    return DEMO ? (await sample()).readers || {} : null;
   },
   async flows() {
     if (DEMO) return (await sample()).flows.map((f) => f.def);
@@ -340,10 +350,16 @@ function run(target) {
   // One at a time: a second search waits for the first read, then finds everything already in memory.
   state.places = null;
   state.model = null;
+  state.cov = null;
+  state.coverage = null;
+  state.flowCounts = null;
   state.flowsDone = null;
   state.flowsFailed = false;
+  state.flowsRaw = "";
   $("#placesPanel").hidden = true;
-  if (target.kind !== "text") loadPlaces(target, my);
+  $("#coveragePanel").hidden = true;
+  if (target.kind === "field") loadCoverage(target, my);
+  else if (target.kind === "object") loadPlaces(target, my);
   state.chain = state.chain.then(() => (target.kind === "object" ? doRunObject(target, my) : doRun(target, my))).catch(() => {});
   return state.chain;
 }
@@ -354,16 +370,47 @@ const placesKey = (t) => (t.kind === "field" ? `${t.object}.${t.field}` : t.obje
 
 /** Read the other places for a field or an object. Runs beside the flow reading; the panel draws when both are ready. */
 async function loadPlaces(target, my) {
+  const result = await readDependency(target);
+  if (my !== state.seq) return;
+  if (result.status === "failed" && result.error?.raw) state.tech.push(`Other places: ${result.error.raw}`);
+  state.places = { target, result };
+  maybeDrawPlaces();
+}
+
+/** What Salesforce's dependency list says (cached for the page session, except a failed read). */
+async function readDependency(target) {
   const key = placesKey(target);
   let result = state.placesCache.get(key);
   if (!result) {
     try { result = await source.places(target); } catch (e) { result = { status: "failed", error: { message: e.message, raw: e.message } }; }
     if (result.status === "ok" || result.status === "standard" || result.status === "unsupported" || result.status === "notfound") state.placesCache.set(key, result); // a failed read is tried again
   }
+  return result;
+}
+
+/** Every applicable place reader (flow-usage-readers.js), cached for the page session except when one failed. */
+async function readPlaceReaders(target, my) {
+  const key = placesKey(target);
+  let out = state.readersCache.get(key);
+  if (!out) {
+    out = await runReaders(state.api, target, {
+      describe: (o) => source.describe(o),
+      progress: (t) => { if (my === state.seq) setProgress(t); },
+      demo: await source.readerDemo(),
+    });
+    if (out.every((r) => r.result.state === "checked")) state.readersCache.set(key, out);
+  }
+  return out;
+}
+
+/** A field search: the dependency list and the place readers run beside the flow search; the list draws when all are ready. */
+async function loadCoverage(target, my) {
+  const [dep, readers] = await Promise.all([readDependency(target), readPlaceReaders(target, my)]);
   if (my !== state.seq) return;
-  if (result.status === "failed" && result.error?.raw) state.tech.push(`Other places: ${result.error.raw}`);
-  state.places = { target, result };
-  maybeDrawPlaces();
+  if (dep.status === "failed" && dep.error?.raw) state.tech.push(`Other places: ${dep.error.raw}`);
+  for (const r of readers) if (r.result.state === "notChecked" && r.result.raw) state.tech.push(`${r.place}: ${r.result.raw}`);
+  state.cov = { target, dep, readers };
+  maybeDrawCoverage();
 }
 
 const NO_FLOWS = { sure: [], possible: [], unreadable: [] };
@@ -373,17 +420,80 @@ function maybeDrawPlaces() {
   const p = state.places;
   if (!p || p.target !== state.target) return;
   const t = p.target;
-  if (t.kind === "field" && state.flowsDone !== t) return;
-  // With no flow results (the flow read failed) there is nothing to compare with, so every flow Salesforce lists is an ordinary entry.
-  const known = t.kind === "field" && !state.flowsFailed ? [...state.results.sure, ...state.results.possible].map((s) => ({ id: s.def.id, label: s.def.label, apiName: s.def.apiName })) : null;
-  const m = placesModel(p.result, t, known);
+  if (t.kind !== "object") return;
+  const m = placesModel(p.result, t, null);
   state.model = m;
   drawPlaces(m);
-  if (t.kind === "field") {
-    const r = state.results || NO_FLOWS;
-    $("#download").disabled = !r.sure.length && !r.possible.length && !r.unreadable.length && !m.total;
-  }
 }
+
+/** Draw the coverage list once the flow search, the dependency list and the readers are all in. */
+function maybeDrawCoverage() {
+  const c = state.cov;
+  if (!c || c.target !== state.target || state.flowsDone !== c.target) return;
+  // With no flow results (the flow read failed) there is nothing to compare with, so every flow Salesforce lists is an ordinary entry.
+  const flows = state.flowsFailed ? { failed: true, raw: state.flowsRaw } : { failed: false, results: state.results, counts: state.flowCounts };
+  const m = coverageModel({ target: c.target, flows, dep: c.dep, readers: c.readers });
+  state.coverage = m;
+  drawCoverage(m);
+  $("#download").disabled = !m.canDownload;
+}
+
+function itemList(items, tail) {
+  return el("ul", {}, items.map((it) => el("li", {},
+    el("span", { class: "nm", text: it.name }),
+    it.objectLabel ? el("span", { class: "on", text: ` on ${it.objectLabel}` }) : null,
+    it.versions > 1 ? el("span", { class: "on", text: versionsNote(it) }) : null,
+    it.how && it.how !== "uses" ? el("span", { class: "on", text: ` (${HOW_WORDS[it.how]})` }) : null,
+    it.why ? el("span", { class: "on", text: `: ${it.why}` }) : null)), tail);
+}
+
+const COV_CLASS = { checked: "cov-checked", partial: "cov-partial", notChecked: "cov-not" };
+
+function coverageLine(l) {
+  const shown = l.listedAbove ? [] : l.items;
+  const parts = [
+    el("div", { class: "covhead" },
+      el("span", { class: "nm", text: l.label }),
+      el("span", { class: "covstate", text: statusText(l) }),
+      l.via && l.state !== "notChecked" ? el("span", { class: "on", text: `(${l.via})` }) : null),
+    l.listedAbove && l.found ? el("p", { class: "hint", text: "Listed above." }) : null,
+    l.listedAbove && l.unreadCount ? el("p", { class: "hint", text: "The flows that could not be read are listed under “Could not look inside” above." }) : null,
+    l.state === "notChecked" && l.detail ? el("p", { class: "hint", text: l.detail }) : null,
+    ...l.notes.map((t) => el("p", { class: "hint", text: t })),
+  ];
+  if (shown.length) parts.push(el("details", { class: "group", open: shown.length <= 10 }, el("summary", { text: `Found (${shown.length})` }), itemList(shown)));
+  if (l.extra.length) parts.push(el("details", { class: "group", open: true }, el("summary", { text: `${l.extraHeading} (${l.extra.length})` }), el("p", { class: "hint", text: missedHelp }), itemList(l.extra)));
+  if (l.unread.some((u) => u.name)) parts.push(el("details", { class: "group" }, el("summary", { text: `Could not be read (${l.unread.length})` }), el("ul", {}, l.unread.map((u) => el("li", { text: `${u.name || "One item"}: ${REASONS[u.reason]?.short || "could not be read"}` })))));
+  if (l.raw) parts.push(el("details", { class: "tech" }, el("summary", { text: "Technical details" }), el("div", { text: l.raw })));
+  return el("li", { class: `cov ${COV_CLASS[l.state]}` }, parts);
+}
+
+function drawCoverage(m) {
+  $("#coveragePanel").hidden = false;
+  $("#coverageSummary").textContent = m.summary;
+  $("#coverageList").replaceChildren(...[...m.lines, ...(m.other ? [m.other] : [])].map(coverageLine));
+  $("#coverageNotes").replaceChildren(...m.notes.map((t) => el("li", { text: t })));
+  $("#coverageCopyBox").hidden = true;
+}
+
+$("#coverageCopy").addEventListener("click", async () => {
+  const m = state.coverage;
+  const t = state.target;
+  if (!m || !t || t.kind !== "field") return;
+  const title = `Where is ${nameWithApi(t.fieldLabel, t.field)} on ${nameWithApi(t.objectLabel, t.object)} used?`;
+  const text = coverageTicketText({ title, headline: $("#summary").textContent, model: m });
+  const box = $("#coverageCopyBox");
+  try {
+    await navigator.clipboard.writeText(text);
+    box.hidden = false;
+    box.replaceChildren(el("p", { class: "hint", text: "Copied. Paste it into your ticket." }));
+  } catch {
+    const ta = el("textarea", { readonly: true, "aria-label": "Text to copy" });
+    ta.value = text;
+    box.hidden = false;
+    box.replaceChildren(el("p", { class: "hint", text: "Select all and copy." }), ta);
+  }
+});
 
 function placeItem(it) {
   return el("li", {}, el("span", { class: "nm", text: it.shown }), it.objectLabel ? el("span", { class: "on", text: ` on ${it.objectLabel}` }) : null, it.versions > 1 ? el("span", { class: "on", text: versionsNote(it) }) : null);
@@ -407,8 +517,8 @@ $("#placesCopy").addEventListener("click", async () => {
   const m = state.model;
   const t = state.target;
   if (!m || !t) return;
-  const title = t.kind === "field" ? `Where is ${nameWithApi(t.fieldLabel, t.field)} on ${nameWithApi(t.objectLabel, t.object)} used?` : `Where is ${nameWithApi(t.objectLabel, t.object)} used?`;
-  const text = ticketText({ title, flowNames: t.kind === "field" && state.results && !state.flowsFailed ? flowLists(state.results) : null, model: m });
+  const title = `Where is ${nameWithApi(t.objectLabel, t.object)} used?`;
+  const text = ticketText({ title, flowNames: null, model: m });
   const box = $("#placesCopyBox");
   try {
     await navigator.clipboard.writeText(text);
@@ -440,16 +550,17 @@ async function doRun(target, my) {
     }
     if (my !== state.seq) return;
     state.results = buildResults(scans);
+    state.flowCounts = flowCounts(scans);
     state.flowsDone = target;
     setProgress("");
     render();
-    maybeDrawPlaces();
+    maybeDrawCoverage();
   } catch (e) {
     if (my !== state.seq) return; // a newer search replaced this one: its failure must not touch the page
     setProgress("");
     showError(plainError(e, "The flows could not be read. Your user may not be allowed to see them."), rawOf(e));
     state.tech.push(`Flows: ${rawOf(e)}`);
-    if (my === state.seq) { state.flowsFailed = true; state.results = null; state.flowsDone = target; maybeDrawPlaces(); } // the other places do not depend on the flow read
+    if (my === state.seq) { state.flowsFailed = true; state.flowsRaw = rawOf(e); state.results = null; state.flowsDone = target; maybeDrawCoverage(); } // the other places do not depend on the flow read
   } finally {
     $("#find").disabled = false;
   }
@@ -488,6 +599,8 @@ async function fieldLabeler(objectName) {
   } catch { return (api) => api; }
 }
 
+const READ_SLICE = 20; // flows read between two looks at whether a newer search has replaced this one
+
 async function doRunObject(target, my) {
   if (my !== state.seq) return;
   showError("");
@@ -497,7 +610,7 @@ async function doRunObject(target, my) {
     const labelOf = await fieldLabeler(target.object);
     const show = async (partial) => {
       const entries = [];
-      for (const j of jobs) entries.push(await entryOf(j));
+      for (const j of jobs) { if (my !== state.seq) return; entries.push(await entryOf(j)); }
       if (my !== state.seq) return;
       state.objectView = buildObjectView(target.object, entries, { labelOf, objectLabel: target.objectLabel, partial });
       state.objectView.unknownSteps = entries.reduce((n, e) => n + (e.records || []).filter((r) => !r.objectKnown).length, 0);
@@ -506,18 +619,31 @@ async function doRunObject(target, my) {
     // First what the list of flows already says (the trigger object's API name), then the contents.
     const mine = jobs.filter((j) => j.def.triggerObjectName && j.def.triggerObjectName.toLowerCase() === target.object.toLowerCase());
     const rest = jobs.filter((j) => !mine.includes(j));
-    const reader = (list) => readVersions((id) => source.version(id), list, state.cache, {
-      onProgress: (done, total) => setProgress(total ? `Reading flows: ${done} of ${total}` : ""),
-    });
+    // Read in slices and look at state.seq between them: when the person has already picked a field (a newer search), this
+    // object view stops here instead of reading every remaining flow while the newer search waits behind it in state.chain.
+    const uncached = new Set(jobs.map((j) => j.versionId).filter((id) => id && !state.cache.has(id))).size;
+    let readSoFar = 0;
+    const reader = async (list) => {
+      for (let i = 0; i < list.length; i += READ_SLICE) {
+        if (my !== state.seq) return;
+        const total = await readVersions((id) => source.version(id), list.slice(i, i + READ_SLICE), state.cache, {
+          onProgress: (done) => { if (my === state.seq) setProgress(uncached ? `Reading flows: ${readSoFar + done} of ${uncached}` : ""); },
+        });
+        readSoFar += total;
+      }
+    };
     await show(true);
     let before = state.cache.size;
     await reader(mine);
     state.readCalls += state.cache.size - before;
+    if (my !== state.seq) return;
     await show(true);
     before = state.cache.size;
     await reader(rest);
     state.readCalls += state.cache.size - before;
+    if (my !== state.seq) return;
     await show(false);
+    if (my !== state.seq) return;
     setProgress("");
     maybeDrawPlaces();
   } catch (e) {
@@ -606,12 +732,13 @@ function render() {
   $("#results").hidden = false;
   $("#fieldView").hidden = false;
   $("#objectView").hidden = true;
-  $("#summary").textContent = summaryLine(r, t);
+  $("#summary").textContent = t.kind === "field" ? fieldHeadline(r, state.flowCounts, { activeOnly: !$("#inactive").checked }) : summaryLine(r, t);
   $("#searched").textContent = targetText(t);
   $("#flows").replaceChildren(...r.sure.map((s) => flowItem(s, s.hits, t)));
   $("#empty").hidden = r.sure.length > 0;
-  $("#empty").textContent = r.sure.length ? "" : t.kind === "text" ? "No flow that could be read contains that text." : "No flow that could be read uses this field.";
-  $("#download").disabled = !r.sure.length && !r.possible.length && !r.unreadable.length;
+  $("#empty").textContent = r.sure.length ? "" : t.kind === "text" ? "No flow that could be read contains that text." : fieldEmptyText(state.flowCounts);
+  // A field search enables the download when the coverage list is drawn (it counts the other places too); a text search only has flows.
+  $("#download").disabled = t.kind === "field" ? !state.coverage?.canDownload : !r.sure.length && !r.possible.length && !r.unreadable.length;
 
   $("#possiblePanel").hidden = !r.possible.length;
   $("#possiblePanel").open = r.possible.length > 0 && r.sure.length === 0;
@@ -714,8 +841,9 @@ function downloadCsv(text, name) {
 }
 
 $("#download").addEventListener("click", () => {
-  if (!state.results && !state.model) return;
-  downloadCsv(toCsv(withPlaces(csvRows(state.results || NO_FLOWS), state.model)), csvFileName(state.target, stamp()));
+  if (!state.results && !state.coverage) return;
+  const rows = csvRows(state.results || NO_FLOWS);
+  downloadCsv(toCsv(state.target?.kind === "field" ? withCoverage(rows, state.coverage) : rows), csvFileName(state.target, stamp()));
 });
 
 $("#objDownload").addEventListener("click", () => {

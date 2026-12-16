@@ -1,0 +1,62 @@
+// Copyright (c) 2026 Sean R Fulton. All rights reserved. No permission is granted to use, copy, modify,
+// or distribute this software without written permission.
+
+// The slot a place reader plugs into. "Where is it used?" lists every place a field can be used (PLACES in
+// flow-usage-coverage.js). Until a place has a reader, a standard field shows it as "Not checked: not built yet".
+//
+// To add a place (for example validation rules), write a reader in its OWN new file, import it here and add it to READERS
+// with one line. Nothing in the page (flow-usage.js) or in flow-usage-coverage.js changes.
+//
+// A reader is a plain object:
+//
+//   {
+//     place: "validationRules",                 // an id from PLACES in flow-usage-coverage.js
+//     applies(target) { return true; },         // target: {kind: "field", object, field, objectLabel, fieldLabel}; false = this reader is skipped
+//     async read(api, target, { describe, progress, demo }) { ... },
+//   }
+//
+//   api       the page's SfApi (GET and SOQL only: query, describe, describeGlobal). In demo mode it is null.
+//   describe  describe(objectApiName) -> the object's describe (cached by the page), or null
+//   progress  progress("Reading validation rules: 3 of 12") shows a line while it works
+//   demo      demo data from samples/flow_usage.json "readers" (only in ?demo=1; null in an org). Return it as the result.
+//
+// read() returns one of:
+//
+//   {state: "checked",
+//    found:  [{name, objectLabel?, kind?, how: "uses" | "mentions" | "may", why?}],   // "uses" = a sure use, "mentions" = the name appears in text, "may" = it might
+//    read:   X,                                // how many were read ...
+//    of:     Y,                                // ... of how many there are (omit both when everything was read and the count is not interesting)
+//    unread: [{name, reason}]}                 // the ones that could not be read, reason as below
+//
+//   {state: "notChecked", reason: "notBuilt" | "noPermission" | "failed" | "tooMany" | "needsNewRead", detail?: "plain words", raw?: "technical text"}
+//
+// found: [] with nothing unread means "Checked: none found". Any unread item (or read < of) makes the line "Checked X of Y".
+// A reader never has to catch its own errors: runReaders turns a throw, a rejected promise or an unusable answer into
+// notChecked / failed. A reader's answer overrides the "not built yet" default for its place; for a custom field it is
+// merged with Salesforce's dependency list, each item once (by kind + name).
+//
+// Org text (names, labels) is shown only through textContent by the page. A reader must stay read-only.
+
+import { normalizeReaderResult } from "./flow-usage-coverage.js";
+
+/** Every registered place reader. Empty today: issues #281 to #284 and #286 each add theirs. */
+export const READERS = [];
+
+/** Run every reader that applies to `target`, one after the other (so one failure never stops the rest).
+ *  Returns [{place, result}] with each result in the normalised shape. Never throws. */
+export async function runReaders(api, target, ctx = {}, readers = READERS) {
+  const out = [];
+  for (const rd of readers) {
+    let applies = false;
+    try { applies = !!rd.applies(target); } catch { applies = false; }
+    if (!applies) continue;
+    let raw;
+    try {
+      raw = await rd.read(api, target, { describe: ctx.describe, progress: ctx.progress || (() => {}), demo: ctx.demo ?? null });
+    } catch (e) {
+      raw = { state: "notChecked", reason: "failed", detail: "This place could not be read.", raw: String(e?.message || e) };
+    }
+    out.push({ place: rd.place, result: normalizeReaderResult(raw) });
+  }
+  return out;
+}
