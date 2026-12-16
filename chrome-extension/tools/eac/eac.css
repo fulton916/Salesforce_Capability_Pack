@@ -1,6 +1,11 @@
 /* Copyright (c) 2026 Sean R Fulton. All rights reserved. No permission is granted to use, copy, modify,
    or distribute this software without written permission. */
 /* Additions for the Einstein Activity Capture page. pack.css (shared) is loaded first and does the rest. */
+/* Form field edges: pack.css uses a 14% line, which is under 3:1 (WCAG 1.4.11). Light #857c6e is 3.71:1 on the page and 4.05:1 on the field; dark #7d7567 is 4.00:1 and 3.73:1. */
+:root { --eac-field-edge: #857c6e; }
+@media (prefers-color-scheme: dark) { :root { --eac-field-edge: #7d7567; } }
+select, input[type="text"], input[type="search"], textarea { border-color: var(--eac-field-edge); }
+select:hover:not(:disabled), input[type="text"]:hover:not(:disabled), input[type="search"]:hover:not(:disabled), textarea:hover:not(:disabled) { border-color: var(--text); }
 .how { color: var(--muted); font-size: 13px; white-space: pre-line; overflow-wrap: anywhere; }
 
 /* Everyone's email and calendar connection */
@@ -26,11 +31,18 @@
 .eac-change { border: 1px solid var(--line); border-radius: var(--radius); padding: 12px 16px; margin: 0 0 16px; }
 .eac-change > summary { font-weight: 600; cursor: pointer; }
 .eac-paste { margin: 12px 0; }
-.eac-paste textarea, .eac-fallback textarea { display: block; width: 100%; box-sizing: border-box; font-family: var(--mono); font-size: 13px; margin: 4px 0; color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 8px 12px; }
+.eac-paste textarea, .eac-fallback textarea { display: block; width: 100%; box-sizing: border-box; font-family: var(--mono); font-size: 13px; margin: 4px 0; color: var(--text); background: var(--panel); border: 1px solid var(--eac-field-edge); border-radius: var(--radius); padding: 8px 12px; }
 .eac-what { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; margin: 12px 0 4px; }
 .eac-what label { font-weight: 600; }
 .eac-what .sr-label { position: absolute; left: -9999px; }
 .eac-pick { width: 1%; }
+/* The user tables fit at laptop widths: headers may wrap, and an address breaks only at the <wbr> after "@" and "." (break-word keeps the minimum width at the longest piece). */
+.eac-group th { white-space: normal; vertical-align: bottom; }
+.eac-group td.eac-who, .eac-group td.eac-who .how { overflow-wrap: break-word; }
+.eac-who .how { white-space: normal; }
+/* At laptop widths with wider text spacing the seven columns need less padding and may break a long word, so the last column is never cut. */
+.eac-group td { overflow-wrap: break-word; }
+@media (max-width: 1000px) { .eac-group th, .eac-group td { padding-left: 6px; padding-right: 6px; } }
 .eac-names { max-height: 220px; overflow: auto; margin: 4px 0 12px; padding-left: 24px; font-size: 14px; }
 .eac-skip h4, .eac-preview h4 { margin: 12px 0 4px; font-size: 14px; font-weight: 600; }
 .eac-warn { background: var(--warn-bg); border-left: 3px solid var(--warn); border-radius: var(--radius); padding: 8px 12px; margin: 8px 0; font-weight: 600; }
@@ -78,5 +90,6 @@
   .eac-group td::before { content: attr(data-label); flex: 0 0 8em; font-weight: 600; color: var(--muted); }
   .eac-group td.eac-pick::before { content: none; }
   .eac-group td > div, .eac-group td > span { min-width: 0; }
+  .eac-group td:empty { display: none; } /* no record: no label with nothing after it */
   .eac-group-head > button { flex: 1 1 100%; }
 }
