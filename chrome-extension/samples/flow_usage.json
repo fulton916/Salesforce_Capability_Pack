@@ -2148,6 +2148,699 @@
      }
     }
    ]
+  },
+  "pageLayouts": {
+   "objects": [
+    {
+     "id": "01I000000000701AAA",
+     "name": "Widget__c",
+     "label": "Widget"
+    }
+   ],
+   "layouts": [
+    {
+     "id": "00h000000000701AAA",
+     "name": "Account Layout",
+     "table": "Account",
+     "metadata": {
+      "layoutSections": [
+       {
+        "label": "Information",
+        "layoutColumns": [
+         {
+          "layoutItems": [
+           {
+            "field": "Name",
+            "behavior": "Edit"
+           },
+           {
+            "field": "Industry",
+            "behavior": "Edit"
+           },
+           {
+            "field": "Phone",
+            "behavior": "Edit"
+           }
+          ]
+         }
+        ]
+       }
+      ],
+      "relatedLists": [
+       {
+        "relatedList": "RelatedContactList",
+        "fields": [
+         "FULL_NAME",
+         "CONTACT.TITLE"
+        ]
+       },
+       {
+        "relatedList": "RelatedOpportunityList",
+        "fields": [
+         "OPPORTUNITY.NAME",
+         "OPPORTUNITY.STAGE_NAME"
+        ]
+       }
+      ]
+     }
+    },
+    {
+     "id": "00h000000000702AAA",
+     "name": "Account (Marketing) Layout",
+     "table": "Account",
+     "metadata": {
+      "layoutSections": [
+       {
+        "label": "Information",
+        "layoutColumns": [
+         {
+          "layoutItems": [
+           {
+            "field": "Name",
+            "behavior": "Edit"
+           },
+           {
+            "field": "Phone",
+            "behavior": "Edit"
+           }
+          ]
+         }
+        ]
+       }
+      ],
+      "summaryLayout": {
+       "summaryLayoutItems": [
+        {
+         "field": "Industry"
+        }
+       ]
+      }
+     }
+    },
+    {
+     "id": "00h000000000703AAA",
+     "name": "Account (Support) Layout",
+     "table": "Account",
+     "metadata": {
+      "layoutSections": [
+       {
+        "label": "Information",
+        "layoutColumns": [
+         {
+          "layoutItems": [
+           {
+            "field": "Name",
+            "behavior": "Edit"
+           },
+           {
+            "field": "Website",
+            "behavior": "Edit"
+           }
+          ]
+         }
+        ]
+       }
+      ],
+      "relatedLists": []
+     }
+    },
+    {
+     "id": "00h000000000704AAA",
+     "name": "Contact Layout",
+     "table": "Contact",
+     "metadata": {
+      "layoutSections": [
+       {
+        "label": "Information",
+        "layoutColumns": [
+         {
+          "layoutItems": [
+           {
+            "field": "Name",
+            "behavior": "Edit"
+           },
+           {
+            "field": "Title",
+            "behavior": "Edit"
+           }
+          ]
+         }
+        ]
+       }
+      ],
+      "relatedLists": [
+       {
+        "relatedList": "RelatedAccountList",
+        "fields": [
+         "ACCOUNT.NAME",
+         "ACCOUNT.INDUSTRY"
+        ]
+       }
+      ]
+     }
+    },
+    {
+     "id": "00h000000000705AAA",
+     "name": "Lead Layout",
+     "table": "Lead",
+     "metadata": {
+      "layoutSections": [
+       {
+        "label": "Information",
+        "layoutColumns": [
+         {
+          "layoutItems": [
+           {
+            "field": "Name",
+            "behavior": "Edit"
+           },
+           {
+            "field": "Company",
+            "behavior": "Edit"
+           },
+           {
+            "field": "Industry",
+            "behavior": "Edit"
+           }
+          ]
+         }
+        ]
+       }
+      ]
+     }
+    },
+    {
+     "id": "00h000000000706AAA",
+     "name": "Widget Layout",
+     "table": "01I000000000701AAA",
+     "metadata": {
+      "layoutSections": [
+       {
+        "label": "Information",
+        "layoutColumns": [
+         {
+          "layoutItems": [
+           {
+            "field": "Name",
+            "behavior": "Edit"
+           }
+          ]
+         }
+        ]
+       }
+      ]
+     }
+    },
+    {
+     "id": "00h000000000707AAA",
+     "name": "Task Layout",
+     "table": "Task",
+     "error": "Cannot retrieve layout from object"
+    },
+    {
+     "id": "00h000000000708AAA",
+     "name": "Partner Layout",
+     "table": "Partner_Account__c",
+     "unreadable": true
+    }
+   ],
+   "compactLayouts": [
+    {
+     "id": "0AH000000000701AAA",
+     "developerName": "Account_Compact",
+     "object": "Account",
+     "metadata": {
+      "fields": [
+       "Name",
+       "Industry",
+       "Phone"
+      ]
+     }
+    },
+    {
+     "id": "0AH000000000702AAA",
+     "developerName": "Lead_Compact",
+     "object": "Lead",
+     "metadata": {
+      "fields": [
+       "Name",
+       "Industry"
+      ]
+     }
+    }
+   ]
+  },
+  "lightningPages": {
+   "objects": [
+    {
+     "id": "01I000000000701AAA",
+     "name": "Widget__c",
+     "label": "Widget"
+    }
+   ],
+   "pages": [
+    {
+     "id": "0M0000000000701AAA",
+     "developerName": "Account_Record_Page",
+     "label": "Account Record Page",
+     "type": "RecordPage",
+     "entity": "Account",
+     "metadata": {
+      "sobjectType": "Account",
+      "flexiPageRegions": [
+       {
+        "name": "header",
+        "type": "Region",
+        "itemInstances": [
+         {
+          "componentInstance": {
+           "componentInstanceProperties": [],
+           "componentName": "force:highlightsPanel",
+           "identifier": "hl",
+           "visibilityRule": null
+          },
+          "fieldInstance": null
+         }
+        ]
+       },
+       {
+        "name": "Facet-col1",
+        "type": "Facet",
+        "itemInstances": [
+         {
+          "componentInstance": null,
+          "fieldInstance": {
+           "fieldInstanceProperties": [
+            {
+             "name": "uiBehavior",
+             "value": "required"
+            }
+           ],
+           "fieldItem": "Record.Name",
+           "identifier": "RecordNameField",
+           "visibilityRule": null
+          }
+         },
+         {
+          "componentInstance": null,
+          "fieldInstance": {
+           "fieldInstanceProperties": [
+            {
+             "name": "uiBehavior",
+             "value": "required"
+            }
+           ],
+           "fieldItem": "Record.Industry",
+           "identifier": "RecordIndustryField",
+           "visibilityRule": null
+          }
+         }
+        ]
+       },
+       {
+        "name": "main",
+        "type": "Region",
+        "itemInstances": [
+         {
+          "componentInstance": {
+           "componentInstanceProperties": [
+            {
+             "name": "body",
+             "value": "Facet-col1"
+            }
+           ],
+           "componentName": "flexipage:column",
+           "identifier": "col1",
+           "visibilityRule": null
+          },
+          "fieldInstance": null
+         }
+        ]
+       }
+      ]
+     }
+    },
+    {
+     "id": "0M0000000000702AAA",
+     "developerName": "Account_Banking_Page",
+     "label": "Account Banking Page",
+     "type": "RecordPage",
+     "entity": "Account",
+     "metadata": {
+      "sobjectType": "Account",
+      "flexiPageRegions": [
+       {
+        "name": "main",
+        "type": "Region",
+        "itemInstances": [
+         {
+          "componentInstance": {
+           "componentInstanceProperties": [],
+           "componentName": "c:bankingPanel",
+           "identifier": "bank",
+           "visibilityRule": {
+            "booleanFilter": null,
+            "criteria": [
+             {
+              "leftValue": "{!Record.Industry}",
+              "operator": "EQUAL",
+              "rightValue": "Banking"
+             }
+            ]
+           }
+          },
+          "fieldInstance": null
+         }
+        ]
+       }
+      ]
+     }
+    },
+    {
+     "id": "0M0000000000703AAA",
+     "developerName": "Contact_Record_Page",
+     "label": "Contact Record Page",
+     "type": "RecordPage",
+     "entity": "Contact",
+     "metadata": {
+      "sobjectType": "Contact",
+      "flexiPageRegions": [
+       {
+        "name": "main",
+        "type": "Region",
+        "itemInstances": [
+         {
+          "componentInstance": {
+           "componentInstanceProperties": [],
+           "componentName": "c:vipBadge",
+           "identifier": "vip",
+           "visibilityRule": {
+            "booleanFilter": null,
+            "criteria": [
+             {
+              "leftValue": "{!Record.Account.Industry}",
+              "operator": "EQUAL",
+              "rightValue": "Banking"
+             }
+            ]
+           }
+          },
+          "fieldInstance": null
+         }
+        ]
+       }
+      ]
+     }
+    },
+    {
+     "id": "0M0000000000704AAA",
+     "developerName": "Account_Summary_Page",
+     "label": "Account Summary Page",
+     "type": "RecordPage",
+     "entity": "Account",
+     "metadata": {
+      "sobjectType": "Account",
+      "flexiPageRegions": [
+       {
+        "name": "main",
+        "type": "Region",
+        "itemInstances": [
+         {
+          "componentInstance": {
+           "componentInstanceProperties": [
+            {
+             "name": "richTextValue",
+             "value": "This account works in {!Record.Industry}."
+            }
+           ],
+           "componentName": "flexipage:richText",
+           "identifier": "note",
+           "visibilityRule": null
+          },
+          "fieldInstance": null
+         }
+        ]
+       }
+      ]
+     }
+    },
+    {
+     "id": "0M0000000000705AAA",
+     "developerName": "Lead_Record_Page",
+     "label": "Lead Record Page",
+     "type": "RecordPage",
+     "entity": "Lead",
+     "metadata": {
+      "sobjectType": "Lead",
+      "flexiPageRegions": [
+       {
+        "name": "main",
+        "type": "Region",
+        "itemInstances": [
+         {
+          "componentInstance": null,
+          "fieldInstance": {
+           "fieldInstanceProperties": [
+            {
+             "name": "uiBehavior",
+             "value": "required"
+            }
+           ],
+           "fieldItem": "Record.Industry",
+           "identifier": "RecordIndustryField",
+           "visibilityRule": null
+          }
+         },
+         {
+          "componentInstance": null,
+          "fieldInstance": {
+           "fieldInstanceProperties": [
+            {
+             "name": "uiBehavior",
+             "value": "required"
+            }
+           ],
+           "fieldItem": "Record.Company",
+           "identifier": "RecordCompanyField",
+           "visibilityRule": null
+          }
+         }
+        ]
+       }
+      ]
+     }
+    },
+    {
+     "id": "0M0000000000706AAA",
+     "developerName": "Sales_Home",
+     "label": "Sales Home",
+     "type": "HomePage",
+     "entity": null,
+     "metadata": {
+      "flexiPageRegions": [
+       {
+        "name": "main",
+        "type": "Region",
+        "itemInstances": [
+         {
+          "componentInstance": {
+           "componentInstanceProperties": [],
+           "componentName": "wave:waveDashboard",
+           "identifier": "dash",
+           "visibilityRule": null
+          },
+          "fieldInstance": null
+         }
+        ]
+       }
+      ]
+     }
+    },
+    {
+     "id": "0M0000000000707AAA",
+     "developerName": "Sales_UtilityBar",
+     "label": "Sales Utility Bar",
+     "type": "UtilityBar",
+     "entity": null,
+     "metadata": {
+      "flexiPageRegions": []
+     }
+    },
+    {
+     "id": "0M0000000000708AAA",
+     "developerName": "Widget_Record_Page",
+     "label": "Widget Record Page",
+     "type": "RecordPage",
+     "entity": "01I000000000701AAA",
+     "metadata": {
+      "flexiPageRegions": []
+     }
+    },
+    {
+     "id": "0M0000000000709AAA",
+     "developerName": "Hidden_Package_Page",
+     "label": "Hidden Package Page",
+     "type": "RecordPage",
+     "entity": "Account",
+     "unreadable": true
+    }
+   ]
+  },
+  "quickActions": {
+   "objects": [],
+   "actions": [
+    {
+     "id": "09D000000000701AAA",
+     "developerName": "NewAccount",
+     "label": "New Account",
+     "object": "Global",
+     "type": "Create",
+     "metadata": {
+      "targetObject": "Account",
+      "type": "Create",
+      "quickActionLayout": {
+       "layoutSectionStyle": "TwoColumnsLeftToRight",
+       "quickActionLayoutColumns": [
+        {
+         "quickActionLayoutItems": [
+          {
+           "field": "Name",
+           "uiBehavior": "Edit",
+           "emptySpace": false
+          },
+          {
+           "field": "Industry",
+           "uiBehavior": "Edit",
+           "emptySpace": false
+          },
+          {
+           "field": "Phone",
+           "uiBehavior": "Edit",
+           "emptySpace": false
+          }
+         ]
+        }
+       ]
+      }
+     }
+    },
+    {
+     "id": "09D000000000702AAA",
+     "developerName": "Set_Banking",
+     "label": "Set Banking",
+     "object": "Account",
+     "type": "Update",
+     "metadata": {
+      "type": "Update",
+      "quickActionLayout": {
+       "layoutSectionStyle": "TwoColumnsLeftToRight",
+       "quickActionLayoutColumns": [
+        {
+         "quickActionLayoutItems": [
+          {
+           "field": "Name",
+           "uiBehavior": "Edit",
+           "emptySpace": false
+          }
+         ]
+        }
+       ]
+      },
+      "fieldOverrides": [
+       {
+        "field": "Industry",
+        "formula": null,
+        "literalValue": "Banking"
+       }
+      ]
+     }
+    },
+    {
+     "id": "09D000000000703AAA",
+     "developerName": "New_Banker",
+     "label": "New Banker",
+     "object": "Account",
+     "type": "Create",
+     "metadata": {
+      "targetObject": "Contact",
+      "targetParentField": "AccountId",
+      "type": "Create",
+      "quickActionLayout": {
+       "layoutSectionStyle": "TwoColumnsLeftToRight",
+       "quickActionLayoutColumns": [
+        {
+         "quickActionLayoutItems": [
+          {
+           "field": "Name",
+           "uiBehavior": "Edit",
+           "emptySpace": false
+          },
+          {
+           "field": "Title",
+           "uiBehavior": "Edit",
+           "emptySpace": false
+          }
+         ]
+        }
+       ]
+      },
+      "fieldOverrides": [
+       {
+        "field": "Description",
+        "formula": "IF(ISPICKVAL(Account.Industry, \"Banking\"), \"Banker\", \"\")",
+        "literalValue": null
+       }
+      ]
+     }
+    },
+    {
+     "id": "09D000000000704AAA",
+     "developerName": "Update_Lead",
+     "label": "Update Lead",
+     "object": "Lead",
+     "type": "Update",
+     "metadata": {
+      "type": "Update",
+      "quickActionLayout": {
+       "layoutSectionStyle": "TwoColumnsLeftToRight",
+       "quickActionLayoutColumns": [
+        {
+         "quickActionLayoutItems": [
+          {
+           "field": "Status",
+           "uiBehavior": "Edit",
+           "emptySpace": false
+          },
+          {
+           "field": "Industry",
+           "uiBehavior": "Edit",
+           "emptySpace": false
+          }
+         ]
+        }
+       ]
+      }
+     }
+    },
+    {
+     "id": "09D000000000705AAA",
+     "developerName": "LogACall",
+     "label": "Log a Call",
+     "object": "Global",
+     "type": "LogACall",
+     "metadata": {
+      "type": "LogACall"
+     }
+    },
+    {
+     "id": "09D000000000706AAA",
+     "developerName": "Hidden_Action",
+     "label": "Hidden Action",
+     "object": "Account",
+     "type": "Update",
+     "unreadable": true
+    }
+   ]
   }
  },
  "dependencies": {

@@ -40,9 +40,11 @@
 import { normalizeReaderResult } from "./flow-usage-coverage.js";
 import { validationRulesReader, formulaFieldsReader } from "./flow-usage-formula-read.js";
 import { lookupFiltersReader, workflowRulesReader } from "./flow-usage-rules-read.js";
+import { pageLayoutsReader } from "./flow-usage-layouts-read.js";
+import { lightningPagesReader, quickActionsReader } from "./flow-usage-pages-read.js";
 
-/** Every registered place reader. Today: validation rules, formula fields, lookup filters and workflow rules for standard fields (#281). Issues #282 to #284 and #286 each add theirs. */
-export const READERS = [validationRulesReader, formulaFieldsReader, lookupFiltersReader, workflowRulesReader];
+/** Every registered place reader. Today: validation rules, formula fields, lookup filters and workflow rules (#281); page layouts, Lightning pages and quick actions (#282), all for standard fields. Issues #283, #284 and #286 each add theirs. */
+export const READERS = [validationRulesReader, formulaFieldsReader, lookupFiltersReader, workflowRulesReader, pageLayoutsReader, lightningPagesReader, quickActionsReader];
 
 /** Run every reader that applies to `target`, one after the other (so one failure never stops the rest).
  *  Returns [{place, result}] with each result in the normalised shape. Never throws. */
