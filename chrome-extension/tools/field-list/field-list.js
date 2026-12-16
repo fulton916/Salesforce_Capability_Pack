@@ -499,8 +499,8 @@ function drawValues() {
   const failed = res.state === "failed";
   $("#valueSummary").textContent = valueSummary(res, obj, field);
   $("#valueMulti").hidden = res.kind !== "multi" || res.state !== "ok";
-  $("#valueMulti").textContent = res.kind === "multi" ? `${multiNote(res)} ${VALUE_RULE_NOTE}` : "";
   const cost = readCost(res);
+  $("#valueMulti").textContent = res.kind === "multi" ? `${multiNote(res, canFindOutside(res, cost))} ${VALUE_RULE_NOTE}` : "";
   $("#valueOutside").hidden = !canFindOutside(res, cost) || (!!res.outside && res.outside.state !== "failed");
   $("#valueOutsideCost").textContent = costWords(field, cost);
   const notes = [...res.notes, ...outsideNotes(res)].map((n) => el("li", {}, n.text, n.raw ? el("details", { class: "tech" }, el("summary", { text: "Technical details" }), el("div", { text: n.raw })) : null));
@@ -545,7 +545,7 @@ async function runOutside() {
     });
     if (run !== state.countRun) return;
     res.outside = out;
-    $("#outsideProgress").textContent = out.stopped ? "Stopped. The values found come from the records read so far." : "";
+    $("#outsideProgress").textContent = out.stopped ? (out.read === 0 ? "Stopped before any record was read. Nothing was added." : "Stopped. The values found come from the records read so far.") : "";
     drawValues();
   } catch (e) {
     if (run !== state.countRun) return;
@@ -581,6 +581,7 @@ async function runValues() {
   $("#valueStop").disabled = false;
   drawChosen();
   $("#valueProgress").textContent = `Counting the records of ${obj.label}...`;
+  $("#outsideProgress").textContent = "";
   try {
     const res = await readValueCounts(state.api, obj, row, {
       control,
@@ -683,7 +684,7 @@ const DEMO_HINTS = [
   "Search for \"finance\" or \"Code\": the search looks in labels, API names, descriptions, help text and picklist values.",
   "Also pick \"Support Ticket\" (its descriptions cannot be read here, and the cells say so), \"Archive Entry\" (cannot be read at all, listed as failed) and \"Big Demo Object\" (522 fields).",
   "Pick Account, Case and Event Log, get the fields, then use \"Count how many records have a value\" for each object. Account shows every case, from all records to none, and Event Log times out (no field is shown as 0). Each question takes a moment, so you can press Stop.",
-  "Pick Account and get the fields, then under \"Count each value of a picklist\" choose Industry and press Count each value: one value is no longer active but holds records, and most records have no value. Choose Interests (multi-select) for a record counted under several values; Event Log's Channels times out and gives up. Invoice's Stage has no records.",
+  "Pick Account and get the fields, then under \"Count each value of a picklist\" choose Industry and press Count each value: one value is no longer active but holds records, and most records have no value. Choose Interests (multi-select) for a record counted under several values; Event Log's Channels times out and gives up. Invoice's Stage has no records. On Interests, press \"Find values outside the list\" and then Stop part way: the values found come from the records read so far and the file has no counts for them. The demo gives 10 records a request, so its number of requests differs from the \"up to 2,000\" on the cost line.",
   "Help text with commas, quotes and line breaks, and a note that starts with an equals sign, come out right in the CSV and in the Excel text.",
 ];
 
