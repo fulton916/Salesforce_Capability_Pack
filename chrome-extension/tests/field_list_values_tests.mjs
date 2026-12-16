@@ -11,9 +11,9 @@ import path from "node:path";
 import { SfApi } from "../shared/sfconn.js";
 import { buildRows, definitionsFrom, valueInfo } from "../tools/field-list/field-list-logic.js";
 import {
-  readValueCounts, readOutsideValues, readCost, readSoql, groupSoql, includesSoql, noValueSoql, outsideSoql, customFieldSoql, metadataSoql, MAX_GROUPS, LEFTOVER_MAX_SOQL, OUTSIDE_LABEL,
+  readValueCounts, readOutsideValues, readCost, readSoql, NEXT_PAGE, groupSoql, includesSoql, noValueSoql, outsideSoql, customFieldSoql, metadataSoql, MAX_GROUPS, LEFTOVER_MAX_SOQL, OUTSIDE_LABEL,
 } from "../tools/field-list/field-list-values-read.js";
-import { valueFields, valueTable, valueSummary, valuesCsv, valuesFileName, sortEntries, MULTI_NOTE, multiNote, outsideNotes, canFindOutside, costWords, shownEntries, INACTIVE_NOTE, OUTSIDE_NOTE, VALUE_COLUMNS } from "../tools/field-list/field-list-values-logic.js";
+import { valueFields, valueTable, valueSummary, valuesCsv, valuesFileName, sortEntries, MULTI_NOTE, multiNote, outsideNotes, canFindOutside, costWords, shownEntries, INACTIVE_NOTE, OUTSIDE_NOTE, outsideDoneNote, outsidePartialNote, VALUE_COLUMNS } from "../tools/field-list/field-list-values-logic.js";
 import { GIVE_UP_AFTER, readFields } from "../tools/field-list/field-list-read.js";
 import { demoFetch, DEMO_DELAY } from "../tools/field-list/field-list-demo.js";
 
@@ -558,6 +558,20 @@ export async function run(test) {
     assert.match(valuesCsv(res2, OBJ, { api: "Tags__c", label: "Tags" }), /may have changed while counting/);
   });
 
+  await test("outside row note after a partial read: stopped, gave up, N unknown; a failed read keeps the before-read note", async () => {
+    const res = await counted();
+    const out = res.outside = { state: "partial", stopped: false, read: 1200, expected: 5000 };
+    const row = () => valueTable(res).rows.find((r) => r.entry.status === "outside");
+    assert.match(row().note, /The read of the records gave up after the first 1,200 of 5,000 records, so only/);
+    assert.ok(!/not named here yet/.test(row().note));
+    assert.ok(valuesCsv(res, OBJ, { api: "Tags__c", label: "Tags" }).includes("gave up after the first 1,200 of 5,000 records"));
+    res.outside = { ...out, stopped: true, expected: null };
+    assert.match(row().note, /stopped after the first 1,200 records, so only/);
+    assert.ok(!/ of \d/.test(row().note.split(", so only")[0].replace("first 1,200", "")), "no 'of N' when N is unknown");
+    res.outside = { state: "failed", stopped: false, read: 0, expected: null };
+    assert.equal(row().note, OUTSIDE_NOTE);
+  });
+
   await test("outside values: a partial read is labelled as the first X of N records, never as a complete count, on the page and in the CSV", async () => {
     const res = await counted();
     const control = { cancel: false };
@@ -569,7 +583,11 @@ export async function run(test) {
     assert.match(zeta.note, /first 3 of 4 records only: not a complete count/);
     assert.match(outsideNotes(res)[0].text, /stopped after the first 3 of 4 records/);
     assert.match(outsideNotes(res)[0].text, /not complete/);
-    assert.match(t.rows.find((r) => r.entry.status === "outside").note, /known value and also an unknown one is counted only under the known value/, "the leftover row is not 'listed by name' after a partial read");
+    const outNote = t.rows.find((r) => r.entry.status === "outside").note;
+    assert.equal(outNote, outsidePartialNote(res.outside));
+    assert.match(outNote, /stopped after the first 3 of 4 records, so only the values found in those records are named in the rows above; a value held only by the other records is not named/);
+    assert.ok(!/not named here yet/.test(outNote), "the before-read text is gone after a partial read");
+    assert.ok(valuesCsv(res, OBJ, { api: "Tags__c", label: "Tags" }).includes("stopped after the first 3 of 4 records, so only the values found"), "same note in the CSV");
     assert.equal(shownEntries(res).find((e) => e.value === "Zeta").state, "partial");
     const line = valuesCsv(res, OBJ, { api: "Tags__c", label: "Tags" }).split("\r\n").find((l) => /,Zeta,Zeta,inactive,/.test(l));
     assert.match(line, /,Zeta,Zeta,inactive,,10,,/, "no number in the Records column");
@@ -615,9 +633,157 @@ export async function run(test) {
     assert.deepEqual(out.mismatch, [], "the demo's records agree with its counts");
     const log = { api: "Event_Log__c", label: "Event Log", queryable: true };
     const r2 = await readValueCounts(api, log, get("Event_Log__c", "Channels__c"));
-    assert.equal(canFindOutside(r2, readCost(r2)), true, "the button is offered even when the number is not known");
+    assert.equal(canFindOutside(r2, readCost(r2)), false, "nothing was counted (the object keeps timing out), so the button is not offered");
     const o2 = await readOutsideValues(api, log, get("Event_Log__c", "Channels__c"), r2);
     assert.equal(o2.state, "failed");
     assert.equal(o2.gaveUp.kind, "timeout");
+  });
+
+  // ---------- issue 288: leftovers of the value count ----------
+  const CSV = { api: "Tags__c", label: "Tags" };
+
+  await test("288 item 1: before a read the outside row, the page note and the CSV do not say the values are listed", async () => {
+    const res = await counted();
+    const note = valueTable(res).rows.find((r) => r.entry.status === "outside").note;
+    assert.equal(note, OUTSIDE_NOTE);
+    assert.doesNotMatch(note, /listed above/);
+    assert.match(note, /not named here yet/);
+    assert.match(note, /Find values outside the list/);
+    assert.match(multiNote(res), /"Alpha;Omega"\) is not named until you press "Find values outside the list"/);
+    assert.match(MULTI_NOTE, /not named until you press/);
+    const csv = valuesCsv(res, OBJ, CSV);
+    assert.doesNotMatch(csv, /listed above|are listed by name/);
+    assert.match(csv, /not named here yet/);
+  });
+
+  await test("288 note: the page note names the button only while it is offered", async () => {
+    const res = await counted();
+    assert.match(multiNote(res, true), /until you press "Find values outside the list"/);
+    const partial = { ...res, outside: { state: "partial", read: 40, expected: 87, stopped: true, extra: [], counts: {} } };
+    const p = multiNote(partial, false);
+    assert.doesNotMatch(p, /press/);
+    assert.match(p, /read from only those records|from only the first|first 40 of 87 records/);
+    assert.match(p, /only by the other records is not named/);
+    assert.doesNotMatch(multiNote({ ...partial, outside: { ...partial.outside, expected: null } }), /press| of null/);
+    const none = multiNote(res, false);
+    assert.doesNotMatch(none, /press|Find values outside the list/);
+    assert.match(none, /no value could be counted/);
+    assert.match(multiNote({ ...res, outside: { state: "complete", read: 3, expected: 3, extra: [], counts: {} } }, false), /read by name/);
+  });
+
+  await test("288 page: the outside progress line is not inside the hidden block, and a new count clears it", async () => {
+    const html = read("tools/field-list/field-list.html");
+    const start = html.indexOf('<div id="valueOutside"');
+    const end = html.search(/<\/div>\s*<p id="outsideProgress"/);
+    assert.ok(start > 0 && end > start, "outsideProgress follows the closed valueOutside block");
+    assert.doesNotMatch(html.slice(start, end), /outsideProgress/);
+    const js = read("tools/field-list/field-list.js");
+    const run = js.slice(js.indexOf("async function runValues"));
+    assert.match(run.slice(0, run.indexOf("try {")), /#outsideProgress"\)\.textContent = ""/);
+  });
+
+  await test("288 item 3: after a complete read the outside row says the read was done and from how many records, on the page and in the CSV", async () => {
+    const res = await counted();
+    res.outside = await readOutsideValues(fakeApi(() => rec(stored("Alpha;Retired", "Beta", "Omega"))), OBJ, rowOf(mField), res);
+    assert.equal(res.outside.state, "complete");
+    const note = valueTable(res).rows.find((r) => r.entry.status === "outside").note;
+    assert.equal(note, outsideDoneNote(res.outside));
+    assert.match(note, /read from all 3 records that have a value and are listed by name in the rows above/);
+    assert.doesNotMatch(note, /After "Find values outside the list"/);
+    assert.match(valuesCsv(res, OBJ, CSV), /read from all 3 records that have a value/);
+    assert.match(outsideDoneNote({ read: 1 }), /all 1 record that/);
+  });
+
+  await test("288 item 2: Stop before the first page gives no failure note, and the button stays offered; a real failure still has its note", async () => {
+    const res = await counted();
+    const control = { cancel: true };
+    const api = fakeApi(() => rec([]));
+    res.outside = await readOutsideValues(api, OBJ, rowOf(mField), res, { control });
+    assert.equal(api.log.length, 0, "nothing was read");
+    assert.deepEqual([res.outside.state, res.outside.stopped, res.outside.read], ["failed", true, 0]);
+    assert.deepEqual(outsideNotes(res), [], "no could-not-be-read note for a stop");
+    assert.doesNotMatch(valuesCsv(res, OBJ, CSV), /stored on the records could not be read/);
+    assert.equal(canFindOutside(res, readCost(res)), true);
+    const js = read("tools/field-list/field-list.js");
+    assert.match(js, /out\.read === 0 \? "Stopped before any record was read\. Nothing was added\."/);
+    assert.match(js, /\$\("#valueOutside"\)\.hidden = !canFindOutside\(res, cost\) \|\| \(!!res\.outside && res\.outside\.state !== "failed"\)/, "a failed or stopped read leaves the button offered");
+    const bad = await counted();
+    bad.outside = await readOutsideValues(fakeApi(() => err(400, "INVALID_FIELD", "No such column")), OBJ, rowOf(mField), bad);
+    assert.match(outsideNotes(bad)[0].text, /could not be read/);
+  });
+
+  await test("288 item 4: the button is hidden when no value was counted", async () => {
+    const res = await counted();
+    assert.equal(canFindOutside(res, readCost(res)), true);
+    const none = { ...res, entries: res.entries.map((e) => ({ ...e, state: "failed" })) };
+    assert.equal(canFindOutside(none, { n: null }), false, "every entry failed");
+    assert.equal(canFindOutside({ ...res, entries: res.entries.map((e) => ({ ...e, state: "stopped" })) }, { n: null }), false, "every entry stopped");
+    assert.equal(canFindOutside({ ...res, entries: res.entries.map((e) => ({ ...e, state: "notasked" })) }, { n: null }), false, "every entry not asked");
+    assert.equal(canFindOutside({ ...res, entries: res.entries.map((e, i) => ({ ...e, state: i === 0 ? "counted" : "failed" })) }, { n: null }), true, "one counted value is enough");
+  });
+
+  await test("288 item 5: only a plain next page of the org is followed, and never one used before", async () => {
+    assert.ok(NEXT_PAGE.test("/services/data/v66.0/query/01gABC123-2000"));
+    const cases = {
+      absolute: "https://evil.example/services/data/v66.0/query/01gABC-2000",
+      "other host, same path": "//evil.example/services/data/v66.0/query/01gABC-2000",
+      "other service": "/services/data/v66.0/sobjects/Account/describe/",
+      "with a query string": "/services/data/v66.0/query/01gABC-2000?q=SELECT+Id+FROM+User",
+      "with a path above": "/services/data/v66.0/query/../../../x",
+      number: 5, object: { a: 1 },
+    };
+    for (const [name, next] of Object.entries(cases)) {
+      const res = await counted();
+      const api = fakeApi(() => ({ totalSize: 4, done: false, nextRecordsUrl: next, records: stored("Alpha", "Zeta") }));
+      const out = await readOutsideValues(api, OBJ, rowOf(mField), res);
+      assert.equal(api.log.length, 1, `${name}: the address was not fetched`);
+      assert.deepEqual([out.state, out.read], ["partial", 2], name);
+      assert.match(out.problem, /does not follow, so the read stopped/, name);
+      assert.notEqual(out.state, "complete");
+      assert.match(outsideNotes(res.outside ? res : { ...res, outside: out })[0].text, /does not follow/);
+    }
+    const res = await counted();
+    const api0 = fakeApi(() => ({ totalSize: 4, done: false, nextRecordsUrl: "https://evil.example/x", records: [] }));
+    const o0 = await readOutsideValues(api0, OBJ, rowOf(mField), res);
+    assert.deepEqual([o0.state, api0.log.length, o0.raw], ["failed", 1, "https://evil.example/x"]);
+    // a repeated address: page 2 points at itself
+    let n = 0;
+    const api = fakeApi(() => { n++; return { totalSize: 9, done: false, nextRecordsUrl: "/services/data/v66.0/query/01gABC-2", records: stored("Alpha") }; });
+    const rep = await readOutsideValues(api, OBJ, rowOf(mField), res);
+    assert.equal(n, 2, "first page, then the address once; the repeat is not fetched");
+    assert.deepEqual([rep.state, rep.read], ["partial", 2]);
+    assert.match(rep.problem, /does not follow/);
+    // a good address is still followed
+    const ok = fakeApi((q, t, url) => (/01gABC-2$/.test(url) ? { totalSize: 3, done: true, records: stored("Beta") } : { totalSize: 3, done: false, nextRecordsUrl: "/services/data/v66.0/query/01gABC-2", records: stored("Alpha", "Alpha") }));
+    assert.equal((await readOutsideValues(ok, OBJ, rowOf(mField), res)).state, "complete");
+  });
+
+  await test("288 item 6: the demo answers the record read in pages of 10 with a next page address the reader follows; Stop part way gives a partial result", async () => {
+    const urls = [];
+    const api = new SfApi({ apiHost: "demo.invalid", sessionId: "demo", fetchImpl: (url, init) => { assert.ok(!init?.method); urls.push(url); return demoFetch(url); } });
+    const loaded = await readFields(api, [{ api: "Account", label: "Account" }]);
+    const row = loaded.rows.find((r) => r.object === "Account" && r.api === "Interests__c");
+    const acc = { api: "Account", label: "Account", queryable: true };
+    const res = await readValueCounts(api, acc, row);
+    urls.length = 0;
+    const seen = [];
+    const full = await readOutsideValues(api, acc, row, res, { onProgress: (p) => seen.push(p.read) });
+    assert.equal(urls.length, 9, "87 records in 9 pages of 10");
+    assert.deepEqual(seen, [10, 20, 30, 40, 50, 60, 70, 80, 87]);
+    assert.ok(urls.slice(1).every((u) => NEXT_PAGE.test(new URL(u).pathname)), urls.join("\n"));
+    assert.deepEqual([full.state, full.read], ["complete", 87]);
+    assert.deepEqual(full.extra, [{ value: "Croquet", n: 4 }]);
+    const control = { cancel: false };
+    const part = await readOutsideValues(api, acc, row, res, { control, onProgress: (p) => { if (p.read >= 30) control.cancel = true; } });
+    assert.deepEqual([part.state, part.stopped, part.read, part.expected], ["partial", true, 30, 87]);
+    res.outside = part;
+    const t = valueTable(res);
+    assert.ok(t.rows.some((r) => /^at least /.test(r.records)), "the page says at least N");
+    const csv = valuesCsv(res, acc, { api: "Interests__c", label: "Interests" });
+    assert.match(csv, /first 30 of 87 records/);
+    for (const r of t.rows.filter((x) => x.entry.state === "partial")) assert.match(csv, new RegExp(`,${r.stored},${r.stored},inactive,,\\d+,,`));
+    const js = read("tools/field-list/field-list.js");
+    assert.match(js, /press \\"Find values outside the list\\" and then Stop part way/);
+    assert.match(js, /10 records a request/);
   });
 }

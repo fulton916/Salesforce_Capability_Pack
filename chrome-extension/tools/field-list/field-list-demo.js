@@ -275,6 +275,8 @@ function interestRecords() {
   return rec;
 }
 const STORED = { "Account.Interests__c": interestRecords };
+export const DEMO_PAGE_SIZE = 10; // the demo gives this many records a page (a real org gives up to 2,000), so Stop can be tried part way
+const STORED_KEYS = Object.keys(STORED);
 
 /** The inactive values the fake Tooling API lists for a custom multi-select picklist. */
 const INACTIVE_META = { "Account.Interests__c": [{ label: "Polo", valueName: "Polo" }] };
@@ -288,16 +290,24 @@ function shareOf(obj, field, values, total) {
   return counts;
 }
 
+/** One page of a record read, with the address of the next one in the form Salesforce uses (`/services/data/vNN.N/query/<locator>`); the locator holds the field and the offset. */
+function page(all, key, from, ver) {
+  const records = all.slice(from, from + DEMO_PAGE_SIZE);
+  const end = from + DEMO_PAGE_SIZE;
+  if (key < 0 || end >= all.length) return reply(200, { totalSize: all.length, done: true, records });
+  return reply(200, { totalSize: all.length, done: false, nextRecordsUrl: `/services/data/v${ver}/query/01gDEMO${key}-${end}`, records });
+}
+
 /** The GROUP BY question, the multi-select questions and the Tooling questions; null for anything else. */
-async function valueAnswer(q, tooling) {
+async function valueAnswer(q, tooling, ver = "66.0", from = null) {
   await wait(DEMO_DELAY.ms);
   const rd = /^SELECT ([A-Za-z0-9_]+) FROM ([A-Za-z0-9_]+) WHERE \1 != null$/.exec(q); // "Find values outside the list": the field on every record that has a value
   if (rd) {
     const s0 = SPECIAL[rd[2]];
     if (s0?.countTimesOut) return fail(500, "Your query request was running for too long. (demo)", "QUERY_TIMEOUT");
     const list = STORED[`${rd[2]}.${rd[1]}`];
-    const records = list ? list().map((v) => ({ attributes: { type: rd[2] }, [rd[1]]: v })) : [];
-    return reply(200, { totalSize: records.length, done: true, records });
+    const all = list ? list().map((v) => ({ attributes: { type: rd[2] }, [rd[1]]: v })) : [];
+    return page(all, STORED_KEYS.indexOf(`${rd[2]}.${rd[1]}`), from || 0, ver);
   }
   let m = /^SELECT ([A-Za-z0-9_]+) v, toLabel\(\1\) l, COUNT\(Id\) c FROM ([A-Za-z0-9_]+) GROUP BY \1$/.exec(q);
   const multi = /^SELECT COUNT\(\) FROM ([A-Za-z0-9_]+) WHERE ([A-Za-z0-9_]+) (INCLUDES \('((?:[^'\\]|\\.)*)'\)|= null|!= null((?: AND \2 EXCLUDES \('(?:[^'\\]|\\.)*'\))+))$/.exec(q);
@@ -363,6 +373,13 @@ export function demoFetch(url) {
   const p = u.pathname.replace(/^\/sf(?=\/services\/)/, "");
   if (p === "/services/data/") return Promise.resolve(reply(200, [{ version: "66.0" }, { version: "67.0" }, { version: "68.0" }]));
   const rest = p.replace(/^\/services\/data\/v[\d.]+/, "");
+  const ver = (/^\/services\/data\/v([\d.]+)/.exec(p) || [])[1] || "66.0";
+  const next = /^\/query\/01gDEMO(\d+)-(\d+)$/.exec(rest); // the next page of a record read
+  if (next) {
+    const [obj, fld] = String(STORED_KEYS[Number(next[1])] || "").split(".");
+    if (!fld) return Promise.resolve(fail(404, "The query cursor is not valid. (demo)", "INVALID_QUERY_LOCATOR"));
+    return valueAnswer(`SELECT ${fld} FROM ${obj} WHERE ${fld} != null`, false, ver, Number(next[2]));
+  }
   if (rest === "/sobjects/") return Promise.resolve(reply(200, { sobjects: objectsList() }));
   let m = /^\/sobjects\/([^/]+)\/describe\/$/.exec(rest);
   if (m) {
@@ -378,7 +395,7 @@ export function demoFetch(url) {
   }
   if (rest === "/query/") {
     const q = decodeURIComponent(String(u.searchParams.get("q") || "").replace(/\+/g, " "));
-    if (/^SELECT .* (GROUP BY |INCLUDES |EXCLUDES )/.test(q) || /^SELECT [A-Za-z0-9_]+ FROM [A-Za-z0-9_]+ WHERE [A-Za-z0-9_]+ != null$/.test(q) || / WHERE [A-Za-z0-9_]+ = null$/.test(q)) return valueAnswer(q).then((r) => r || fail(400, "The demo does not answer this question.", "INVALID_QUERY"));
+    if (/^SELECT .* (GROUP BY |INCLUDES |EXCLUDES )/.test(q) || /^SELECT [A-Za-z0-9_]+ FROM [A-Za-z0-9_]+ WHERE [A-Za-z0-9_]+ != null$/.test(q) || / WHERE [A-Za-z0-9_]+ = null$/.test(q)) return valueAnswer(q, false, ver).then((r) => r || fail(400, "The demo does not answer this question.", "INVALID_QUERY"));
     if (/^SELECT COUNT/.test(q)) return countAnswer(q);
     const mm = /FROM FieldDefinition WHERE EntityDefinition\.QualifiedApiName = '([A-Za-z0-9_]+)'/.exec(q);
     if (!mm) return Promise.resolve(fail(400, "The demo answers only the field definition query.", "INVALID_QUERY"));

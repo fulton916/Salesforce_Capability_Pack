@@ -211,6 +211,8 @@ export async function readValueCounts(api, obj, row, { control = { cancel: false
 // (api.get on the first URL and then on each nextRecordsUrl, the same paging as api.query, but Stop can be checked before each page).
 
 export const PAGE_SIZE = 2000; // records Salesforce gives per page of a query answer
+// The only address a next page may have: the org's own query locator (the same rule the shared change code uses for its paging, kept here as a local copy).
+export const NEXT_PAGE = /^\/services\/data\/v\d{2}\.\d\/query\/[A-Za-z0-9-]+$/;
 export const readSoql = (o, f) => `SELECT ${f} FROM ${o} WHERE ${f} != null`;
 
 /** How many records the read would cover and how many requests it would take, from the counts already made: `{n, pages}`; `n` is null when it is not known. */
@@ -237,7 +239,9 @@ export async function readOutsideValues(api, obj, row, res, { control = { cancel
   let url = `/services/data/v${api.apiVersion}/query/?q=${encodeURIComponent(readSoql(obj.api, row.api))}`;
   let wide = 0;
   let last = null;
+  let badNext = false;
   let finished = false;
+  const used = new Set();
   while (true) {
     if (control.cancel) { out.stopped = true; break; }
     let page;
@@ -263,10 +267,18 @@ export async function readOutsideValues(api, obj, row, res, { control = { cancel
     onProgress({ read: out.read, total: out.expected, stage: "read" });
     if (page.done !== false && !page.nextRecordsUrl) { finished = true; break; }
     if (!page.nextRecordsUrl) break;
-    url = page.nextRecordsUrl;
+    const next = page.nextRecordsUrl;
+    if (typeof next !== "string" || !NEXT_PAGE.test(next) || used.has(next)) {
+      out.problem = "Salesforce gave an address for the next page that this page does not follow, so the read stopped.";
+      out.raw = typeof next === "string" ? next : `(${typeof next})`;
+      badNext = true;
+      break;
+    }
+    used.add(next);
+    url = next;
   }
   out.state = finished ? "complete" : out.read > 0 ? "partial" : "failed";
-  if (!finished && last && !out.stopped) { out.problem = last.message; out.raw = last.raw; }
+  if (!finished && last && !out.stopped && !badNext) { out.problem = last.message; out.raw = last.raw; }
   if (out.state === "failed" && !out.problem) out.problem = out.stopped ? "Stopped before any record was read." : "No record could be read.";
   out.counts = [...counts].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
   const known = new Map(res.entries.filter((e) => e.status === "active" || e.status === "inactive").map((e) => [e.value, e]));
