@@ -207,7 +207,8 @@ async function loadDemo({ auto = false } = {}) {
   if (!auto) return;
   // ?demo=1 opens on the comparison; ?demo=1&one=1 opens on the first one alone (clear the second box to get there by hand).
   for (const side of DEMO_ONE ? ["a"] : ["a", "b"]) pick(side, state.psgs[side === "a" ? 0 : 1], { quiet: true });
-  await runCompare();
+  state.noScroll = true; // the demo opens at the top, with the pickers in view
+  try { await runCompare(); } finally { state.noScroll = false; }
 }
 
 // ---------- group search box (one input, list opens under it) ----------
@@ -308,6 +309,7 @@ function clearResults() {
   $("#oneHero").replaceChildren();
   $("#onePowerList").replaceChildren();
   $("#oneGivesTable").replaceChildren();
+  if (DEMO) drawDemoHints(); // the hints name what is on screen: with the results gone there is no "Show more"
 }
 
 /** Run `change` on one side; clear the results if it really changed that side. */
@@ -403,14 +405,26 @@ function updateCompareButton() {
   $("#removeB").textContent = `Remove ${W().one} B`;
 }
 
+/** Scroll to the result (not for the demo's own opening compare) and refresh the demo hints, which depend on what the result shows. */
+function afterRender() {
+  if (DEMO) drawDemoHints();
+  if (!state.noScroll) $("#results").scrollIntoView({ behavior: "smooth", block: "start" });
+}
+
 /** The demo help: every line says what this demo's data really does, in the words of the kind on show. */
 function drawDemoHints() {
   const w = W();
+  const shownMore = $$("button.more-risks").some((b) => !b.closest("[hidden]"));
+  const heading = hasResult() && isOne() ? T().onePowerTitle : T().riskTitle;
   const hints = [
     `Click "Remove ${w.one} B" (or empty box B) to see ${w.one} A on its own.`,
     `Click a box in "${T().extraTitle}" to see the list behind it.`,
     "Switch the tabs under the results to see each kind of access, and use \"Powerful only\" to narrow a list.",
-    `Open the items under "${T().riskTitle}"; \"Show more\" lists the rest.`,
+    // "Show more" is only said when such a button is really shown (a side has more than RISKS_SHOWN powerful items,
+    // and the button is not inside a hidden part). The heading is the one of the view on screen.
+    shownMore
+      ? `Open the items under "${heading}"; "Show more" lists the rest.`
+      : `Open the items under "${heading}".`,
     "Pick another kind at the top (permission sets or profiles), then choose from its sample list.",
   ];
   $("#demoHints").replaceChildren(...hints.map((h) => el("li", { text: h })));
@@ -659,7 +673,7 @@ function renderResult() {
 
   renderTabs();
   renderTable();
-  $("#results").scrollIntoView({ behavior: "smooth", block: "start" });
+  afterRender();
 }
 
 /** "What each group has extra": Area | first group | second group. Each side's box opens that list, filtered to exactly those rows. */
@@ -902,7 +916,7 @@ function renderOne() {
   $("#notes").replaceChildren(...notes.map((n) => el("li", { class: n.level, text: n.text })));
   renderTabs();
   renderTable();
-  $("#results").scrollIntoView({ behavior: "smooth", block: "start" });
+  afterRender();
 }
 
 /** "Compare with another group": focus goes to the box that is still empty (the second box), or to its saved file when there is no org. */

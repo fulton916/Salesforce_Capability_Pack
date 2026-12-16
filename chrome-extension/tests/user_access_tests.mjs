@@ -463,7 +463,8 @@ export async function run(test) {
     assert.match(js, /"Choose a user first\."/);
     assert.match(js, /"Choose the other org first\."/);
     assert.match(js, /"Choose from the list, not typed text\."/, "typed text that is not a picked user disables the button with a reason");
-    assert.match(js, /onDirty: \(\) => syncView\(\)/);
+    assert.match(js, /onDirty: \(\) => \{[^}]*if \(emptiedChoice\(side\)\) removeSide\(side\);[^}]*syncView\(\);/, "an emptied box clears its side at once (not 'typed text')");
+    assert.match(js, /const emptiedChoice = \(side\) => !!combos\[side\] && !!combos\[side\]\.chosen && combos\[side\]\.input\.value\.trim\(\) === ""/, "empty or spaces-only counts as emptied");
     assert.match(js, /\$\("#results"\)\.hidden = !a \|\| anyDirty\(\)/, "a typed-over box hides the shown result");
     assert.ok(!/showOrg\(\$|function showOrg\(o, host, via\)/.test(js) && js.includes("showDemoOrg"), "uses the shared org line");
     assert.ok(!/combos\.[ab]\.input\.focus\(\)|\$\("#input-a"\)\.focus/.test(js), "page focus never opens a list");

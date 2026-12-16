@@ -161,7 +161,11 @@ function setupCombo(side) {
     text: (u) => u.name,
     onPick: (u) => pick(side, u),
     onClear: () => removeSide(side),
-    onDirty: () => syncView(),
+    onDirty: () => {
+      // An emptied box is "not chosen", not "typed text": clear the side at once (same as leaving the emptied box).
+      if (emptiedChoice(side)) removeSide(side);
+      syncView();
+    },
     onError: (e) => {
       const plain = plainError(e, "The search did not work. If you have been away a while, reload the Salesforce tab and try again.");
       showError(plain, rawOf(e));
@@ -242,6 +246,9 @@ function runReason() {
   if (state.cross.on && !state.sides.b.user) return otherPersonReason(state.orgA, state.cross.chosen); // typed text is only a search start
   return "";
 }
+
+/** A user was chosen in this box and the box is now empty (or only spaces). */
+const emptiedChoice = (side) => !!combos[side] && !!combos[side].chosen && combos[side].input.value.trim() === "";
 
 /** A box holds typed text that is not its chosen user. */
 const anyDirty = () => !!combos.a && !!combos.b && (combos.a.isDirty() || combos.b.isDirty());
