@@ -64,7 +64,7 @@ the same change.
 ### Document the new shared helpers (#246)
 - Date: 2026-12-15
 - File(s): chrome-extension/docs/tools/files.md
-- Change: add `shared/org-line.js` (`orgKind`, `describeOrgLine`, `showOrg`, `showDemoOrg`, `DEMO_TEXT`), `shared/button-reason.js` (`setDisabledReason`), and the new `combo.js` parts (`openOnFocus` default false, `focusQuietly`, `emptyHint`, `emptyBlank`, `renderUser`, `USER_NOT_FOUND`) to the shared/ list.
+- Change: add `shared/org-line.js` (`orgKind`, `describeOrgLine`, `showOrg`, `showDemoOrg`, `DEMO_TEXT`), `shared/button-reason.js` (`setDisabledReason`), and the new `combo.js` parts (`openOnFocus` default false, `focusQuietly`, `emptyHint`, `emptyBlank`, `renderUser`, `USER_NOT_FOUND`, and `afterPress` from #279: runs a box's blur work after a held mouse button is released) to the shared/ list.
 - Deferred because: docs are out of #246's scope.
 - Belongs to: the first page issue that adopts them, or a tiny docs PR after #246 merges
 - Added by: #246 project manager

@@ -244,4 +244,123 @@ export async function run(test) {
     }
     assert.ok(!/--eac-field-edge/.test(read("tools/eac/eac.css")), "the EAC page has no local field edge");
   });
+  // ---------- afterPress: the box's blur work waits while a mouse button is held (#279) ----------
+  const fakeWin = () => {
+    const on = {};
+    const w = {
+      on,
+      addEventListener(t, f, cap) { (on[t] ||= []).push({ f, cap }); },
+      // Window capture listeners run first, then the target's own listener (the clicked button's handler).
+      // The event's target is the window itself, as for a real window event.
+      send(t, target) { for (const l of on[t] || []) if (l.cap) l.f({ type: t, target: w }); target?.(); },
+      // An event on an element (for example a search box's blur) also passes through the window's capture listeners, with the element as target.
+      sendFromElement(t, element, own) { for (const l of on[t] || []) if (l.cap) l.f({ type: t, target: element }); own?.(); },
+    };
+    return w;
+  };
+  const withWindow = async (fn) => {
+    const had = globalThis.window;
+    const w = fakeWin();
+    globalThis.window = w;
+    afterPress(() => {}); // installs the listeners on this window (on a page they are installed when combo.js loads)
+    try { await fn(w); } finally { if (had === undefined) delete globalThis.window; else globalThis.window = had; }
+  };
+  const { afterPress } = await import("../shared/combo.js");
+
+  await test("afterPress: no pointer down runs now (keyboard blur), and importing combo.js without a window is fine", async () => {
+    await withWindow(() => { let n = 0; afterPress(() => n++); assert.equal(n, 1); });
+  });
+
+  await test("afterPress: pointer held, the work waits, then runs once at the click, before the clicked button's handler", async () => {
+    await withWindow(async (w) => {
+      const order = [];
+      w.send("pointerdown");
+      afterPress(() => order.push("leave"));
+      assert.deepEqual(order, [], "not while the button is held");
+      w.send("pointerup");
+      w.send("click", () => order.push("button"));
+      assert.deepEqual(order, ["leave", "button"]);
+      await new Promise((r) => setTimeout(r, 5)); // the pointerup fallback must not run it a second time
+      assert.deepEqual(order, ["leave", "button"]);
+    });
+  });
+
+  await test("afterPress: release with no click runs it once just after pointerup; pointercancel does too", async () => {
+    await withWindow(async (w) => {
+      let n = 0;
+      w.send("pointerdown"); afterPress(() => n++);
+      w.send("pointerup");
+      assert.equal(n, 0);
+      await new Promise((r) => setTimeout(r, 5));
+      assert.equal(n, 1);
+      w.send("pointerdown"); afterPress(() => n++);
+      w.send("pointercancel");
+      await new Promise((r) => setTimeout(r, 5));
+      assert.equal(n, 2);
+      w.send("click"); await new Promise((r) => setTimeout(r, 5));
+      assert.equal(n, 2, "never twice");
+      afterPress(() => n++); assert.equal(n, 3, "after the press ends it runs at once again");
+    });
+  });
+
+  await test("afterPress: the window losing focus while a button is held runs it once and ends the press", async () => {
+    await withWindow(async (w) => {
+      let n = 0;
+      w.send("pointerdown"); afterPress(() => n++);
+      assert.equal(n, 0, "deferred while held");
+      w.send("blur");
+      await new Promise((r) => setTimeout(r, 5));
+      assert.equal(n, 1);
+      w.send("blur"); await new Promise((r) => setTimeout(r, 5));
+      assert.equal(n, 1, "never twice");
+      afterPress(() => n++); assert.equal(n, 2, "pointer no longer counted as down: runs at once");
+    });
+  });
+
+  await test("afterPress: an element's blur (the search box, seen by the window's capture listener) does not end the press", async () => {
+    await withWindow(async (w) => {
+      let n = 0;
+      const box = { tag: "input" };
+      w.send("pointerdown");
+      w.sendFromElement("blur", box, () => afterPress(() => n++)); // window sees the box's blur first, then the box's own handler runs
+      assert.equal(n, 0, "still deferred: the page did not lose focus");
+      w.send("click");
+      assert.equal(n, 1, "runs at the click");
+      await new Promise((r) => setTimeout(r, 5));
+      assert.equal(n, 1, "never twice");
+    });
+  });
+
+  await test("combo: leaving the box with a mouse button held waits for the click, so the list does not close under the button", async () => {
+    await withPage(async () => {
+      await withWindow(async (w) => {
+        const { c, input, list } = mkCombo({});
+        c.set({ label: "Ann" }); input.value = ""; c.open();
+        assert.equal(list.hidden, false);
+        w.send("pointerdown");
+        input.fire("blur");
+        assert.equal(list.hidden, false, "list stays between mousedown and mouseup");
+        assert.ok(c.chosen);
+        w.send("click", () => { assert.equal(list.hidden, true); assert.equal(c.chosen, null, "emptied box is cleared before the button's handler"); });
+      });
+    });
+  });
+
+  await test("the four pages with their own picker code run their blur work through afterPress", async () => {
+    const { readFileSync } = await import("node:fs");
+    const { join, dirname } = await import("node:path");
+    const { fileURLToPath } = await import("node:url");
+    const root = join(dirname(fileURLToPath(import.meta.url)), "..");
+    for (const [f, re] of [
+      ["tools/compare-groups/compare-groups.js", /input\.addEventListener\("blur", \(\) => afterPress\(/],
+      ["tools/query/query.js", /qBox\.addEventListener\("blur", \(\) => afterPress\(/],
+      ["tools/hierarchy/hierarchy.js", /input\.addEventListener\("blur", \(\) => afterPress\(/],
+      ["tools/flow-usage/flow-usage.js", /input\.addEventListener\("blur", \(\) => afterPress\(/],
+    ]) {
+      const src = readFileSync(join(root, f), "utf8");
+      assert.ok(re.test(src), `${f}: blur uses afterPress`);
+      assert.ok(/import \{ afterPress \} from "..\/..\/shared\/combo\.js"/.test(src), `${f}: imports afterPress`);
+    }
+    assert.ok(/addEventListener\("blur", \(\) => afterPress\(leave\)\)/.test(readFileSync(join(root, "shared/combo.js"), "utf8")), "makeCombo blur uses afterPress");
+  });
 }

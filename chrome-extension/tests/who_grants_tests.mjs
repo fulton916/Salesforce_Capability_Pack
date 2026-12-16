@@ -814,7 +814,7 @@ export async function run(test) {
     assert.ok(js.includes("setupUrl(LINK_HOST"), "the address comes from the pure function");
     assert.ok(/else if \(anyDirty\(\)\) reason = /.test(js) && /setDisabledReason\(find, reason\)/.test(js), "Find is disabled (with a reason) while a box is typed over");
     assert.ok(/\$\("#results"\)\.hidden = !state\.facts \|\| anyDirty\(\)/.test(js));
-    assert.ok(/addEventListener\("blur", leave\)/.test(js) && /e\.key === "Escape"\) leave\(\)/.test(js));
+    assert.ok(/addEventListener\("blur", \(\) => afterPress\(leave\)\)/.test(js) && /e\.key === "Escape"\) leave\(\)/.test(js));
     const leave = js.slice(js.indexOf("function leave()"), js.indexOf("c.open = "));
     assert.ok(/onClear\?\.\(\)/.test(leave) && !/run\(|readGrants|clearResult/.test(leave), "leaving does not read again; only an emptied box clears the choice");
     const sync = js.slice(js.indexOf("function syncView()"), js.indexOf("// ---------- the answer"));

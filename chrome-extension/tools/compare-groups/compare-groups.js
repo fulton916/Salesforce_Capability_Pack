@@ -6,6 +6,7 @@ import { readOrg } from "../../shared/sfread.js";
 import { listKind, takeSnapshot, takeKindSnapshot, validateSnapshot } from "./compare-groups-read.js";
 import { kindOf, kindWords, isGroupKind, pageTexts, decorateList } from "./compare-groups-kinds.js";
 import { toCsv } from "../../shared/csv.js";
+import { afterPress } from "../../shared/combo.js";
 import { compareSnapshots, toRows, shownRows, showCounts, narrowOptions, narrowKind, tabCount, showLabel, areaSummary, powerfulAccess, extraOf, cellInfo, mutedIntro, reportModel, summaryInfo, statusText, groupStatus, tabDiffText, changeClearsResults, pickChanged, sameGroupOnBothSides, isHiddenPick, isTypedNotPicked, TYPED_NOT_PICKED_REASON, sideNames, connectFailureText, SECTION_TITLES, sectionHelp, areasOf, FLAG_LABELS, HIGH_RISK_DOES, NARROW_WORDS, SHOW_MODES, PART_SETS, PART_SETS_HELP, PART_MUTED } from "./compare-groups-logic.js";
 import { oneGroup, oneSentence, oneAreaSummary, onePowerful, oneShownRows, oneNarrowOptions, oneFromOptions, oneFromName, oneTabCount, oneToRows, oneReportModel, oneUsers, oneSets, oneAreasOf, ONE_TITLES, ONE_HELP, TABS_GIVEN, TABS_HIDDEN } from "./compare-groups-one-logic.js";
 import { sourcesState, sourcesGapLine } from "./compare-groups-sources.js";
@@ -260,7 +261,7 @@ function setupCombo(side) {
     if (isTyped(side) && hasResult()) clearResults();
     updateCompareButton();
   });
-  input.addEventListener("blur", () => {
+  input.addEventListener("blur", () => afterPress(() => {
     c.close();
     queueMicrotask(updateCompareButton); // after the name is put back below
     // Emptying the box and leaving it takes the pick away (so the second group can be left out again).
@@ -268,7 +269,7 @@ function setupCombo(side) {
     // Leaving the box with other text, without picking, puts the chosen group's name back.
     const chosen = state.sides[side].psgId ? { label: state.sides[side].label } : null;
     input.value = chosen ? chosen.label : "";
-  });
+  }));
   input.addEventListener("keydown", (e) => {
     if (list.hidden && (e.key === "ArrowDown" || e.key === "ArrowUp")) { c.open(); e.preventDefault(); return; }
     if (e.key === "ArrowDown") { highlight(side, Math.min(c.active + 1, c.items.length - 1)); e.preventDefault(); }
