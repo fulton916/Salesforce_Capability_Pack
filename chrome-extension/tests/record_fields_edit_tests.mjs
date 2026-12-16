@@ -16,11 +16,13 @@ import { createFakeOrg } from "../dev/fake-org.js";
 import { readRecord } from "../tools/record-fields/record-fields-read.js";
 import { buildRows } from "../tools/record-fields/record-fields-logic.js";
 import { makeDemoFetch, IDS } from "../tools/record-fields/record-fields-demo.js";
-import { readPicklistUi, readLookup } from "../tools/record-fields/record-fields-edit-read.js";
+import { readPicklistUi, readLookup } from "../shared/field-edit-read.js";
 import {
   whyNotEditable, inputKind, compoundParents, readInput, readNumber, initialInput, wallToInstant, instantToWall, zoneLabel, picklistChoices, dependentWarnings, recordTypeFor,
-  changedSinceRead, changedSinceText, afterSave, refusalWords, lookupObjectOk, pendingLine, numberHint, sentFromPlan, ALTERED_NOTE,
-  longTextCount, timeText, labelsWithNames, TRIM_NOTE, statusAfterSwitchOff, SWITCHED_OFF_NOTE, SWITCHED_OFF_SAVING_NOTE, OFF_AFTER_SAVE_NOTE, OFF_NOTES,
+  changedSinceRead, changedSinceText, refusalWords, lookupObjectOk, numberHint, longTextCount, timeText, TRIM_NOTE,
+} from "../shared/field-edit-logic.js";
+import {
+  afterSave, pendingLine, sentFromPlan, ALTERED_NOTE, labelsWithNames, statusAfterSwitchOff, SWITCHED_OFF_NOTE, SWITCHED_OFF_SAVING_NOTE, OFF_AFTER_SAVE_NOTE, OFF_NOTES,
 } from "../tools/record-fields/record-fields-edit-logic.js";
 import { createEditor } from "../tools/record-fields/record-fields-edit.js";
 
@@ -303,7 +305,7 @@ export async function run(test) {
     assert.deepEqual(statusAfterSwitchOff(["Not saved. Your changes are kept below: correct them and review again."], "Not saved. Your changes are kept below: correct them and review again."), ["Not saved.", SWITCHED_OFF_NOTE]);
     assert.deepEqual(statusAfterSwitchOff(["The record was read again while the preview was being made."], saved), [SWITCHED_OFF_NOTE], "anything that is not a save result is replaced");
     assert.deepEqual(statusAfterSwitchOff([], ""), [SWITCHED_OFF_NOTE]);
-    for (const f of ["tools/record-fields/record-fields-edit-logic.js", "tools/record-fields/record-fields-edit-read.js", "tools/record-fields/record-fields-edit.js", "tools/record-fields/record-fields.js"]) assert.ok(!/(a|an) \$\{/.test(code(read(ext(f)))), `${f}: no "a/an" in front of a label`);
+    for (const f of ["tools/record-fields/record-fields-edit-logic.js", "shared/field-edit-logic.js", "shared/field-edit-read.js", "tools/record-fields/record-fields-edit.js", "tools/record-fields/record-fields.js"]) assert.ok(!/(a|an) \$\{/.test(code(read(ext(f)))), `${f}: no "a/an" in front of a label`);
   });
 
   await test("record-fields edit: the focus goes only to a target that can take it, after the last redraw", () => {
@@ -531,19 +533,21 @@ export async function run(test) {
       if (name !== "record-fields-edit.js") assert.ok(!/planUpdate|mountChangePanel/.test(s), `${name} plans or shows a change`);
       assert.ok(!/planCreate|savePlan|NAMED_ACTIONS/.test(s), `${name} creates or saves on its own`);
     }
-    for (const name of ["record-fields-read.js", "record-fields-edit-read.js", "record-fields-edit-logic.js"]) {
-      const s = code(read(path.join(dir, name)));
+    for (const name of ["tools/record-fields/record-fields-read.js", "tools/record-fields/record-fields-edit-logic.js", "shared/field-edit-read.js", "shared/field-edit-logic.js"]) {
+      const s = code(read(ext(name)));
       assert.ok(!/method\s*:|\.(post|patch|put|delete)\(|\bsend\(|fetch\(/.test(s), `${name} is not GET only`);
-      assert.ok(!/org-write|change-panel/.test(name === "record-fields-edit-logic.js" ? s.replace('import { sameValue } from "../../shared/org-write.js";', "") : s), `${name} imports the writer or the panel (the logic only borrows sameValue)`);
+      const borrowed = name === "tools/record-fields/record-fields-edit-logic.js" ? 'import { sameValue } from "../../shared/org-write.js";' : name === "shared/field-edit-logic.js" ? 'import { sameValue } from "./org-write.js";' : "";
+      assert.ok(!/org-write|change-panel/.test(borrowed ? s.replace(borrowed, "") : s), `${name} imports the writer or the panel (the logic only borrows sameValue)`);
     }
   });
 
   await test("record-fields edit: the new files are plain: copyright first, org text never as HTML, no storage, no remote code, no import from another tool or dev/", () => {
-    for (const name of ["record-fields-edit.js", "record-fields-edit-logic.js", "record-fields-edit-read.js", "record-fields-demo.js"]) {
-      const s = read(ext("tools/record-fields", name));
+    for (const name of ["tools/record-fields/record-fields-edit.js", "tools/record-fields/record-fields-edit-logic.js", "shared/field-edit-read.js", "shared/field-edit-logic.js", "tools/record-fields/record-fields-demo.js"]) {
+      const s = read(ext(name));
       assert.ok(s.startsWith("// Copyright (c) 2026 Sean R Fulton"), name);
       for (const bad of ["innerHTML", "insertAdjacentHTML", "outerHTML", "eval(", "new Function", "localStorage", "chrome.storage", "sessionStorage", "document.write", "useDevStorage", "dev-changes"]) assert.ok(!s.includes(bad), `${name} uses ${bad}`);
       assert.ok(!/from\s+["'][^"']*\/dev\//.test(s) && !/from\s+["']\.\.\/(?!\.\.\/shared\/)[a-z-]+\//.test(s), `${name} imports from dev/ or another tool`);
+      if (name.startsWith("shared/")) assert.ok(!/from\s+["'](\.\.\/)+tools\//.test(s), `${name} imports from a tool`);
     }
     assert.ok(read(ext("dev/dev-changes.js")).startsWith("// Copyright (c) 2026 Sean R Fulton"));
   });

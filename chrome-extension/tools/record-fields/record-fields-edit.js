@@ -3,17 +3,20 @@
 
 // "All fields of this record", changing a value. The only file of this tool that sends anything (through planUpdate and the shared panel,
 // both in shared/): everything else here is the page. Works only while "Allow changes to Salesforce" is on and the object may be changed
-// (canChangeObject); with the switch off nothing here draws anything. The rules are in record-fields-edit-logic.js, the reads in -edit-read.js.
+// (canChangeObject); with the switch off nothing here draws anything. The rules and the reads are in shared/field-edit-logic.js and shared/field-edit-read.js; the page wording is in record-fields-edit-logic.js.
 // Org text goes onto the page with textContent only. Nothing is stored: pending changes live in this page until saved, undone or closed.
 import { readAllowChanges, watchAllowChanges } from "../../shared/menu-settings.js";
 import { canChangeObject, planUpdate, sameValue, WriteError } from "../../shared/org-write.js";
 import { mountChangePanel, clipPair } from "../../shared/change-panel.js";
 import { formatValue, EMPTY_WORD } from "./record-fields-logic.js";
 import {
-  whyNotEditable, compoundParents, inputKind, readInput, initialInput, longTextCount, numberHint, picklistChoices, recordTypeFor, dependentWarnings, pendingLine, changedSinceRead, changedSinceText,
-  afterSave, refusalWords, wallToInstant, zoneLabel, browserZone, DESCRIBE_NOTE, SWITCHED_OFF_NOTE, SWITCHED_OFF_SAVING_NOTE, NOT_SENT_OFF_NOTE, OFF_AFTER_SAVE_NOTE, SAVED_READING_NOTE, REREAD_NOTE, OFF_NOTES, ALTERED_NOTE, SAVED_NOT_READ_NOTE, statusAfterSwitchOff, sentFromPlan, timeText, labelsWithNames,
+  whyNotEditable, compoundParents, inputKind, readInput, initialInput, longTextCount, numberHint, picklistChoices, recordTypeFor, dependentWarnings, changedSinceRead, changedSinceText,
+  refusalWords, wallToInstant, zoneLabel, browserZone, DESCRIBE_NOTE, timeText,
+} from "../../shared/field-edit-logic.js";
+import {
+  pendingLine, afterSave, SWITCHED_OFF_NOTE, SWITCHED_OFF_SAVING_NOTE, NOT_SENT_OFF_NOTE, OFF_AFTER_SAVE_NOTE, SAVED_READING_NOTE, REREAD_NOTE, OFF_NOTES, ALTERED_NOTE, SAVED_NOT_READ_NOTE, statusAfterSwitchOff, sentFromPlan, labelsWithNames,
 } from "./record-fields-edit-logic.js";
-import { readPicklistUi, readLookup } from "./record-fields-edit-read.js";
+import { readPicklistUi, readLookup } from "../../shared/field-edit-read.js";
 
 export const HELP = "To change a value, press Change on its row, then add it to your changes. Nothing is sent until you review the changes and confirm.";
 const FOOTER_ON = "Changing values is turned on in Settings. This page only changes a value after you review it and confirm; nothing about the record is kept here.";

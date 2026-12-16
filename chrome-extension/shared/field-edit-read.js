@@ -1,13 +1,12 @@
 // Copyright (c) 2026 Sean R Fulton. All rights reserved. No permission is granted to use, copy, modify,
 // or distribute this software without written permission.
 
-// "All fields of this record", changing a value: the two reads the editing needs. GET only, through SfApi. Nothing is sent from here.
+// The two reads that changing a value needs ("All fields of this record" and the related-list editor). GET only, through SfApi. Nothing is sent from here.
 //   - the values a picklist may take for the record's record type (UI API, GET)
 //   - the record a pasted Id or address stands for, for a lookup (a query, never a record GET, which would change "Recently viewed")
-import { soqlString } from "../../shared/sfconn.js";
-import { looksLikeId } from "../../shared/recordid.js";
-import { NAME_RE, parseInput } from "./record-fields-logic.js";
-import { lookupObjectOk } from "./record-fields-edit-logic.js";
+import { soqlString } from "./sfconn.js";
+import { looksLikeId } from "./recordid.js";
+import { NAME_RE, parseInput, lookupObjectOk } from "./field-edit-logic.js";
 
 /** What the UI API says a picklist may take for a record type: {values: [{label, value, validFor}], controllerValues} or null when it cannot be read. */
 export async function readPicklistUi(api, object, recordTypeId, field) {
