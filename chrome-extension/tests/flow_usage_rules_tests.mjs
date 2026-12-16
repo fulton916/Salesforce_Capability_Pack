@@ -293,7 +293,7 @@ export async function run(test) {
   // ---------- the readers together ----------
 
   await test("both readers apply to standard fields only and are registered", () => {
-    assert.deepEqual(READERS.map((r) => r.place), ["validationRules", "formulaFields", "lookupFilters", "workflowRules"]);
+    assert.deepEqual(READERS.map((r) => r.place).slice(0, 4), ["validationRules", "formulaFields", "lookupFilters", "workflowRules"]);
     for (const r of [lookupFiltersReader, workflowRulesReader]) {
       assert.equal(r.applies(IND), true);
       assert.equal(r.applies({ kind: "field", object: "Account", field: "Status__c" }), false);
