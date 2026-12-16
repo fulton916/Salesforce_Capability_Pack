@@ -76,6 +76,41 @@
           <ul id="countProblemList"></ul>
         </div>
         <ul class="countlines" id="countLines"></ul>
+
+        <div class="valuebox" id="valueBox">
+          <h3 class="step2">Count each value of a picklist</h3>
+          <p class="hint">For one picklist or multi-select picklist field of the object above, see how many records hold each value, the records with no value, and the values that are no longer active but still hold data. Nothing is counted until you press the button.</p>
+          <div class="countrow">
+            <div class="field">
+              <label class="pick-label" for="valueField">Picklist field</label>
+              <select id="valueField"></select>
+            </div>
+            <button id="valueBtn" type="button" class="primary">Count each value</button>
+            <button id="valueStop" type="button" hidden>Stop</button>
+          </div>
+          <p id="valueProgress" role="status"></p>
+          <p class="hint" id="valueWhy"></p>
+          <div id="valueError" class="error" role="alert" hidden></div>
+          <div id="valueResult" hidden>
+            <p class="statusline" id="valueSummary" role="status"></p>
+            <p class="hint" id="valueMulti" hidden></p>
+            <div class="alert partial" id="valueNotes" role="alert" hidden>
+              <ul id="valueNoteList"></ul>
+            </div>
+            <div class="actionrow"><button id="valueCsv" type="button">Download CSV of the values</button></div>
+            <div class="tablewrap">
+              <table class="fields values" id="valueTable">
+                <thead><tr><th>Value</th><th>Stored as</th><th>Records</th><th>Percent</th><th>Note</th></tr></thead>
+                <tbody id="valueRows"></tbody>
+              </table>
+            </div>
+            <div id="valueOutside" hidden>
+              <p class="hint" id="valueOutsideCost"></p>
+              <div class="actionrow"><button id="outsideBtn" type="button">Find values outside the list</button> <button id="outsideStop" type="button" hidden>Stop</button></div>
+              <p id="outsideProgress" role="status"></p>
+            </div>
+          </div>
+        </div>
       </div>
 
       <div class="filters">

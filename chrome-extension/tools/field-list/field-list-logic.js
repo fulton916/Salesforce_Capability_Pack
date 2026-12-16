@@ -163,6 +163,21 @@ export function countInfo(f) {
   return { can: false, kind: "type", why };
 }
 
+/** Whether the values of a picklist can be counted one by one (issue 273): `{kind: "picklist"|"multi"|"none", can, why}`. A picklist is counted with one
+ *  GROUP BY question, so Salesforce's `groupable` flag decides (a describe without it is tried); a multi-select picklist with one INCLUDES question per value,
+ *  so it needs `filterable: true`. Any other field has no values to count (`none`). */
+export function valueInfo(f) {
+  if (f.type === "picklist") {
+    if (f.groupable === false) return { kind: "picklist", can: false, why: "Salesforce does not allow grouping the records by this picklist, so its values cannot be counted" };
+    return { kind: "picklist", can: true, why: "" };
+  }
+  if (f.type === "multipicklist") {
+    if (f.filterable !== true) return { kind: "multi", can: false, why: "Salesforce does not allow filtering on this multi-select picklist, so its values cannot be counted" };
+    return { kind: "multi", can: true, why: "" };
+  }
+  return { kind: "none", can: false, why: "" };
+}
+
 // ---------- rows ----------
 
 const API_NAME = /^[A-Za-z][A-Za-z0-9_]*$/;
@@ -230,6 +245,7 @@ function fromField(obj, f, byName, defs) {
     partOf,
     sensitivity: sensitivityOf(defs, entry),
     count: countInfo(f),
+    valueCount: valueInfo(f),
     definitionOnly: false,
   };
 }
