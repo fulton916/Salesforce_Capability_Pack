@@ -66,3 +66,27 @@ li > .flowmeta + .flowmeta, li > .why + .flowmeta { margin-top: 0; }
 #placesPanel .tech div { margin-top: 4px; font-family: var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
 #placesCopyBox textarea { width: 100%; min-height: 120px; font: 13px var(--mono); }
 #placesPanel [hidden] { display: none !important; }
+
+/* The coverage list: one line per place, the state in words (the colour of the edge only repeats it) */
+#coveragePanel h2 { font-size: 17px; margin: 0 0 8px; }
+#coveragePanel .covsummary { font-weight: 600; margin: 0 0 12px; }
+#coveragePanel .covlist { list-style: none; margin: 0; padding: 0; }
+#coveragePanel li.cov { border: 1px solid var(--line); border-left-width: 4px; border-radius: var(--radius); padding: 8px 12px; margin-bottom: 8px; background: var(--panel); }
+#coveragePanel li.cov-checked { border-left-color: var(--good); }
+#coveragePanel li.cov-partial { border-left-color: var(--warn); }
+#coveragePanel li.cov-not { border-left-color: var(--muted); }
+#coveragePanel .covhead { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 12px; }
+#coveragePanel .covhead .nm { font-weight: 600; overflow-wrap: anywhere; }
+#coveragePanel .covhead .covstate { overflow-wrap: anywhere; }
+#coveragePanel .hint { margin: 4px 0 0; }
+#coveragePanel .group { margin: 8px 0 0; border: 1px solid var(--line); border-radius: var(--radius); padding: 8px 12px; background: var(--panel); }
+#coveragePanel .group > summary { font-weight: 600; cursor: pointer; }
+#coveragePanel .group ul { list-style: none; margin: 8px 0 0; padding: 0; }
+#coveragePanel .group li { padding: 4px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+#coveragePanel .group li:first-child { border-top: 0; }
+#coveragePanel .on { color: var(--muted); font-size: 14px; }
+#coveragePanel .placenotes { margin: 12px 0 0; padding-left: 20px; color: var(--muted); font-size: 14px; }
+#coveragePanel .tech { margin-top: 4px; font-size: 12px; }
+#coveragePanel .tech div { margin-top: 4px; font-family: var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+#coverageCopyBox textarea { width: 100%; min-height: 120px; font: 13px var(--mono); }
+#coveragePanel [hidden] { display: none !important; }

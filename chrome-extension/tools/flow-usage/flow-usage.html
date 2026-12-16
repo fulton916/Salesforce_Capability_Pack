@@ -35,7 +35,8 @@
       <details class="how" id="findHow">
         <summary>How this works</summary>
         <p>Pick an object to see the flows that run when its records are saved or deleted, and the other flows that change or read them. Then pick one of its fields to see which flows use that field.</p>
-        <p>For a custom object or custom field, other places that use it (Apex, page layouts, validation rules and more) are listed too.</p>
+        <p>A field search also lists every other place a field can be used (validation rules, page layouts, Apex, reports and more) and says for each one whether this page checked it, found something, or could not look. For a custom field, Salesforce&rsquo;s own dependency list fills in many of them. A place that says &ldquo;Not checked&rdquo; has not been looked at, so it may still use the field.</p>
+        <p>For a custom object, the other places that use it are listed.</p>
         <p>Searching for a piece of text or a record ID looks in flows only.</p>
       </details>
       <div class="checkrow"><label class="check"><input type="checkbox" id="inactive"> Also look in inactive flows and drafts</label></div>
@@ -79,6 +80,17 @@
         <div id="objSections"></div>
       </div>
     </div>
+
+    <section class="panel" id="coveragePanel" hidden>
+      <h2 id="coverageTitle">Where this page looked</h2>
+      <p id="coverageSummary" class="covsummary" role="status"></p>
+      <ul class="covlist" id="coverageList"></ul>
+      <ul class="placenotes" id="coverageNotes"></ul>
+      <div class="toolbar" id="coverageTools">
+        <button id="coverageCopy">Copy for a ticket</button>
+      </div>
+      <div id="coverageCopyBox" hidden></div>
+    </section>
 
     <section class="panel" id="placesPanel" hidden>
       <h2 id="placesTitle">Other places that use it</h2>

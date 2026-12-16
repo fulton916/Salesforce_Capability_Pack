@@ -22,6 +22,10 @@ import {
   kindLabel, displayName, normalizeRows, groupItems, splitFlows, placesModel, placesLines, ticketText, flowLists, placesCsvRows, withPlaces, standardText, failureText, capText, OBJECT_NOTE, missedHeading, LIST_LIMIT, versionsNote, unsupportedText,
 } from "../tools/flow-usage/flow-usage-places.js";
 import { splitApiName, customObjectQuery, customFieldQuery, dependencyQuery, labelQuery, covered, coverage, unreadResult, readPlaces } from "../tools/flow-usage/flow-usage-places-read.js";
+import {
+  PLACES, REASONS, coverageModel, coverageSummary, coverageLines, coverageTicketText, coverageCsvRows, withCoverage, statusText, flowCounts, fieldHeadline, fieldEmptyText, normalizeReaderResult, OTHER_LABEL,
+} from "../tools/flow-usage/flow-usage-coverage.js";
+import { READERS, runReaders } from "../tools/flow-usage/flow-usage-readers.js";
 import { toCsv } from "../shared/csv.js";
 import { readFlowList, versionsToRead, readFlowVersion, readVersions, whyUnreadable, resolveContext } from "../tools/flow-usage/flow-usage-read.js";
 
@@ -1112,7 +1116,7 @@ export async function run(test) {
     assert.match(page, /if \(it\.kind === "object"\) \{ setObject\(it\.o\); runObject\(it\.o\)/);
     assert.match(page, /kind: "object", object: o\.name/);
     assert.match(page, /target\.kind === "object" \? doRunObject/);
-    assert.match(page, /readVersions\(\(id\) => source\.version\(id\), list, state\.cache/); // the same cache as the field search
+    assert.match(page, /readVersions\(\(id\) => source\.version\(id\), list\.slice\(i, i \+ READ_SLICE\), state\.cache/); // the same cache as the field search
     assert.match(page, /versionsToRead\(state\.defs, \{ includeInactive: \$\("#inactive"\)\.checked \}\)/);
     assert.ok(!/[Cc]reatedDate|state\.created|unconfirmed/.test(page + text("tools/flow-usage/flow-usage-object.js") + text("tools/flow-usage/flow-usage-read.js")), "no created-date read");
     assert.match(page, /objectCsvRows\(state\.objectView\)/);
@@ -1430,10 +1434,10 @@ export async function run(test) {
     const page = text("tools/flow-usage/flow-usage.js");
     const html = text("tools/flow-usage/flow-usage.html");
     for (const id of ["placesPanel", "placesLead", "placesGroups", "placesMissed", "placesNotes", "placesCopy"]) assert.ok(html.includes(`id="${id}"`), id);
-    assert.match(page, /if \(target\.kind !== "text"\) loadPlaces\(target, my\)/);
-    assert.match(page, /withPlaces\(csvRows\(state\.results \|\| NO_FLOWS\), state\.model\)/);
+    assert.match(page, /if \(target\.kind === "field"\) loadCoverage\(target, my\);\s*\n\s*else if \(target\.kind === "object"\) loadPlaces\(target, my\)/);
+    assert.match(page, /withCoverage\(rows, state\.coverage\)/);
     assert.match(page, /withPlaces\(objectCsvRows\(state\.objectView\), state\.model\)/);
-    assert.match(page, /state\.flowsDone !== t\) return/);
+    assert.match(page, /state\.flowsDone !== c\.target\) return/);
     const code = page.slice(page.indexOf("function drawPlaces"), page.indexOf("async function doRun"));
     assert.ok(!/innerHTML|insertAdjacentHTML/.test(code));
     assert.match(code, /textContent = m\.lead/);
@@ -1512,7 +1516,8 @@ export async function run(test) {
     assert.equal(placesModel({ status: "ok", rows, flowDefOf }, FIELD, [{ label: "z", apiName: "The_Flow" }, { label: "Other" }]).missed.length, 0);
   });
 
-  await test("places: the page still draws the other places when the flow read fails; the flows are then ordinary entries", async () => {
+  /** Load the real page (flow-usage.js) against a fake document and a fake org, wait for `waitFor` to be drawn, run `check(nodes)`. */
+  async function withPage({ search, routes, describes = {}, tag, waitFor, check }) {
     const nodes = {};
     const mk = () => {
       const n = { hidden: false, disabled: false, textContent: "", value: "", children: [], handlers: {}, attrs: {}, className: "" };
@@ -1526,20 +1531,13 @@ export async function run(test) {
       n.querySelectorAll = () => [];
       return n;
     };
-    const flat = (n) => (typeof n === "string" ? n : n?.data !== undefined ? n.data : `${n?.textContent || ""}${(n?.children || []).map(flat).join("")}`);
     const saved = {};
     const set = (k, v) => { saved[k] = Object.getOwnPropertyDescriptor(globalThis, k); Object.defineProperty(globalThis, k, { value: v, configurable: true, writable: true }); };
     class FakeNode {}
-    const routes = [
-      [/FROM Organization/, () => [{ Id: "00D000000000001AAA", Name: "Test Org", IsSandbox: true }]],
-      [/FROM FlowDefinitionView/, () => ({ fail: "INSUFFICIENT_ACCESS: you cannot read flows", code: "INSUFFICIENT_ACCESS" })],
-      ...placesRoutes(),
-    ];
-    routes.objects = ["Rec__c"];
-    DESCRIBES.Rec__c = { fields: [{ name: "Amount__c", label: "Amount" }] };
     const api = fakeApi(routes);
+    for (const [k, v] of Object.entries(describes)) DESCRIBES[k] = v;
     set("Node", FakeNode);
-    set("location", { search: "?dev=1&object=Rec__c&field=Amount__c", host: "127.0.0.1:8766", origin: "http://127.0.0.1:8766", protocol: "http:", port: "8766" });
+    set("location", { search, host: "127.0.0.1:8766", origin: "http://127.0.0.1:8766", protocol: "http:", port: "8766" });
     set("navigator", { userAgent: "test", clipboard: { writeText: async () => {} } });
     set("document", {
       title: "", activeElement: null,
@@ -1554,39 +1552,362 @@ export async function run(test) {
       throw new Error("no network in tests");
     });
     try {
-      await import("../tools/flow-usage/flow-usage.js?flow-read-fails");
+      await import(`../tools/flow-usage/flow-usage.js?${tag}`);
       const end = Date.now() + 15000;
-      while ((nodes["#placesPanel"]?.hidden ?? true) && Date.now() < end) await new Promise((r) => setTimeout(r, 10));
-      assert.equal(nodes["#placesPanel"].hidden, false, "the other places panel is drawn although the flows could not be read");
-      assert.match(nodes["#placesLead"].textContent, /names 7 other places that use Amount/);
-      assert.ok(nodes["#placesGroups"].children.length > 0);
-      const shown = nodes["#placesGroups"].children.map(flat).join("\n");
-      assert.match(shown, /Flow \(1\)/, "with no flow results, Salesforce's flow is an ordinary entry");
-      assert.match(shown, /Opportunity/, "the object a lookup filter is on is shown");
-      assert.equal(nodes["#placesMissed"].children.length, 0);
-      assert.equal(nodes["#error"].hidden, false, "the flow failure is still said");
-      assert.equal(nodes["#download"].disabled, false, "the download still has the other places");
+      while ((nodes[waitFor]?.hidden ?? true) && Date.now() < end) await new Promise((r) => setTimeout(r, 10));
+      assert.equal(nodes[waitFor]?.hidden, false, `${waitFor} was not drawn`);
+      await check(nodes);
     } finally {
       for (const [k, d] of Object.entries(saved)) { if (d) Object.defineProperty(globalThis, k, d); else delete globalThis[k]; }
-      delete DESCRIBES.Rec__c;
+      for (const k of Object.keys(describes)) delete DESCRIBES[k];
     }
+  }
+  const flatNode = (n) => (typeof n === "string" ? n : n?.data !== undefined ? n.data : `${n?.textContent || ""}${n?.attrs?.text ? "" : ""}${(n?.children || []).map(flatNode).join("")}`);
+
+  await test("coverage: the page still draws the list when the flow read fails; the flows line says failed and Salesforce's flow is named", async () => {
+    const routes = [
+      [/FROM Organization/, () => [{ Id: "00D000000000001AAA", Name: "Test Org", IsSandbox: true }]],
+      [/FROM FlowDefinitionView/, () => ({ fail: "INSUFFICIENT_ACCESS: you cannot read flows", code: "INSUFFICIENT_ACCESS" })],
+      ...placesRoutes(),
+    ];
+    routes.objects = ["Rec__c"];
+    await withPage({
+      search: "?dev=1&object=Rec__c&field=Amount__c", routes, describes: { Rec__c: { fields: [{ name: "Amount__c", label: "Amount" }] } }, tag: "flow-read-fails", waitFor: "#coveragePanel",
+      check: (nodes) => {
+        const shown = nodes["#coverageList"].children.map(flatNode).join("\n");
+        assert.match(nodes["#coverageSummary"].textContent, /^Checked \d+ of 22 places/);
+        assert.match(shown, /Flows[\s\S]*?Not checked: the read failed/);
+        assert.match(shown, /Salesforce's list names that the flow search did not find \(1\)/);
+        assert.match(shown, /Opportunity/, "the object a lookup filter is on is shown");
+        assert.match(shown, /Validation rules[\s\S]*?Checked: 1 found/);
+        assert.match(shown, /Approval processes[\s\S]*?Not checked: needs a kind of read the pack does not do yet/);
+        assert.equal(nodes["#placesPanel"]?.hidden ?? true, true, "a field search has no separate 'other places' panel");
+        assert.equal(nodes["#error"].hidden, false, "the flow failure is still said");
+        assert.equal(nodes["#download"].disabled, false, "the download still has the other places");
+      },
+    });
+  });
+
+  await test("coverage: a standard field on the page lists every place, says which were not checked, and has no download when nothing was found", async () => {
+    const flowDef = { ManageableState: "unmanaged", Id: "300000000000001AAA", DurableId: "300000000000001AAA", ApiName: "Account_Router", Label: "Account Router", ActiveVersionId: "301000000000001AAA", LatestVersionId: "301000000000001AAA", IsActive: true, ProcessType: "AutoLaunchedFlow", NamespacePrefix: null };
+    const routes = [
+      [/FROM Organization/, () => [{ Id: "00D000000000001AAA", Name: "Test Org", IsSandbox: true }]],
+      [/FROM FlowDefinitionView/, () => [flowDef, { ...flowDef, Id: "300000000000002AAA", DurableId: "300000000000002AAA", ApiName: "Pkg_Flow", Label: "Pkg Flow", ActiveVersionId: "301000000000002AAA", LatestVersionId: "301000000000002AAA", NamespacePrefix: "pkg" }]],
+      [/FROM Flow WHERE Id = '301000000000001AAA'/, () => [{ Id: "301000000000001AAA", Metadata: { processType: "AutoLaunchedFlow", variables: [] } }]],
+      [/FROM Flow WHERE Id = '301000000000002AAA'/, () => ({ fail: "no metadata", code: "NOPE" })],
+    ];
+    routes.objects = ["Account"];
+    await withPage({
+      search: "?dev=1&object=Account&field=Industry", routes, describes: { Account: { label: "Account", fields: [{ name: "Industry", label: "Industry" }] } }, tag: "standard-field", waitFor: "#coveragePanel",
+      check: (nodes) => {
+        const lines = nodes["#coverageList"].children;
+        assert.equal(lines.length, 22, "one line per place");
+        const shown = lines.map(flatNode).join("\n");
+        assert.match(shown, /Validation rules[\s\S]*?Not checked: this page cannot look here yet/);
+        assert.match(shown, /Flows[\s\S]*?Checked 1 of 2: 0 found; 1 could not be read/);
+        assert.match(nodes["#coverageSummary"].textContent, /^Checked 1 of 22 places \(1 only in part\): nothing found\. Not checked: 21 \(see why below\)\. This is not the same as “not used”\.$/);
+        assert.ok(!/not used anywhere/i.test(nodes["#coverageSummary"].textContent));
+        assert.match(nodes["#summary"].textContent, /^No flow uses it in the 1 of 2 active flows that could be read\. 1 could not be read/);
+        assert.ok(!/not used/i.test(nodes["#empty"].textContent), "the empty text does not say not used");
+        assert.equal(nodes["#download"].disabled, true, "nothing found: no download");
+      },
+    });
+  });
+
+  // ---------- the coverage list (issue #280) ----------
+
+  const CF = { kind: "field", object: "Rec__c", field: "Amount__c", objectLabel: "Rec", fieldLabel: "Amount" };
+  const SF = { kind: "field", object: "Account", field: "Industry", objectLabel: "Account", fieldLabel: "Industry" };
+  const flowRes = (names = [], possible = [], unread = 0, total = 6) => ({
+    failed: false,
+    results: { sure: names.map((n2) => ({ def: { apiName: n2.replace(/ /g, "_"), label: n2, id: "300000000000001AAA" }, hits: [] })), possible: possible.map((n2) => ({ def: { apiName: n2.replace(/ /g, "_"), label: n2 }, possible: [] })), unreadable: [], flowsSure: names.length, flowsActive: names.length, flowsPossible: possible.length },
+    counts: { total, read: total - unread, unread },
+  });
+  const lineOf = (m, id) => m.lines.find((l) => l.id === id);
+
+  await test("coverage: 22 places in the agreed order; the six that need a new kind of read are marked; the registry is empty today", () => {
+    assert.deepEqual(PLACES.map((p) => p.label), [
+      "Flows", "Validation rules", "Formula fields (also default values and roll-up filters)", "Lookup filters", "Workflow rules and field updates", "Page layouts", "Lightning pages", "Quick actions", "Buttons and links",
+      "Apex classes and triggers", "Visualforce pages and components", "Lightning components (LWC and Aura)", "Email templates", "Reports", "List views", "Assignment, escalation and sharing rules",
+      "Approval processes", "Paths", "Matching and duplicate rules", "Field sets", "Record type picklist values", "Report types"]);
+    assert.deepEqual(PLACES.filter((p) => p.needsNewRead).map((p) => p.id), ["approvalProcesses", "paths", "matchingRules", "fieldSets", "recordTypeValues", "reportTypes"]);
+    assert.equal(new Set(PLACES.map((p) => p.id)).size, PLACES.length);
+    assert.deepEqual(READERS, []);
+    for (const r of READERS) assert.ok(PLACES.some((p) => p.id === r.place));
+    assert.deepEqual(Object.keys(REASONS), ["notBuilt", "noPermission", "failed", "tooMany", "needsNewRead"]);
+  });
+
+  await test("coverage: a standard field has no dependency rows, so every place but flows and the new-read ones says not built yet; never 'not used'", () => {
+    const m = coverageModel({ target: SF, flows: flowRes([], [], 94, 100), dep: { status: "standard" } });
+    assert.equal(m.lines.length, 22);
+    assert.equal(m.other, null);
+    for (const l of m.lines) {
+      if (l.id === "flows") { assert.equal(l.state, "partial"); assert.equal(statusText(l), "Checked 6 of 100: 0 found; 94 could not be read"); }
+      else if (PLACES.find((p) => p.id === l.id).needsNewRead) assert.equal(statusText(l), "Not checked: needs a kind of read the pack does not do yet");
+      else assert.equal(statusText(l), "Not checked: this page cannot look here yet", l.id);
+    }
+    assert.equal(m.summary, "Checked 1 of 22 places (1 only in part): nothing found. Not checked: 21 (see why below). This is not the same as “not used”.");
+    assert.equal(m.canDownload, false);
+    assert.ok(!coverageLines(m).join("\n").match(/not used anywhere/i));
+    assert.match(m.notes.join(" "), /covers custom fields and custom objects only/);
+  });
+
+  await test("coverage: a custom field's places the list covers say none found; places it does not cover stay not built; unknown types go to 'Other places'", () => {
+    const rows = [dep("Layout", "00h000000000001AAA", "Account Layout"), dep("Report", "00O000000000001AAA", "Pipeline"), dep("LightningComponentBundle", "0Rb000000000001AAA", "amountCard"),
+      dep("CustomTab", "01r000000000001AAA", "Tab one"), dep("PromptVersion", "0Pv000000000001AAA", "Coach"), dep("Flow", "301000000000001AAA", "Router"), dep("Flow", "301000000000002AAA", "Legacy")];
+    const m = coverageModel({ target: CF, flows: flowRes(["Router"], [], 0, 3), dep: { status: "ok", rows, objectOf: {}, flowDefOf: {} } });
+    assert.equal(statusText(lineOf(m, "pageLayouts")), "Checked: 1 found");
+    assert.equal(lineOf(m, "pageLayouts").via, "Salesforce's dependency list");
+    assert.equal(statusText(lineOf(m, "validationRules")), "Checked: none found");
+    assert.equal(statusText(lineOf(m, "listViews")), "Not checked: this page cannot look here yet", "a type the list is not known to cover is never none found");
+    assert.equal(statusText(lineOf(m, "lightningComponents")), "Found 1 in Salesforce's list; not fully checked (not built yet)", "rows of a type the list is not known to cover are shown, but never as a full check");
+    assert.equal(lineOf(m, "lightningComponents").state, "partial");
+    assert.equal(lineOf(m, "lightningComponents").items.length, 1);
+    assert.deepEqual(lineOf(m, "reports").notes, ["Salesforce's list may not include every report."]);
+    assert.equal(statusText(lineOf(m, "approvalProcesses")), "Not checked: needs a kind of read the pack does not do yet");
+    assert.deepEqual(m.other.items.map((i) => i.name).sort(), ["Coach", "Tab one"], "a Tab and an unknown type are shown, never dropped");
+    assert.equal(m.other.label, OTHER_LABEL);
+    assert.deepEqual(lineOf(m, "flows").extra.map((i) => i.name), ["Legacy"], "the flow the search did not find is listed under Flows");
+    assert.equal(m.canDownload, true);
+    assert.match(m.summary, /^Checked 22 of 22 places|^Checked \d+ of 22 places/);
+    assert.ok(m.notCheckedCount > 0 && !/Not used anywhere/.test(m.summary));
+  });
+
+  await test("coverage: a failed, not-found, capped or unsupported dependency read says so on the lines it would cover", () => {
+    const f = coverageModel({ target: CF, flows: flowRes(), dep: { status: "failed", error: { message: "boom", raw: "boom raw" } } });
+    assert.equal(statusText(lineOf(f, "pageLayouts")), "Not checked: the read failed");
+    assert.equal(lineOf(f, "pageLayouts").raw, "boom raw");
+    assert.equal(statusText(lineOf(f, "listViews")), "Not checked: this page cannot look here yet");
+    const a = coverageModel({ target: CF, flows: flowRes(), dep: { status: "failed", auth: true, error: { message: "Your Salesforce session has expired." } } });
+    assert.equal(lineOf(a, "pageLayouts").detail, "Your Salesforce session has expired.");
+    assert.equal(lineOf(a, "pageLayouts").raw, "");
+    const nf = coverageModel({ target: CF, flows: flowRes(), dep: { status: "notfound" } });
+    assert.equal(lineOf(nf, "apex").detail, "Salesforce's dependency list could not be looked up for this one, so the other places are not shown.");
+    assert.equal(statusText(lineOf(nf, "apex")), "Not checked: the read failed");
+    const cap = coverageModel({ target: CF, flows: flowRes(), dep: { status: "ok", rows: [dep("Layout", "00h000000000001AAA", "L")], capped: true } });
+    assert.equal(lineOf(cap, "pageLayouts").state, "partial");
+    assert.match(statusText(lineOf(cap, "pageLayouts")), /^Checked the first 2,000 entries only: 1 found; there may be more \(too many to read\)$/);
+    assert.equal(cap.allChecked, false);
+    const un = coverageModel({ target: { ...CF, object: "Ext__x", field: "Bar__c", objectLabel: "Ext" }, flows: flowRes(), dep: { status: "unsupported" } });
+    assert.match(lineOf(un, "pageLayouts").detail, /another kind of object/);
+  });
+
+  await test("coverage: 'not used anywhere this page looks' appears only when every place was checked in full and none found it", () => {
+    const all = { found: [], read: 1, of: 1, unread: [] };
+    const readers = PLACES.filter((p) => p.id !== "flows").map((p) => ({ place: p.id, result: { state: "checked", ...all } }));
+    const full = coverageModel({ target: SF, flows: flowRes([], [], 0, 4), dep: { status: "standard" }, readers });
+    assert.equal(full.allChecked, true);
+    assert.equal(full.summary, "Not used anywhere this page looks: all 22 places were checked in full and none uses it.");
+    assert.equal(full.canDownload, false);
+    const one = coverageModel({ target: SF, flows: flowRes([], [], 1, 4), dep: { status: "standard" }, readers });
+    assert.doesNotMatch(one.summary, /Not used anywhere/);
+    const hit = readers.map((r) => (r.place === "pageLayouts" ? { place: r.place, result: { state: "checked", found: [{ name: "Acct Layout" }] } } : r));
+    const found = coverageModel({ target: SF, flows: flowRes([], [], 0, 4), dep: { status: "standard" }, readers: hit });
+    assert.equal(found.summary, "Checked 22 of 22 places: found in 1.");
+    assert.equal(found.canDownload, true);
+  });
+
+  await test("coverage: a place reader plugs in with one registry line: found, none, partial, not checked, and a throw", async () => {
+    const mkReader = (place, read) => ({ place, applies: (t) => t.kind === "field", read });
+    const readers = [
+      mkReader("validationRules", async () => ({ state: "checked", found: [{ name: "Amount_Positive", objectLabel: "Opportunity", how: "mentions", why: "formula text" }], read: 12, of: 12, unread: [] })),
+      mkReader("quickActions", async () => ({ state: "checked", found: [], read: 3, of: 3 })),
+      mkReader("pageLayouts", async () => ({ state: "checked", found: [{ name: "Acct Layout" }], read: 6, of: 9, unread: [{ name: "Old", reason: "noPermission" }, { name: "Older", reason: "noPermission" }, { name: "Odd", reason: "failed" }] })),
+      mkReader("lightningPages", async () => ({ state: "notChecked", reason: "noPermission", detail: "You cannot read Lightning pages." })),
+      mkReader("reports", async () => { throw new Error("kaboom"); }),
+      { place: "listViews", applies: () => false, read: async () => { throw new Error("never called"); } },
+      mkReader("emailTemplates", async () => ({ nope: true })),
+    ];
+    const log = [];
+    const results = await runReaders(null, SF, { describe: async () => null, progress: (t) => log.push(t) }, readers);
+    assert.deepEqual(results.map((r) => r.place), ["validationRules", "quickActions", "pageLayouts", "lightningPages", "reports", "emailTemplates"], "a reader that does not apply is skipped");
+    const m = coverageModel({ target: SF, flows: flowRes(), dep: { status: "standard" }, readers: results });
+    assert.equal(statusText(lineOf(m, "validationRules")), "Checked: 1 found");
+    assert.equal(lineOf(m, "validationRules").items[0].how, "mentions");
+    assert.equal(statusText(lineOf(m, "quickActions")), "Checked: none found");
+    assert.equal(statusText(lineOf(m, "pageLayouts")), "Checked 6 of 9: 1 found; 3 could not be read (2 no permission, 1 failed)");
+    assert.equal(lineOf(m, "pageLayouts").state, "partial");
+    assert.equal(statusText(lineOf(m, "lightningPages")), "Not checked: your user is not allowed to read this");
+    assert.equal(lineOf(m, "lightningPages").detail, "You cannot read Lightning pages.");
+    assert.equal(statusText(lineOf(m, "reports")), "Not checked: the read failed");
+    assert.equal(lineOf(m, "reports").raw, "kaboom");
+    assert.equal(statusText(lineOf(m, "emailTemplates")), "Not checked: the read failed", "an unusable answer is a failure, not a pass");
+    assert.equal(statusText(lineOf(m, "listViews")), "Not checked: this page cannot look here yet");
+    // the reader answer is merged with Salesforce's list for a custom field, each item once
+    const merged = coverageModel({
+      target: CF, flows: flowRes(), dep: { status: "ok", rows: [dep("Layout", "00h000000000001AAA", "Acct Layout"), dep("Layout", "00h000000000002AAA", "Other Layout")] },
+      readers: [{ place: "pageLayouts", result: { state: "checked", found: [{ name: "acct layout" }, { name: "Third Layout" }] } }],
+    });
+    assert.deepEqual(lineOf(merged, "pageLayouts").items.map((i) => i.name).sort(), ["Acct Layout", "Other Layout", "Third Layout"]);
+    // a reader that failed does not hide what the dependency list found
+    const keep = coverageModel({ target: CF, flows: flowRes(), dep: { status: "ok", rows: [dep("Layout", "00h000000000001AAA", "L1")] }, readers: [{ place: "pageLayouts", result: { state: "notChecked", reason: "failed", detail: "x" } }] });
+    assert.equal(lineOf(keep, "pageLayouts").state, "partial");
+    assert.equal(lineOf(keep, "pageLayouts").found, 1);
+    // unknown places and flows readers are ignored with a note
+    const odd = coverageModel({ target: SF, flows: flowRes(), dep: { status: "standard" }, readers: [{ place: "nonsense", result: { state: "checked", found: [] } }, { place: "flows", result: { state: "checked", found: [] } }] });
+    assert.equal(odd.notes.filter((x) => /ignored/.test(x)).length, 2);
+    assert.deepEqual(normalizeReaderResult({ state: "notChecked", reason: "weird" }).reason, "failed");
+    assert.equal(normalizeReaderResult(null).state, "notChecked");
+  });
+
+  await test("coverage: the headline counts the flows that could not be read and never says not used", () => {
+    const c = (t, u) => ({ total: t, read: t - u, unread: u });
+    const none = { flowsSure: 0, flowsActive: 0, flowsPossible: 0 };
+    assert.equal(fieldHeadline(none, c(100, 94)), "No flow uses it in the 6 of 100 active flows that could be read. 94 could not be read, so this page cannot say whether they use it.");
+    assert.equal(fieldHeadline(none, c(6, 0)), "No flow uses it in the 6 active flows that could be read.");
+    assert.equal(fieldHeadline(none, c(6, 6)), "No flow could be read, so this page cannot say whether a flow uses it. 6 active flows could not be read.");
+    assert.equal(fieldHeadline({ flowsSure: 2, flowsActive: 2, flowsPossible: 0 }, c(100, 2)), "Used in 2 flows, all of them active. 98 of 100 active flows were read; 2 could not be read.");
+    assert.equal(fieldHeadline({ flowsSure: 1, flowsActive: 0, flowsPossible: 2 }, c(5, 0), { activeOnly: false }), "Used in 1 flow, none of them active. All 5 flows were read. 2 more flows may use it (see Possible matches).");
+    assert.ok(!/not used/i.test(fieldEmptyText(c(100, 94))) && !/not used/i.test(fieldEmptyText(c(3, 0))));
+    const scans = [{ def: { apiName: "A", namespace: "" } }, { def: { apiName: "B" }, error: { plain: "x" } }, { def: { apiName: "B" } }, { def: { apiName: "C" }, error: { plain: "x" } }];
+    assert.deepEqual(flowCounts(scans), { total: 3, read: 2, unread: 1 });
+  });
+
+  await test("coverage: the ticket text and CSV carry every line, the summary and the items; cells starting with = are guarded", () => {
+    const rows = [dep("Layout", "00h000000000001AAA", "=HYPERLINK(\"x\")"), dep("Report", "00O000000000001AAA", "Pipeline")];
+    const m = coverageModel({ target: CF, flows: flowRes(["Router"], ["Maybe"], 1, 4), dep: { status: "ok", rows } });
+    const ticket = coverageTicketText({ title: "Where is Amount used?", headline: "Used in 1 flow.", model: m });
+    assert.match(ticket, /^Where is Amount used\?\n\nUsed in 1 flow\.\n/);
+    for (const p of PLACES) assert.ok(ticket.includes(p.label), p.label);
+    assert.match(ticket, /Flows: Checked 3 of 4: 1 found, 1 more may use it; 1 could not be read\./);
+    assert.match(ticket, /  - Router/);
+    assert.match(ticket, /  - Maybe - may use it/);
+    assert.match(ticket, /Reports: Checked: 1 found \(Salesforce's dependency list\)\./);
+    assert.match(ticket, /Note: Salesforce's list may not include every report\./);
+    const csv = toCsv(withCoverage([["A"]], m));
+    assert.ok(csv.includes("A\r\n\r\n"), "flow rows, a blank line, then the list");
+    assert.ok(csv.includes("Where this page looked,State,Found,Name,On object,Note"));
+    assert.ok(csv.includes("Validation rules,Checked,0,,,Checked: none found (Salesforce's dependency list)"));
+    assert.ok(csv.includes("Approval processes,Not checked,,,,Not checked: needs a kind of read the pack does not do yet"));
+    assert.ok(csv.includes("\"'=HYPERLINK(\"\"x\"\")\""), "the formula guard still applies");
+    assert.deepEqual(withCoverage([["A"]], null), [["A"]]);
+    assert.equal(coverageCsvRows(null).length, 0);
+  });
+
+  const lines22 = (m, state) => m.lines.filter((l) => l.state === state).length;
+  await test("coverage: a place the dependency list does not cover but names rows for is a partial line, never a full check; a reader's check makes it full", () => {
+    const rows = [dep("WorkflowRule", "01Q000000000001AAA", "Notify owner"), dep("WorkflowFieldUpdate", "04Y000000000001AAA", "Set status"), dep("ApprovalProcess", "04a000000000001AAA", "Big deal")];
+    const m = coverageModel({ target: CF, flows: flowRes([], [], 0, 3), dep: { status: "ok", rows } });
+    const wf = lineOf(m, "workflowRules");
+    assert.equal(wf.state, "partial");
+    assert.equal(wf.found, 2);
+    assert.equal(statusText(wf), "Found 2 in Salesforce's list; not fully checked (not built yet)");
+    assert.equal(statusText(lineOf(m, "approvalProcesses")), "Found 1 in Salesforce's list; not fully checked (needs a new kind of read)");
+    assert.equal(m.partialCount, 2);
+    assert.equal(m.checkedFull, lines22(m, "checked"), "the two partial lines are not counted as checked in full");
+    assert.equal(m.allChecked, false);
+    // even when every other place was checked in full, these two keep allChecked false and the summary never says "not used"
+    const readers = PLACES.filter((p) => p.id !== "flows" && p.id !== "workflowRules" && p.id !== "approvalProcesses").map((p) => ({ place: p.id, result: { state: "checked", found: [], read: 1, of: 1, unread: [] } }));
+    const most = coverageModel({ target: CF, flows: flowRes([], [], 0, 3), dep: { status: "ok", rows }, readers });
+    assert.equal(most.allChecked, false);
+    assert.doesNotMatch(most.summary, /Not used anywhere/);
+    assert.match(most.summary, /2 only in part/);
+    assert.ok(coverageLines(most).join("\n").includes("Workflow rules and field updates: Found 2 in Salesforce's list; not fully checked (not built yet)"));
+    assert.ok(coverageCsvRows(most).some((r) => r[0] === "Workflow rules and field updates" && r[1] === "Checked in part"));
+    // the reader is the real check
+    const full = coverageModel({ target: CF, flows: flowRes(), dep: { status: "ok", rows }, readers: [{ place: "workflowRules", result: { state: "checked", found: [{ name: "Notify owner", kind: "Workflow rule" }, { name: "Other rule" }] } }] });
+    assert.equal(lineOf(full, "workflowRules").state, "checked");
+    assert.equal(lineOf(full, "workflowRules").depPartial, "");
+    assert.match(statusText(lineOf(full, "workflowRules")), /^Checked: \d+ found$/);
+    // a reader that could not look keeps it partial and gives its own reason
+    const no = coverageModel({ target: CF, flows: flowRes(), dep: { status: "ok", rows }, readers: [{ place: "workflowRules", result: { state: "notChecked", reason: "noPermission", detail: "x" } }] });
+    assert.equal(statusText(lineOf(no, "workflowRules")), "Found 2 in Salesforce's list; not fully checked (no permission)");
+    // no rows from the list: unchanged
+    assert.equal(statusText(lineOf(coverageModel({ target: CF, flows: flowRes(), dep: { status: "ok", rows: [] } }), "workflowRules")), "Not checked: this page cannot look here yet");
+  });
+
+  await test("coverage: the summary counts 'found in' among the 22 places only and names the extra line separately", () => {
+    const both = coverageModel({ target: CF, flows: flowRes(), dep: { status: "ok", rows: [dep("Layout", "00h000000000001AAA", "L"), dep("CustomTab", "01r000000000001AAA", "Tab")] } });
+    assert.equal(both.foundPlaces, 1);
+    assert.match(both.summary, /: found in 1 and in other places Salesforce lists\./);
+    assert.ok(both.foundPlaces <= both.total);
+    const only = coverageModel({ target: CF, flows: flowRes(), dep: { status: "ok", rows: [dep("CustomTab", "01r000000000001AAA", "Tab")] } });
+    assert.equal(only.foundPlaces, 0);
+    assert.match(only.summary, /: nothing found in these places, but Salesforce's list names other places\./);
+    assert.equal(only.canDownload, true);
+    assert.doesNotMatch(only.summary, /found in 1/);
+  });
+
+  await test("coverage: the ticket text and CSV say the unread flows plainly, with no pointer to the page", () => {
+    const m = coverageModel({ target: CF, flows: flowRes([], [], 94, 100), dep: { status: "standard" } });
+    const text = coverageLines(m).join("\n");
+    const csv = toCsv(withCoverage([["A"]], m));
+    assert.match(text, /Flows: Checked 6 of 100: 0 found; 94 could not be read\./);
+    assert.ok(!/Could not look inside|above/.test(text));
+    assert.ok(!/Could not look inside|above/.test(csv));
+    assert.ok(csv.includes("Checked 6 of 100: 0 found; 94 could not be read"));
+  });
+
+  await test("coverage: the page shows the unread items in plain words, points to the flow list above, and a text search keeps its old download rule", () => {
+    const page = readFileSync(new URL("../tools/flow-usage/flow-usage.js", import.meta.url), "utf8");
+    assert.match(page, /\$\{u\.name \|\| "One item"\}: \$\{REASONS\[u\.reason\]\?\.short \|\| "could not be read"\}/);
+    assert.ok(!/: \$\{u\.reason\}`/.test(page), "never the raw reason key");
+    assert.match(page, /The flows that could not be read are listed under “Could not look inside” above\./);
+    assert.match(page, /t\.kind === "field" \? !state\.coverage\?\.canDownload : !r\.sure\.length && !r\.possible\.length && !r\.unreadable\.length/);
+    for (const k of Object.keys(REASONS)) assert.ok(REASONS[k].short && !/[A-Z]/.test(REASONS[k].short[0]), k);
+  });
+
+  await test("coverage: picking a field while the object view is still reading ends with the list drawn and no progress line left", async () => {
+    const defs = Array.from({ length: 45 }, (_, i) => {
+      const id = String(i + 1).padStart(12, "0");
+      return { ManageableState: "unmanaged", Id: `300${id}AAA`, DurableId: `300${id}AAA`, ApiName: `Flow_${i}`, Label: `Flow ${i}`, ActiveVersionId: `301${id}AAA`, LatestVersionId: `301${id}AAA`, IsActive: true, ProcessType: "AutoLaunchedFlow", NamespacePrefix: null };
+    });
+    let reads = 0;
+    const routes = [
+      [/FROM Organization/, () => [{ Id: "00D000000000001AAA", Name: "Test Org", IsSandbox: true }]],
+      [/FROM FlowDefinitionView/, () => defs],
+      [/FROM Flow WHERE Id = '301/, () => { reads++; return [{ Id: "301000000000001AAA", Metadata: { processType: "AutoLaunchedFlow", variables: [] } }]; }],
+    ];
+    routes.objects = ["Account"];
+    await withPage({
+      search: "?dev=1&object=Account", routes, describes: { Account: { label: "Account", fields: [{ name: "Industry", label: "Industry" }] } }, tag: "field-during-object", waitFor: "#find",
+      check: async (nodes) => {
+        const until = async (f) => { const end = Date.now() + 10000; while (!f() && Date.now() < end) await new Promise((r) => setTimeout(r, 5)); };
+        await until(() => reads >= 1); // the object view is reading
+        assert.ok(reads < 45, "the object view has not finished yet");
+        nodes["#find"].value = "Industry";
+        await nodes["#find"].handlers.input[0]();
+        nodes["#find"].handlers.keydown[0]({ key: "Enter", preventDefault() {} });
+        await until(() => nodes["#coveragePanel"]?.hidden === false);
+        assert.equal(nodes["#coveragePanel"].hidden, false, "the list was drawn");
+        assert.match(nodes["#coverageSummary"].textContent, /^Checked \d+ of 22 places/);
+        assert.equal(nodes["#progress"].textContent, "", "no progress line is left");
+        assert.equal(nodes["#find"].disabled, false);
+        assert.equal(reads, 45, "each flow was read once");
+      },
+    });
+  });
+
+  await test("coverage: the page draws the list through textContent, has one panel for field searches, and no download without a find", () => {
+    const page = text("tools/flow-usage/flow-usage.js");
+    const html = text("tools/flow-usage/flow-usage.html");
+    for (const id of ["coveragePanel", "coverageSummary", "coverageList", "coverageNotes", "coverageCopy", "coverageCopyBox"]) assert.ok(html.includes(`id="${id}"`), id);
+    const code = page.slice(page.indexOf("function coverageLine"), page.indexOf("$(\"#coverageCopy\")"));
+    assert.ok(!/innerHTML|insertAdjacentHTML/.test(code));
+    assert.match(code, /textContent = m\.summary/);
+    assert.match(page, /\$\("#download"\)\.disabled = !m\.canDownload/);
+    assert.match(page, /readerDemo/);
+    assert.match(page, /runReaders\(state\.api/);
+    assert.ok(!/00N|01I/.test(code.replace(/\/\/.*$/gm, "")), "no raw Ids drawn");
+    assert.ok(sample().readers && typeof sample().readers === "object", "the sample has a readers section for demo data");
+    assert.ok(sample().objects.Account.fields.some((f) => f.name === "Industry"), "a standard demo field exists");
   });
 
   // ---------- guards ----------
 
   await test("flow files: no innerHTML, no storage, no write verbs, no outside hosts; the pure files stay pure", () => {
-    const files = [["tools/flow-usage/flow-usage.js"], ["tools/flow-usage/flow-usage.html"], ["tools/flow-usage/flow-usage.css"], ["tools/flow-usage/flow-usage-scan.js"], ["tools/flow-usage/flow-usage-read.js"], ["tools/flow-usage/flow-usage-places.js"], ["tools/flow-usage/flow-usage-places-read.js"], ["shared/flow-scan.js"], ["shared/flows-read.js"], ["shared/urlcontext.js"], ["tools/flow-usage/flow-usage-object.js"]];
+    const files = [["tools/flow-usage/flow-usage.js"], ["tools/flow-usage/flow-usage.html"], ["tools/flow-usage/flow-usage.css"], ["tools/flow-usage/flow-usage-scan.js"], ["tools/flow-usage/flow-usage-read.js"], ["tools/flow-usage/flow-usage-places.js"], ["tools/flow-usage/flow-usage-places-read.js"], ["tools/flow-usage/flow-usage-coverage.js"], ["tools/flow-usage/flow-usage-readers.js"], ["shared/flow-scan.js"], ["shared/flows-read.js"], ["shared/urlcontext.js"], ["tools/flow-usage/flow-usage-object.js"]];
     for (const f of files) {
       const t = text(...f);
       for (const bad of ["innerHTML", "insertAdjacentHTML", "outerHTML", "localStorage", "sessionStorage", "chrome.storage", "document.write", "eval("]) {
         assert.ok(!t.includes(bad), `${f.join("/")} uses ${bad}`);
       }
     }
-    for (const f of ["tools/flow-usage/flow-usage-scan.js", "tools/flow-usage/flow-usage-places.js", "shared/flow-scan.js", "shared/urlcontext.js", "tools/flow-usage/flow-usage-object.js"]) {
+    for (const f of ["tools/flow-usage/flow-usage-scan.js", "tools/flow-usage/flow-usage-places.js", "tools/flow-usage/flow-usage-coverage.js", "tools/flow-usage/flow-usage-readers.js", "shared/flow-scan.js", "shared/urlcontext.js", "tools/flow-usage/flow-usage-object.js"]) {
       const t = text(...f.split("/"));
       for (const bad of ["document.", "window.", "fetch(", "chrome.", "location.", "XMLHttpRequest"]) assert.ok(!t.includes(bad), `${f} contains ${bad}`);
     }
-    for (const f of ["tools/flow-usage/flow-usage-read.js", "tools/flow-usage/flow-usage-places-read.js", "tools/flow-usage/flow-usage-places.js", "shared/flows-read.js"]) {
+    for (const f of ["tools/flow-usage/flow-usage-read.js", "tools/flow-usage/flow-usage-places-read.js", "tools/flow-usage/flow-usage-places.js", "tools/flow-usage/flow-usage-coverage.js", "tools/flow-usage/flow-usage-readers.js", "shared/flows-read.js"]) {
       const read = text(f);
       assert.ok(!/\b(INSERT|UPDATE|DELETE|UPSERT|POST|PATCH|PUT)\b/.test(read.replace(/\/\*\*[\s\S]*?\*\//g, "").replace(/\/\/.*$/gm, "")), `${f} has a write verb`);
     }
