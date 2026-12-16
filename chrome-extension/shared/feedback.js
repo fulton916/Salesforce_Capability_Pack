@@ -19,6 +19,7 @@ export const FEEDBACK_TOOLS = {
   hierarchy: "Territory & role hierarchy (extension)",
   record: "Why can a user see this record? (extension)",
   fields: "All fields of this record (extension)",
+  relatededit: "Edit a related list (extension)",
   flows: "Where is it used? (extension)",
   fieldlist: "Field list for Excel (extension)",
   snapshot: "Page details for a ticket (extension)",

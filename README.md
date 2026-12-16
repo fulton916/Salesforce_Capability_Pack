@@ -20,7 +20,7 @@ To update: download the zip again, unzip it over the same folder, then click the
 
 ### The tools
 
-They use the Salesforce login you already have. They are read-only unless you turn on "Allow changes to Salesforce" in Settings (off by default). Four tools can use it, each after a preview and your confirmation: **All fields of this record** (change a value that is not on the page layout), **Import or update records** (a developer tool: correct many records, or create new ones, from a file), **Why can't this user log in?** (unfreeze or unlock the user you looked up, one user at a time) and **Einstein Activity Capture (email and calendar)**, which can add the people on its Add list to one configuration (up to 200 at a time; never a move or a remove). That add has not been tried in a real org yet.
+They use the Salesforce login you already have. They are read-only unless you turn on "Allow changes to Salesforce" in Settings (off by default). Five tools can use it, each after a preview and your confirmation: **All fields of this record** (change a value that is not on the page layout), **Edit a related list** (change values in one related list of a record, for example the Contacts of an Account, and save them together), **Import or update records** (a developer tool: correct many records, or create new ones, from a file), **Why can't this user log in?** (unfreeze or unlock the user you looked up, one user at a time) and **Einstein Activity Capture (email and calendar)**, which can add the people on its Add list to one configuration (up to 200 at a time; never a move or a remove). That add has not been tried in a real org yet.
 
 - **Compare profiles, permission sets or groups**: see what one group, permission set or profile gives (for a group, which of its permission sets gives each thing), or how two of the same kind differ, also with a saved file from another org.
 - **User access summary and comparison**: see what a user can access, compare two users (or the same person in two orgs).
@@ -29,7 +29,8 @@ They use the Salesforce login you already have. They are read-only unless you tu
 - **Territory & role hierarchy**: see the whole tree, narrow it to one branch, export it for Excel.
 - **Did everything reach production?**: after a go-live, compare two orgs open in your browser and list the flows, validation rules, scheduled jobs and custom fields that did not arrive or arrived switched off; hide what is expected to differ and download the rest for Excel.
 - **Why can a user see this record?**: explain who can see the record open in the tab, and why.
-- **All fields of this record**: see every field of the record open in the tab (or of a pasted record Id), including those not on the page layout, with readable values and API names; search, copy and download for Excel.
+- **All fields of this record**: see every field of the record open in the tab (or of a pasted record Id), including those not on the page layout, with readable values and API names; search, copy and download for Excel.
+- **Edit a related list**: open one related list of a record as a table (up to 200 rows), change values in place, and save them all at once after a review. Off unless "Allow changes to Salesforce" is on in Settings.
 - **Where is it used?**: find the flows, Apex, page layouts, validation rules and other places that use an object, a field or a record Id.
 - **Field list for Excel**: pick one or more objects and get every field with its type, description, help text, required setting, picklist values and last change; search, filter (custom fields only, fields with no description) and download a CSV that Excel opens correctly.
 - **Page details for a ticket**: copy who you are, which org and which page, to paste into a ticket.

@@ -783,6 +783,24 @@ export async function run(test) {
   });
 
   // ---------- downloads ----------
+  await test("downloads: fieldLabel (optional) renames the Field column in both files; without it, or empty, or throwing, the plan's label stays", async () => {
+    withSwitch(true);
+    const org = createFakeOrg({ records: [{ Name: "ZZ Lbl", Phone: "1" }] });
+    const [a] = idsOf(org);
+    const plan = await planUpdate(org.api, { object: "Account", changes: [{ id: a, values: { Phone: "2" } }] });
+    const own = plan.rows[0].fields[0].label;
+    const col = (csv, i) => parseCsv(csv.slice(1))[1][i];
+    assert.equal(col(oldValuesCsv(plan, (n) => (n === "Phone" ? "Grid Phone" : undefined)), 2), "Grid Phone");
+    assert.equal(col(oldValuesCsv(plan), 2), own);
+    assert.equal(oldValuesCsv(plan, () => ""), oldValuesCsv(plan));
+    assert.equal(oldValuesCsv(plan, () => { throw new Error("x"); }), oldValuesCsv(plan));
+    assert.equal(oldValuesCsv(plan, () => undefined), oldValuesCsv(plan));
+    const result = { rows: plan.rows.map((r) => ({ ...r, status: "saved", reason: "", salesforceFields: [] })) };
+    assert.equal(col(resultsCsv(plan, result, () => "Grid Phone"), 2), "Grid Phone");
+    assert.equal(resultsCsv(plan, result), resultsCsv(plan, result, () => ""));
+    assert.equal(col(resultsCsv(plan, result), 2), own);
+  });
+
   await test("downloads: the old-values file keeps exact values (formula guard noted, exact column decodes), the results file has Id, field, old, new, result", async () => {
     withSwitch(true);
     const org = createFakeOrg({ records: [{ Name: "ZZ Write =1+1", Phone: "=1+1", Description: "-5\nsecond \"line\", with comma", Industry: null }, { Name: "ZZ Write 2", Phone: "'quoted", Description: "@x" }] });
@@ -869,7 +887,7 @@ export async function run(test) {
   });
 
   await test("scan: only the tool folders on the list below use org-write, change-panel or the switch (a later piece that adds one extends the list)", () => {
-    const TOOLS_USING_CHANGES = ["record-fields", "import-records", "login-check", "eac"]; // the tool folder names that may import shared/org-write.js and shared/change-panel.js
+    const TOOLS_USING_CHANGES = ["record-fields", "related-edit", "import-records", "login-check", "eac"]; // the tool folder names that may import shared/org-write.js and shared/change-panel.js
     const used = [];
     for (const f of sourceFiles()) {
       const rel = path.relative(ext(), f).replace(/\\/g, "/");

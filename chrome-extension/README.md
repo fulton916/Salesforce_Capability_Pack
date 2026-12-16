@@ -3,12 +3,12 @@
 (Formerly the `sf-psg-compare` folder. Saved group files still use the schema ids `sf-psg-snapshot/1`, `/2` and `/3`.)
 
 A Chrome extension with tools that only read your org by default: **Compare profiles, permission sets or groups**, **User access summary and
-comparison**, **What broke since yesterday?**, **Einstein Activity Capture (email and calendar)**, **Territory & role hierarchy**, **Why can a user see this record?**, **All fields of this record**, **Where is it used?**, **Field list for Excel**,
+comparison**, **What broke since yesterday?**, **Einstein Activity Capture (email and calendar)**, **Territory & role hierarchy**, **Why can a user see this record?**, **All fields of this record**, **Edit a related list**, **Where is it used?**, **Field list for Excel**,
 **Page details for a ticket**, **Error Tracer: read a debug log**, **Where does a user get this permission?**, **Why can't this user see this field?**, **Who has this permission?**, **Why can't this user log in?**, **What breaks if this person leaves?**, **Will this email be delivered?** and
 **Search the Setup Audit Trail**, **Why does this case have this owner?** and **Did everything reach production?**. The developer tools, **Run a query (SOQL)**, **Import or update records**, **What changed recently, with package.xml**, **Check a flow for common problems** and **Compare one flow, class or rule between two orgs**, are off until you turn on "Show developer tools in the menu" in Settings.
 
 It works in any org you can log in to. It uses the Salesforce login you already have in the
-browser, so there is nothing to set up in the org. It only reads, unless you turn on **Allow changes to Salesforce** in Settings (off by default, see below). Four tools use it: **All fields of this record** can change a value that is not on the page layout, the developer tool **Import or update records** can correct many records, or create new ones, from a file, **Why can't this user log in?** can unfreeze or unlock the user it shows, and **Einstein Activity Capture (email and calendar)** can add the people on its Add list to one configuration (not tried in a real org yet).
+browser, so there is nothing to set up in the org. It only reads, unless you turn on **Allow changes to Salesforce** in Settings (off by default, see below). Five tools use it: **All fields of this record** can change a value that is not on the page layout, **Edit a related list** can change values in one related list of a record, the developer tool **Import or update records** can correct many records, or create new ones, from a file, **Why can't this user log in?** can unfreeze or unlock the user it shows, and **Einstein Activity Capture (email and calendar)** can add the people on its Add list to one configuration (not tried in a real org yet).
 
 ## What each tool answers
 
@@ -36,6 +36,10 @@ Why can a user see this record?:
 All fields of this record:
 - What is the value of a field that is not on the page layout of the record I have open, and can I copy it?
 - What are the label, the API name and the type of every field, and which fields are empty?
+
+Edit a related list:
+- Can I change the same field on many child records of one record (the Contacts of an Account, say) in one table and save them together?
+- What exactly will change, and has anyone else changed these records since I read them?
 
 Field list for Excel:
 - Document Account and Case for a colleague: every field with its type, description, help text, whether it is required, its picklist values and when it last changed, in one Excel file.
@@ -840,6 +844,18 @@ Not checked in the extension's own cookie session: the page was checked through 
 <http://127.0.0.1:8780/tools/record-fields/record-fields.html?demo=1> (a made-up account; the page lists more Ids to paste, for each error and for a 650-field object). Against an org: `--target-org <alias>` and `?dev=1&record=<record Id>`.
 To try changing values: the demo with `python dev/dev_server.py --no-org` and `http://127.0.0.1:8780/tools/record-fields/record-fields.html?demo=1&changes=1` (the dev server stands in for the switch; the made-up org takes the saves in memory; the contact is locked and the task cannot be edited, to show the refusals), or against a throwaway **Developer Edition** org only: `--target-org <alias> --allow-changes` and `?dev=1&record=<record Id>`.
 
+## Edit a related list
+
+For an admin who needs to change the same field on many child records of one parent, for example the Title and Phone of the Contacts on an Account. Open a record, click the icon and choose **Edit a related list**. The page also takes a pasted record Id (15 or 18 characters) or the address of a record page. It is read-only unless **Allow changes to Salesforce** is on in Settings (off by default); with it off you can look at the lists but nothing can be edited or saved.
+
+- **Pick the list.** The page lists the related lists on the parent record's page layout. Only lists whose child object this pack may change can be opened; the others are listed as "can't be edited here", with the reason.
+- **The table.** Up to 200 rows of the list, in the related list's own columns, and an **Add a column** choice for any other field (an added column has a Remove button; a column with waiting changes is not removed). A dependent picklist works even when the field that controls it is not a column. When there are more rows it says "Showing 200 of N" (there is no paging: open a narrower list, or use "Import or update records" for more). A field that cannot be changed is read-only, with the reason.
+- **Edit in place.** Picklists offer the values for that record's record type; a lookup takes a record Id or a record address; dates are dates; date/times are shown and typed in your browser's time zone. A changed cell is marked, each cell has Undo, and **Discard all** puts everything back.
+- **Review and save.** **Review** lists every change (the record, the field, the old value and the new one). You type the confirmation, then every changed record is saved and each row shows its own result. When you press Review, the rows you edited are first checked against Salesforce: a row that someone else (or your org's automation) changed since the page read it is **left out** of the review, with the reason on the row and the values that differ; your changes on it are kept, and pressing Review again includes it. A row that was moved or deleted is left out too. When Salesforce refuses a change, the row and the field show its words.
+- **What it changes.** Only the values you changed, as updates. It never creates, deletes or moves a record, and never changes users, permissions or sharing. It goes through the same preview and confirmation as "All fields of this record" (shared change panel).
+
+Try it without an org: `python dev/dev_server.py --no-org`, then open <http://127.0.0.1:8780/tools/related-edit/related-edit.html?demo=1> (a made-up account with its contacts; the demo takes saves in memory).
+
 ## Install (unpacked, for your own browser)
 
 New to GitHub or to loading an extension? Follow the [step-by-step instructions](../README.md#get-the-chrome-extension) in the main README.
@@ -887,6 +903,7 @@ push it by policy.
    **Territory & role hierarchy** ("See the whole territory or role tree; export it for Excel"),
    **Why can a user see this record?** ("Explain who can see the record open in this tab, and why"),
    **All fields of this record** ("See every field of the record open in this tab, including those not on the page layout, with labels, values and API names"),
+   **Edit a related list** ("Open one related list of a record, for example the Contacts on an Account, as a table, change values in place and save them all at once after a review; read-only unless changes are turned on in Settings"),
    **Where is it used?** ("Find the flows, Apex, page layouts, validation rules and other places that use an object, a field or a record Id"),
    **Field list for Excel** ("Pick one or more objects and get every field with its type, description, help text, required setting, picklist values and last change; search, filter and download for Excel"),
    **What broke since yesterday?** ("See in plain words what failed in this org and what needs attention now: flows, background jobs, data loads, deployments, failed sign-ins, approvals waiting on inactive people, limits and quiet integrations"),
@@ -1418,7 +1435,7 @@ one again, or press **Show all tools**, to bring it back. Each change saves at o
 **Change the order.** The menu lists the tools in the order Settings shows them. Moves stay inside a group: a developer tool moves only among developer tools, and the first and last tool of each group have that arrow switched off. Press the up or down arrow beside a tool to move it
 one place (the arrow stays under your keyboard focus, so you can press it again), or drag a row to a new place. The default order is:
 Compare profiles, permission sets or groups, User access summary and comparison, What broke since yesterday?, Territory & role hierarchy, Did everything reach production?, Why can a user see this record?, All fields of this record,
-Where is it used?, Field list for Excel, Where does a user get this permission?, Why can't this user see this field?, Who has this permission?, Why can't this user log in?, What breaks if this person leaves?, Will this email be delivered?, Search the Setup Audit Trail, Why does this case have this owner?,
+Edit a related list, Where is it used?, Field list for Excel, Where does a user get this permission?, Why can't this user see this field?, Who has this permission?, Why can't this user log in?, What breaks if this person leaves?, Will this email be delivered?, Search the Setup Audit Trail, Why does this case have this owner?,
 Einstein Activity Capture (email and calendar), Page details for a ticket, Error Tracer: read a debug log. The developer group holds: Run a query (SOQL), Import or update records, What changed recently, with package.xml, Check a flow for common problems and Compare one flow, class or rule between two orgs. **Put tools back in the default order** returns both groups to it and does not change which tools are on
 or off. Tools you have turned off still show in Settings, so you can move them and turn them back on.
 
@@ -1432,7 +1449,7 @@ or off. Tools you have turned off still show in Settings, so you can move them a
 
 ## Allow changes to Salesforce
 
-Settings has a switch, **Allow changes to Salesforce**. It is off. While it is off, every tool only reads your org. Four tools use it: **All fields of this record** (it shows a Change button on each field it may change), **Import or update records**, **Why can't this user log in?** (it can unfreeze or unlock the user it shows) and **Einstein Activity Capture (email and calendar)** (its Add list can put people into one configuration, up to 200 at a time; never a move or a remove; not tried in a real org yet). Each tool's own section says whether it reads only.
+Settings has a switch, **Allow changes to Salesforce**. It is off. While it is off, every tool only reads your org. Five tools use it: **All fields of this record** (it shows a Change button on each field it may change), **Edit a related list** (it changes values in one related list of a record, after a review), **Import or update records**, **Why can't this user log in?** (it can unfreeze or unlock the user it shows) and **Einstein Activity Capture (email and calendar)** (its Add list can put people into one configuration, up to 200 at a time; never a move or a remove; not tried in a real org yet). Each tool's own section says whether it reads only.
 
 - **It counts everywhere.** The switch is for every Salesforce org you open in this browser, production too. Turn it off when you do not need it.
 - **It stays as you set it.** An update of the extension does not turn it on or off.
@@ -1537,6 +1554,7 @@ Each tool has its own folder under `tools/`: `<tool>.html/.js/.css` is the page,
 | `tools/record-fields/record-fields.*` | The All fields of this record page (html, js, and extra css on top of `shared/pack.css`) |
 | `tools/record-fields/record-fields-logic.js`, `-read.js`, `-demo.js` | Pure value formatting, rows, search, copy and CSV; the reads (GET only); the made-up org for the demo and the tests (it also takes saves, in memory) |
 | `tools/record-fields/record-fields-edit.js`, `-edit-logic.js` | Changing a value (only with the switch on): the page part (the Change buttons, the editors, the pending list, the shared panel) and the page wording and the check after a save |
+| `tools/related-edit/related-edit.*` and its other parts | The Edit a related list page (html, js, css) and its reads, rules and made-up org; see `docs/tools/related-edit.md` |
 | `shared/field-edit-logic.js`, `shared/field-edit-read.js` | The field edit rules (which field, what input, time zones, picklists, what changed since) and the two reads (allowed picklist values from the UI API, the record behind a pasted lookup), shared by "All fields of this record" and the related-list editor |
 | `dev/dev-changes.js` | Development only: the stand-in for the switch, added by `dev/dev_server.py` to tool pages (see "Changes" in the dev server section) |
 | `tools/record-access/record-access.*` | The Why can a user see this record? page (html, js, and extra css on top of `shared/pack.css` and `shared/user-picker.css`) |

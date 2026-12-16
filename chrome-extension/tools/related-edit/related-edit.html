@@ -1,0 +1,102 @@
+<!doctype html>
+<!-- Copyright (c) 2026 Sean R Fulton. All rights reserved. No permission is granted to use, copy, modify,
+     or distribute this software without written permission. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Edit a related list</title>
+<link rel="stylesheet" href="../../shared/pack.css">
+<link rel="stylesheet" href="../../shared/change-panel.css">
+<link rel="stylesheet" href="related-edit.css">
+</head>
+<body>
+<header class="top sticky">
+  <h1>Edit a related list</h1>
+  <div class="org" id="org">Not connected</div>
+  <div class="feedback-links" id="feedback" aria-label="Feedback"></div>
+</header>
+
+<main>
+  <section class="panel" id="panelRecord">
+    <h2 class="step">The record</h2>
+    <p>Open one record's related list, such as the contacts of an account, change values in the table and save them all at once.</p>
+    <details class="how">
+      <summary>How this works</summary>
+      <p>Pick a record and one of its related lists. The page reads up to 200 rows. Press a value to change it; changed values are marked and counted. Nothing is sent until you press Review and save, check the old and new values, and type the confirmation. Changing values only works while "Allow changes to Salesforce" is turned on in Settings; otherwise this page only shows the list.</p>
+    </details>
+    <details class="demo-try" id="demoHints" hidden>
+      <summary id="demoTrySummary">Things to try in this demo</summary>
+      <ul class="demo-hints" id="demoHintList"></ul>
+    </details>
+    <div class="org-only">
+      <label class="pick-label" for="recordInput">Record link or Id</label>
+      <div class="inputrow">
+        <input type="text" id="recordInput" class="psg-input" autocomplete="off" spellcheck="false" placeholder="Paste a record link or Id">
+        <button id="show" class="primary">Show its related lists</button>
+      </div>
+      <p class="hint" id="boxHint" hidden></p>
+    </div>
+    <div class="actions"><span id="progress" role="status"></span></div>
+    <div id="error" class="error" hidden role="alert" tabindex="-1"></div>
+  </section>
+
+  <section class="panel" id="panelLists" hidden>
+    <h2 class="step" id="listsHead">Which list?</h2>
+    <div class="inputrow">
+      <label class="sr" for="listPick">Related list</label>
+      <select id="listPick"></select>
+      <button id="openList" class="primary">Open the list</button>
+    </div>
+    <details class="blocked" id="blockedBox" hidden>
+      <summary id="blockedSummary">Lists that cannot be edited here</summary>
+      <ul id="blockedList"></ul>
+    </details>
+  </section>
+
+  <section id="results" hidden>
+    <div class="panel">
+      <h2 id="listHead">The list</h2>
+      <p class="count" id="countText" role="status" aria-live="polite"></p>
+      <p class="linknote" id="capNote" hidden role="status"></p>
+      <div class="actions">
+        <button id="refresh">Refresh</button>
+        <span id="readAt" class="hint"></span>
+      </div>
+      <p class="hint" id="editNote" hidden></p>
+      <span id="editLive" class="sr" role="status" aria-live="polite"></span>
+      <div id="guardBox" class="guard" role="alertdialog" aria-labelledby="guardText" hidden></div>
+      <div id="editStatus" class="editstatus" role="status" tabindex="-1" hidden></div>
+      <section id="pendingBox" class="pending" aria-labelledby="pendingHead" hidden>
+        <h3 id="pendingHead" tabindex="-1">0 changes waiting</h3>
+        <ul id="pendingList"></ul>
+        <ul id="pendingWarn" class="pwarn" role="status"></ul>
+        <div class="actions"><button id="review" class="primary" type="button">Review and save</button><button id="discardAll" type="button">Discard all</button></div>
+      </section>
+      <div id="changePanel"></div>
+      <div class="actions addcol" id="addColBox">
+        <label for="addCol">Add a column</label>
+        <select id="addCol"></select>
+        <button id="addColBtn" type="button">Add the column</button>
+      </div>
+      <div class="tablewrap" tabindex="-1">
+        <table id="grid">
+          <caption class="sr" id="gridCaption">Rows of the list</caption>
+          <thead><tr id="gridHead"></tr></thead>
+          <tbody id="gridBody"></tbody>
+        </table>
+      </div>
+      <p class="hint" id="noRows" hidden>This list has no rows.</p>
+    </div>
+
+    <details class="panel notes" id="notesPanel" hidden>
+      <summary>Technical details</summary>
+      <div id="tech"></div>
+    </details>
+  </section>
+
+  <p class="footer" id="footer">Read-only unless you turn on changes in Settings.</p>
+</main>
+<script type="module" src="related-edit.js"></script>
+</body>
+</html>
