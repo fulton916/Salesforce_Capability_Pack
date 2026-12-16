@@ -1,0 +1,82 @@
+/* Copyright (c) 2026 Sean R Fulton. All rights reserved. No permission is granted to use, copy, modify,
+   or distribute this software without written permission. */
+/* Additions for the "Edit a related list" page. pack.css (shared) comes first. Desktop widths only. */
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.inputrow { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.inputrow input { flex: 1 1 280px; min-width: 0; font-family: var(--mono); font-size: 14px; }
+.inputrow select { flex: 1 1 280px; min-width: 0; }
+.demo-hints { margin: 8px 0 0; padding-left: 0; list-style: none; font-size: 14px; }
+.demo-hints li { margin: 6px 0; display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
+.demo-hints span { flex: 1 1 220px; min-width: 0; overflow-wrap: anywhere; }
+.panel h2 { margin-bottom: 4px; }
+.count { margin: 8px 0 0; font-weight: 600; font-size: 14px; }
+.linknote { background: var(--warn-bg); border: 1px solid var(--line); border-left: 3px solid var(--warn); border-radius: var(--radius); padding: 8px 12px; margin: 12px 0 0; overflow-wrap: anywhere; }
+#demoHints { margin-top: 12px; font-size: 14px; }
+#demoHints summary { cursor: pointer; color: var(--link); }
+.blocked { margin-top: 12px; font-size: 14px; }
+.blocked summary { cursor: pointer; color: var(--link); }
+.blocked ul { margin: 6px 0 0; padding-left: 20px; }
+.blocked li { margin: 4px 0; overflow-wrap: anywhere; }
+.blocked .why { color: var(--muted); }
+button.mini { padding: 2px 10px; font-size: 13px; }
+.addcol { margin-top: 12px; align-items: center; }
+.addcol label { font-weight: 600; }
+.addcol select { max-width: 280px; }
+#tech { font: 12px var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; margin-top: 4px; }
+#changePanel:empty { display: none; }
+#error:focus { outline: none; }
+
+/* The table. The page may be wider than the other pages (up to 1600px); the table fills it, and a wide list scrolls sideways with its first column fixed. */
+main { max-width: 1600px; }
+.tablewrap { margin-top: 12px; overflow: auto; max-height: 70vh; border: 1px solid var(--line); border-radius: var(--radius); }
+.tablewrap:focus { outline: none; }
+#grid { border-collapse: separate; border-spacing: 0; width: 100%; font-size: 14px; }
+#grid th, #grid td { text-align: left; vertical-align: top; padding: 6px 8px; border-bottom: 1px solid var(--line); min-width: 110px; overflow-wrap: anywhere; }
+#grid td { background: var(--panel); }
+#grid thead th { position: sticky; top: 0; background: var(--raised); z-index: 2; font-weight: 600; }
+#grid tbody th { width: 190px; max-width: 260px; font-weight: 600; background: var(--panel); position: sticky; left: 0; z-index: 1; min-width: 160px; }
+#grid thead th:first-child { left: 0; z-index: 3; }
+#grid th.sr { position: absolute; left: auto; top: auto; width: 1px; height: 1px; min-width: 0; max-width: 1px; padding: 0; border: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+#grid.name-first tbody td:first-of-type, #grid.name-first thead th:nth-child(2) { position: sticky; left: 0; z-index: 1; }
+#grid.name-first thead th:nth-child(2) { z-index: 3; }
+#grid.name-first tr.has-refusal td:first-of-type { box-shadow: inset 3px 0 0 var(--risk); }
+#grid th .sub { display: block; font: 12px var(--mono); color: var(--muted); font-weight: 400; }
+#grid th .rm { display: block; margin-top: 4px; font-weight: 400; }
+#grid:not(.name-first) tr.has-refusal th { border-left: 3px solid var(--risk); }
+#grid td.has-pending { background: var(--warn-bg); box-shadow: inset 3px 0 0 var(--warn); }
+#grid td.was-saved { background: var(--good-bg); box-shadow: inset 3px 0 0 var(--good); }
+.ctext.empty, .cbtn.empty { color: var(--muted); font-style: italic; }
+.ctext.ro { cursor: help; position: relative; display: inline-block; }
+.ctext.ro:focus { outline: 2px solid var(--link); outline-offset: 2px; }
+.ctext.ro:hover::after, .ctext.ro:focus::after { content: attr(data-why); position: absolute; left: 0; top: 100%; z-index: 5; width: 260px; padding: 6px 8px; background: var(--panel); border: 1px solid var(--field-edge); border-radius: var(--radius); color: var(--text); font-size: 12px; font-style: normal; white-space: normal; box-shadow: var(--shadow-pop); }
+.cbtn { display: block; width: 100%; text-align: left; background: transparent; border: 1px dashed var(--field-edge); padding: 3px 6px; cursor: pointer; overflow-wrap: anywhere; }
+.cbtn:hover { background: var(--accent-bg); }
+.cbtn:focus-visible { outline: 2px solid var(--link); outline-offset: 1px; }
+.cmark { margin-top: 4px; font-size: 13px; overflow-wrap: anywhere; }
+.cmark .was { color: var(--muted); }
+.cmark.ok { color: var(--good); }
+.cmark.warnmark { color: var(--warn); }
+.frefused { margin-top: 4px; padding: 4px 8px; border-left: 3px solid var(--risk); background: var(--risk-bg); color: var(--text); font-size: 13px; overflow-wrap: anywhere; }
+
+/* The editor of one cell */
+.cedit { display: grid; gap: 6px; min-width: 240px; padding: 8px; border: 1px solid var(--line); border-left: 3px solid var(--warn); border-radius: var(--radius); background: var(--panel); }
+.cedit.locked { opacity: .6; }
+.cedit label { font-weight: 600; font-size: 13px; }
+.cedit input[type="text"], .cedit input[type="date"], .cedit input[type="time"], .cedit input[type="datetime-local"], .cedit input[type="email"], .cedit input[type="tel"], .cedit input[type="url"], .cedit select, .cedit textarea { width: 100%; font: inherit; font-size: 14px; }
+.cedit .checks { display: grid; gap: 4px; max-height: 160px; overflow: auto; }
+.cedit .checks .check { font-weight: 400; display: flex; gap: 6px; }
+.cedit .hint, .cedit .error { margin: 0; font-size: 12px; }
+.cedit .hint.over { color: var(--risk); font-weight: 600; }
+.cedit .actions { gap: 6px; }
+
+.pending, .editstatus, .guard { margin: 12px 0; padding: 8px 12px; border: 1px solid var(--line); border-left: 3px solid var(--warn); border-radius: var(--radius); background: var(--panel); }
+.pending h3 { font-size: 15px; margin: 0 0 4px; }
+.pending h3:focus, .editstatus:focus { outline: none; }
+.pending ul { list-style: none; margin: 0; padding: 0; }
+#pendingList { max-height: 220px; overflow: auto; }
+.pending li { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; padding: 3px 0; overflow-wrap: anywhere; }
+.pending li > span { flex: 1 1 220px; min-width: 0; }
+.pwarn li { color: var(--warn); }
+.editstatus p { margin: 4px 0; overflow-wrap: anywhere; }
+.guard { border-left-color: var(--risk); }
+.guard p { margin: 0 0 6px; }

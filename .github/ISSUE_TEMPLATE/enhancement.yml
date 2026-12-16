@@ -22,6 +22,7 @@ body:
         - Territory & role hierarchy (extension)
         - Why can a user see this record? (extension)
         - All fields of this record (extension)
+        - Edit a related list (extension)
         - Where is it used? (extension)
         - Field list for Excel (extension)
         - Page details for a ticket (extension)

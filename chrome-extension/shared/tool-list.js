@@ -150,6 +150,17 @@ export const TOOLS = [
     noRecordDescription: "Open a record first, or paste its Id on the page.",
   },
   {
+    id: "related-edit",
+    page: "tools/related-edit/related-edit.html",
+    title: "Edit a related list",
+    section: "setup",
+    description: "Change one related list of a record in place, then save together.",
+    keywords: "related list contacts children edit bulk change table",
+    // Starts from the record open in this tab: its Id goes in the address of the page (an Id or address can also be pasted there).
+    needsRecord: true,
+    noRecordDescription: "Open a record first, or paste its Id on the page.",
+  },
+  {
     id: "flow-usage",
     page: "tools/flow-usage/flow-usage.html",
     title: "Where is it used?",

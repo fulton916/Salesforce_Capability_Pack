@@ -63,15 +63,22 @@ export function clipPair(a, b, n = SHOWN_CHARS) {
 const exact = (v) => (v === null || v === undefined ? "null" : JSON.stringify(String(v)));
 
 // ---------- downloads (pure: they return the text of a CSV file) ----------
+/** The label shown for a field: the page's own (`fieldLabel(apiName)`, when it gives a non-empty string), else the plan's. Display only. */
+export function labelShown(fieldLabel, f) {
+  let said;
+  try { said = fieldLabel?.(f.field); } catch { said = undefined; }
+  return typeof said === "string" && said ? said : f.label;
+}
+
 /** What was there before the save (updates), or what will be created (creates). One line per record and field. */
-export function oldValuesCsv(plan) {
+export function oldValuesCsv(plan, fieldLabel) {
   const rows = plan.rows.filter((r) => r.status === "change");
   if (plan.kind === "create") {
-    return toCsv([["Record", "Field", "Field API name", "New value"], ...rows.flatMap((r) => r.fields.map((f) => [r.name, f.label, f.field, f.newText]))]);
+    return toCsv([["Record", "Field", "Field API name", "New value"], ...rows.flatMap((r) => r.fields.map((f) => [r.name, labelShown(fieldLabel, f), f.field, f.newText]))]);
   }
   return toCsv([
     ["Record Id", "Record", "Field", "Field API name", "Old value", "Old value (exact)", "New value"],
-    ...rows.flatMap((r) => r.fields.map((f) => [r.id, r.name, f.label, f.field, f.oldText, exact(f.old), f.newText])),
+    ...rows.flatMap((r) => r.fields.map((f) => [r.id, r.name, labelShown(fieldLabel, f), f.field, f.oldText, exact(f.old), f.newText])),
   ]);
 }
 
@@ -79,14 +86,14 @@ export function oldValuesCsv(plan) {
 const says = (r) => (r.errors?.length ? r.errors.map((e) => [e.message, e.fields.length ? `(field: ${e.fields.join(", ")})` : ""].filter(Boolean).join(" ")).filter(Boolean).join(" | ") : r.message);
 const RESULT_WORDS = { saved: "Saved", failed: "Not saved", changed: "Not saved (changed since the preview)", unknown: "Unknown, check in Salesforce", skipped: "Skipped", notsent: "Not sent" };
 /** The results after a save. Updates: Id, field, old, new, result. Creates: new Id and result. */
-export function resultsCsv(plan, result) {
+export function resultsCsv(plan, result, fieldLabel) {
   if (plan.kind === "create") {
     return toCsv([
       ["New record Id", "Record", "Result", "Reason", "Salesforce message", "Salesforce field", "Values"],
       ...result.rows.map((r) => [r.newId ?? "", r.name, RESULT_WORDS[r.status], r.reason, says(r), r.salesforceFields.join("; "), r.fields.map((f) => `${f.field}=${f.newText}`).join("; ")]),
     ]);
   }
-  const line = (r, f) => [r.id, r.name, f?.label ?? "", f?.oldText ?? "", f?.newText ?? "", RESULT_WORDS[r.status], r.reason, says(r), r.salesforceFields.join("; ")];
+  const line = (r, f) => [r.id, r.name, (f ? labelShown(fieldLabel, f) : ""), f?.oldText ?? "", f?.newText ?? "", RESULT_WORDS[r.status], r.reason, says(r), r.salesforceFields.join("; ")];
   return toCsv([
     ["Record Id", "Record", "Field", "Old value", "New value", "Result", "Reason", "Salesforce message", "Salesforce field"],
     ...result.rows.flatMap((r) => (r.fields.length ? r.fields.map((f) => line(r, f)) : [line(r, null)])),
@@ -158,8 +165,9 @@ export function valueShown(describeValue, f, side) {
 /** Draws the panel for `plan` (from planUpdate / planCreate) inside `container`. Resolves to { destroy() } once drawn.
  *  options: onDone(result) after a save ends; onPress() the moment Save is pressed (before anything is read or sent); onStart() when the save begins
  *  (after the switch was read again), then either onDone or onAbort() (the save could not be started after all, also when the switch was off at that moment);
- *  describeValue(field, "old" | "new") -> text a person recognises, shown in front of the stored value. */
-export async function mountChangePanel(container, plan, { onDone, onPress, onStart, onAbort, describeValue } = {}) {
+ *  describeValue(field, "old" | "new") -> text a person recognises, shown in front of the stored value;
+ *  fieldLabel(apiName) -> the label the page calls the field (display only, in the table and the downloads; empty or a throw falls back to the plan's label). */
+export async function mountChangePanel(container, plan, { onDone, onPress, onStart, onAbort, describeValue, fieldLabel } = {}) {
   container.replaceChildren();
   container.classList.add("change-panel");
   if (!(await readAllowChanges())) {
@@ -187,7 +195,7 @@ export async function mountChangePanel(container, plan, { onDone, onPress, onSta
   const previewRows = shown.flatMap((r) => r.fields.map((f, i) => {
     const o0 = create ? "" : valueShown(describeValue, f, "old"), n0 = valueShown(describeValue, f, "new"), o = sameBreaks(o0), n = sameBreaks(n0), [co, cn] = create ? ["", clip(n)] : clipPair(o, n);
     const same = create ? "" : invisibleNote(o0, n0); // both sides have the same line breaks here, so a change of only a line break or a space is said in words
-    return [i === 0 ? r.name : "", f.label, ...(create ? [] : [valueCell(co, o)]), same ? el("div", {}, valueCell(cn, n), el("p", { class: "hint cp-invisible", text: same })) : valueCell(cn, n)];
+    return [i === 0 ? r.name : "", labelShown(fieldLabel, f), ...(create ? [] : [valueCell(co, o)]), same ? el("div", {}, valueCell(cn, n), el("p", { class: "hint cp-invisible", text: same })) : valueCell(cn, n)];
   }));
   const preview = changing.length
     ? el("div", {}, table(["Record", "Field", ...(create ? [] : ["Old value"]), "New value"], previewRows),
@@ -200,7 +208,7 @@ export async function mountChangePanel(container, plan, { onDone, onPress, onSta
     : null;
 
   const oldBtn = el("button", { type: "button", text: create ? "Download what will be created (.csv)" : "Download old values (.csv)" });
-  oldBtn.addEventListener("click", () => download(`${create ? "to-create" : "old-values"}-${plan.object}-${stampName()}.csv`, oldValuesCsv(plan)));
+  oldBtn.addEventListener("click", () => download(`${create ? "to-create" : "old-values"}-${plan.object}-${stampName()}.csv`, oldValuesCsv(plan, fieldLabel)));
 
   const uid = `cp${++panelSeq}`; // ids unique per panel
   const countBox = el("input", { type: "text", id: `${uid}-count`, inputmode: "numeric", autocomplete: "off", "aria-describedby": `${uid}-help` });
@@ -279,7 +287,7 @@ export async function mountChangePanel(container, plan, { onDone, onPress, onSta
     const head = el("h2", { tabindex: "-1", text: result.stopped ? "The save stopped" : "Done" });
     const parts = [`${plural(s.saved, one, many)} ${people ? "accepted by Salesforce (checked next, by reading the configuration again)" : create ? "created" : "saved"}`, s.failed ? `${s.failed.toLocaleString("en-US")} not saved` : "", s.changed ? `${s.changed.toLocaleString("en-US")} ${CHANGED_TEXT.replace(/^Changed/, "changed").replace(/\.$/, "")}` : "", s.unknown ? `${s.unknown.toLocaleString("en-US")} unknown (check them in Salesforce)` : "", s.notsent ? `${s.notsent.toLocaleString("en-US")} not sent` : "", s.skipped ? `${s.skipped.toLocaleString("en-US")} skipped` : ""].filter(Boolean);
     const dl = el("button", { type: "button", class: "primary", text: "Download the results (.csv)" });
-    dl.addEventListener("click", () => download(`results-${plan.object}-${stampName()}.csv`, resultsCsv(plan, result)));
+    dl.addEventListener("click", () => download(`results-${plan.object}-${stampName()}.csv`, resultsCsv(plan, result, fieldLabel)));
     results.replaceChildren(...[head,
       result.stopped ? el("p", { class: "alert", role: "alert", text: `Stopped because ${result.stopped}.` }) : null,
       el("p", { text: parts.join(". ") + "." }),
