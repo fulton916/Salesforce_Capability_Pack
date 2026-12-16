@@ -38,9 +38,11 @@
 // Org text (names, labels) is shown only through textContent by the page. A reader must stay read-only.
 
 import { normalizeReaderResult } from "./flow-usage-coverage.js";
+import { validationRulesReader, formulaFieldsReader } from "./flow-usage-formula-read.js";
+import { lookupFiltersReader, workflowRulesReader } from "./flow-usage-rules-read.js";
 
-/** Every registered place reader. Empty today: issues #281 to #284 and #286 each add theirs. */
-export const READERS = [];
+/** Every registered place reader. Today: validation rules, formula fields, lookup filters and workflow rules for standard fields (#281). Issues #282 to #284 and #286 each add theirs. */
+export const READERS = [validationRulesReader, formulaFieldsReader, lookupFiltersReader, workflowRulesReader];
 
 /** Run every reader that applies to `target`, one after the other (so one failure never stops the rest).
  *  Returns [{place, result}] with each result in the normalised shape. Never throws. */
@@ -58,5 +60,7 @@ export async function runReaders(api, target, ctx = {}, readers = READERS) {
     }
     out.push({ place: rd.place, result: normalizeReaderResult(raw) });
   }
+  // The readers' progress lines would stay on the page for good (the flow search has already cleared its own): clear it.
+  try { (ctx.progress || (() => {}))(""); } catch { /* the page's callback must not break the result */ }
   return out;
 }

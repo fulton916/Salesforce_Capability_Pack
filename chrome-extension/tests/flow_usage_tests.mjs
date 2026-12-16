@@ -1625,14 +1625,14 @@ export async function run(test) {
   });
   const lineOf = (m, id) => m.lines.find((l) => l.id === id);
 
-  await test("coverage: 22 places in the agreed order; the six that need a new kind of read are marked; the registry is empty today", () => {
+  await test("coverage: 22 places in the agreed order; the six that need a new kind of read are marked; the registry holds the four standard-field readers of #281", () => {
     assert.deepEqual(PLACES.map((p) => p.label), [
       "Flows", "Validation rules", "Formula fields (also default values and roll-up filters)", "Lookup filters", "Workflow rules and field updates", "Page layouts", "Lightning pages", "Quick actions", "Buttons and links",
       "Apex classes and triggers", "Visualforce pages and components", "Lightning components (LWC and Aura)", "Email templates", "Reports", "List views", "Assignment, escalation and sharing rules",
       "Approval processes", "Paths", "Matching and duplicate rules", "Field sets", "Record type picklist values", "Report types"]);
     assert.deepEqual(PLACES.filter((p) => p.needsNewRead).map((p) => p.id), ["approvalProcesses", "paths", "matchingRules", "fieldSets", "recordTypeValues", "reportTypes"]);
     assert.equal(new Set(PLACES.map((p) => p.id)).size, PLACES.length);
-    assert.deepEqual(READERS, []);
+    assert.deepEqual(READERS.map((r) => r.place), ["validationRules", "formulaFields", "lookupFilters", "workflowRules"]);
     for (const r of READERS) assert.ok(PLACES.some((p) => p.id === r.place));
     assert.deepEqual(Object.keys(REASONS), ["notBuilt", "noPermission", "failed", "tooMany", "needsNewRead"]);
   });
@@ -1720,6 +1720,7 @@ export async function run(test) {
     ];
     const log = [];
     const results = await runReaders(null, SF, { describe: async () => null, progress: (t) => log.push(t) }, readers);
+    assert.equal(log[log.length - 1], "", "the last progress call clears the line, also when a reader threw");
     assert.deepEqual(results.map((r) => r.place), ["validationRules", "quickActions", "pageLayouts", "lightningPages", "reports", "emailTemplates"], "a reader that does not apply is skipped");
     const m = coverageModel({ target: SF, flows: flowRes(), dep: { status: "standard" }, readers: results });
     assert.equal(statusText(lineOf(m, "validationRules")), "Checked: 1 found");

@@ -1645,7 +1645,511 @@
    }
   }
  ],
- "readers": {},
+ "readers": {
+  "describes": {
+   "Account": {
+    "label": "Account",
+    "fields": [
+     {
+      "name": "Id",
+      "label": "Account ID"
+     },
+     {
+      "name": "Name",
+      "label": "Account Name"
+     },
+     {
+      "name": "Industry",
+      "label": "Industry"
+     },
+     {
+      "name": "ParentId",
+      "label": "Parent Account ID",
+      "relationshipName": "Parent",
+      "referenceTo": [
+       "Account"
+      ]
+     },
+     {
+      "name": "Industry_Group__c",
+      "label": "Industry Group",
+      "calculated": true,
+      "calculatedFormula": "IF(ISPICKVAL(Industry, \"Banking\"), \"Finance\", \"Other\")"
+     },
+     {
+      "name": "Segment_Note__c",
+      "label": "Segment Note",
+      "defaultValueFormula": "IF(ISPICKVAL(Industry, \"Energy\"), \"Utilities desk\", \"\")"
+     },
+     {
+      "name": "Old_Industry_Text__c",
+      "label": "Old Industry Text",
+      "calculated": true,
+      "calculatedFormula": "/* TEXT(Industry) was used here before */ \"Industry\" & Name"
+     },
+     {
+      "name": "Won_Amount__c",
+      "label": "Won Amount",
+      "calculated": true
+     },
+     {
+      "name": "Open_Deals__c",
+      "label": "Open Deals",
+      "calculated": true
+     }
+    ]
+   },
+   "Contact": {
+    "label": "Contact",
+    "fields": [
+     {
+      "name": "Id",
+      "label": "Contact ID"
+     },
+     {
+      "name": "AccountId",
+      "label": "Account ID",
+      "relationshipName": "Account",
+      "referenceTo": [
+       "Account"
+      ]
+     },
+     {
+      "name": "Account_Industry_Text__c",
+      "label": "Account Industry Text",
+      "calculated": true,
+      "calculatedFormula": "TEXT(Account.Industry)"
+     },
+     {
+      "name": "Lead__c",
+      "label": "Lead"
+     },
+     {
+      "name": "Department",
+      "label": "Department"
+     }
+    ]
+   },
+   "Lead": {
+    "label": "Lead",
+    "fields": [
+     {
+      "name": "Id",
+      "label": "Lead ID"
+     },
+     {
+      "name": "Industry",
+      "label": "Industry"
+     },
+     {
+      "name": "Lead_Industry_Text__c",
+      "label": "Lead Industry Text",
+      "calculated": true,
+      "calculatedFormula": "TEXT(Industry)"
+     }
+    ]
+   },
+   "Widget__c": {
+    "label": "Widget",
+    "fields": [
+     {
+      "name": "Id",
+      "label": "Widget ID"
+     },
+     {
+      "name": "Account__c",
+      "label": "Account",
+      "relationshipName": "Account__r",
+      "referenceTo": [
+       "Account"
+      ]
+     },
+     {
+      "name": "Primary_Contact__c",
+      "label": "Primary Contact",
+      "relationshipName": "Primary_Contact__r",
+      "referenceTo": [
+       "Contact"
+      ]
+     }
+    ]
+   },
+   "Case": {
+    "label": "Case",
+    "fields": [
+     {
+      "name": "Id",
+      "label": "Case ID"
+     },
+     {
+      "name": "ContactId",
+      "label": "Contact ID",
+      "relationshipName": "Contact",
+      "referenceTo": [
+       "Contact"
+      ]
+     }
+    ]
+   }
+  },
+  "validationRules": {
+   "rules": [
+    {
+     "id": "00N000000000201AAA",
+     "name": "Industry_Needs_Country",
+     "active": true,
+     "object": "Account",
+     "objectLabel": "Account",
+     "formula": "AND(ISPICKVAL(Industry, \"Banking\"), ISBLANK(BillingCountry))"
+    },
+    {
+     "id": "00N000000000202AAA",
+     "name": "Contact_Account_Industry_Energy",
+     "active": true,
+     "object": "Contact",
+     "objectLabel": "Contact",
+     "formula": "AND(ISPICKVAL(Account.Industry, \"Energy\"), ISBLANK(Email))"
+    },
+    {
+     "id": "00N000000000203AAA",
+     "name": "Old_Industry_Rule",
+     "active": false,
+     "object": "Account",
+     "objectLabel": "Account",
+     "formula": "ISPICKVAL(Industry, \"Retail\")"
+    },
+    {
+     "id": "00N000000000204AAA",
+     "name": "Lead_Industry_Rule",
+     "active": true,
+     "object": "Lead",
+     "objectLabel": "Lead",
+     "formula": "ISPICKVAL(Industry, \"Banking\")"
+    },
+    {
+     "id": "00N000000000205AAA",
+     "name": "Name_Not_Blank",
+     "active": true,
+     "object": "Account",
+     "objectLabel": "Account",
+     "formula": "/* ISPICKVAL(Industry, \"Banking\") */ ISBLANK(Name)"
+    },
+    {
+     "id": "00N000000000206AAA",
+     "name": "Hidden_Package_Rule",
+     "active": true,
+     "namespace": "pkg",
+     "object": "Account",
+     "objectLabel": "Account",
+     "unreadable": true
+    }
+   ]
+  },
+  "formulaFields": {
+   "customFields": [
+    {
+     "id": "00N000000000101AAA",
+     "developerName": "Industry_Group",
+     "object": "Account"
+    },
+    {
+     "id": "00N000000000102AAA",
+     "developerName": "Segment_Note",
+     "object": "Account"
+    },
+    {
+     "id": "00N000000000103AAA",
+     "developerName": "Old_Industry_Text",
+     "object": "Account"
+    },
+    {
+     "id": "00N000000000104AAA",
+     "developerName": "Won_Amount",
+     "object": "Account"
+    },
+    {
+     "id": "00N000000000105AAA",
+     "developerName": "Open_Deals",
+     "object": "Account"
+    },
+    {
+     "id": "00N000000000106AAA",
+     "developerName": "Account_Industry_Text",
+     "object": "Contact"
+    },
+    {
+     "id": "00N000000000107AAA",
+     "developerName": "Lead_Industry_Text",
+     "object": "Lead"
+    },
+    {
+     "id": "00N000000000108AAA",
+     "developerName": "Hidden_Industry_Flag",
+     "object": "Account"
+    }
+   ],
+   "rollups": {
+    "00N000000000104AAA": {
+     "summarizedField": "Opportunity.Amount",
+     "summaryForeignKey": "Opportunity.AccountId",
+     "summaryFilterItems": [
+      {
+       "field": "Opportunity.StageName",
+       "operation": "equals",
+       "value": "Closed Won"
+      }
+     ]
+    },
+    "00N000000000105AAA": {
+     "summarizedField": "Opportunity.Amount",
+     "summaryForeignKey": "Opportunity.AccountId",
+     "summaryFilterItems": [
+      {
+       "field": "Opportunity.IsClosed",
+       "operation": "equals",
+       "value": "false"
+      }
+     ]
+    }
+   },
+   "metadata": {
+    "00N000000000108AAA": {
+     "label": "Hidden Industry Flag",
+     "formula": "ISPICKVAL(Industry, \"Banking\")"
+    }
+   }
+  },
+  "lookupFilters": {
+   "customFields": [
+    {
+     "id": "00N000000000401AAA",
+     "developerName": "Primary_Contact",
+     "object": "Widget__c",
+     "objectLabel": "Widget"
+    }
+   ],
+   "objects": [
+    {
+     "id": "01I000000000401AAA",
+     "name": "Widget__c",
+     "label": "Widget"
+    }
+   ],
+   "filters": [
+    {
+     "id": "00J000000000301AAA",
+     "developerName": "nf_contact_account",
+     "source": "Contact.AccountId",
+     "target": "Account",
+     "active": true,
+     "metadata": {
+      "booleanFilter": null,
+      "active": true,
+      "filterItems": [
+       {
+        "field": "Account.Industry",
+        "operation": "equals",
+        "value": "Banking",
+        "valueField": null
+       }
+      ]
+     }
+    },
+    {
+     "id": "00J000000000302AAA",
+     "developerName": "nf_opportunity_account",
+     "source": "Opportunity.AccountId",
+     "target": "Account",
+     "active": true,
+     "metadata": {
+      "booleanFilter": null,
+      "active": true,
+      "filterItems": [
+       {
+        "field": "Account.Name",
+        "operation": "notEqual",
+        "value": "Blocked Account",
+        "valueField": null
+       }
+      ]
+     }
+    },
+    {
+     "id": "00J000000000303AAA",
+     "developerName": "nf_widget_contact",
+     "source": "01I000000000401.00N000000000401",
+     "target": "Contact",
+     "active": true,
+     "metadata": {
+      "booleanFilter": null,
+      "active": true,
+      "filterItems": [
+       {
+        "field": "Contact.Department",
+        "operation": "equals",
+        "value": null,
+        "valueField": "$Source.Account__r.Industry"
+       }
+      ]
+     }
+    },
+    {
+     "id": "00J000000000304AAA",
+     "developerName": "nf_case_contact",
+     "source": "Case.ContactId",
+     "target": "Contact",
+     "active": false,
+     "metadata": {
+      "booleanFilter": null,
+      "active": false,
+      "filterItems": [
+       {
+        "field": "Contact.Account.Industry",
+        "operation": "equals",
+        "value": "Energy",
+        "valueField": null
+       }
+      ]
+     }
+    },
+    {
+     "id": "00J000000000305AAA",
+     "developerName": "nf_contact_lead",
+     "source": "Contact.Lead__c",
+     "target": "Lead",
+     "active": true,
+     "metadata": {
+      "booleanFilter": null,
+      "active": true,
+      "filterItems": [
+       {
+        "field": "Lead.Industry",
+        "operation": "equals",
+        "value": "Banking",
+        "valueField": null
+       }
+      ]
+     }
+    },
+    {
+     "id": "00J000000000306AAA",
+     "developerName": "nf_hidden",
+     "source": "Contact.ReportsToId",
+     "target": "Contact",
+     "active": true,
+     "unreadable": true
+    }
+   ]
+  },
+  "workflowRules": {
+   "objects": [],
+   "rules": [
+    {
+     "id": "00Q000000000501AAA",
+     "name": "Industry_Is_Banking",
+     "table": "Account",
+     "metadata": {
+      "active": true,
+      "triggerType": "onCreateOnly",
+      "criteriaItems": [
+       {
+        "field": "Account.Industry",
+        "operation": "equals",
+        "value": "Banking",
+        "valueField": null
+       }
+      ]
+     }
+    },
+    {
+     "id": "00Q000000000502AAA",
+     "name": "Contact_Of_Energy_Account",
+     "table": "Contact",
+     "metadata": {
+      "active": true,
+      "triggerType": "onAllChanges",
+      "criteriaItems": [
+       {
+        "field": "Contact.Account.Industry",
+        "operation": "equals",
+        "value": "Energy",
+        "valueField": null
+       }
+      ]
+     }
+    },
+    {
+     "id": "00Q000000000503AAA",
+     "name": "Lead_Industry_Check",
+     "table": "Lead",
+     "metadata": {
+      "active": true,
+      "triggerType": "onCreateOnly",
+      "criteriaItems": [
+       {
+        "field": "Lead.Industry",
+        "operation": "equals",
+        "value": "Banking",
+        "valueField": null
+       }
+      ]
+     }
+    },
+    {
+     "id": "00Q000000000504AAA",
+     "name": "Formula_Rule",
+     "table": "Account",
+     "metadata": {
+      "active": false,
+      "triggerType": "onAllChanges",
+      "formula": "ISPICKVAL(Industry, \"Retail\")"
+     }
+    },
+    {
+     "id": "00Q000000000505AAA",
+     "name": "Hidden_Package_Rule",
+     "namespace": "pkg",
+     "table": "Account",
+     "unreadable": true
+    }
+   ],
+   "fieldUpdates": [
+    {
+     "id": "00Y000000000601AAA",
+     "name": "Set_Industry_Other",
+     "table": "Account",
+     "fieldDefinitionId": "Account.Industry",
+     "metadata": {
+      "field": "Industry",
+      "literalValue": "Other",
+      "operation": "Literal"
+     }
+    },
+    {
+     "id": "00Y000000000602AAA",
+     "name": "Set_Lead_Industry",
+     "table": "Lead",
+     "fieldDefinitionId": "Lead.Industry",
+     "metadata": {
+      "field": "Industry",
+      "literalValue": "Other",
+      "operation": "Literal"
+     }
+    },
+    {
+     "id": "00Y000000000603AAA",
+     "name": "Note_From_Parent_Industry",
+     "table": "Account",
+     "fieldDefinitionId": "Account.Description",
+     "metadata": {
+      "field": "Description",
+      "operation": "Formula",
+      "formula": "TEXT(Parent.Industry)"
+     }
+    }
+   ]
+  }
+ },
  "dependencies": {
   "Account.Status__c": {
    "rows": [
