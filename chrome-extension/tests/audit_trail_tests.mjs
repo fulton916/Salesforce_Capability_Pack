@@ -1702,12 +1702,26 @@ ${x.meta.hay}`;
     const d = demo();
     const recs = demoRecords(d, new Date("2026-11-25T12:00:00Z"));
     const control = {};
-    const t0 = Date.now();
-    const res = await readAuditTrail(demoApi(recs, { pageSize: 25, delayMs: 30 }), {}, { control, onPage: (b, n) => { if (n >= 50) control.stop = true; } });
+    // Count the waits instead of timing them: a timer can fire a millisecond early against Date.now().
+    const realSetTimeout = globalThis.setTimeout;
+    let delays = [];
+    globalThis.setTimeout = (fn, ms, ...rest) => { delays.push(ms); return realSetTimeout(fn, ms, ...rest); };
+    let res, quick, quickDelays;
+    try {
+      res = await readAuditTrail(demoApi(recs, { pageSize: 25, delayMs: 30 }), {}, { control, onPage: (b, n) => { if (n >= 50) control.stop = true; } });
+      const stoppedDelays = delays;
+      delays = [];
+      quick = await readAuditTrail(demoApi(recs, { pageSize: 25 }), {}, {});
+      quickDelays = delays;
+      delays = stoppedDelays;
+    } finally {
+      globalThis.setTimeout = realSetTimeout;
+    }
     assert.deepEqual([res.status, res.read], ["stopped", 50]);
-    assert.ok(Date.now() - t0 >= 60, "each request waited");
-    const quick = await readAuditTrail(demoApi(recs, { pageSize: 25 }), {}, {});
+    const waits = delays.filter((ms) => ms === 30);
+    assert.ok(waits.length >= 2 && waits.length === delays.length, `every request waited 30 ms, at least one per page read (saw ${JSON.stringify(delays)})`);
     assert.equal(quick.read, d.entries.length);
+    assert.deepEqual(quickDelays.filter((ms) => ms === 30), [], "no wait without delayMs");
   });
 
   // ===== registration, files and guards =====
