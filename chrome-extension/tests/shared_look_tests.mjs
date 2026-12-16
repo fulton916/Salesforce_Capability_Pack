@@ -194,4 +194,54 @@ export async function run(test) {
       assert.equal(c.getAttribute("aria-describedby"), null);
     });
   });
+
+  await test("form fields: --field-edge reaches 3:1 on --bg and --panel (light and dark); fields use it, buttons keep --line, no tool sets a field border back to --line", async () => {
+    const { readFileSync, readdirSync, statSync } = await import("node:fs");
+    const { join, dirname } = await import("node:path");
+    const { fileURLToPath } = await import("node:url");
+    const root = join(dirname(fileURLToPath(import.meta.url)), "..");
+    const read = (f) => readFileSync(join(root, f), "utf8").replace(/\r\n/g, "\n");
+    const css = read("shared/pack.css");
+    const lum = (hex) => { const c = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)); return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]; };
+    const ratio = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return (x + 0.05) / (y + 0.05); };
+    const darkAt = css.indexOf("prefers-color-scheme: dark");
+    assert.ok(darkAt > 0);
+    for (const [mode, block] of [["light", css.slice(0, darkAt)], ["dark", css.slice(darkAt)]]) {
+      const tok = (n) => (block.match(new RegExp(`--${n}:\\s*(#[0-9a-fA-F]{6})`)) || [])[1];
+      const [edge, bg, panel] = [tok("field-edge"), tok("bg"), tok("panel")];
+      assert.ok(edge && bg && panel, `${mode}: --field-edge, --bg and --panel are defined`);
+      assert.ok(ratio(edge, bg) >= 3, `${mode}: edge on --bg ${ratio(edge, bg).toFixed(2)}`);
+      assert.ok(ratio(edge, panel) >= 3, `${mode}: edge on --panel ${ratio(edge, panel).toFixed(2)}`);
+    }
+    assert.match(css, /\nselect, textarea, input:where\(:not\([^\n]*\{ border-color: var\(--field-edge\); \}/);
+    assert.match(css, /:hover:not\(:disabled\)[^\n]*\{ border-color: var\(--text\); \}/);
+    const base = css.match(/\nbutton, \.button, select, textarea, input:where[^{]*\{([^}]*)\}/);
+    assert.ok(base && /border: 1px solid var\(--line\)/.test(base[1]), "buttons keep the --line border");
+    assert.ok(!/--field-edge/.test(base[1]) && !/\n(button|\.button)[^{\n]*\{[^}]*--field-edge/.test(css), "no button rule uses --field-edge");
+    const files = [];
+    const scan = (d) => { for (const n of readdirSync(join(root, d))) { const r = `${d}/${n}`; if (statSync(join(root, r)).isDirectory()) scan(r); else if (/\.(css|html)$/.test(n)) files.push(r); } };
+    for (const d of ["tools", "shared", "dev"]) scan(d);
+    files.push("menu.html", "settings.html");
+    // Every field id in the pages: input (not checkbox, radio, file, hidden, button, submit, reset, image, range, color), select, textarea.
+    const notText = /^(checkbox|radio|file|hidden|button|submit|reset|image|range|color)$/i;
+    const fieldIds = new Set();
+    for (const f of files.filter((n) => n.endsWith(".html") && !n.startsWith("dev/") && !n.startsWith("shared/"))) {
+      for (const t of read(f).matchAll(/<(input|select|textarea)\b[^>]*>/gi)) {
+        const type = (t[0].match(/\btype\s*=\s*["']?([\w-]+)/i) || [])[1] || "";
+        const id = (t[0].match(/\bid\s*=\s*["']([^"']+)["']/i) || [])[1];
+        if (id && !(t[1].toLowerCase() === "input" && notText.test(type))) fieldIds.add(id);
+      }
+    }
+    assert.ok(fieldIds.size >= 20, `field ids found in the pages: ${fieldIds.size}`);
+    const escRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const idSel = new RegExp(`#(${[...fieldIds].map(escRe).join("|")})(?![\\w-])`);
+    const tagSel = /(^|[\s,>+~])(input|select|textarea)\b/;
+    for (const f of files) {
+      for (const m of read(f).matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+        if (!/\bborder(-color)?\s*:[^;]*var\(--line\)/.test(m[2]) || /border-(top|bottom|left|right)/.test(m[2].replace(/border:/g, ""))) continue;
+        if (idSel.test(m[1]) || (tagSel.test(m[1]) && !/button/.test(m[1]))) assert.fail(`${f}: a field rule uses var(--line): ${m[1].trim()}`);
+      }
+    }
+    assert.ok(!/--eac-field-edge/.test(read("tools/eac/eac.css")), "the EAC page has no local field edge");
+  });
 }
