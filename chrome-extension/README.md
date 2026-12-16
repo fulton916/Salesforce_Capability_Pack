@@ -238,7 +238,7 @@ Finds the flows that use an object, a field, a piece of text or a record Id, and
   - For an object the list is short (in a test only quick actions came back, not its layouts or Lightning pages), so the page says to pick a field. A record Id or text search shows no other places.
   - If the list cannot be read, one plain line says so and the flow results still show; the raw error is under Notes.
   - At 2,000 entries the page says the list may be incomplete. Salesforce's list may also leave things out (for example not every report), and the page says so; check before you change or delete anything.
-- Not covered: workflow rules and anything else Salesforce's dependency list does not return; Apex-defined types. Nothing is searched inside Apex or formulas by this page; it only repeats Salesforce's list.
+- Not covered: anything else Salesforce's dependency list does not return; Apex-defined types. For a standard field (for example Account.Industry), which Salesforce's list does not cover, this page reads the validation rules, formula fields, default value formulas, roll-up summary fields, lookup filters, workflow rules and workflow field updates itself and lists each one that uses the field (a field named in a formula's text is shown as "mentions it", a field named in a filter, a criteria or an update as "uses it"); a rule or field it could not read is counted ("Checked X of Y"). Nothing else is searched inside Apex or formulas; the other places only repeat Salesforce's list.
 
 Try it: `python dev/dev_server.py --no-org`, then open
 <http://127.0.0.1:8780/tools/flow-usage/flow-usage.html?demo=1> (made-up flows). Against an org through the dev server: `?dev=1`.

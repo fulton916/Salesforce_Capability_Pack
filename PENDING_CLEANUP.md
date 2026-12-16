@@ -29,6 +29,14 @@ the same change.
 
 ## Open items
 
+### Where is it used?: "X of Y" on fully read place lines (#281)
+- Date: 2026-12-16
+- File(s): chrome-extension/tools/flow-usage/flow-usage-coverage.js (`statusText`), tests/flow_usage_tests.mjs
+- Change: when a place reader returned `read`/`of` and everything was read, say the count too: "Checked all 10: 2 found" / "Checked all 10: none found" instead of "Checked: 2 found" / "Checked: none found" (the readers for validation rules, formula fields, lookup filters and workflow rules already return read and of). Also in `coverageCsvRows` / `coverageLines`: (a) the CSV Note column joins `kind` and `why`, and the #281 readers' `why` already starts with the kind ("Formula field; mentions it (text match); formula field; Industry on this object"), so either drop `kind` from the note when `why` starts with it or show `kind` on the page and drop it from `why`; (b) list the unread items by name in the ticket text and CSV (today only "3 failed"; the page names them).
+- Deferred because: #281's scope allows only the slot registration in the shared flow-usage files; #282 to #284 and #286 add readers to the same slot.
+- Belongs to: a small PR after #281 merges (or whichever of #282-#286 next touches flow-usage-coverage.js)
+- Added by: #281 project manager
+
 ### audit-trail demo: drop the address hint (#251)
 - Date: 2026-12-15
 - File(s): chrome-extension/samples/audit_trail_demo.json
