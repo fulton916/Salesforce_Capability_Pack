@@ -24,6 +24,7 @@
   --text: #1f1b16;
   --muted: #5f574b;
   --line: rgba(31, 27, 22, .14);
+  --field-edge: #857c6e; /* form field edge (WCAG 1.4.11): 3.71:1 on --bg, 4.05:1 on --panel */
   --rule: #1f1b16;
   --accent: #1f1b16;
   --accent-bg: #efeadf;
@@ -62,6 +63,7 @@
     --text: #efe9de;
     --muted: #b0a698;
     --line: rgba(239, 233, 222, .14);
+    --field-edge: #7d7567; /* 4.00:1 on --bg, 3.73:1 on --panel */
     --rule: #efe9de;
     --accent: #efe9de;
     --accent-bg: #2a2620;
@@ -105,7 +107,8 @@ h2 { font-size: 17px; }
 table, .card, .tabs .n, .chip, .ptext { font-variant-numeric: tabular-nums; }
 a { color: var(--link); text-underline-offset: 2px; }
 
-button, select, input[type="text"], input[type="search"], .button {
+/* Fields (text, search, date, select, textarea) use --field-edge; buttons keep --line. :where() keeps the field rule at the weight of a bare tag, so page rules and focus colours still win. */
+button, .button, select, textarea, input:where(:not([type="checkbox"], [type="radio"], [type="file"], [type="range"], [type="color"], [type="button"], [type="submit"], [type="reset"], [type="image"], [type="hidden"])) {
   font: inherit;
   color: inherit;
   background: var(--panel);
@@ -114,6 +117,8 @@ button, select, input[type="text"], input[type="search"], .button {
   padding: 8px 12px;
   transition: background-color 150ms var(--ease), border-color 150ms var(--ease), color 150ms var(--ease);
 }
+select, textarea, input:where(:not([type="checkbox"], [type="radio"], [type="file"], [type="range"], [type="color"], [type="button"], [type="submit"], [type="reset"], [type="image"], [type="hidden"])) { border-color: var(--field-edge); }
+select:hover:not(:disabled), textarea:hover:not(:disabled), input:where(:not([type="checkbox"], [type="radio"], [type="file"], [type="range"], [type="color"], [type="button"], [type="submit"], [type="reset"], [type="image"], [type="hidden"])):hover:not(:disabled) { border-color: var(--text); }
 button, .button { cursor: pointer; }
 button:hover:not(:disabled), .button:hover { border-color: var(--text); }
 button:disabled, button.primary:disabled { background: var(--disabled-bg); color: var(--disabled-text); border-color: var(--disabled-line); font-weight: inherit; cursor: not-allowed; }

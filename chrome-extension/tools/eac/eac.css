@@ -1,11 +1,6 @@
 /* Copyright (c) 2026 Sean R Fulton. All rights reserved. No permission is granted to use, copy, modify,
    or distribute this software without written permission. */
 /* Additions for the Einstein Activity Capture page. pack.css (shared) is loaded first and does the rest. */
-/* Form field edges: pack.css uses a 14% line, which is under 3:1 (WCAG 1.4.11). Light #857c6e is 3.71:1 on the page and 4.05:1 on the field; dark #7d7567 is 4.00:1 and 3.73:1. */
-:root { --eac-field-edge: #857c6e; }
-@media (prefers-color-scheme: dark) { :root { --eac-field-edge: #7d7567; } }
-select, input[type="text"], input[type="search"], textarea { border-color: var(--eac-field-edge); }
-select:hover:not(:disabled), input[type="text"]:hover:not(:disabled), input[type="search"]:hover:not(:disabled), textarea:hover:not(:disabled) { border-color: var(--text); }
 .how { color: var(--muted); font-size: 13px; white-space: pre-line; overflow-wrap: anywhere; }
 
 /* Everyone's email and calendar connection */
@@ -31,7 +26,7 @@ select:hover:not(:disabled), input[type="text"]:hover:not(:disabled), input[type
 .eac-change { border: 1px solid var(--line); border-radius: var(--radius); padding: 12px 16px; margin: 0 0 16px; }
 .eac-change > summary { font-weight: 600; cursor: pointer; }
 .eac-paste { margin: 12px 0; }
-.eac-paste textarea, .eac-fallback textarea { display: block; width: 100%; box-sizing: border-box; font-family: var(--mono); font-size: 13px; margin: 4px 0; color: var(--text); background: var(--panel); border: 1px solid var(--eac-field-edge); border-radius: var(--radius); padding: 8px 12px; }
+.eac-paste textarea, .eac-fallback textarea { display: block; width: 100%; box-sizing: border-box; font-family: var(--mono); font-size: 13px; margin: 4px 0; color: var(--text); background: var(--panel); border: 1px solid var(--field-edge); border-radius: var(--radius); padding: 8px 12px; }
 .eac-what { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; margin: 12px 0 4px; }
 .eac-what label { font-weight: 600; }
 .eac-what .sr-label { position: absolute; left: -9999px; }

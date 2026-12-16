@@ -5,7 +5,7 @@
 .demo-hints li { margin: 4px 0; }
 .readrow { display: flex; gap: 16px; flex-wrap: wrap; align-items: flex-end; }
 .readrow .field { margin: 0; min-width: 0; max-width: 100%; }
-.readrow select, .readrow input[type="datetime-local"], #demoKind { padding: 8px 12px; font-size: 15px; max-width: 100%; font: inherit; color: inherit; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); }
+.readrow select, .readrow input[type="datetime-local"], #demoKind { padding: 8px 12px; font-size: 15px; max-width: 100%; font: inherit; color: inherit; background: var(--panel); border: 1px solid var(--field-edge); border-radius: var(--radius); }
 .readrow .actions { margin: 0; }
 #copied { color: var(--good); font-size: 14px; }
 #copyFallback textarea { width: 100%; font: 13px var(--mono); }
