@@ -3,6 +3,45 @@
 
 // The page helpers shared by the pages that have search boxes with a list under them (who-grants and who-has):
 // `el` builds an element (text is always set with textContent, so org data is never parsed as HTML) and `makeCombo` is the search box.
+// `afterPress(fn)` is for a box's blur work (closing the list): see below. Pages with their own picker code use it too.
+
+// `afterPress(fn)`: run a box's "leave" work (close the list, put the chosen text back) without moving the page under a held mouse button.
+// The list is in the page flow, so closing it on blur (which comes at mousedown) would move a button before the mouse is released and the click would be lost.
+
+let pointerDown = false;
+let pending = [];
+let hookedOn = null;
+
+function runPending() {
+  const todo = pending;
+  pending = [];
+  for (const fn of todo) fn();
+}
+
+function hookPointer() {
+  if (typeof window === "undefined" || !window.addEventListener || hookedOn === window) return;
+  hookedOn = window;
+  pointerDown = false;
+  window.addEventListener("pointerdown", () => { pointerDown = true; }, true);
+  const up = () => { pointerDown = false; setTimeout(runPending, 0); }; // no click came (the release landed somewhere else): run it now
+  window.addEventListener("pointerup", up, true);
+  window.addEventListener("pointercancel", up, true);
+  // The page lost focus while a button was held: the release may never reach us. Only the window's own blur counts:
+  // an element's blur (the search box, which comes at mousedown) also passes through window's capture phase and must not end the press.
+  window.addEventListener("blur", (e) => { if (e.target === window) up(); }, true);
+  // The click is decided: run before the clicked button's own handler (capture phase on window comes first).
+  window.addEventListener("click", () => { pointerDown = false; runPending(); }, true);
+}
+
+hookPointer(); // at load, so the very first mousedown on a page is seen (the first blur comes after it)
+
+/** Run `fn` now, unless a mouse or pointer button is held down: then once, at the click (before the target's handler) or just after the release. Never twice. */
+export function afterPress(fn) {
+  hookPointer();
+  if (!pointerDown) { fn(); return; }
+  let done = false;
+  pending.push(() => { if (!done) { done = true; fn(); } });
+}
 
 /** Build an element. Text is always set with textContent (org data is never parsed as HTML). */
 export function el(tag, attrs = {}, ...children) {
@@ -135,7 +174,7 @@ export function makeCombo({ input, list, search, render, text = (r) => r.label, 
   input.addEventListener("focus", () => { input.select(); if (openOnFocus && !c.quiet) c.open(); });
   input.addEventListener("click", () => { if (list.hidden) c.open(); });
   input.addEventListener("input", () => { c.open(); onDirty?.(); });
-  input.addEventListener("blur", leave);
+  input.addEventListener("blur", () => afterPress(leave));
   input.addEventListener("keydown", (e) => {
     if (list.hidden && (e.key === "ArrowDown" || e.key === "ArrowUp")) { c.open(); e.preventDefault(); return; }
     if (e.key === "ArrowDown") { highlight(Math.min(c.active + 1, c.items.length - 1)); e.preventDefault(); }

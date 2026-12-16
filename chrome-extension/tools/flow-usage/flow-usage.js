@@ -10,6 +10,7 @@ import { buildObjectView, RUN_ORDER_RULE, noOrderBlockText, metaWords, objectSum
 import { readPlaces, unreadResult } from "./flow-usage-places-read.js";
 import { placesModel, ticketText, flowLists, withPlaces, missedHeading, missedHelp, versionsNote } from "./flow-usage-places.js";
 import { toCsv } from "../../shared/csv.js";
+import { afterPress } from "../../shared/combo.js";
 import { csvRows } from "./flow-usage-scan.js";
 import { contextFromParams } from "../../shared/urlcontext.js";
 import { showOrg, showDemoOrg } from "../../shared/org-line.js";
@@ -300,7 +301,7 @@ function choose(it) {
   input.addEventListener("input", openFind);
   input.addEventListener("focus", () => { input.select(); openFind(); });
   input.addEventListener("click", () => { if ($("#findList").hidden) openFind(); });
-  input.addEventListener("blur", () => closeFind());
+  input.addEventListener("blur", () => afterPress(closeFind));
   input.addEventListener("keydown", (e) => {
     const open = !$("#findList").hidden;
     if (e.key === "ArrowDown" && open) { highlight(Math.min(find.active + 1, find.items.length - 1)); e.preventDefault(); }

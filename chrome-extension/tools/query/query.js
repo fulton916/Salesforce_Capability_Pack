@@ -5,6 +5,7 @@ import { SfApi, findSession, isSalesforceHost } from "../../shared/sfconn.js";
 import { readOrg } from "../../shared/sfread.js";
 import { showOrg, showDemoOrg, orgKind } from "../../shared/org-line.js";
 import { toCsv } from "../../shared/csv.js";
+import { afterPress } from "../../shared/combo.js";
 import { contextFromParams } from "../../shared/urlcontext.js";
 import { startLiveReload } from "../../shared/livereload.js";
 import { issueUrl, FEEDBACK_TOOLS, versionText } from "../../shared/feedback.js";
@@ -515,7 +516,7 @@ const DEFAULT_NOTE = $("#sugNote").textContent;
 const qBox = $("#q");
 qBox.addEventListener("input", () => scheduleSuggestions());
 qBox.addEventListener("click", () => closeSuggestions());
-qBox.addEventListener("blur", () => closeSuggestions());
+qBox.addEventListener("blur", () => afterPress(closeSuggestions));
 qBox.addEventListener("keydown", (e) => {
   const s = state.sug;
   const open = !$("#sugList").hidden && s.items.length > 0;

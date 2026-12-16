@@ -10,6 +10,7 @@ import {
   attachUsers, listUsers, countUsers, usersSummary,
 } from "./hierarchy-logic.js";
 import { showOrg, showDemoOrg } from "../../shared/org-line.js";
+import { afterPress } from "../../shared/combo.js";
 import { startLiveReload } from "../../shared/livereload.js";
 import { issueUrl, FEEDBACK_TOOLS, versionText } from "../../shared/feedback.js";
 
@@ -576,7 +577,7 @@ function pick(node) {
   input.addEventListener("input", openFind);
   input.addEventListener("focus", () => { input.select(); openFind(); });
   input.addEventListener("click", () => { if ($("#findList").hidden) openFind(); });
-  input.addEventListener("blur", () => { closeFind(); input.value = state.branch ? state.branch.name : ""; });
+  input.addEventListener("blur", () => afterPress(() => { closeFind(); input.value = state.branch ? state.branch.name : ""; }));
   input.addEventListener("keydown", (e) => {
     const open = !$("#findList").hidden;
     if (e.key === "ArrowDown" && open) { highlight(Math.min(find.active + 1, find.items.length - 1)); e.preventDefault(); }
