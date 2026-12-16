@@ -40,6 +40,13 @@ export const PROFILE_NOT_COMPARED = "Profiles also have page layouts, record typ
 /** Does this kind have parts that only a group has (permission sets inside it, muting, Salesforce's update status)? */
 export const isGroupKind = (kind) => kindOf(kind) === "group";
 
+/** One realistic example name per kind and box (the first two match the demo samples). */
+const EXAMPLES = {
+  group: ["Sales Rep", "Sales Manager"],
+  permissionSet: ["Quote Editor", "Quote Approver"],
+  profile: ["Standard User", "Sales Lead"],
+};
+
 /** Every sentence the page itself says that depends on the kind. The page, its tests and the wording test all read this one place. */
 export function pageTexts(kind) {
   const w = kindWords(kind);
@@ -59,8 +66,8 @@ export function pageTexts(kind) {
       : `Choose one ${w.one} to see what it gives. Add a second ${w.one} to compare the two.`,
     labelA: `First ${w.one}`,
     labelB: `Second ${w.one} (optional, to compare)`,
-    placeholderA: "Start typing a name, for example Sales",
-    placeholderB: "Start typing a name, for example Service",
+    placeholderA: `Start typing a name, for example ${EXAMPLES[k][0]}`,
+    placeholderB: `Start typing a name, for example ${EXAMPLES[k][1]}`,
     noMatch: `No ${w.one} matches that name.`,
     noneLoaded: `No ${w.ones} loaded yet.`,
     loading: `Loading the list of ${w.ones}…`,

@@ -369,6 +369,21 @@ export async function run(test) {
     assert.match(prof.riskHint, /take it out of the profile\.$/);
     assert.match(pageTexts("permissionSet").riskHint, /take it out of the permission set\.$/);
     assert.equal(prof.noMatch, "No profile matches that name.");
+    // each kind gives its own example name; the group one matches the page's static placeholder
+    assert.match(prof.placeholderA, /for example Standard User$/);
+    assert.match(pageTexts("permissionSet").placeholderA, /for example Quote Editor$/);
+    assert.match(pageTexts("permissionSet").placeholderB, /for example Quote Approver$/);
+    assert.match(pageTexts("group").placeholderA, /for example Sales Rep$/);
+    const pageHtml = readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), "../tools/compare-groups/compare-groups.html"), "utf8");
+    assert.ok(pageHtml.includes(`placeholder="${pageTexts("group").placeholderA}"`) && pageHtml.includes(`placeholder="${pageTexts("group").placeholderB}"`));
+    // the demo's own opening compare does not scroll; the "Show more" hint depends on the page having that button
+    const js = readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), "../tools/compare-groups/compare-groups.js"), "utf8");
+    assert.ok(/state\.noScroll = true/.test(js) && /if \(!state\.noScroll\) \$\("#results"\)\.scrollIntoView/.test(js));
+    // only a really shown button counts (not one inside a hidden part), the heading is the one of the view on screen,
+    // and the hints are redrawn when the results are cleared
+    assert.ok(/\$\$\("button\.more-risks"\)\.some\(\(b\) => !b\.closest\("\[hidden\]"\)\)/.test(js));
+    assert.ok(/hasResult\(\) && isOne\(\) \? T\(\)\.onePowerTitle : T\(\)\.riskTitle/.test(js));
+    assert.ok(/function clearResults\(\)[\s\S]*?if \(DEMO\) drawDemoHints\(\);[\s\S]*?\n\}/.test(js));
     assert.equal(pageTexts("permissionSet").compareMore, "Compare with another permission set");
     assert.equal(prof.sameNote, "You picked the same profile on both sides, so there is nothing to compare. Pick a different profile on one side.");
     assert.equal(connectFailureText("list", new Error("DENIED"), "profile"), "Connected, but could not read the list of profiles: DENIED.");
