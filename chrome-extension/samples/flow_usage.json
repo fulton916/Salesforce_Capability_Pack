@@ -2674,6 +2674,50 @@
      "name": "Partner Layout",
      "table": "Partner_Account__c",
      "unreadable": true
+    },
+    {
+     "id": "00h000000000709AAA",
+     "name": "User Layout",
+     "table": "User",
+     "metadata": {
+      "layoutSections": [
+       {
+        "label": "User Information",
+        "layoutColumns": [
+         {
+          "layoutItems": [
+           {
+            "field": "Name",
+            "behavior": "Readonly"
+           }
+          ]
+         }
+        ]
+       }
+      ]
+     }
+    },
+    {
+     "id": "00h000000000710AAA",
+     "name": "User Profile Layout",
+     "table": "UserAlt",
+     "metadata": {
+      "layoutSections": [
+       {
+        "label": "User Information",
+        "layoutColumns": [
+         {
+          "layoutItems": [
+           {
+            "field": "Name",
+            "behavior": "Readonly"
+           }
+          ]
+         }
+        ]
+       }
+      ]
+     }
     }
    ],
    "compactLayouts": [

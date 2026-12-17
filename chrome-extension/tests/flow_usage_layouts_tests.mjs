@@ -8,7 +8,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 
-import { pageLayoutsReader, readPageLayouts, matchColumnToken, matchLayout, matchCompactLayout, compoundOf, columnInfo, columnVerdict, checkLayout, unmappedNote, PREFIX_OBJECTS, LIST_OBJECTS, FIELD_ALIASES, NOT_A_FIELD } from "../tools/flow-usage/flow-usage-layouts-read.js";
+import { pageLayoutsReader, readPageLayouts, matchColumnToken, matchLayout, matchCompactLayout, compoundOf, columnInfo, columnVerdict, checkLayout, unmappedNote, PREFIX_OBJECTS, LIST_OBJECTS, FIELD_ALIASES, NOT_A_FIELD, COLUMN_TOKEN_FIELDS, LAYOUT_TABLE_OBJECTS } from "../tools/flow-usage/flow-usage-layouts-read.js";
 import { lightningPagesReader, quickActionsReader, readLightningPages, readQuickActions, collectPageRefs } from "../tools/flow-usage/flow-usage-pages-read.js";
 import { READERS, runReaders } from "../tools/flow-usage/flow-usage-readers.js";
 
@@ -174,7 +174,13 @@ export async function run(test) {
     assert.equal(verdict("GIZMO__C.SPIN", "RelatedGizmoList", "Account", t("Gizmo__c", "Spin")), "match", "a prefix equal to the target's object");
     assert.equal(verdict("ACCOUNT.TIER_CODE", "RelatedAccountList", "Gizmo__c", t("Account", "Industry")), "unmapped", "no field of Account");
     assert.equal(verdict("ACCOUNT.NAME", "RelatedAccountList", "Gizmo__c", t("Account", "Industry")), "other", "Account.Name, another field");
-    assert.equal(verdict("ACTIVITY.TASK", "RelatedActivityList", "Account", t("Task", "Subject")), "other", "not a field");
+    assert.equal(verdict("ACTIVITY.TASK", "RelatedActivityList", "Account", t("Task", "Subject")), "other", "IsTask of another object, not this target");
+    assert.equal(verdict("ACTIVITY.TASK", "RelatedActivityList", "Account", t("Event", "Subject")), "other");
+    assert.equal(verdict("ACTIVITY.TASK", "RelatedActivityList", "Account", t("Task", "IsTask")), "other", "Task has no such field");
+    assert.equal(verdict("ACTIVITY.TASK", "RelatedActivityList", "Account", t("OpenActivity", "IsTask")), "match");
+    assert.equal(verdict("ACTIVITY.TASK", "RelatedHistoryList", "Account", t("ActivityHistory", "IsTask")), "match");
+    assert.equal(verdict("activity.task", "RelatedHistoryList", "Account", t("activityhistory", "istask")), "match", "capitals ignored");
+    assert.equal(verdict("ACTIVITY.TASK", "RelatedActivityList", "Account", t("OpenActivity", "Subject")), "other");
     assert.equal(verdict("M.CRITERIA", "RelatedMilestoneList", "Entitlement", t("Account", "Industry")), "other");
     assert.equal(verdict("TASK.PRIORITY", "RelatedActivityList", "Account", t("Event", "Subject")), "other", "a Task field, not on Event");
     assert.equal(verdict("TASK.NOPE", "RelatedActivityList", "Account", t("Event", "Subject")), "unmapped");
@@ -193,7 +199,9 @@ export async function run(test) {
   await test("columns: the documented tables are plain data", () => {
     for (const table of [PREFIX_OBJECTS, LIST_OBJECTS]) for (const v of Object.values(table)) assert.ok(Array.isArray(v) && v.length && v.every((x) => typeof x === "string"));
     for (const t2 of Object.values(FIELD_ALIASES)) for (const v of Object.values(t2)) assert.ok(Array.isArray(v) && v.every((x) => typeof x === "string"));
-    assert.deepEqual(NOT_A_FIELD, ["ACTIVITY.TASK", "M.CRITERIA", "M.MINUTES_TO_COMPLETE"]);
+    assert.deepEqual(NOT_A_FIELD, ["M.CRITERIA", "M.MINUTES_TO_COMPLETE"]);
+    assert.deepEqual(COLUMN_TOKEN_FIELDS, { "ACTIVITY.TASK": ["OpenActivity.IsTask", "ActivityHistory.IsTask"] });
+    assert.deepEqual(LAYOUT_TABLE_OBJECTS, { UserAlt: "User" });
     assert.equal(matchColumnToken("FULL_NAME", t("Contact", "Name"), { list: "RelatedContactList" }), true);
   });
 
@@ -488,6 +496,30 @@ export async function run(test) {
     assert.deepEqual(await runReaders(api, { kind: "field", object: "Account", field: "Status__c" }, {}, [pageLayoutsReader, lightningPagesReader, quickActionsReader]), []);
   });
 
+  await test("#307: a UserAlt layout is a layout of User; ACTIVITY.TASK may be IsTask on OpenActivity and ActivityHistory, with no unmapped note", async () => {
+    const demo = (layouts) => ({ pageLayouts: { layouts, compactLayouts: [], objects: [] } });
+    const userLayouts = [
+      { id: "00h000000000001AAA", name: "User Layout", table: "User", metadata: { layoutSections: [section("Name")] } },
+      { id: "00h000000000002AAA", name: "User Profile Layout", table: "UserAlt", metadata: { layoutSections: [section("Name")] } },
+      { id: "00h000000000003AAA", name: "Gizmo Alt Layout", table: "GizmoAlt", metadata: { layoutSections: [section("Name")] } },
+    ];
+    const r = await readPageLayouts(null, { kind: "field", object: "User", field: "Name" }, { describe: async (o) => (o === "User" ? { label: "User", fields: [] } : null), demo: demo(userLayouts) });
+    assert.deepEqual(r.found.map((f) => [f.name, f.how, f.objectLabel]), [["User Layout", "uses", "User"], ["User Profile Layout", "uses", "User"]], "GizmoAlt is not mapped");
+    const act = [{ id: "00h000000000004AAA", name: "Account Layout", table: "Account", metadata: { layoutSections: [section("Name")], relatedLists: [
+      { relatedList: "RelatedActivityList", fields: ["ACTIVITY.TASK", "TASK.SUBJECT"] }, { relatedList: "RelatedHistoryList", fields: ["ACTIVITY.TASK"] }] } }];
+    for (const object of ["OpenActivity", "ActivityHistory"]) {
+      const a = await readPageLayouts(null, { kind: "field", object, field: "IsTask" }, { describe: async () => null, demo: demo(act) });
+      assert.equal(a.found.length, 1);
+      assert.equal(a.found[0].how, "may");
+      assert.match(a.found[0].why, /related list Related(Activity|History)List: column ACTIVITY\.TASK may be (OpenActivity|ActivityHistory)\.IsTask/);
+      assert.equal(a.notes, undefined, "no unmapped note");
+    }
+    const o = await readPageLayouts(null, { kind: "field", object: "Task", field: "Subject" }, { describe: async () => null, demo: demo(act) });
+    assert.equal(o.found.length, 1, "TASK.SUBJECT only");
+    assert.doesNotMatch(o.found[0].why, /ACTIVITY\.TASK/);
+    assert.equal(o.notes, undefined, "ACTIVITY.TASK is never unmapped");
+  });
+
   // ---------- the demo ----------
 
   await test("demo: Account.Industry finds layouts, pages and actions through the same matching, and counts what could not be read", async () => {
@@ -502,8 +534,8 @@ export async function run(test) {
       ["Account_Compact", "Compact layout", "uses"],
     ]);
     assert.match(pl.found[2].why, /related list RelatedAccountList: column ACCOUNT\.INDUSTRY/);
-    assert.equal(pl.of, 10);
-    assert.equal(pl.read, 8);
+    assert.equal(pl.of, 12);
+    assert.equal(pl.read, 10);
     assert.equal(pl.unread.length, 2);
     assert.ok(pl.unread.some((u) => /Task Layout .*would not return it/.test(u.name)));
     assert.deepEqual(pl.notes ?? [], [], "every column the demo has for Account was mapped");
@@ -528,6 +560,13 @@ export async function run(test) {
     const lead = Object.fromEntries((await runReaders(null, { kind: "field", object: "Lead", field: "Industry" }, { describe: async () => null, demo })).map((o) => [o.place, o.result]));
     assert.deepEqual(lead.lightningPages.found.map((f) => f.name), ["Lead Record Page (Lead_Record_Page)"]);
     assert.deepEqual(lead.quickActions.found.map((f) => f.name), ["Update Lead (Lead.Update_Lead)"]);
+  });
+
+  await test("demo: User.Name lists the User Layout and the UserAlt User Profile Layout as uses (#307)", async () => {
+    const demo = sample().readers;
+    const [pl] = (await runReaders(null, { kind: "field", object: "User", field: "Name" }, { describe: async () => null, demo }, [pageLayoutsReader])).map((o) => o.result);
+    assert.deepEqual(pl.found.map((f) => [f.name, f.how]), [["User Layout", "uses"], ["User Profile Layout", "uses"]]);
+    assert.ok(sample().objects.User.fields.some((f) => f.name === "Name"), "the User demo describe has Name");
   });
 
   await test("demo: Case.Status finds the old-style case list column through the CASES alias, and the note names the column that could not be mapped", async () => {
