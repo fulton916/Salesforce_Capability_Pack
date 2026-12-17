@@ -191,6 +191,31 @@
     }
    ]
   },
+  "Lead": {
+   "label": "Lead",
+   "fields": [
+    {
+     "name": "Id",
+     "label": "Lead ID",
+     "type": "id"
+    },
+    {
+     "name": "Industry",
+     "label": "Industry",
+     "type": "picklist"
+    },
+    {
+     "name": "Status",
+     "label": "Lead Status",
+     "type": "picklist"
+    },
+    {
+     "name": "Country",
+     "label": "Country",
+     "type": "string"
+    }
+   ]
+  },
   "User": {
    "label": "User",
    "fields": [
@@ -1837,6 +1862,14 @@
       "label": "Case ID"
      },
      {
+      "name": "AccountId",
+      "label": "Account ID",
+      "relationshipName": "Account",
+      "referenceTo": [
+       "Account"
+      ]
+     },
+     {
       "name": "ContactId",
       "label": "Contact ID",
       "relationshipName": "Contact",
@@ -1847,6 +1880,202 @@
     ]
    }
   },
+  "routingRules": {
+    "assignment": [
+     {
+      "object": "Case",
+      "name": "Route_By_Industry",
+      "active": true,
+      "entries": [
+       {
+        "n": 1,
+        "criteria": [
+         {
+          "field": "Case.Origin",
+          "op": "equals",
+          "value": "Web"
+         }
+        ],
+        "formula": ""
+       },
+       {
+        "n": 2,
+        "criteria": [
+         {
+          "field": "Account.Industry",
+          "op": "equals",
+          "value": "Banking"
+         },
+         {
+          "field": "Case.Priority",
+          "op": "equals",
+          "value": "High"
+         }
+        ],
+        "formula": ""
+       }
+      ]
+     },
+     {
+      "object": "Case",
+      "name": "Old_Industry_Routing",
+      "active": false,
+      "entries": [
+       {
+        "n": 1,
+        "criteria": [
+         {
+          "field": "Account.Industry",
+          "op": "equals",
+          "value": "Energy"
+         }
+        ],
+        "formula": ""
+       }
+      ]
+     },
+     {
+      "object": "Case",
+      "name": "Formula_Routing",
+      "active": true,
+      "entries": [
+       {
+        "n": 1,
+        "criteria": [
+         {
+          "field": "Case.Status",
+          "op": "equals",
+          "value": "New"
+         }
+        ],
+        "formula": "ISPICKVAL(Account.Industry, \"Banking\")"
+       }
+      ]
+     },
+     {
+      "object": "Lead",
+      "name": "Lead_Routing",
+      "active": true,
+      "entries": [
+       {
+        "n": 1,
+        "criteria": [
+         {
+          "field": "Lead.Industry",
+          "op": "equals",
+          "value": "Banking"
+         },
+         {
+          "field": "Lead.Status",
+          "op": "equals",
+          "value": "Open - Not Contacted"
+         }
+        ],
+        "formula": ""
+       }
+      ]
+     },
+     {
+      "object": "Lead",
+      "name": "Lead_By_Country",
+      "active": true,
+      "entries": [
+       {
+        "n": 1,
+        "criteria": [
+         {
+          "field": "Lead.Country",
+          "op": "equals",
+          "value": "US"
+         }
+        ],
+        "formula": ""
+       }
+      ]
+     }
+    ],
+    "escalation": [
+     {
+      "object": "Case",
+      "name": "Standard_Escalation",
+      "active": true,
+      "entries": [
+       {
+        "n": 1,
+        "criteria": [
+         {
+          "field": "Case.Priority",
+          "op": "equals",
+          "value": "High"
+         },
+         {
+          "field": "Account.Industry",
+          "op": "equals",
+          "value": "Banking"
+         }
+        ],
+        "formula": ""
+       }
+      ]
+     },
+     {
+      "object": "Case",
+      "name": "Quiet_Escalation",
+      "active": true,
+      "entries": [
+       {
+        "n": 1,
+        "criteria": [
+         {
+          "field": "Case.Origin",
+          "op": "equals",
+          "value": "Phone"
+         }
+        ],
+        "formula": ""
+       }
+      ]
+     }
+    ],
+    "sharing": [
+     {
+      "object": "Account",
+      "name": "Share_Banking_Accounts",
+      "label": "Share Banking Accounts",
+      "criteria": [
+       {
+        "field": "Industry",
+        "op": "equals",
+        "value": "Banking"
+       }
+      ]
+     },
+     {
+      "object": "Account",
+      "name": "Share_By_Type",
+      "label": "Share By Type",
+      "criteria": [
+       {
+        "field": "Type",
+        "op": "equals",
+        "value": "Customer"
+       }
+      ]
+     },
+     {
+      "object": "Contact",
+      "name": "Share_Contacts_By_Email",
+      "label": "Share Contacts By Email",
+      "criteria": [
+       {
+        "field": "Email",
+        "op": "equals",
+        "value": "a@example.com"
+       }
+      ]
+     }
+    ]
+   },
   "validationRules": {
    "rules": [
     {

@@ -153,7 +153,7 @@ async function connect() {
     let session;
     if (DEV) {
       // The dev server holds the org login; the page never sees a session id.
-      session = { apiHost: location.host, sessionId: "dev", base: `${location.origin}/sf` };
+      session = { apiHost: location.host, sessionId: "dev", base: `${location.origin}/sf`, metaBase: `${location.origin}/sfmeta` };
     } else if (HOST && typeof chrome !== "undefined" && chrome.cookies) {
       $("#org").textContent = `Connecting to ${HOST}…`;
       session = await findSession(HOST, chrome.cookies);
