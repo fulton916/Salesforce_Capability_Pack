@@ -13,21 +13,43 @@
 // - A compound field: Contact/Lead Name stands for FirstName, LastName, MiddleName, Salutation and Suffix; BillingAddress,
 //   ShippingAddress, MailingAddress, OtherAddress and a Lead's Address stand for their street, city, state ... parts. A layout
 //   that shows the compound field "may" show the part: "may".
-// - A related list column on ANY layout (a layout of Account lists Opportunity columns). Columns are old-style tokens
-//   ("OPPORTUNITY.STAGE_NAME", "CONTACT.TITLE", "FULL_NAME") and cannot be mapped to a field for sure, so a match is "may". The
-//   rule is conservative: the token needs an object part and a field part (the last two parts when there are three); the object
-//   part and the field part must equal the target's object and field name when capitals and underscores are ignored
-//   (STAGE_NAME ~ StageName, OPPORTUNITY ~ Opportunity). A token with no object part (FULL_NAME) is never matched.
+// - A related list column on ANY layout (a layout of Account lists Opportunity columns). A column cannot be mapped to a field
+//   for sure, so a match is always "may" (`related list <list>: column <token> may be <Object>.<Field>`). Issue #300 (tokens
+//   read from every layout of a developer org: 1,032 columns, 199 distinct tokens) found three styles of column token:
+//   A. old style with an object prefix: "OPPORTUNITY.STAGE_NAME", "CASES.STATUS", "TASK.DUE_DATE", "CORE.USERS.FULL_NAME";
+//   B. old style with no prefix, the object comes from the old-style list name: "FULL_NAME" on RelatedContactList;
+//   C. new style, plain API names: "Status", "Product2" (a lookup by its relationship name = Product2Id), on a list named by a
+//      child relationship of the layout's object ("ServiceAppointments") or "Object.LookupField" ("Widget__c.Account__c").
+//   How a column is mapped (columnInfo, then columnVerdict):
+//   1. The column's object(s). With a prefix: a leading "CORE." is dropped; of three or more parts the last two are object and
+//      field ("CONTACT.ACCOUNT.NAME" shows Account.Name through the Contact's lookup: may Account.Name); the prefix goes through
+//      PREFIX_OBJECTS (CASES -> Case, TASK and ACTIVITY -> Task and Event, ...); a prefix not in that table is the target's object
+//      only when it equals it (capitals and underscores ignored), otherwise the object is unknown. With no prefix: a list
+//      "X.Y" is object X (Activity = Task and Event); else LIST_OBJECTS (old-style list names, and new-style list names that are
+//      not a child relationship name); else, for a style C token only, the child relationship of that name in the layout
+//      object's describe. That describe is read ONLY for a column whose token could be the target field (Name for Name,
+//      Product2 for Product2Id): any other style C token is the API name of another field and can never be the target.
+//   2. The field. The token itself, its Id field (Product2 -> Product2Id, Foo__r -> Foo__c) and FIELD_ALIASES (FULL_NAME ->
+//      Name, PHONE1 -> Phone, DUE_DATE -> ActivityDate, ...; an alias can point to another object, "Contact.Email" for
+//      ContactEmail on a contact role list). "Name" with no alias also stands for the object's record name field
+//      (WorkOrderNumber on WorkOrder, from the describe's nameField). Capitals and underscores are ignored.
+//   3. The verdict: the target's object among the column's objects and the field is the target: a "may" find. The column's
+//      objects known and the target's object not among them: not the target. The target's object among them but the token is
+//      another field (an alias, or a field or relationship name in the object's describe; a style C token always is): not the
+//      target. Anything else (object unknown, or a token that is no field of the object) "could not be mapped": counted, and
+//      the result carries a note that lists every such token with its list and how many layouts have it, so "none found"
+//      never hides a column that was not checked. NOT_A_FIELD lists tokens that show no API field at all; they are skipped.
 // - A layout that Salesforce will not return ("Cannot retrieve layout from object", seen on many layouts of objects nobody
 //   uses) is listed under `unread` with a plain reason and counts in "X of Y". It is never dropped.
 // Compact layouts were NOT seen live (a developer org had none: system default compact layouts are not rows), so that part is
 // written defensively and proved with synthetic data only.
 //
-// Read-only: Tooling SOQL through the `api` the page passes in. In ?demo=1 `api` is null and the synthetic data under "readers"
+// Read-only: Tooling SOQL through the `api` the page passes in, and describes (cached by the page) for the related list columns.
+// In ?demo=1 `api` is null and the synthetic data under "readers"
 // in samples/flow_usage.json goes through the SAME matching.
 
 import { soqlString } from "../../shared/sfconn.js";
-import { pool, reasonOf, rawOf, errorResult, describeBook, describeSource, appliesToStandardField, whyWith, unreadName } from "./flow-usage-formula-read.js";
+import { pool, reasonOf, rawOf, errorResult, describeBook, describeSource, resolveWithBook, appliesToStandardField, whyWith, unreadName } from "./flow-usage-formula-read.js";
 
 export const lc = (s) => String(s ?? "").toLowerCase();
 export const same = (a, b) => lc(a).trim() === lc(b).trim() && lc(a).trim() !== "";
@@ -88,14 +110,243 @@ export function matchListedField(listed, target, where = "") {
   return null;
 }
 
-const norm = (s) => lc(s).replace(/_/g, "");
+const norm = (s) => lc(s).replace(/_/g, "").trim();
 
-/** Does a related list column token ("OPPORTUNITY.STAGE_NAME") plausibly mean the target? Conservative: see the file header. */
-export function matchColumnToken(token, target) {
-  const parts = String(token ?? "").split(".").map((x) => x.trim()).filter(Boolean);
-  if (parts.length < 2) return false;
-  const [obj, fld] = parts.slice(-2);
-  return norm(obj) === norm(target.object) && norm(fld) === norm(target.field) && norm(fld) !== "";
+// ---------- related list columns (issue #300; the rules are in the file header) ----------
+// Every table below was built from the real tokens of a developer org's layouts (checked against its describes and the object
+// reference). Keys are compared with capitals and underscores ignored.
+
+/** Old-style column prefixes and the object(s) they stand for. A prefix that is the object's own name is listed too, so it is
+ *  "known" whatever the target is (a prefix not listed is only taken to be the target's object when it equals it). */
+export const PREFIX_OBJECTS = {
+  ACCOUNT: ["Account"],
+  ACTIVITY: ["Task", "Event"], // ACTIVITY.SUBJECT on RelatedEmailStatusList; list "Activity.Widget__c"
+  TASK: ["Task", "Event"], // TASK.SUBJECT, TASK.DUE_DATE ... on RelatedActivityList and RelatedHistoryList (tasks and events)
+  ASSET: ["Asset"],
+  CAMPAIGN: ["Campaign"],
+  CASES: ["Case"],
+  CM: ["CampaignMember"], // CM.STATUS on RelatedCampaignList
+  CONTACT: ["Contact"],
+  CREATEDBY_USER: ["User"], // CREATEDBY_USER.NAME
+  USERS: ["User"], // CORE.USERS.FULL_NAME, CORE.USERS.ALIAS
+  EMAIL_STATUS: ["EmailStatus"],
+  LEAD: ["Lead"],
+  LINEITEM: ["ContractLineItem"], // on RelatedContractLineItemList
+  MODEL: ["Territory2Model"],
+  MT: ["MilestoneType"], // MT.MILESTONE, MT.DESCRIPTION on an entitlement's RelatedMilestoneList
+  OPPORTUNITY: ["Opportunity"],
+  PARTNER: ["Partner"],
+  PRODUCT: ["Product2"],
+  QUOTE_DOC: ["QuoteDocument"],
+  QUOTE_LI: ["QuoteLineItem"],
+  SOLUTION: ["Solution"],
+  TERRITORY: ["Territory2"],
+};
+
+/** Related list names whose columns have no prefix, and the object(s) of their rows. Old-style names (RelatedCaseList), and
+ *  new-style names that are not a child relationship name of the layout's object (so a describe would not find them). */
+export const LIST_OBJECTS = {
+  RelatedAccountList: ["Account"],
+  RelatedActivityList: ["Task", "Event"],
+  RelatedHistoryList: ["Task", "Event"],
+  RelatedCampaignHierarchyList: ["Campaign"],
+  RelatedCampaignList: ["CampaignMember"],
+  RelatedCampaignMemberList: ["CampaignMember"],
+  RelatedCaseList: ["Case"],
+  RelatedContactList: ["Contact"],
+  RelatedContactListIndividual: ["Contact"],
+  RelatedLeadListIndividual: ["Lead"],
+  RelatedContactRoleList: ["OpportunityContactRole"],
+  RelatedContractLineItemList: ["ContractLineItem"],
+  RelatedEmailMessagePeopleList: ["EmailMessageRelation"],
+  RelatedEmailStatusList: ["EmailStatus"],
+  RelatedEntitlementContactList: ["EntitlementContact"],
+  RelatedLineItemList: ["OpportunityLineItem"],
+  RelatedOpportunityList: ["Opportunity"],
+  RelatedOrderItemList: ["OrderItem"],
+  RelatedPartnerList: ["Partner"],
+  RelatedProcessHistoryList: ["ProcessInstanceHistory"],
+  RelatedQuoteDocumentList: ["QuoteDocument"],
+  RelatedQuoteLineItemList: ["QuoteLineItem"],
+  RelatedSolutionList: ["Solution"],
+  ServiceResourceSkills: ["ServiceResourceSkill"],
+  UserAssignedTerritory2sRelatedList: ["UserTerritory2Association"],
+  RelatedFeedback: ["ThreatDetectionFeedback"],
+  AppointmentInvitees: ["AppointmentInvitee"],
+  AuthorizationFormTextRelatedList: ["AuthorizationFormText"],
+  AuthorizationFormConsentRelatedList: ["AuthorizationFormConsent"],
+  AuthorizationFormDataUseRelatedList: ["AuthorizationFormDataUse"],
+  DataUsePurposeRelatedList: ["DataUsePurpose"],
+  DuplicateRecordItem: ["DuplicateRecordItem"],
+  FulfillmentOrderShipments: ["Shipment"],
+  ShipmentItems: ["ShipmentItem"],
+  LocationGroupAssignments: ["LocationGroupAssignment"],
+  AssignedResources: ["AssignedResource"],
+  ServiceTerritoryRelatedList: ["ServiceTerritoryMember"],
+  ServiceTerritoryMembers: ["ServiceTerritoryMember"],
+  ServiceResourceShifts: ["Shift"],
+  ServiceTerritoryShifts: ["Shift"],
+  ServiceTerritoryWorkType: ["ServiceTerritoryWorkType"],
+  WorkTypeGroupMember: ["WorkTypeGroupMember"],
+  WebStoreBuyerGroups: ["WebStoreBuyerGroup"],
+};
+
+/** Column field tokens that are not the field's API name. "*" applies to every object; an object's own entry is tried first.
+ *  A value "Object.Field" is a field of another object that the column shows (through a lookup). */
+export const FIELD_ALIASES = {
+  "*": { FULL_NAME: ["Name"], PHONE1: ["Phone"], CREATED_DATE_DATE_ONLY: ["CreatedDate"], LAST_UPDATE: ["LastModifiedDate"], OWNER_NAME: ["OwnerId"] },
+  Account: {
+    ADDRESS1_STREET: ["BillingStreet"], ADDRESS1_CITY: ["BillingCity"], ADDRESS1_STATE: ["BillingState"], ADDRESS1_ZIP: ["BillingPostalCode"], ADDRESS1_COUNTRY: ["BillingCountry"],
+    ADDRESS2_STREET: ["ShippingStreet"], ADDRESS2_CITY: ["ShippingCity"], ADDRESS2_STATE: ["ShippingState"], ADDRESS2_ZIP: ["ShippingPostalCode"], ADDRESS2_COUNTRY: ["ShippingCountry"],
+  },
+  Contact: {
+    ADDRESS1_STREET: ["MailingStreet"], ADDRESS1_CITY: ["MailingCity"], ADDRESS1_STATE: ["MailingState"], ADDRESS1_ZIP: ["MailingPostalCode"], ADDRESS1_COUNTRY: ["MailingCountry"],
+    ADDRESS2_STREET: ["OtherStreet"], ADDRESS2_CITY: ["OtherCity"], ADDRESS2_STATE: ["OtherState"], ADDRESS2_ZIP: ["OtherPostalCode"], ADDRESS2_COUNTRY: ["OtherCountry"],
+  },
+  Task: { DUE_DATE: ["ActivityDate"], WHAT_NAME: ["WhatId"], WHO_NAME: ["WhoId"] },
+  Event: { DUE_DATE: ["ActivityDate"], WHAT_NAME: ["WhatId"], WHO_NAME: ["WhoId"] },
+  Case: { NAME: ["ContactId"] }, // the case list's "Contact Name" column
+  Campaign: {
+    CAMPAIGN_TYPE: ["Type"], TOTAL_NUM_LEADS: ["NumberOfLeads"], TOT_CONTACTS: ["NumberOfContacts"], TOT_CONVERTED_LEADS: ["NumberOfConvertedLeads"],
+    TOT_NUM_RESPONSES: ["NumberOfResponses"], TOT_OPPORTUNITIES: ["NumberOfOpportunities"], TOT_WON_OPPORTUNITIES: ["NumberOfWonOpportunities"],
+    // the campaign hierarchy list's totals (summed over the hierarchy; Salesforce has no API field for the totals themselves)
+    TOT_ACTUAL_COST: ["ActualCost"], TOT_AMOUNT_ALL: ["AmountAllOpportunities"], TOT_AMOUNT_WON: ["AmountWonOpportunities"],
+    TOT_BUDGETED_COST: ["BudgetedCost"], TOT_EXP_REVENUE: ["ExpectedRevenue"], TOT_NUM_SENT: ["NumberSent"],
+  },
+  CampaignMember: { RESPONDED: ["HasResponded"], MEMBER_TYPE: ["Type"], COMPANY: ["CompanyOrAccount"] },
+  ContractLineItem: { NAME: ["LineItemNumber"] },
+  Solution: { ISSUE: ["SolutionName"] },
+  Partner: { PRIMARY: ["IsPrimary"] },
+  MilestoneType: { MILESTONE: ["Name"] },
+  EmailMessageRelation: { NAME: ["RelationId"], TYPE: ["RelationType"] },
+  OpportunityContactRole: { ContactName: ["Contact.Name"], ContactEmail: ["Contact.Email"], ContactPhone: ["Contact.Phone"], ContactTitle: ["Contact.Title"], ContactAccountName: ["Account.Name"] },
+  OrderItem: { ProductCode: ["Product2.ProductCode"] },
+  ServiceResourceSkill: { SkillMasterLabel: ["Skill.MasterLabel"] },
+  WebStoreBuyerGroup: { BUYER_GROUP_DESC: ["BuyerGroup.Description"], BUYER_GROUP_OWNER: ["BuyerGroup.OwnerId"] },
+};
+
+/** Tokens that show no API field of any object, so they are never a match and never counted as "could not be mapped":
+ *  ACTIVITY.TASK is the "Task" tick that tells a task from an event on the activity lists (Task and Event have no such field);
+ *  M.CRITERIA and M.MINUTES_TO_COMPLETE are a milestone's criteria and time in an entitlement process (process settings, not
+ *  fields of an object). */
+export const NOT_A_FIELD = ["ACTIVITY.TASK", "M.CRITERIA", "M.MINUTES_TO_COMPLETE"];
+
+const keyed = (table) => new Map(Object.entries(table).map(([k, v]) => [norm(k), v]));
+const PREFIX_MAP = keyed(PREFIX_OBJECTS);
+const LIST_MAP = keyed(LIST_OBJECTS);
+const ALIAS_MAP = new Map(Object.entries(FIELD_ALIASES).map(([o, t]) => [o === "*" ? "*" : lc(o), keyed(t)]));
+const NOT_A_FIELD_SET = new Set(NOT_A_FIELD.map(norm));
+const isCaps = (t) => /^[A-Z][A-Z0-9_]*$/.test(t);
+
+/** What a column token says on its own (pure, no describe): {token, field, objects (a list, or null when unknown), style,
+ *  byRelationship (true: the objects come from the child relationship `list` of the layout's object, read later)}.
+ *  style: "skip" (empty or NOT_A_FIELD), "prefix" (A), "caps" (B), "api" (C). `unknownPrefix` is a prefix not in the table. */
+export function columnInfo(token, list = "") {
+  const raw = String(token ?? "").trim();
+  if (!raw || NOT_A_FIELD_SET.has(norm(raw))) return { token: raw, style: "skip", field: "", objects: null };
+  let parts = raw.split(".").map((x) => x.trim()).filter(Boolean);
+  if (parts.length > 2 && norm(parts[0]) === "core") parts = parts.slice(1);
+  if (parts.length >= 2) {
+    const [prefix, field] = parts.slice(-2);
+    const objects = PREFIX_MAP.get(norm(prefix)) || null;
+    return { token: raw, style: "prefix", field, objects, unknownPrefix: objects ? null : prefix };
+  }
+  const field = parts[0] || "";
+  const style = isCaps(field) ? "caps" : "api";
+  const listName = String(list ?? "").trim();
+  const dot = listName.indexOf(".");
+  if (dot > 0) {
+    const x = listName.slice(0, dot);
+    return { token: raw, style, field, objects: PREFIX_MAP.get(norm(x)) || [x] };
+  }
+  const fromList = LIST_MAP.get(norm(listName));
+  if (fromList) return { token: raw, style, field, objects: fromList };
+  return { token: raw, style, field, objects: null, byRelationship: style === "api" && !!listName };
+}
+
+/** The field names a token can stand for on `object`: [{object, field}] (an alias may point to another object). */
+function fieldCandidates(object, token) {
+  const out = [{ object, field: token }, { object, field: `${token}Id` }];
+  if (/__r$/i.test(token)) out.push({ object, field: token.replace(/__r$/i, "__c") });
+  for (const a of aliasesOf(object, token)) {
+    const dot = a.indexOf(".");
+    out.push(dot > 0 ? { object: a.slice(0, dot), field: a.slice(dot + 1) } : { object, field: a });
+  }
+  return out;
+}
+function aliasesOf(object, token) {
+  return ALIAS_MAP.get(lc(object))?.get(norm(token)) || ALIAS_MAP.get("*").get(norm(token)) || [];
+}
+/** Could a style C token be the target field by its name alone (Name for Name, Product2 for Product2Id, Foo__r for Foo__c, or
+ *  an alias of any object that points to the target, SkillMasterLabel for Skill.MasterLabel)? */
+function couldBe(token, target) {
+  if ([token, `${token}Id`, token.replace(/__r$/i, "__c")].some((t) => norm(t) === norm(target.field))) return true;
+  for (const [o, t] of ALIAS_MAP) {
+    for (const a of t.get(norm(token)) || []) {
+      const dot = a.indexOf(".");
+      if (dot > 0 ? same(a.slice(0, dot), target.object) && norm(a.slice(dot + 1)) === norm(target.field) : (o === "*" || o === lc(target.object)) && norm(a) === norm(target.field)) return true;
+    }
+  }
+  return false;
+}
+/** The record name field of a describe (Name, or WorkOrderNumber on an object that has no Name): a "Name" column shows it. */
+const nameFieldOf = (d) => (d?.fields || []).find((f) => f?.nameField)?.name || null;
+const isNameToken = (t) => norm(t) === "name";
+/** Is `token` a field or relationship name in a describe (or "Name" on an object whose record name field has another name)? */
+const inDescribe = (d, token) => (isNameToken(token) && !!nameFieldOf(d)) || (d.fields || []).some((f) => norm(f?.name) === norm(token) || norm(f?.relationshipName) === norm(token) || norm(f?.name) === norm(`${token}Id`));
+/** "Name" on the target's object whose record name field is the target (WorkOrderNumber): needs the target object's describe.
+ *  Returns true, false, or null when that describe is not there (not read yet, or failed: then false in the end). */
+function nameColumnIsTarget(token, objects, target, lookup) {
+  if (!isNameToken(token) || isNameToken(target.field) || !objects.some((o) => same(o, target.object))) return false;
+  if (objects.some((o) => aliasesOf(o, token).length)) return false; // an alias says what it is (NAME on the case list = ContactId)
+  const d = lookup(target.object);
+  return d ? same(nameFieldOf(d), target.field) : null;
+}
+
+/** The verdict on one column for a target: {verdict: "match" | "other" | "unmapped", missing: [object names whose describe is
+ *  needed]}. "other" = not the target (and not counted). `lookup(object)` returns a describe or null (not read yet, or failed:
+ *  the caller reads what `missing` names and asks again, see resolveWithBook). */
+export function columnVerdict(token, list, layoutObject, target, lookup = () => null) {
+  const info = columnInfo(token, list);
+  const missing = [];
+  if (info.style === "skip") return { verdict: "other", missing };
+  let objects = info.objects;
+  if (!objects && info.style === "prefix" && norm(info.unknownPrefix) === norm(target.object)) objects = [target.object];
+  if (!objects && info.byRelationship) {
+    if (!couldBe(info.field, target)) {
+      // "Name" could still be the target's record name field (WorkOrderNumber); that needs the target object's describe
+      const n = isNameToken(info.field) && !isNameToken(target.field) ? lookup(target.object) : undefined;
+      if (n === null) return { verdict: "other", missing: [target.object] };
+      if (!n || !same(nameFieldOf(n), target.field)) return { verdict: "other", missing };
+    }
+    const d = lookup(layoutObject);
+    if (!d) return { verdict: "unmapped", missing: [layoutObject] };
+    const rel = (d.childRelationships || []).find((r) => norm(r?.relationshipName) === norm(list) && r?.childSObject);
+    if (!rel) return { verdict: "unmapped", missing };
+    objects = [rel.childSObject];
+  }
+  if (!objects) return { verdict: "unmapped", missing };
+  const cands = objects.flatMap((o) => fieldCandidates(o, info.field));
+  if (cands.some((c) => same(c.object, target.object) && norm(c.field) === norm(target.field))) return { verdict: "match", missing };
+  const byName = nameColumnIsTarget(info.field, objects, target, lookup);
+  if (byName) return { verdict: "match", missing };
+  if (byName === null) missing.push(target.object);
+  if (!objects.some((o) => same(o, target.object))) return { verdict: "other", missing };
+  // the target's object, another field?
+  if (info.style === "api") return { verdict: "other", missing };
+  if (objects.some((o) => aliasesOf(o, info.field).length)) return { verdict: "other", missing };
+  const order = [target.object, ...objects.filter((o) => !same(o, target.object))];
+  for (const o of order) {
+    const d = lookup(o);
+    if (!d) { if (!missing.includes(o)) missing.push(o); continue; }
+    if (inDescribe(d, info.field)) return { verdict: "other", missing };
+  }
+  return { verdict: "unmapped", missing };
+}
+
+/** Does a related list column token plausibly mean the target? (A convenience over columnVerdict.) */
+export function matchColumnToken(token, target, { list = "", layoutObject = "", lookup } = {}) {
+  return columnVerdict(token, list, layoutObject, target, lookup).verdict === "match";
 }
 
 /** Every field a layout lists on its own object: [{field, where}]. */
@@ -113,8 +364,9 @@ export function layoutListedFields(meta) {
   return out;
 }
 
-/** The finds for one page layout: its own object's fields, and related list columns on any object. */
-export function matchLayout(meta, layoutObject, target) {
+/** One page layout against the target: {found: {how, why} | null, unmapped: [{token, list}] (each once), missing: [object
+ *  names whose describe would settle a column]}. `lookup(object)` returns a describe or null. */
+export function checkLayout(meta, layoutObject, target, lookup = () => null) {
   const finds = [];
   if (same(layoutObject, target.object)) {
     for (const { field, where } of layoutListedFields(meta)) {
@@ -122,13 +374,34 @@ export function matchLayout(meta, layoutObject, target) {
       if (m) finds.push(m);
     }
   }
-  const lists = [...(meta?.relatedLists || []), ...(Array.isArray(meta?.miniLayout?.relatedLists) ? meta.miniLayout.relatedLists : [])];
+  const unmapped = new Map();
+  const missing = new Set();
+  const lists = [...(Array.isArray(meta?.relatedLists) ? meta.relatedLists : []), ...(Array.isArray(meta?.miniLayout?.relatedLists) ? meta.miniLayout.relatedLists : [])];
   for (const rl of lists) {
-    for (const token of rl?.fields || []) {
-      if (matchColumnToken(token, target)) finds.push({ how: "may", why: `related list ${rl.relatedList || "(unnamed)"}: column ${token} may be ${target.object}.${target.field}` });
+    const list = String(rl?.relatedList ?? "");
+    for (const token of Array.isArray(rl?.fields) ? rl.fields : []) {
+      if (typeof token !== "string") continue;
+      const v = columnVerdict(token, list, layoutObject, target, lookup);
+      for (const o of v.missing) missing.add(o);
+      if (v.verdict === "match") finds.push({ how: "may", why: `related list ${list || "(unnamed)"}: column ${token} may be ${target.object}.${target.field}` });
+      else if (v.verdict === "unmapped") unmapped.set(`${token}\u0000${list}`, { token, list });
     }
   }
-  return combine(finds);
+  return { found: combine(finds), unmapped: [...unmapped.values()], missing: [...missing] };
+}
+
+/** The finds for one page layout: its own object's fields, and related list columns on any object. */
+export function matchLayout(meta, layoutObject, target, lookup = () => null) {
+  return checkLayout(meta, layoutObject, target, lookup).found;
+}
+
+/** The note for columns that could not be mapped: `counts` is [{token, list, layouts}]. Null when there are none. */
+export function unmappedNote(counts) {
+  const list = [...counts].sort((a, b) => a.token.localeCompare(b.token) || a.list.localeCompare(b.list));
+  const n = list.reduce((s, c) => s + c.layouts, 0);
+  if (!n) return null;
+  const items = list.map((c) => `${c.token}${c.list ? ` in ${c.list}` : ""} (${c.layouts} ${c.layouts === 1 ? "layout" : "layouts"})`);
+  return `${n} related-list ${n === 1 ? "column" : "columns"} could not be matched to a field, so ${n === 1 ? "it was" : "they were"} not checked: ${items.join(", ")}.`;
 }
 
 /** The fields a compact layout lists ("fields" is a list of names; objects with a `field` are accepted too). */
@@ -200,10 +473,20 @@ export async function readPageLayouts(api, target, { describe, progress = () => 
   }
   const objects = await objectsById(src.objects, [...layouts.map((l) => l.TableEnumOrId), ...compacts.map((c) => c.SobjectType)]);
   const objectName = (t) => (isCustomObjectId(t) ? objects.get(id15(t))?.name || String(t ?? "") : String(t ?? ""));
+  // describes for the related list columns, read only when a column needs one (see columnVerdict)
+  const getDescribe = describeSource(api, describe, demo);
+  const book = describeBook((o) => getDescribe(o));
+  const pageLayoutMatch = async (meta, object, t) => {
+    const r = await resolveWithBook(book, (lookup) => {
+      const c = checkLayout(meta, object, t, lookup);
+      return { found: c, missing: c.missing };
+    });
+    return { m: r.found, unmapped: r.unmapped };
+  };
 
   const items = [
-    ...layouts.map((row) => ({ kind: "Page layout", what: "page layout", name: String(row.Name ?? row.Id), id: row.Id, object: objectName(row.TableEnumOrId), meta: src.layoutMeta, match: matchLayout })),
-    ...compacts.map((row) => ({ kind: "Compact layout", what: "compact layout", name: String(row.DeveloperName ?? row.Id), id: row.Id, object: objectName(row.SobjectType), meta: src.compactMeta, match: (m, o, t) => matchCompactLayout(m, o, t) })),
+    ...layouts.map((row) => ({ kind: "Page layout", what: "page layout", name: String(row.Name ?? row.Id), id: row.Id, object: objectName(row.TableEnumOrId), meta: src.layoutMeta, match: pageLayoutMatch })),
+    ...compacts.map((row) => ({ kind: "Compact layout", what: "compact layout", name: String(row.DeveloperName ?? row.Id), id: row.Id, object: objectName(row.SobjectType), meta: src.compactMeta, match: async (m, o, t) => ({ m: matchCompactLayout(m, o, t), unmapped: [] }) })),
   ];
   const total = items.length + (compactListFailed ? 1 : 0);
   const results = new Array(items.length);
@@ -214,8 +497,9 @@ export async function readPageLayouts(api, target, { describe, progress = () => 
       const meta = await it.meta(it.id);
       if (meta == null) results[i] = { unread: { name: unreadName(it.name, `${it.what}; Salesforce returned no details`), reason: "noPermission" } };
       else {
-        const m = it.match(meta, it.object, target);
-        results[i] = m ? { found: { name: it.name, objectLabel: it.object, kind: it.kind, how: m.how, why: whyWith(it.what, m.why) } } : {};
+        const { m, unmapped } = await it.match(meta, it.object, target);
+        results[i] = { unmapped };
+        if (m) results[i].found = { name: it.name, objectLabel: it.object, kind: it.kind, how: m.how, why: whyWith(it.what, m.why) };
       }
     } catch (e) {
       results[i] = { unread: { name: unreadName(it.name, unreadWhat(e, it.what)), reason: reasonOf(e), raw: rawOf(e) } };
@@ -226,7 +510,18 @@ export async function readPageLayouts(api, target, { describe, progress = () => 
   const found = results.flatMap((r) => (r?.found ? [r.found] : []));
   await fillObjectLabels(found, api, describe, demo);
   for (const r of results) if (r?.unread) unread.push({ name: r.unread.name, reason: r.unread.reason });
-  return { state: "checked", found, read: total - unread.length, of: total, unread };
+  // columns that could not be mapped: each token (with its list) once, with how many layouts have it
+  const counts = new Map();
+  for (const r of results) {
+    for (const u of r?.unmapped || []) {
+      const k = `${u.token}\u0000${u.list}`;
+      counts.set(k, { ...u, layouts: (counts.get(k)?.layouts || 0) + 1 });
+    }
+  }
+  const result = { state: "checked", found, read: total - unread.length, of: total, unread };
+  const note = unmappedNote([...counts.values()]);
+  if (note) result.notes = [note];
+  return result;
 }
 
 export const pageLayoutsReader = {

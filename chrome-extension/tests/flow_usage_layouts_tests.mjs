@@ -2,13 +2,13 @@
 // or distribute this software without written permission.
 
 // Offline tests for the "Where is it used?" readers for standard fields on page layouts (and compact layouts), Lightning
-// pages and quick actions (issue #282). Called from run_tests.mjs with its shared `test` function. Synthetic data only.
+// pages and quick actions (issue #282), and the related list column mapping (issue #300). Called from run_tests.mjs with its shared `test` function. Synthetic data only.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 
-import { pageLayoutsReader, readPageLayouts, matchColumnToken, matchLayout, matchCompactLayout, compoundOf } from "../tools/flow-usage/flow-usage-layouts-read.js";
+import { pageLayoutsReader, readPageLayouts, matchColumnToken, matchLayout, matchCompactLayout, compoundOf, columnInfo, columnVerdict, checkLayout, unmappedNote, PREFIX_OBJECTS, LIST_OBJECTS, FIELD_ALIASES, NOT_A_FIELD } from "../tools/flow-usage/flow-usage-layouts-read.js";
 import { lightningPagesReader, quickActionsReader, readLightningPages, readQuickActions, collectPageRefs } from "../tools/flow-usage/flow-usage-pages-read.js";
 import { READERS, runReaders } from "../tools/flow-usage/flow-usage-readers.js";
 
@@ -93,6 +93,162 @@ export async function run(test) {
     assert.equal(matchCompactLayout({ fields: "Industry" }, "Account", IND), null);
   });
 
+  // ---------- related list columns (issue #300); made-up objects and fields ----------
+
+  // made-up describes: Gizmo__c has a child relationship Cogs (Cog__c) and a record name field GizmoNumber__c
+  const CD = {
+    Account: { fields: [{ name: "Name" }, { name: "Industry" }, { name: "Phone" }, { name: "BillingState" }, { name: "OwnerId", relationshipName: "Owner" }] },
+    Contact: { fields: [{ name: "Name" }, { name: "Email" }, { name: "MailingState" }, { name: "Phone" }] },
+    Case: { fields: [{ name: "CaseNumber" }, { name: "Status" }, { name: "OwnerId", relationshipName: "Owner" }, { name: "ContactId", relationshipName: "Contact" }] },
+    Task: { fields: [{ name: "Subject" }, { name: "Priority" }, { name: "ActivityDate" }] },
+    Event: { fields: [{ name: "Subject" }, { name: "ActivityDate" }] },
+    User: { fields: [{ name: "Name" }, { name: "Alias" }] },
+    Gizmo__c: { fields: [{ name: "GizmoNumber__c", nameField: true }], childRelationships: [{ relationshipName: "Cogs", childSObject: "Cog__c" }, { relationshipName: "Gizmos", childSObject: "Gizmo__c" }] },
+    Cog__c: { fields: [{ name: "Name", nameField: true }, { name: "Product2Id", relationshipName: "Product2" }, { name: "Spin__c" }] },
+  };
+  const t = (object, field) => ({ kind: "field", object, field });
+  const lookupOf = (book, asked = []) => (o) => { asked.push(o); return book[o] || null; };
+  const verdict = (token, list, layoutObject, target, book = CD, asked) => columnVerdict(token, list, layoutObject, target, lookupOf(book, asked)).verdict;
+
+  await test("columns, style A (prefix): alias prefixes, CORE., Task and Event, field aliases, 3 parts", () => {
+    assert.equal(verdict("CASES.STATUS", "RelatedCaseList", "Account", t("Case", "Status")), "match");
+    assert.equal(verdict("CASES.CREATED_DATE_DATE_ONLY", "RelatedCaseList", "Account", t("Case", "CreatedDate")), "match");
+    assert.equal(verdict("CORE.USERS.FULL_NAME", "RelatedActivityList", "Account", t("User", "Name")), "match", "CORE. dropped, USERS = User, FULL_NAME = Name");
+    assert.equal(verdict("CREATEDBY_USER.NAME", "RelatedFooList", "Account", t("User", "Name")), "match");
+    for (const o of ["Task", "Event"]) {
+      assert.equal(verdict("TASK.DUE_DATE", "RelatedHistoryList", "Account", t(o, "ActivityDate")), "match", `${o}: TASK = Task and Event`);
+      assert.equal(verdict("ACTIVITY.SUBJECT", "RelatedEmailStatusList", "Contact", t(o, "Subject")), "match", `${o}: ACTIVITY = Task and Event`);
+      assert.equal(verdict("TASK.WHAT_NAME", "RelatedActivityList", "Account", t(o, "WhatId")), "match");
+    }
+    assert.equal(verdict("ACCOUNT.PHONE1", "RelatedAccountList", "Gizmo__c", t("Account", "Phone")), "match");
+    assert.equal(verdict("ACCOUNT.ADDRESS1_STATE", "RelatedAccountList", "Gizmo__c", t("Account", "BillingState")), "match");
+    assert.equal(verdict("CONTACT.ADDRESS1_STATE", "RelatedContactList", "Account", t("Contact", "MailingState")), "match");
+    assert.equal(verdict("CONTACT.ADDRESS1_STATE", "RelatedContactList", "Account", t("Account", "BillingState")), "other", "Contact's, not Account's");
+    assert.equal(verdict("QUOTE_LI.PRODUCT2", "RelatedQuoteLineItemList", "Quote", t("QuoteLineItem", "Product2Id")), "match", "relationship name -> Id field");
+    // 3 parts (not CORE.): the last two are object.field, so CONTACT.ACCOUNT.NAME may be Account.Name
+    assert.equal(verdict("CONTACT.ACCOUNT.NAME", "RelatedContactList", "Gizmo__c", t("Account", "Name")), "match");
+    assert.equal(verdict("CONTACT.ACCOUNT.NAME", "RelatedContactList", "Gizmo__c", t("Contact", "Name")), "other");
+    // a prefix of another object is not the target, and needs no describe
+    const asked = [];
+    assert.equal(verdict("OPPORTUNITY.STAGE_NAME", "RelatedOpportunityList", "Account", t("Account", "Industry"), CD, asked), "other");
+    assert.deepEqual(asked, []);
+  });
+
+  await test("columns, style B (no prefix, old-style list name): the list gives the object; an unknown list is counted", () => {
+    assert.equal(verdict("FULL_NAME", "RelatedContactList", "Account", t("Contact", "Name")), "match");
+    assert.equal(verdict("FULL_NAME", "RelatedLeadListIndividual", "Individual", t("Lead", "Name")), "match");
+    assert.equal(verdict("FULL_NAME", "RelatedLeadListIndividual", "Individual", t("Contact", "Name")), "other");
+    assert.equal(verdict("OWNER_NAME", "RelatedCaseList", "Account", t("Case", "OwnerId")), "match");
+    assert.equal(verdict("NAME", "RelatedCaseList", "Account", t("Case", "ContactId")), "match", "the case list's Contact Name column");
+    assert.equal(verdict("NAME", "RelatedCaseList", "Account", t("Case", "CaseNumber"), { Case: { fields: [{ name: "CaseNumber", nameField: true }] } }), "other", "the alias wins over the record name field");
+    assert.equal(verdict("MEMBER_TYPE", "RelatedCampaignMemberList", "Campaign", t("CampaignMember", "Type")), "match");
+    assert.equal(verdict("TOT_NUM_SENT", "RelatedCampaignHierarchyList", "Campaign", t("Campaign", "NumberSent")), "match");
+    assert.equal(verdict("FULL_NAME", "RelatedGizmoPeopleList", "Gizmo__c", t("Account", "Industry")), "unmapped", "a list not in the table: object unknown");
+  });
+
+  await test("columns, style C (API names): Object.Lookup lists, Activity = Task and Event, child relationships read lazily", () => {
+    assert.equal(verdict("Spin__c", "Cog__c.Gizmo__c", "Gizmo__c", t("Cog__c", "Spin__c")), "match");
+    assert.equal(verdict("NAME", "Cog__c.Gizmo__c", "Gizmo__c", t("Cog__c", "Name")), "match", "a capital token on an Object.Lookup list");
+    for (const o of ["Task", "Event"]) assert.equal(verdict("Subject", "Activity.Gizmo__c", "Gizmo__c", t(o, "Subject")), "match");
+    // a child relationship of the layout's object: read only for a token that could be the target
+    let asked = [];
+    assert.equal(verdict("Product2", "Cogs", "Gizmo__c", t("Cog__c", "Product2Id"), CD, asked), "match", "relationship name -> Id field");
+    assert.ok(asked.includes("Gizmo__c"));
+    asked = [];
+    assert.equal(verdict("Spin__c", "Cogs", "Gizmo__c", t("Cog__c", "Product2Id"), CD, asked), "other", "another API name is never the target");
+    assert.deepEqual(asked, [], "no describe for a column that cannot be the target");
+    // an unknown relationship: counted only when the token could be the target field
+    assert.equal(verdict("Product2", "Mystery__r", "Gizmo__c", t("Cog__c", "Product2Id")), "unmapped");
+    assert.equal(verdict("Spin__c", "Mystery__r", "Gizmo__c", t("Cog__c", "Product2Id")), "other");
+    assert.equal(verdict("Product2", "Cogs", "Nowhere__c", t("Cog__c", "Product2Id")), "unmapped", "the layout object's describe fails");
+    // "Name" shows the record name field (GizmoNumber__c on Gizmo__c)
+    assert.equal(verdict("Name", "Gizmos", "Gizmo__c", t("Gizmo__c", "GizmoNumber__c")), "match");
+    assert.equal(verdict("Name", "Gizmos", "Gizmo__c", t("Cog__c", "Spin__c")), "other");
+    // an alias to another object's field (a contact role list shows the contact's email)
+    assert.equal(verdict("ContactEmail", "RelatedContactRoleList", "Opportunity", t("Contact", "Email")), "match");
+    assert.equal(verdict("ContactEmail", "RelatedContactRoleList", "Opportunity", t("Contact", "Phone")), "other");
+  });
+
+  await test("columns: unknown prefixes, tokens that are no field, not-a-field tokens and describe failures", () => {
+    assert.equal(verdict("GIZMO.SIZE", "RelatedGizmoList", "Account", t("Account", "Industry")), "unmapped", "a prefix not in the table");
+    assert.equal(verdict("GIZMO__C.SPIN", "RelatedGizmoList", "Account", t("Gizmo__c", "Spin")), "match", "a prefix equal to the target's object");
+    assert.equal(verdict("ACCOUNT.TIER_CODE", "RelatedAccountList", "Gizmo__c", t("Account", "Industry")), "unmapped", "no field of Account");
+    assert.equal(verdict("ACCOUNT.NAME", "RelatedAccountList", "Gizmo__c", t("Account", "Industry")), "other", "Account.Name, another field");
+    assert.equal(verdict("ACTIVITY.TASK", "RelatedActivityList", "Account", t("Task", "Subject")), "other", "not a field");
+    assert.equal(verdict("M.CRITERIA", "RelatedMilestoneList", "Entitlement", t("Account", "Industry")), "other");
+    assert.equal(verdict("TASK.PRIORITY", "RelatedActivityList", "Account", t("Event", "Subject")), "other", "a Task field, not on Event");
+    assert.equal(verdict("TASK.NOPE", "RelatedActivityList", "Account", t("Event", "Subject")), "unmapped");
+    // the target object's describe fails: a token that maps to the target still matches; every other column of it is counted
+    const none = {};
+    assert.equal(verdict("ACCOUNT.INDUSTRY", "RelatedAccountList", "Gizmo__c", t("Account", "Industry"), none), "match");
+    assert.equal(verdict("ACCOUNT.NAME", "RelatedAccountList", "Gizmo__c", t("Account", "Industry"), none), "unmapped");
+    assert.equal(verdict("ACCOUNT.PHONE1", "RelatedAccountList", "Gizmo__c", t("Account", "Industry"), none), "other", "an alias needs no describe");
+    assert.equal(verdict("", "RelatedAccountList", "Gizmo__c", t("Account", "Industry")), "other");
+    // the info alone
+    assert.deepEqual(columnInfo("CORE.USERS.ALIAS", "RelatedSolutionList"), { token: "CORE.USERS.ALIAS", style: "prefix", field: "ALIAS", objects: ["User"], unknownPrefix: null });
+    assert.equal(columnInfo("Spin__c", "Cogs").byRelationship, true);
+    assert.equal(columnInfo("SPIN", "Cogs").byRelationship, false, "a capital token never goes to a child relationship");
+  });
+
+  await test("columns: the documented tables are plain data", () => {
+    for (const table of [PREFIX_OBJECTS, LIST_OBJECTS]) for (const v of Object.values(table)) assert.ok(Array.isArray(v) && v.length && v.every((x) => typeof x === "string"));
+    for (const t2 of Object.values(FIELD_ALIASES)) for (const v of Object.values(t2)) assert.ok(Array.isArray(v) && v.every((x) => typeof x === "string"));
+    assert.deepEqual(NOT_A_FIELD, ["ACTIVITY.TASK", "M.CRITERIA", "M.MINUTES_TO_COMPLETE"]);
+    assert.equal(matchColumnToken("FULL_NAME", t("Contact", "Name"), { list: "RelatedContactList" }), true);
+  });
+
+  await test("one layout: finds, columns that could not be mapped (each once) and the describes a column asks for", () => {
+    const meta = { layoutSections: [section("Name")], relatedLists: [
+      { relatedList: "RelatedAccountList", fields: ["ACCOUNT.NAME", "ACCOUNT.PHONE1", "ACCOUNT.TIER_CODE", "GIZMO.SIZE"] },
+      { relatedList: "RelatedGizmoPeopleList", fields: ["FULL_NAME"] },
+    ], miniLayout: { relatedLists: [{ relatedList: "RelatedAccountList", fields: ["ACCOUNT.TIER_CODE"] }] } };
+    const r = checkLayout(meta, "Gizmo__c", t("Account", "Phone"), lookupOf(CD));
+    assert.deepEqual(r.found, { how: "may", why: "related list RelatedAccountList: column ACCOUNT.PHONE1 may be Account.Phone" });
+    assert.deepEqual(r.unmapped, [{ token: "ACCOUNT.TIER_CODE", list: "RelatedAccountList" }, { token: "GIZMO.SIZE", list: "RelatedAccountList" }, { token: "FULL_NAME", list: "RelatedGizmoPeopleList" }]);
+    assert.deepEqual(checkLayout(meta, "Gizmo__c", t("Account", "Phone")).missing, ["Account"], "Account's describe would settle ACCOUNT.NAME and ACCOUNT.TIER_CODE");
+  });
+
+  await test("the note: every token with its list and how many layouts, plain words; none when nothing is left", () => {
+    assert.equal(unmappedNote([]), null);
+    assert.equal(unmappedNote([{ token: "QUOTE_LI.FOO", list: "RelatedQuoteLineItemList", layouts: 2 }, { token: "BAR", list: "RelatedBarList", layouts: 1 }]),
+      "3 related-list columns could not be matched to a field, so they were not checked: BAR in RelatedBarList (1 layout), QUOTE_LI.FOO in RelatedQuoteLineItemList (2 layouts).");
+    assert.equal(unmappedNote([{ token: "BAR", list: "RelatedBarList", layouts: 1 }]), "1 related-list column could not be matched to a field, so it was not checked: BAR in RelatedBarList (1 layout).");
+    const many = Array.from({ length: 40 }, (_, i) => ({ token: `T${String(i).padStart(2, "0")}.X`, list: "L", layouts: 1 }));
+    const text40 = unmappedNote(many);
+    assert.match(text40, /^40 related-list columns/);
+    for (const m of many) assert.ok(text40.includes(`${m.token} in L (1 layout)`), "no cap: every token is listed");
+  });
+
+  await test("page layout reader: the note counts unmapped columns per layout; describes are read lazily, only for columns that need one", async () => {
+    const rows = [
+      { Id: "00h11", Name: "Gizmo A", TableEnumOrId: "Gizmo__c" },
+      { Id: "00h12", Name: "Gizmo B", TableEnumOrId: "Gizmo__c" },
+      { Id: "00h13", Name: "Cog Layout", TableEnumOrId: "Cog__c" },
+    ];
+    const metas = {
+      "00h11": { relatedLists: [{ relatedList: "RelatedAccountList", fields: ["ACCOUNT.NAME", "ACCOUNT.TIER_CODE"] }, { relatedList: "Cogs", fields: ["Spin__c", "Product2"] }] },
+      "00h12": { relatedLists: [{ relatedList: "RelatedAccountList", fields: ["ACCOUNT.TIER_CODE", "ACCOUNT.PHONE1"] }, { relatedList: "RelatedGizmoPeopleList", fields: ["FULL_NAME"] }] },
+      "00h13": { relatedLists: [{ relatedList: "Sprockets", fields: ["Spin__c"] }] },
+    };
+    const routes = [[/FROM Layout$/, () => ({ records: rows })], [/Metadata FROM Layout WHERE Id = '(\w+)'/, (q) => ({ records: [{ Id: idIn(q), Metadata: metas[idIn(q)] }] })], [/FROM CompactLayout$/, () => ({ records: [] })]];
+    const asked = [];
+    const describe = async (o) => { asked.push(o); return CD[o] || null; };
+    const r = await readPageLayouts(fakeApi(routes), t("Account", "Phone"), { describe });
+    assert.deepEqual(r.found.map((f) => [f.name, f.how]), [["Gizmo B", "may"]]);
+    assert.deepEqual(r.notes, ["3 related-list columns could not be matched to a field, so they were not checked: ACCOUNT.TIER_CODE in RelatedAccountList (2 layouts), FULL_NAME in RelatedGizmoPeopleList (1 layout)."]);
+    assert.deepEqual([...new Set(asked)].sort(), ["Account", "Gizmo__c"], "Account for its columns, Gizmo__c for the label; never Cog__c (Spin__c and Product2 cannot be Account.Phone)");
+    // a column that could be the target: the layout object's describe is read for its child relationship
+    asked.length = 0;
+    const cog = await readPageLayouts(fakeApi(routes), t("Cog__c", "Product2Id"), { describe });
+    assert.deepEqual(cog.found.map((f) => f.name), ["Gizmo A"]);
+    assert.deepEqual([...new Set(asked)], ["Gizmo__c"], "only the layout object with the Cogs list (and its label); no Account, no Cog__c");
+    assert.deepEqual(cog.notes, ["1 related-list column could not be matched to a field, so it was not checked: FULL_NAME in RelatedGizmoPeopleList (1 layout)."], "Sprockets: no such relationship, but Spin__c cannot be Product2Id; the unknown list still counts");
+    // every describe fails: a token that maps to the target still matches, the other Account columns are counted
+    const failing = await readPageLayouts(fakeApi(routes), t("Account", "Phone"), { describe: async () => { throw new Error("boom"); } });
+    assert.deepEqual(failing.found.map((f) => f.name), ["Gizmo B"]);
+    assert.match(failing.notes[0], /^4 related-list columns .*ACCOUNT\.NAME in RelatedAccountList \(1 layout\), ACCOUNT\.TIER_CODE in RelatedAccountList \(2 layouts\), FULL_NAME/);
+  });
+
   // ---------- the page layout reader against a fake org ----------
 
   const LAYOUTS = [
@@ -141,6 +297,7 @@ export async function run(test) {
     ]);
     assert.equal(lines[0], "Reading page layouts: 0 of 6");
     assert.equal(lines.at(-1), "Reading page layouts: 6 of 6");
+    assert.equal(r.notes, undefined, "every column was mapped: no note");
     // every layout (not only the target object's) got its own Metadata read, and nothing but Tooling reads happened
     assert.equal(log.filter((l) => /Metadata FROM Layout WHERE/.test(l.soql)).length, 6);
     assert.ok(log.every((l) => l.tooling && /^SELECT /.test(l.soql)));
@@ -349,6 +506,7 @@ export async function run(test) {
     assert.equal(pl.read, 8);
     assert.equal(pl.unread.length, 2);
     assert.ok(pl.unread.some((u) => /Task Layout .*would not return it/.test(u.name)));
+    assert.deepEqual(pl.notes ?? [], [], "every column the demo has for Account was mapped");
     const lp = out.lightningPages;
     assert.deepEqual(lp.found.map((f) => [f.name, f.how]), [
       ["Account Record Page (Account_Record_Page)", "uses"],
@@ -370,6 +528,16 @@ export async function run(test) {
     const lead = Object.fromEntries((await runReaders(null, { kind: "field", object: "Lead", field: "Industry" }, { describe: async () => null, demo })).map((o) => [o.place, o.result]));
     assert.deepEqual(lead.lightningPages.found.map((f) => f.name), ["Lead Record Page (Lead_Record_Page)"]);
     assert.deepEqual(lead.quickActions.found.map((f) => f.name), ["Update Lead (Lead.Update_Lead)"]);
+  });
+
+  await test("demo: Case.Status finds the old-style case list column through the CASES alias, and the note names the column that could not be mapped", async () => {
+    const demo = sample().readers;
+    const [pl] = (await runReaders(null, { kind: "field", object: "Case", field: "Status" }, { describe: async () => null, demo }, [pageLayoutsReader])).map((o) => o.result);
+    assert.equal(pl.state, "checked");
+    assert.deepEqual(pl.found.map((f) => [f.name, f.how, f.why]), [["Account (Support) Layout", "may", "page layout; related list RelatedCaseList: column CASES.STATUS may be Case.Status"]]);
+    assert.deepEqual(pl.notes, ["1 related-list column could not be matched to a field, so it was not checked: CASES.SLA_TIER in RelatedCaseList (1 layout)."]);
+    const [owner] = (await runReaders(null, { kind: "field", object: "Case", field: "OwnerId" }, { describe: async () => null, demo }, [pageLayoutsReader])).map((o) => o.result);
+    assert.match(owner.found[0].why, /column OWNER_NAME may be Case\.OwnerId/);
   });
 
   await test("demo: placeholder ids only (no real Salesforce Ids) in the new sections", () => {
