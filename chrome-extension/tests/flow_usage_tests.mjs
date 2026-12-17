@@ -1632,7 +1632,7 @@ export async function run(test) {
       "Approval processes", "Paths", "Matching and duplicate rules", "Field sets", "Record type picklist values", "Report types"]);
     assert.deepEqual(PLACES.filter((p) => p.needsNewRead).map((p) => p.id), ["approvalProcesses", "paths", "matchingRules", "fieldSets", "recordTypeValues", "reportTypes"]);
     assert.equal(new Set(PLACES.map((p) => p.id)).size, PLACES.length);
-    assert.deepEqual(READERS.map((r) => r.place), ["validationRules", "formulaFields", "lookupFilters", "workflowRules", "pageLayouts", "lightningPages", "quickActions", "apex", "visualforce", "lightningComponents", "emailTemplates", "reports", "listViews"]);
+    assert.deepEqual(READERS.map((r) => r.place), ["validationRules", "formulaFields", "lookupFilters", "workflowRules", "pageLayouts", "lightningPages", "quickActions", "apex", "visualforce", "lightningComponents", "emailTemplates", "routingRules", "reports", "listViews"]);
     for (const r of READERS) assert.ok(PLACES.some((p) => p.id === r.place));
     assert.deepEqual(Object.keys(REASONS), ["notBuilt", "noPermission", "failed", "tooMany", "needsNewRead", "hidden", "stopped", "notDescribable", "objectNotAvailable"]);
   });

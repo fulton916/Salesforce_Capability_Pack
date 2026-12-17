@@ -47,11 +47,12 @@ import { lookupFiltersReader, workflowRulesReader } from "./flow-usage-rules-rea
 import { pageLayoutsReader } from "./flow-usage-layouts-read.js";
 import { lightningPagesReader, quickActionsReader } from "./flow-usage-pages-read.js";
 import { apexReader, visualforceReader, lightningComponentsReader, emailTemplatesReader } from "./flow-usage-code-read.js";
+import { routingRulesReader } from "./flow-usage-routing-read.js";
 import { reportsReader } from "./flow-usage-reports-read.js";
 import { listViewsReader } from "./flow-usage-listviews-read.js";
 
-/** Every registered place reader. Today: validation rules, formula fields, lookup filters and workflow rules (#281); page layouts, Lightning pages and quick actions (#282); Apex, Visualforce, Lightning components and email templates (#283); reports and list views (#284, last: they are the slowest), all for standard fields. Issue #286 adds its own. */
-export const READERS = [validationRulesReader, formulaFieldsReader, lookupFiltersReader, workflowRulesReader, pageLayoutsReader, lightningPagesReader, quickActionsReader, apexReader, visualforceReader, lightningComponentsReader, emailTemplatesReader, reportsReader, listViewsReader];
+/** Every registered place reader. Today: validation rules, formula fields, lookup filters and workflow rules (#281); page layouts, Lightning pages and quick actions (#282); Apex, Visualforce, Lightning components and email templates (#283); assignment, escalation and sharing rules (#286); reports and list views (#284, last: they are the slowest), all for standard fields. */
+export const READERS = [validationRulesReader, formulaFieldsReader, lookupFiltersReader, workflowRulesReader, pageLayoutsReader, lightningPagesReader, quickActionsReader, apexReader, visualforceReader, lightningComponentsReader, emailTemplatesReader, routingRulesReader, reportsReader, listViewsReader];
 
 /** Run every reader that applies to `target`, one after the other (so one failure never stops the rest).
  *  Returns [{place, result}] with each result in the normalised shape. Never throws. */
