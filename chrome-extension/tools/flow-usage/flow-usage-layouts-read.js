@@ -39,6 +39,12 @@
 //      target. Anything else (object unknown, or a token that is no field of the object) "could not be mapped": counted, and
 //      the result carries a note that lists every such token with its list and how many layouts have it, so "none found"
 //      never hides a column that was not checked. NOT_A_FIELD lists tokens that show no API field at all; they are skipped.
+//      COLUMN_TOKEN_FIELDS lists whole tokens that stand for a fixed field: ACTIVITY.TASK is the "Task" tick on the open
+//      activities and activity history lists, IsTask on OpenActivity and ActivityHistory (both describes have it; checked in a
+//      developer org on 2026-12-17): a "may" find for those two targets, "other" (never counted) for any other target.
+// - A layout's table: TableEnumOrId is an object name or a 01I Id, except "UserAlt" (the "User Profile Layout"), which is a
+//   layout of User (LAYOUT_TABLE_OBJECTS). It was the only "...Alt" value among 250 distinct values in a developer org on
+//   2026-12-17, so it is the only one mapped.
 // - A layout that Salesforce will not return ("Cannot retrieve layout from object", seen on many layouts of objects nobody
 //   uses) is listed under `unread` with a plain reason and counts in "X of Y". It is never dropped.
 // Compact layouts were NOT seen live (a developer org had none: system default compact layouts are not rows), so that part is
@@ -226,16 +232,26 @@ export const FIELD_ALIASES = {
 };
 
 /** Tokens that show no API field of any object, so they are never a match and never counted as "could not be mapped":
- *  ACTIVITY.TASK is the "Task" tick that tells a task from an event on the activity lists (Task and Event have no such field);
  *  M.CRITERIA and M.MINUTES_TO_COMPLETE are a milestone's criteria and time in an entitlement process (process settings, not
- *  fields of an object). */
-export const NOT_A_FIELD = ["ACTIVITY.TASK", "M.CRITERIA", "M.MINUTES_TO_COMPLETE"];
+ *  fields of an object). (ACTIVITY.TASK used to be here; it is COLUMN_TOKEN_FIELDS now, issue #307.) */
+export const NOT_A_FIELD = ["M.CRITERIA", "M.MINUTES_TO_COMPLETE"];
+
+/** Whole column tokens that stand for fixed fields ("Object.Field"), whatever the list. ACTIVITY.TASK is the "Task" tick on the
+ *  open activities and activity history lists: IsTask (label "Task", boolean) on OpenActivity and ActivityHistory, seen in both
+ *  describes of a developer org on 2026-12-17. For any other target the token is "other": never matched, never counted. */
+export const COLUMN_TOKEN_FIELDS = { "ACTIVITY.TASK": ["OpenActivity.IsTask", "ActivityHistory.IsTask"] };
+
+/** Layout TableEnumOrId values that are not an object name but belong to one object: "UserAlt" is the "User Profile Layout",
+ *  a layout of User. The only "...Alt" value among 250 distinct TableEnumOrId values (281 layouts) in a developer org on
+ *  2026-12-17; no other entry is guessed. */
+export const LAYOUT_TABLE_OBJECTS = { UserAlt: "User" };
 
 const keyed = (table) => new Map(Object.entries(table).map(([k, v]) => [norm(k), v]));
 const PREFIX_MAP = keyed(PREFIX_OBJECTS);
 const LIST_MAP = keyed(LIST_OBJECTS);
 const ALIAS_MAP = new Map(Object.entries(FIELD_ALIASES).map(([o, t]) => [o === "*" ? "*" : lc(o), keyed(t)]));
 const NOT_A_FIELD_SET = new Set(NOT_A_FIELD.map(norm));
+const TOKEN_FIELD_MAP = keyed(COLUMN_TOKEN_FIELDS);
 const isCaps = (t) => /^[A-Z][A-Z0-9_]*$/.test(t);
 
 /** What a column token says on its own (pure, no describe): {token, field, objects (a list, or null when unknown), style,
@@ -310,6 +326,8 @@ export function columnVerdict(token, list, layoutObject, target, lookup = () => 
   const info = columnInfo(token, list);
   const missing = [];
   if (info.style === "skip") return { verdict: "other", missing };
+  const whole = TOKEN_FIELD_MAP.get(norm(info.token));
+  if (whole) return { verdict: whole.some((f) => same(f.slice(0, f.indexOf(".")), target.object) && norm(f.slice(f.indexOf(".") + 1)) === norm(target.field)) ? "match" : "other", missing };
   let objects = info.objects;
   if (!objects && info.style === "prefix" && norm(info.unknownPrefix) === norm(target.object)) objects = [target.object];
   if (!objects && info.byRelationship) {
@@ -485,7 +503,7 @@ export async function readPageLayouts(api, target, { describe, progress = () => 
   };
 
   const items = [
-    ...layouts.map((row) => ({ kind: "Page layout", what: "page layout", name: String(row.Name ?? row.Id), id: row.Id, object: objectName(row.TableEnumOrId), meta: src.layoutMeta, match: pageLayoutMatch })),
+    ...layouts.map((row) => ({ kind: "Page layout", what: "page layout", name: String(row.Name ?? row.Id), id: row.Id, object: objectName(Object.hasOwn(LAYOUT_TABLE_OBJECTS, row.TableEnumOrId) ? LAYOUT_TABLE_OBJECTS[row.TableEnumOrId] : row.TableEnumOrId), meta: src.layoutMeta, match: pageLayoutMatch })),
     ...compacts.map((row) => ({ kind: "Compact layout", what: "compact layout", name: String(row.DeveloperName ?? row.Id), id: row.Id, object: objectName(row.SobjectType), meta: src.compactMeta, match: async (m, o, t) => ({ m: matchCompactLayout(m, o, t), unmapped: [] }) })),
   ];
   const total = items.length + (compactListFailed ? 1 : 0);
