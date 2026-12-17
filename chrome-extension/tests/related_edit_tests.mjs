@@ -350,7 +350,7 @@ export async function run(test) {
     assert.ok(!/\bfetch\s*\(/.test(edit) && !/savePlan/.test(edit), "the panel saves; this file does not");
     const html = read(path.join(dir, "related-edit.html"));
     assert.ok(html.includes('id="feedback"') && html.includes("change-panel.css") && html.includes('class="top sticky"') && html.includes('class="demo-try"') && html.includes('class="how"'));
-    assert.ok(html.startsWith("<!doctype html>\n<!-- Copyright (c) 2026 Sean R Fulton."));
+    assert.ok(/^<!doctype html>\r?\n<!-- Copyright \(c\) 2026 Sean R Fulton\./.test(html));
   });
 
   await test("related-edit: a dependent picklist whose controller is not a column is read with the rows in the same one query (hidden), LIMIT 201", async () => {
