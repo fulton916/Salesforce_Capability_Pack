@@ -892,8 +892,7 @@ async function start() {
     // Small pages and a short wait, so progress, Stop and Keep searching can be tried. ?fail=1 loses the connection part way (the first search only).
     state.api = demoApi(records, { pageSize: MANY ? 2000 : 20, delayMs: MANY ? 15 : 700, failAtOffset: params.has("fail") ? (MANY ? 20000 : 200) : null });
     showDemoOrg($("#org"));
-    // Hints that tell people to edit the address are left out (the address options still work).
-    const hints = [...state.demo.hints.filter((h) => !/&(fail|many)=/.test(h)), ...(MANY ? [`This demo has ${nf(MANY)} made-up changes. Search everything Salesforce keeps, then type in the words box.`] : [])];
+    const hints = [...state.demo.hints, ...(MANY ? [`This demo has ${nf(MANY)} made-up changes. Search everything Salesforce keeps, then type in the words box.`] : [])];
     $("#demoHints").hidden = false;
     $("#demoTrySummary").textContent = `Things to try in this demo (${hints.length})`;
     $("#demoHintList").replaceChildren(...hints.map((h) => el("li", { text: h })));

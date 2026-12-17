@@ -14,8 +14,7 @@
   "Pick Riley Quinn (type riley) and choose \"Changes made to them\" to see how each change matched.",
   "Type zoe, jamie or team.alerts@example.com to see names with accents and an email two people share.",
   "Pick Casey Admin and choose \"Changes made by them\" to see the Login As changes made by Sam Rivera.",
-  "Paste the user Id 005Dm000003Hd8qIAC in the person box to use an Id that matches no user.",
-  "Add &fail=1 to the address to lose the connection part way, or &many=650000 for a very long list."
+  "Paste the user Id 005Dm000003Hd8qIAC in the person box to use an Id that matches no user."
  ],
  "users": [
   {

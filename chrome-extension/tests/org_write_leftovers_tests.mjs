@@ -87,7 +87,7 @@ export async function run(test) {
       await waitFor(() => done);
       assert.equal(done.summary.saved, 3);
       assert.ok(save.hidden, "the Save button is hidden once the save ended");
-      assert.ok(byText(box, "button", "Download the results (.csv)") && byText(box, "button", "Download old values (.csv)"), "downloads stay");
+      assert.ok(byText(box, "button", "Download the results (.csv)") && byText(box, "button", "Download CSV: old values"), "downloads stay");
       assert.ok(/3 records saved/.test(box.textContent), "results stay");
       st.data[ALLOW_KEY] = false; fireStorage(); await new Promise((r) => setTimeout(r, 20));
       assert.ok(save.hidden, "still hidden after the switch is turned off");

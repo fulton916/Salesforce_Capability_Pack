@@ -151,8 +151,7 @@ header.top h1 { font-size: 20px; }
 .badge.sbx { color: var(--good); }
 /* sandbox or production not known: a warning, never the red Production style */
 .badge.unknown { color: var(--warn); background: var(--warn-bg); }
-.badge.demo { color: var(--muted); text-transform: lowercase; }
-.badge.demo::first-letter { text-transform: uppercase; }
+.badge.demo { color: var(--muted); }
 
 main { max-width: 1200px; margin: 0 auto; padding: 24px 24px 40px; }
 .panel { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 20px; margin-bottom: 16px; box-shadow: var(--shadow); }
