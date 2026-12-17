@@ -59,6 +59,7 @@ const TEST_FILES = [
   "flow_usage_rules_tests.mjs",
   "flow_usage_layouts_tests.mjs",
   "flow_usage_code_tests.mjs",
+  "flow_usage_reports_tests.mjs",
   "page_details_tests.mjs",
   "error_tracer_tests.mjs",
   "shared_look_tests.mjs",

@@ -1632,9 +1632,9 @@ export async function run(test) {
       "Approval processes", "Paths", "Matching and duplicate rules", "Field sets", "Record type picklist values", "Report types"]);
     assert.deepEqual(PLACES.filter((p) => p.needsNewRead).map((p) => p.id), ["approvalProcesses", "paths", "matchingRules", "fieldSets", "recordTypeValues", "reportTypes"]);
     assert.equal(new Set(PLACES.map((p) => p.id)).size, PLACES.length);
-    assert.deepEqual(READERS.map((r) => r.place), ["validationRules", "formulaFields", "lookupFilters", "workflowRules", "pageLayouts", "lightningPages", "quickActions", "apex", "visualforce", "lightningComponents", "emailTemplates"]);
+    assert.deepEqual(READERS.map((r) => r.place), ["validationRules", "formulaFields", "lookupFilters", "workflowRules", "pageLayouts", "lightningPages", "quickActions", "apex", "visualforce", "lightningComponents", "emailTemplates", "reports", "listViews"]);
     for (const r of READERS) assert.ok(PLACES.some((p) => p.id === r.place));
-    assert.deepEqual(Object.keys(REASONS), ["notBuilt", "noPermission", "failed", "tooMany", "needsNewRead", "hidden"]);
+    assert.deepEqual(Object.keys(REASONS), ["notBuilt", "noPermission", "failed", "tooMany", "needsNewRead", "hidden", "stopped", "notDescribable", "objectNotAvailable"]);
   });
 
   await test("coverage: a standard field has no dependency rows, so every place but flows and the new-read ones says not built yet; never 'not used'", () => {
@@ -1723,9 +1723,9 @@ export async function run(test) {
     assert.equal(log[log.length - 1], "", "the last progress call clears the line, also when a reader threw");
     assert.deepEqual(results.map((r) => r.place), ["validationRules", "quickActions", "pageLayouts", "lightningPages", "reports", "emailTemplates"], "a reader that does not apply is skipped");
     const m = coverageModel({ target: SF, flows: flowRes(), dep: { status: "standard" }, readers: results });
-    assert.equal(statusText(lineOf(m, "validationRules")), "Checked: 1 found");
+    assert.equal(statusText(lineOf(m, "validationRules")), "Checked all 12: 1 found", "a reader that read everything says how many");
     assert.equal(lineOf(m, "validationRules").items[0].how, "mentions");
-    assert.equal(statusText(lineOf(m, "quickActions")), "Checked: none found");
+    assert.equal(statusText(lineOf(m, "quickActions")), "Checked all 3: none found");
     assert.equal(statusText(lineOf(m, "pageLayouts")), "Checked 6 of 9: 1 found; 3 could not be read (2 no permission, 1 failed)");
     assert.equal(lineOf(m, "pageLayouts").state, "partial");
     assert.equal(statusText(lineOf(m, "lightningPages")), "Not checked: your user is not allowed to read this");

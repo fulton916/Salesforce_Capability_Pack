@@ -413,6 +413,7 @@ export async function run(test) {
   await test("a record GET by Id (/sobjects/<Object>/<Id>) sets LastViewedDate: no file in tools/ or shared/ may request one", () => {
     const EXCEPTIONS = [
       "tools/error-tracer/error-tracer-read.js", // the debug log body (ApexLog/<Id>/Body): a log is not a record a person views
+      "tools/flow-usage/flow-usage-listviews-read.js", // a list view describe (/sobjects/<Object>/listviews/<Id>/describe): not a record, does not set LastViewedDate
       "tools/query/query-demo.js", // a made-up "attributes.url" in fake query rows, not a request
     ];
     const walk = (dir) => readdirSync(dir, { withFileTypes: true }).flatMap((d) => (d.isDirectory() ? walk(path.join(dir, d.name)) : d.name.endsWith(".js") ? [path.join(dir, d.name)] : []));
