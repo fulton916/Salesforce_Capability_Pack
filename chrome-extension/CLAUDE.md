@@ -108,7 +108,7 @@ The switch `allowChanges` (Settings, off, read by `readAllowChanges`, watched by
 
 Every place a new tool is registered (a test, `settings: every tool is named ...`, fails if the names are missing from the six text places; nothing in the docs or tests counts the tools, so no number needs editing):
 
-1. `shared/tool-list.js`: the entry (`id` = the folder name under `tools/`, `page`, `title`, `description`, menu flags). Put it where it belongs in the default order. For a developer tool add `group: "developer"`: it stays out of the menu and Settings until the person turns on "Show developer tools in the menu".
+1. `shared/tool-list.js`: the entry (`id` = the folder name under `tools/`, `page`, `title`, `description`, menu flags). A main tool also gets a `section` (one of the ids in `SECTIONS` in the same file: "access", "problems", "setup"), a `description` of 12 words or fewer in plain words, and optional `keywords` (plain words people may type in the menu's filter box). Put it where it belongs in the default order. For a developer tool add `group: "developer"`: it stays out of the menu and Settings until the person turns on "Show developer tools in the menu".
 2. `tools/<id>/`: `<id>.html`, `<id>.js`, `<id>-read.js` (the layout test asks for these three), and `<id>-logic.js`, CSS and `samples/` as needed. Header: licence comment first; `id="feedback"` links.
 3. `shared/feedback.js`: a `FEEDBACK_TOOLS` entry whose label is `<title> (extension)`.
 4. `.github/ISSUE_TEMPLATE/bug.yml` and `enhancement.yml`: the same label as a dropdown option.

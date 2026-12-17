@@ -92,7 +92,7 @@ function orgBadge(o) {
   const k = orgKind(o);
   if (!k) return null;
   const text = k === "production" ? "Production" : k === "sandbox" ? "Sandbox" : orgKindLabel(o);
-  return el("span", { class: `badge ${k === "production" ? "prod" : k === "unknown" ? "demo" : "sbx"}`, text });
+  return el("span", { class: `badge ${k === "production" ? "prod" : k === "unknown" ? "unknown" : "sbx"}`, text });
 }
 
 // ---------- connecting ----------

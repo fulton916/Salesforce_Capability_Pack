@@ -207,7 +207,7 @@ export async function mountChangePanel(container, plan, { onDone, onPress, onSta
         skipped.length > SHOWN_RECORDS ? el("p", { class: "hint", text: `Showing the first ${SHOWN_RECORDS} of ${skipped.length}. The results download has all of them.` }) : null)
     : null;
 
-  const oldBtn = el("button", { type: "button", text: create ? "Download what will be created (.csv)" : "Download old values (.csv)" });
+  const oldBtn = el("button", { type: "button", text: create ? "Download CSV: what will be created" : "Download CSV: old values" });
   oldBtn.addEventListener("click", () => download(`${create ? "to-create" : "old-values"}-${plan.object}-${stampName()}.csv`, oldValuesCsv(plan, fieldLabel)));
 
   const uid = `cp${++panelSeq}`; // ids unique per panel
