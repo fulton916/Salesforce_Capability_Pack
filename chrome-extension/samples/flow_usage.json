@@ -1876,6 +1876,23 @@
       "referenceTo": [
        "Contact"
       ]
+     },
+     {
+      "name": "CaseNumber",
+      "label": "Case Number"
+     },
+     {
+      "name": "Subject",
+      "label": "Subject"
+     },
+     {
+      "name": "Status",
+      "label": "Status"
+     },
+     {
+      "name": "OwnerId",
+      "label": "Owner ID",
+      "relationshipName": "Owner"
      }
     ]
    }
@@ -2545,7 +2562,18 @@
         ]
        }
       ],
-      "relatedLists": []
+      "relatedLists": [
+       {
+        "relatedList": "RelatedCaseList",
+        "fields": [
+         "CASES.CASE_NUMBER",
+         "CASES.SUBJECT",
+         "CASES.STATUS",
+         "OWNER_NAME",
+         "CASES.SLA_TIER"
+        ]
+       }
+      ]
      }
     },
     {
