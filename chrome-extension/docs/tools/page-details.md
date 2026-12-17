@@ -39,6 +39,7 @@ adds `page-details.css`. "Snapshot" is the file/code name only; the visible titl
 - `tools/page-details/page-details.js` — the page. `?host=`, `?dev=1`, `?demo=1` as elsewhere; `?url=` is the cleaned
   address from the popup and is cleaned again on the page. For a Setup page (not in dev or demo mode) it calls `chrome.tabs.query({})`
   once and passes only the matching tab's cleaned title on; a failure falls through silently (raw note under Technical details only). The "What happened" note is read at click time and never kept.
+- Page text: the panel is headed "Details for your ticket"; `previewLine(model)` (logic file) is the one line above the note saying what will be copied (for example "Account record page in Example Co, as Alex Example"; parts not read are left out); `privacyText(noteRemoved)` is the one privacy line under the buttons ("Contains your org's details, never your session or cookies. Paste it only into your company's own ticket system.", plus a warning when something was taken out of the note). The buttons are "Copy for a ticket" and "Download (.txt)"; the disabled one says why (`setDisabledReason`).
 - Sample: `samples/page_details_demo.json` (made-up; a test checks it stays synthetic).
 - Tests: `tests/page_details_tests.mjs` (includes the no-innerHTML, no-storage guard).
 - Rules that matter: reads only; never the session id, cookies or page body (the one tab read is the tab's title, for Setup pages only); no values beyond name, record type,

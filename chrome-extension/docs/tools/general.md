@@ -5,7 +5,7 @@
 
 ## Verify against an org
 
-- Live reload: `shared/livereload.js` in the repo polls the dev server (one failed request, then it stops; the browser logs that one request). `.github/workflows/release.yml` builds the zip from a staging copy and replaces that file with a no-op `startLiveReload`, so the release copy never makes the request and does not live reload. A development copy may log one failed request per page while the dev server is off (accepted). Permissions are `cookies`, `tabs`, `storage` (no `activeTab`; `tabs` covers `chrome.tabs.query`/`create`). Pickers: when the page moves focus into a picker box (`skipOpen`), the empty hint list is not opened, so Explain / Pull data do not shift between mousedown and mouseup.
+- Live reload: `shared/livereload.js` in the repo polls the dev server (one failed request, then it stops; the browser logs that one request). `.github/workflows/release.yml` builds the zip from a staging copy and replaces that file with a no-op `startLiveReload`, so the release copy never makes the request and does not live reload. A development copy may log one failed request per page while the dev server is off (accepted). Permissions are `cookies`, `tabs`, `storage` (no `activeTab`; `tabs` covers `chrome.tabs.query`/`create`). Pickers: when the page moves focus into a picker box (`skipOpen`), the empty hint list is not opened, so "Find out why" and "Read the users" do not shift between mousedown and mouseup.
 
 ## Look, fonts and page wording (moved from "Folder layout and naming")
 
