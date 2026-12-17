@@ -1647,6 +1647,61 @@
  ],
  "readers": {
   "describes": {
+   "Opportunity": {
+    "label": "Opportunity",
+    "fields": [
+     {
+      "name": "Id",
+      "label": "Opportunity ID"
+     },
+     {
+      "name": "Name",
+      "label": "Name"
+     },
+     {
+      "name": "StageName",
+      "label": "Stage"
+     },
+     {
+      "name": "AccountId",
+      "label": "Account ID",
+      "relationshipName": "Account",
+      "referenceTo": [
+       "Account"
+      ]
+     },
+     {
+      "name": "OwnerId",
+      "label": "Owner ID",
+      "relationshipName": "Owner",
+      "referenceTo": [
+       "User"
+      ]
+     }
+    ]
+   },
+   "Task": {
+    "label": "Task",
+    "fields": [
+     {
+      "name": "Id",
+      "label": "Activity ID"
+     },
+     {
+      "name": "Subject",
+      "label": "Subject"
+     },
+     {
+      "name": "WhatId",
+      "label": "Related To ID",
+      "relationshipName": "What",
+      "referenceTo": [
+       "Account",
+       "Opportunity"
+      ]
+     }
+    ]
+   },
    "Account": {
     "label": "Account",
     "fields": [
@@ -3024,6 +3079,656 @@
      "namespace": "acme",
      "type": "visualforce",
      "markup": "(hidden)"
+    }
+   ]
+  },
+  "reports": {
+   "reports": [
+    {
+     "id": "00O000000000901AAA",
+     "name": "Accounts by Industry",
+     "developerName": "Accounts_by_Industry",
+     "folder": "Sales Reports",
+     "describe": {
+      "reportMetadata": {
+       "name": "Accounts by Industry",
+       "reportType": {
+        "type": "AccountList"
+       },
+       "detailColumns": [
+        "ACCOUNT.NAME",
+        "INDUSTRY",
+        "TYPE"
+       ],
+       "groupingsDown": [
+        {
+         "name": "INDUSTRY"
+        }
+       ],
+       "groupingsAcross": [],
+       "reportFilters": [
+        {
+         "column": "INDUSTRY",
+         "operator": "notEqual",
+         "value": ""
+        }
+       ],
+       "standardDateFilter": {
+        "column": "CREATED_DATE"
+       },
+       "buckets": [],
+       "aggregates": [
+        "RowCount"
+       ],
+       "crossFilters": []
+      },
+      "reportTypeMetadata": {
+       "categories": [
+        {
+         "label": "Account",
+         "columns": {
+          "ACCOUNT.NAME": {
+           "entityColumnName": "Account.Name",
+           "label": "Account Name",
+           "dataType": "string"
+          },
+          "INDUSTRY": {
+           "entityColumnName": "Account.Industry",
+           "label": "Industry",
+           "dataType": "picklist"
+          },
+          "TYPE": {
+           "entityColumnName": "Account.Type",
+           "label": "Type",
+           "dataType": "picklist"
+          },
+          "CREATED_DATE": {
+           "entityColumnName": "Account.CreatedDate",
+           "label": "Created Date",
+           "dataType": "date"
+          }
+         }
+        }
+       ]
+      }
+     }
+    },
+    {
+     "id": "00O000000000902AAA",
+     "name": "Pipeline by Stage",
+     "developerName": "Pipeline_by_Stage",
+     "folder": "Sales Reports",
+     "describe": {
+      "reportMetadata": {
+       "name": "Pipeline by Stage",
+       "reportType": {
+        "type": "Opportunity"
+       },
+       "detailColumns": [
+        "OPPORTUNITY_NAME",
+        "ACCOUNT_NAME",
+        "AMOUNT",
+        "CDF1"
+       ],
+       "groupingsDown": [
+        {
+         "name": "STAGE_NAME"
+        }
+       ],
+       "groupingsAcross": [],
+       "reportFilters": [
+        {
+         "column": "INDUSTRY",
+         "operator": "equals",
+         "value": "Banking"
+        }
+       ],
+       "standardDateFilter": {
+        "column": "CLOSE_DATE"
+       },
+       "buckets": [],
+       "aggregates": [
+        "s!AMOUNT",
+        "RowCount"
+       ],
+       "crossFilters": [],
+       "customDetailFormula": {
+        "CDF1": {
+         "label": "Won Amount",
+         "formula": "IF(STAGE_NAME = \"Closed Won\", AMOUNT, 0)"
+        }
+       }
+      },
+      "reportTypeMetadata": {
+       "categories": [
+        {
+         "label": "Opportunity",
+         "columns": {
+          "OPPORTUNITY_NAME": {
+           "entityColumnName": "Opportunity.Name",
+           "label": "Opportunity Name",
+           "dataType": "string"
+          },
+          "ACCOUNT_NAME": {
+           "entityColumnName": "Account.Name",
+           "label": "Account Name",
+           "dataType": "string"
+          },
+          "AMOUNT": {
+           "entityColumnName": "Opportunity.Amount",
+           "label": "Amount",
+           "dataType": "currency"
+          },
+          "STAGE_NAME": {
+           "entityColumnName": "Opportunity.StageName",
+           "label": "Stage",
+           "dataType": "picklist"
+          },
+          "CLOSE_DATE": {
+           "entityColumnName": "Opportunity.CloseDate",
+           "label": "Close Date",
+           "dataType": "date"
+          },
+          "INDUSTRY": {
+           "entityColumnName": "Account.Industry",
+           "label": "Industry",
+           "dataType": "picklist"
+          }
+         }
+        }
+       ]
+      }
+     }
+    },
+    {
+     "id": "00O000000000903AAA",
+     "name": "Contacts with Account Sector",
+     "developerName": "Contacts_with_Account_Sector",
+     "folder": "Service Reports",
+     "describe": {
+      "reportMetadata": {
+       "name": "Contacts with Account Sector",
+       "reportType": {
+        "type": "ContactList"
+       },
+       "detailColumns": [
+        "Contact.Name",
+        "Contact.Account.Industry"
+       ],
+       "groupingsDown": [
+        {
+         "name": "BucketField_Sector"
+        }
+       ],
+       "groupingsAcross": [],
+       "reportFilters": [],
+       "standardDateFilter": {
+        "column": "Contact.CreatedDate"
+       },
+       "buckets": [
+        {
+         "developerName": "BucketField_Sector",
+         "label": "Sector",
+         "sourceColumnName": "Contact.Account.Industry"
+        }
+       ],
+       "aggregates": [
+        "RowCount"
+       ],
+       "crossFilters": []
+      },
+      "reportTypeMetadata": {
+       "categories": [
+        {
+         "label": "Contact",
+         "columns": {
+          "Contact.Name": {
+           "entityColumnName": "Contact.Name",
+           "label": "Full Name",
+           "dataType": "string"
+          },
+          "Contact.Account.Industry": {
+           "entityColumnName": "Account.Industry",
+           "label": "Account: Industry",
+           "dataType": "picklist"
+          },
+          "Contact.CreatedDate": {
+           "entityColumnName": "Contact.CreatedDate",
+           "label": "Created Date",
+           "dataType": "date"
+          }
+         }
+        }
+       ]
+      }
+     }
+    },
+    {
+     "id": "00O000000000904AAA",
+     "name": "Activities this Week",
+     "developerName": "Activities_this_Week",
+     "folder": "Service Reports",
+     "describe": {
+      "reportMetadata": {
+       "name": "Activities this Week",
+       "reportType": {
+        "type": "Activity"
+       },
+       "detailColumns": [
+        "Activity.Subject",
+        "Activity.What.Name"
+       ],
+       "groupingsDown": [],
+       "groupingsAcross": [],
+       "reportFilters": [],
+       "standardDateFilter": {
+        "column": "Activity.ActivityDate"
+       },
+       "buckets": [],
+       "aggregates": [
+        "RowCount"
+       ],
+       "crossFilters": []
+      },
+      "reportTypeMetadata": {
+       "categories": [
+        {
+         "label": "Activity",
+         "columns": {
+          "Activity.Subject": {
+           "entityColumnName": "Activity.Subject",
+           "label": "Subject",
+           "dataType": "string"
+          },
+          "Activity.What.Name": {
+           "entityColumnName": "Name.Name",
+           "label": "Related To",
+           "dataType": "string"
+          },
+          "Activity.ActivityDate": {
+           "entityColumnName": "Activity.ActivityDate",
+           "label": "Date",
+           "dataType": "date"
+          }
+         }
+        }
+       ]
+      }
+     }
+    },
+    {
+     "id": "00O000000000905AAA",
+     "name": "Cases by Priority",
+     "developerName": "Cases_by_Priority",
+     "folder": "Service Reports",
+     "describe": {
+      "reportMetadata": {
+       "name": "Cases by Priority",
+       "reportType": {
+        "type": "CaseList"
+       },
+       "detailColumns": [
+        "CASE_NUMBER",
+        "PRIORITY",
+        "LEGACY_SCORE"
+       ],
+       "groupingsDown": [],
+       "groupingsAcross": [],
+       "reportFilters": [],
+       "standardDateFilter": {
+        "column": "CREATED_DATE"
+       },
+       "buckets": [],
+       "aggregates": [
+        "RowCount"
+       ],
+       "crossFilters": []
+      },
+      "reportTypeMetadata": {
+       "categories": [
+        {
+         "label": "Case",
+         "columns": {
+          "CASE_NUMBER": {
+           "entityColumnName": "Case.CaseNumber",
+           "label": "Case Number",
+           "dataType": "string"
+          },
+          "PRIORITY": {
+           "entityColumnName": "Case.Priority",
+           "label": "Priority",
+           "dataType": "picklist"
+          },
+          "CREATED_DATE": {
+           "entityColumnName": "Case.CreatedDate",
+           "label": "Created Date",
+           "dataType": "date"
+          }
+         }
+        }
+       ]
+      }
+     }
+    },
+    {
+     "id": "00O000000000906AAA",
+     "name": "Executive Pipeline",
+     "developerName": "Executive_Pipeline",
+     "folder": "Executive Reports",
+     "error": {
+      "errorCode": "FORBIDDEN",
+      "status": 403,
+      "message": "You don't have sufficient privileges to perform this operation."
+     }
+    },
+    {
+     "id": "00O000000000907AAA",
+     "name": "Board Summary",
+     "developerName": "Board_Summary",
+     "folder": "Executive Reports",
+     "error": {
+      "errorCode": "FORBIDDEN",
+      "status": 403,
+      "message": "You don't have sufficient privileges to perform this operation."
+     }
+    }
+   ],
+   "privateReports": [
+    {
+     "id": "00O000000000908AAA",
+     "name": "My Draft Forecast",
+     "developerName": "My_Draft_Forecast",
+     "folder": "Private Reports",
+     "describe": {
+      "reportMetadata": {
+       "name": "My Draft Forecast",
+       "reportType": {
+        "type": "Opportunity"
+       },
+       "detailColumns": [
+        "OPPORTUNITY_NAME",
+        "STAGE_NAME"
+       ],
+       "groupingsDown": [],
+       "groupingsAcross": [],
+       "reportFilters": [
+        {
+         "column": "STAGE_NAME",
+         "operator": "notEqual",
+         "value": "Closed Lost"
+        }
+       ],
+       "standardDateFilter": {
+        "column": "CLOSE_DATE"
+       },
+       "buckets": [],
+       "aggregates": [
+        "RowCount"
+       ],
+       "crossFilters": []
+      },
+      "reportTypeMetadata": {
+       "categories": [
+        {
+         "label": "Opportunity",
+         "columns": {
+          "OPPORTUNITY_NAME": {
+           "entityColumnName": "Opportunity.Name",
+           "label": "Opportunity Name",
+           "dataType": "string"
+          },
+          "STAGE_NAME": {
+           "entityColumnName": "Opportunity.StageName",
+           "label": "Stage",
+           "dataType": "picklist"
+          },
+          "CLOSE_DATE": {
+           "entityColumnName": "Opportunity.CloseDate",
+           "label": "Close Date",
+           "dataType": "date"
+          }
+         }
+        }
+       ]
+      }
+     }
+    }
+   ]
+  },
+  "listViews": {
+   "objects": ["Account", "Contact", "Opportunity", "Task", "Partner_Account__c"],
+   "views": [
+    {
+     "id": "00B000000000901AAA",
+     "name": "All Opportunities",
+     "developerName": "AllOpportunities",
+     "object": "Opportunity",
+     "describe": {
+      "columns": [
+       {
+        "fieldNameOrPath": "Name",
+        "label": "Opportunity Name",
+        "hidden": false
+       },
+       {
+        "fieldNameOrPath": "Account.Name",
+        "label": "Account Name",
+        "hidden": false
+       },
+       {
+        "fieldNameOrPath": "StageName",
+        "label": "Stage",
+        "hidden": false
+       },
+       {
+        "fieldNameOrPath": "CloseDate",
+        "label": "Close Date",
+        "hidden": false
+       },
+       {
+        "fieldNameOrPath": "Id",
+        "label": "Id",
+        "hidden": true
+       }
+      ],
+      "whereCondition": null
+     }
+    },
+    {
+     "id": "00B000000000902AAA",
+     "name": "Open Opportunities",
+     "developerName": "Open_Opportunities",
+     "object": "Opportunity",
+     "describe": {
+      "columns": [
+       {
+        "fieldNameOrPath": "Name",
+        "label": "Opportunity Name",
+        "hidden": false
+       },
+       {
+        "fieldNameOrPath": "Amount",
+        "label": "Amount",
+        "hidden": false
+       },
+       {
+        "fieldNameOrPath": "Owner.Alias",
+        "label": "Owner Alias",
+        "hidden": false
+       }
+      ],
+      "whereCondition": {
+       "field": "StageName",
+       "operator": "notEqual",
+       "values": [
+        "'Closed Won'",
+        "'Closed Lost'"
+       ]
+      }
+     }
+    },
+    {
+     "id": "00B000000000903AAA",
+     "name": "Banking Accounts",
+     "developerName": "Banking_Accounts",
+     "object": "Account",
+     "describe": {
+      "columns": [
+       {
+        "fieldNameOrPath": "Name",
+        "label": "Account Name",
+        "hidden": false
+       },
+       {
+        "fieldNameOrPath": "Type",
+        "label": "Type",
+        "hidden": false
+       },
+       {
+        "fieldNameOrPath": "Industry",
+        "label": "Industry",
+        "hidden": true
+       }
+      ],
+      "whereCondition": {
+       "conjunction": "and",
+       "conditions": [
+        {
+         "field": "Type",
+         "operator": "equals",
+         "values": [
+          "'Customer'"
+         ]
+        },
+        {
+         "conjunction": "or",
+         "conditions": [
+          {
+           "field": "Industry",
+           "operator": "equals",
+           "values": [
+            "'Banking'"
+           ]
+          },
+          {
+           "field": "Industry",
+           "operator": "equals",
+           "values": [
+            "'Finance'"
+           ]
+          }
+         ]
+        }
+       ]
+      }
+     }
+    },
+    {
+     "id": "00B000000000904AAA",
+     "name": "All Accounts",
+     "developerName": "AllAccounts",
+     "object": "Account",
+     "describe": {
+      "columns": [
+       {
+        "fieldNameOrPath": "Name",
+        "label": "Account Name",
+        "hidden": false
+       },
+       {
+        "fieldNameOrPath": "Type",
+        "label": "Type",
+        "hidden": false
+       },
+       {
+        "fieldNameOrPath": "Owner.Alias",
+        "label": "Owner Alias",
+        "hidden": false
+       }
+      ],
+      "whereCondition": null
+     }
+    },
+    {
+     "id": "00B000000000905AAA",
+     "name": "Contacts by Account Industry",
+     "developerName": "Contacts_by_Account_Industry",
+     "object": "Contact",
+     "describe": {
+      "columns": [
+       {
+        "fieldNameOrPath": "Name",
+        "label": "Name",
+        "hidden": false
+       },
+       {
+        "fieldNameOrPath": "Account.Name",
+        "label": "Account Name",
+        "hidden": false
+       },
+       {
+        "fieldNameOrPath": "Account.Industry",
+        "label": "Industry",
+        "hidden": false
+       }
+      ],
+      "whereCondition": null
+     }
+    },
+    {
+     "id": "00B000000000906AAA",
+     "name": "Open Tasks",
+     "developerName": "Open_Tasks",
+     "object": "Task",
+     "describe": {
+      "columns": [
+       {
+        "fieldNameOrPath": "Subject",
+        "label": "Subject",
+        "hidden": false
+       },
+       {
+        "fieldNameOrPath": "What.Name",
+        "label": "Related To",
+        "hidden": false
+       },
+       {
+        "fieldNameOrPath": "ActivityDate",
+        "label": "Due Date",
+        "hidden": false
+       }
+      ],
+      "whereCondition": {
+       "field": "IsClosed",
+       "operator": "equals",
+       "values": [
+        "false"
+       ]
+      }
+     }
+    },
+    {
+     "id": "00B000000000907AAA",
+     "name": "Partner Accounts",
+     "developerName": "Partner_Accounts",
+     "object": "Partner_Account__c",
+     "error": {
+      "errorCode": "FORBIDDEN",
+      "status": 403,
+      "message": "You don't have access to this list view."
+     }
+    },
+    {
+     "id": "00B000000000908AAA",
+     "name": "All Users",
+     "developerName": "AllUsers",
+     "object": null
+    },
+    {
+     "id": "00B000000000909AAA",
+     "name": "All Shipments",
+     "developerName": "AllShipments",
+     "object": "Shipment"
     }
    ]
   }

@@ -64,6 +64,7 @@ const state = {
   cov: null, // {target, dep, readers}: what the coverage list needs besides the flows (field searches)
   coverage: null, // the coverage list on screen (field searches)
   readersCache: new Map(), // "Object.Field" -> what the place readers returned; memory only, for the page session
+  stopSeq: 0, // the search whose place readers the person stopped (a new search has a new number, so the flag resets)
   flowCounts: null, // {total, read, unread} flows of the search on screen
   flowsRaw: "", // technical text of a failed flow read
 };
@@ -358,6 +359,7 @@ function run(target) {
   state.flowsRaw = "";
   $("#placesPanel").hidden = true;
   $("#coveragePanel").hidden = true;
+  showStop(false);
   if (target.kind === "field") loadCoverage(target, my);
   else if (target.kind === "object") loadPlaces(target, my);
   state.chain = state.chain.then(() => (target.kind === "object" ? doRunObject(target, my) : doRun(target, my))).catch(() => {});
@@ -388,17 +390,39 @@ async function readDependency(target) {
   return result;
 }
 
-/** Every applicable place reader (flow-usage-readers.js), cached for the page session except when one failed. */
+/** Show or hide the Stop button of the place readers (only while they run for the search on screen). */
+function showStop(on) {
+  const b = $("#stopReaders");
+  b.hidden = !on;
+  b.disabled = false;
+  b.textContent = "Stop";
+}
+$("#stopReaders").addEventListener("click", () => {
+  state.stopSeq = state.seq;
+  const b = $("#stopReaders");
+  b.disabled = true;
+  b.textContent = "Stopping…";
+});
+
+/** Every applicable place reader (flow-usage-readers.js), cached for the page session except when one failed or was stopped.
+ *  Stop (or a newer search) ends a long read: what was read so far is shown, the rest is named as "stopped". */
 async function readPlaceReaders(target, my) {
   const key = placesKey(target);
   let out = state.readersCache.get(key);
   if (!out) {
-    out = await runReaders(state.api, target, {
-      describe: (o) => source.describe(o),
-      progress: (t) => { if (my === state.seq) setProgress(t); },
-      demo: await source.readerDemo(),
-    });
-    if (out.every((r) => r.result.state === "checked")) state.readersCache.set(key, out);
+    if (my === state.seq) showStop(true);
+    try {
+      out = await runReaders(state.api, target, {
+        describe: (o) => source.describe(o),
+        progress: (t) => { if (my === state.seq) setProgress(t); },
+        demo: await source.readerDemo(),
+        stopped: () => state.stopSeq === my || my !== state.seq,
+      });
+    } finally {
+      if (my === state.seq) showStop(false);
+    }
+    const stopped = out.some((r) => r.result.reason === "stopped" || (r.result.unread || []).some((u) => u.reason === "stopped"));
+    if (!stopped && out.every((r) => r.result.state === "checked")) state.readersCache.set(key, out);
   }
   return out;
 }

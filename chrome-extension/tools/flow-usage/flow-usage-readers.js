@@ -12,13 +12,16 @@
 //   {
 //     place: "validationRules",                 // an id from PLACES in flow-usage-coverage.js
 //     applies(target) { return true; },         // target: {kind: "field", object, field, objectLabel, fieldLabel}; false = this reader is skipped
-//     async read(api, target, { describe, progress, demo }) { ... },
+//     async read(api, target, { describe, progress, demo, stopped }) { ... },
 //   }
 //
 //   api       the page's SfApi (GET and SOQL only: query, describe, describeGlobal). In demo mode it is null.
 //   describe  describe(objectApiName) -> the object's describe (cached by the page), or null
 //   progress  progress("Reading validation rules: 3 of 12") shows a line while it works
 //   demo      demo data from samples/flow_usage.json "readers" (only in ?demo=1; null in an org). Return it as the result.
+//   stopped   stopped() is true once the person pressed Stop (or a newer search replaced this one). A long reader checks it
+//             between requests and returns "checked" with what it read, `read`/`of`, and the rest in `unread` with reason "stopped".
+//             A reader not yet started when Stop is pressed is not run: its result is {state: "notChecked", reason: "stopped"}.
 //
 // read() returns one of:
 //
@@ -29,7 +32,7 @@
 //    unread: [{name, reason}],                 // the ones that could not be read, reason as below
 //    notes:  ["plain words"]}                  // optional: lines shown under the place (for example why a find is only "mentions")
 //
-//   {state: "notChecked", reason: "notBuilt" | "noPermission" | "failed" | "tooMany" | "needsNewRead" | "hidden", detail?: "plain words", raw?: "technical text"}
+//   {state: "notChecked", reason: "notBuilt" | "noPermission" | "failed" | "tooMany" | "needsNewRead" | "hidden" | "stopped" | "notDescribable" | "objectNotAvailable", detail?: "plain words", raw?: "technical text"}
 //
 // found: [] with nothing unread means "Checked: none found". Any unread item (or read < of) makes the line "Checked X of Y".
 // A reader never has to catch its own errors: runReaders turns a throw, a rejected promise or an unusable answer into
@@ -44,21 +47,25 @@ import { lookupFiltersReader, workflowRulesReader } from "./flow-usage-rules-rea
 import { pageLayoutsReader } from "./flow-usage-layouts-read.js";
 import { lightningPagesReader, quickActionsReader } from "./flow-usage-pages-read.js";
 import { apexReader, visualforceReader, lightningComponentsReader, emailTemplatesReader } from "./flow-usage-code-read.js";
+import { reportsReader } from "./flow-usage-reports-read.js";
+import { listViewsReader } from "./flow-usage-listviews-read.js";
 
-/** Every registered place reader. Today: validation rules, formula fields, lookup filters and workflow rules (#281); page layouts, Lightning pages and quick actions (#282); Apex, Visualforce, Lightning components and email templates (#283), all for standard fields. Issues #284 and #286 each add theirs. */
-export const READERS = [validationRulesReader, formulaFieldsReader, lookupFiltersReader, workflowRulesReader, pageLayoutsReader, lightningPagesReader, quickActionsReader, apexReader, visualforceReader, lightningComponentsReader, emailTemplatesReader];
+/** Every registered place reader. Today: validation rules, formula fields, lookup filters and workflow rules (#281); page layouts, Lightning pages and quick actions (#282); Apex, Visualforce, Lightning components and email templates (#283); reports and list views (#284, last: they are the slowest), all for standard fields. Issue #286 adds its own. */
+export const READERS = [validationRulesReader, formulaFieldsReader, lookupFiltersReader, workflowRulesReader, pageLayoutsReader, lightningPagesReader, quickActionsReader, apexReader, visualforceReader, lightningComponentsReader, emailTemplatesReader, reportsReader, listViewsReader];
 
 /** Run every reader that applies to `target`, one after the other (so one failure never stops the rest).
  *  Returns [{place, result}] with each result in the normalised shape. Never throws. */
 export async function runReaders(api, target, ctx = {}, readers = READERS) {
   const out = [];
+  const stopped = () => { try { return !!ctx.stopped?.(); } catch { return false; } };
   for (const rd of readers) {
     let applies = false;
     try { applies = !!rd.applies(target); } catch { applies = false; }
     if (!applies) continue;
+    if (stopped()) { out.push({ place: rd.place, result: normalizeReaderResult({ state: "notChecked", reason: "stopped" }) }); continue; }
     let raw;
     try {
-      raw = await rd.read(api, target, { describe: ctx.describe, progress: ctx.progress || (() => {}), demo: ctx.demo ?? null });
+      raw = await rd.read(api, target, { describe: ctx.describe, progress: ctx.progress || (() => {}), demo: ctx.demo ?? null, stopped });
     } catch (e) {
       raw = { state: "notChecked", reason: "failed", detail: "This place could not be read.", raw: String(e?.message || e) };
     }

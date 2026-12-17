@@ -19,6 +19,9 @@ export const REASONS = {
   tooMany: { short: "too many to read", text: "There are too many to read." },
   needsNewRead: { short: "needs a new kind of read", text: "Needs a kind of read the pack does not do yet." },
   hidden: { short: "hidden code from an installed package", text: "Salesforce hides the code of installed (managed) packages, so it could not be searched." },
+  stopped: { short: "stopped", text: "You pressed Stop before this place was read." },
+  notDescribable: { short: "not described by Salesforce", text: "Salesforce does not describe this, so it could not be checked." },
+  objectNotAvailable: { short: "object not available to your user", text: "The object is not available to your user (a feature that is off or not licensed), so it could not be checked." },
 };
 export const REASON_KEYS = Object.keys(REASONS);
 export const HOWS = ["uses", "mentions", "may"];
@@ -179,7 +182,9 @@ export function statusText(line) {
     const of = line.of != null && line.read != null ? `${n(line.read)} of ${n(line.of)}` : "in part";
     return `Checked ${of}: ${n(line.found)} found${may}; ${n(line.unreadCount)} could not be read${(line.unreadWords ?? unreadReasons(line)) ? ` (${line.unreadWords ?? unreadReasons(line)})` : ""}`;
   }
-  return line.found || line.extra.length || line.may ? `Checked: ${n(line.found)} found${may}${line.extra.length ? `, ${n(line.extra.length)} more named only by Salesforce's list` : ""}` : "Checked: none found";
+  // Everything was read and the reader said how many: say the count ("Checked all 12: 2 found").
+  const all = line.read != null && line.of != null && line.of > 0 && line.read >= line.of ? (line.of === 1 ? "Checked 1 of 1" : `Checked all ${n(line.of)}`) : "Checked";
+  return line.found || line.extra.length || line.may ? `${all}: ${n(line.found)} found${may}${line.extra.length ? `, ${n(line.extra.length)} more named only by Salesforce's list` : ""}` : `${all}: none found`;
 }
 
 /** The flows line. */
@@ -395,7 +400,8 @@ export function coverageCsvRows(m) {
     const state = l.state === "notChecked" ? "Not checked" : l.state === "partial" ? "Checked in part" : "Checked";
     rows.push([l.label, state, l.state === "notChecked" ? "" : l.found, "", "", statusText(l) + (l.via && l.state !== "notChecked" ? ` (${l.via})` : "") + (l.state === "notChecked" && l.detail ? `. ${l.detail}` : "") + l.notes.map((t) => `; ${t}`).join("")]);
     for (const u of l.unread) rows.push([l.label, "Could not be read", "", u.name, "", `Not read: ${REASONS[u.reason].short}`]);
-    for (const it of l.items) rows.push([l.label, "Found", "", it.name, it.objectLabel, [it.kind, HOW_WORDS[it.how], it.why].filter(Boolean).join("; ")]);
+    // The kind is left out when the why already starts with it ("Formula field" / "formula field; ...").
+    for (const it of l.items) rows.push([l.label, "Found", "", it.name, it.objectLabel, [it.kind && !lc(it.why).startsWith(lc(it.kind)) ? it.kind : "", HOW_WORDS[it.how], it.why].filter(Boolean).join("; ")]);
     for (const name of l.mayNames || []) rows.push([l.label, "May use it", "", name, "", "See Possible matches"]);
     for (const it of l.extra) rows.push([l.label, "Named only by Salesforce's list", "", it.name, it.objectLabel, l.extraHeading]);
   }
