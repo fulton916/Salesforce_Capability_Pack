@@ -26,9 +26,10 @@
 //    found:  [{name, objectLabel?, kind?, how: "uses" | "mentions" | "may", why?}],   // "uses" = a sure use, "mentions" = the name appears in text, "may" = it might
 //    read:   X,                                // how many were read ...
 //    of:     Y,                                // ... of how many there are (omit both when everything was read and the count is not interesting)
-//    unread: [{name, reason}]}                 // the ones that could not be read, reason as below
+//    unread: [{name, reason}],                 // the ones that could not be read, reason as below
+//    notes:  ["plain words"]}                  // optional: lines shown under the place (for example why a find is only "mentions")
 //
-//   {state: "notChecked", reason: "notBuilt" | "noPermission" | "failed" | "tooMany" | "needsNewRead", detail?: "plain words", raw?: "technical text"}
+//   {state: "notChecked", reason: "notBuilt" | "noPermission" | "failed" | "tooMany" | "needsNewRead" | "hidden", detail?: "plain words", raw?: "technical text"}
 //
 // found: [] with nothing unread means "Checked: none found". Any unread item (or read < of) makes the line "Checked X of Y".
 // A reader never has to catch its own errors: runReaders turns a throw, a rejected promise or an unusable answer into
@@ -42,9 +43,10 @@ import { validationRulesReader, formulaFieldsReader } from "./flow-usage-formula
 import { lookupFiltersReader, workflowRulesReader } from "./flow-usage-rules-read.js";
 import { pageLayoutsReader } from "./flow-usage-layouts-read.js";
 import { lightningPagesReader, quickActionsReader } from "./flow-usage-pages-read.js";
+import { apexReader, visualforceReader, lightningComponentsReader, emailTemplatesReader } from "./flow-usage-code-read.js";
 
-/** Every registered place reader. Today: validation rules, formula fields, lookup filters and workflow rules (#281); page layouts, Lightning pages and quick actions (#282), all for standard fields. Issues #283, #284 and #286 each add theirs. */
-export const READERS = [validationRulesReader, formulaFieldsReader, lookupFiltersReader, workflowRulesReader, pageLayoutsReader, lightningPagesReader, quickActionsReader];
+/** Every registered place reader. Today: validation rules, formula fields, lookup filters and workflow rules (#281); page layouts, Lightning pages and quick actions (#282); Apex, Visualforce, Lightning components and email templates (#283), all for standard fields. Issues #284 and #286 each add theirs. */
+export const READERS = [validationRulesReader, formulaFieldsReader, lookupFiltersReader, workflowRulesReader, pageLayoutsReader, lightningPagesReader, quickActionsReader, apexReader, visualforceReader, lightningComponentsReader, emailTemplatesReader];
 
 /** Run every reader that applies to `target`, one after the other (so one failure never stops the rest).
  *  Returns [{place, result}] with each result in the normalised shape. Never throws. */

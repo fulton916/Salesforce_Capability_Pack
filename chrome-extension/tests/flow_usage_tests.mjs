@@ -577,7 +577,7 @@ export async function run(test) {
     const raw = text("samples", "flow_usage.json");
     assert.ok(!/\.(my\.)?salesforce\.com|force\.com|@(?!example\.com)\w+\.\w+/i.test(raw), "a real-looking host or address");
     const ids = [...new Set(raw.match(/"[0-9a-zA-Z]{15}(?:[0-9a-zA-Z]{3})?"/g) || [])].map((x) => x.slice(1, -1)).filter(looksLikeId);
-    for (const id of ids) assert.match(id, /^(00[0-9A-Za-z]|0M0|09D|0AH|30[01]|01I)0{8,12}\d{1,3}(AAA|BAA)?$/, `not a placeholder Id: ${id}`);
+    for (const id of ids) assert.match(id, /^(00[0-9A-Za-z]|0M0|09D|0AH|30[01]|01I|01p|01q|066|099|0Rd|0Rb|0Ad|0Ab)0{8,12}\d{1,3}(AAA|BAA)?$/, `not a placeholder Id: ${id}`);
     const s = sample();
     assert.ok(s.flows.length >= 8);
     assert.equal(s.org.isSandbox, true);
@@ -1632,9 +1632,9 @@ export async function run(test) {
       "Approval processes", "Paths", "Matching and duplicate rules", "Field sets", "Record type picklist values", "Report types"]);
     assert.deepEqual(PLACES.filter((p) => p.needsNewRead).map((p) => p.id), ["approvalProcesses", "paths", "matchingRules", "fieldSets", "recordTypeValues", "reportTypes"]);
     assert.equal(new Set(PLACES.map((p) => p.id)).size, PLACES.length);
-    assert.deepEqual(READERS.map((r) => r.place), ["validationRules", "formulaFields", "lookupFilters", "workflowRules", "pageLayouts", "lightningPages", "quickActions"]);
+    assert.deepEqual(READERS.map((r) => r.place), ["validationRules", "formulaFields", "lookupFilters", "workflowRules", "pageLayouts", "lightningPages", "quickActions", "apex", "visualforce", "lightningComponents", "emailTemplates"]);
     for (const r of READERS) assert.ok(PLACES.some((p) => p.id === r.place));
-    assert.deepEqual(Object.keys(REASONS), ["notBuilt", "noPermission", "failed", "tooMany", "needsNewRead"]);
+    assert.deepEqual(Object.keys(REASONS), ["notBuilt", "noPermission", "failed", "tooMany", "needsNewRead", "hidden"]);
   });
 
   await test("coverage: a standard field has no dependency rows, so every place but flows and the new-read ones says not built yet; never 'not used'", () => {

@@ -2841,6 +2841,191 @@
      "unreadable": true
     }
    ]
+  },
+  "apex": {
+   "classes": [
+    {
+     "id": "01p000000000901AAA",
+     "name": "AccountScoring",
+     "body": "public with sharing class AccountScoring {\n    public static Integer score(Account acc) {\n        return acc.Industry == 'Banking' ? 10 : 1;\n    }\n}"
+    },
+    {
+     "id": "01p000000000902AAA",
+     "name": "LeadRouter",
+     "body": "public class LeadRouter {\n    public static String queueFor(Lead l) {\n        return l.Industry == null ? 'General' : l.Industry;\n    }\n}"
+    },
+    {
+     "id": "01p000000000903AAA",
+     "name": "ImportNotes",
+     "body": "public class ImportNotes {\n    // TODO: read the industry from the import file\n    public static final String HEADER = 'Industry';\n}"
+    },
+    {
+     "id": "01p000000000904AAA",
+     "name": "IndustryCodes",
+     "body": "public class IndustryCodes {\n    public static Map<String, String> IndustryCodeMap = new Map<String, String>();\n    public static String codeOf(Account a) { return a.Industry_Code__c; }\n}"
+    },
+    {
+     "id": "01p000000000905AAA",
+     "name": "ChartHelper",
+     "namespace": "acme",
+     "body": "(hidden)"
+    },
+    {
+     "id": "01p000000000906AAA",
+     "name": "PostInstall",
+     "namespace": "acme",
+     "body": "global class PostInstall implements InstallHandler {\n    global void onInstall(InstallContext ctx) {}\n}"
+    }
+   ],
+   "triggers": [
+    {
+     "id": "01q000000000901AAA",
+     "name": "AccountTrigger",
+     "object": "Account",
+     "body": "trigger AccountTrigger on Account (before update) {\n    for (Account a : Trigger.new) {\n        if (a.Industry != Trigger.oldMap.get(a.Id).Industry) { a.Description = 'Industry changed'; }\n    }\n}"
+    },
+    {
+     "id": "01q000000000902AAA",
+     "name": "CaseTrigger",
+     "object": "Case",
+     "body": "trigger CaseTrigger on Case (after insert) {\n    System.debug(Trigger.new.size());\n}"
+    }
+   ]
+  },
+  "visualforce": {
+   "pages": [
+    {
+     "id": "066000000000901AAA",
+     "name": "AccountOverview",
+     "markup": "<apex:page standardController=\"Account\">\n    <apex:outputField value=\"{!account.Industry}\"/>\n</apex:page>"
+    },
+    {
+     "id": "066000000000902AAA",
+     "name": "CaseConsole",
+     "markup": "<apex:page standardController=\"Case\">\n    <apex:outputField value=\"{!case.Status}\"/>\n</apex:page>"
+    },
+    {
+     "id": "066000000000903AAA",
+     "name": "Dashboard",
+     "namespace": "acme",
+     "markup": "(hidden)"
+    }
+   ],
+   "components": [
+    {
+     "id": "099000000000901AAA",
+     "name": "PageHeader",
+     "markup": "<apex:component>\n    <apex:attribute name=\"title\" type=\"String\" description=\"The title\"/>\n</apex:component>"
+    }
+   ]
+  },
+  "lightningComponents": {
+   "lwc": [
+    {
+     "id": "0Rd000000000901AAA",
+     "bundleId": "0Rb000000000901AAA",
+     "bundle": "accountBadge",
+     "file": "lwc/accountBadge/accountBadge.js",
+     "source": "import { LightningElement, api } from 'lwc';\nimport INDUSTRY from '@salesforce/schema/Account.Industry';\nexport default class AccountBadge extends LightningElement {\n    @api recordId;\n    fields = [INDUSTRY];\n}"
+    },
+    {
+     "id": "0Rd000000000902AAA",
+     "bundleId": "0Rb000000000901AAA",
+     "bundle": "accountBadge",
+     "file": "lwc/accountBadge/accountBadge.html",
+     "source": "<template>\n    <lightning-record-view-form record-id={recordId} object-api-name=\"Account\"></lightning-record-view-form>\n</template>"
+    },
+    {
+     "id": "0Rd000000000903AAA",
+     "bundleId": "0Rb000000000902AAA",
+     "bundle": "leadCard",
+     "file": "lwc/leadCard/leadCard.js",
+     "source": "import { LightningElement } from 'lwc';\nexport default class LeadCard extends LightningElement {}"
+    },
+    {
+     "id": "0Rd000000000904AAA",
+     "bundleId": "0Rb000000000903AAA",
+     "bundle": "chart",
+     "namespace": "acme",
+     "file": "lwc/chart/chart.js",
+     "source": "(hidden)"
+    },
+    {
+     "id": "0Rd000000000905AAA",
+     "bundleId": "0Rb000000000903AAA",
+     "bundle": "chart",
+     "namespace": "acme",
+     "file": "lwc/chart/chart.html",
+     "source": "(hidden)"
+    }
+   ],
+   "aura": [
+    {
+     "id": "0Ad000000000901AAA",
+     "bundleId": "0Ab000000000901AAA",
+     "bundle": "IndustryPicker",
+     "defType": "COMPONENT",
+     "source": "<aura:component>\n    <aura:attribute name=\"industry\" type=\"String\"/>\n</aura:component>"
+    },
+    {
+     "id": "0Ad000000000902AAA",
+     "bundleId": "0Ab000000000901AAA",
+     "bundle": "IndustryPicker",
+     "defType": "CONTROLLER",
+     "source": "({ pick: function (cmp, evt) { cmp.set('v.industry', evt.getParam('value')); } })"
+    }
+   ]
+  },
+  "emailTemplates": {
+   "templates": [
+    {
+     "id": "00X000000000901AAA",
+     "name": "Account Summary",
+     "developerName": "Account_Summary",
+     "type": "text",
+     "subject": "Summary for {!Account.Name}",
+     "body": "Industry: {!Account.Industry}"
+    },
+    {
+     "id": "00X000000000902AAA",
+     "name": "Case Closed",
+     "developerName": "Case_Closed",
+     "type": "html",
+     "subject": "Case {!Case.CaseNumber} is {!Case.Status}",
+     "html": "<p>Status: {!Case.Status}</p>"
+    },
+    {
+     "id": "00X000000000903AAA",
+     "name": "Lead Welcome",
+     "developerName": "Lead_Welcome",
+     "type": "custom",
+     "uiType": "SFX",
+     "subject": "Welcome",
+     "html": "<p>Hello {{{Recipient.FirstName}}}, we work with {{{Recipient.Industry}}} teams.</p>"
+    },
+    {
+     "id": "00X000000000904AAA",
+     "name": "Opportunity Won",
+     "developerName": "Opportunity_Won",
+     "type": "visualforce",
+     "markup": "<messaging:emailTemplate subject=\"Won\" recipientType=\"Contact\" relatedToType=\"Opportunity\">\n<messaging:plainTextEmailBody>Industry: {!relatedTo.Account.Industry}</messaging:plainTextEmailBody>\n</messaging:emailTemplate>"
+    },
+    {
+     "id": "00X000000000905AAA",
+     "name": "Account Review",
+     "developerName": "Account_Review",
+     "type": "visualforce",
+     "markup": "<messaging:emailTemplate subject=\"Review\" relatedToType=\"Account\">\n<messaging:plainTextEmailBody>{!relatedTo.Name} works in {!relatedTo.Industry}.</messaging:plainTextEmailBody>\n</messaging:emailTemplate>"
+    },
+    {
+     "id": "00X000000000906AAA",
+     "name": "Partner Notice",
+     "developerName": "Partner_Notice",
+     "namespace": "acme",
+     "type": "visualforce",
+     "markup": "(hidden)"
+    }
+   ]
   }
  },
  "dependencies": {

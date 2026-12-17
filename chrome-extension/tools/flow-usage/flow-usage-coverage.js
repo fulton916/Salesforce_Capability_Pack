@@ -18,6 +18,7 @@ export const REASONS = {
   failed: { short: "failed", text: "The read failed." },
   tooMany: { short: "too many to read", text: "There are too many to read." },
   needsNewRead: { short: "needs a new kind of read", text: "Needs a kind of read the pack does not do yet." },
+  hidden: { short: "hidden code from an installed package", text: "Salesforce hides the code of installed (managed) packages, so it could not be searched." },
 };
 export const REASON_KEYS = Object.keys(REASONS);
 export const HOWS = ["uses", "mentions", "may"];
@@ -81,7 +82,8 @@ export function normalizeReaderResult(r) {
     }));
     const unread = (Array.isArray(r.unread) ? r.unread : []).map((u) => ({ name: String(u?.name ?? ""), reason: REASON_KEYS.includes(u?.reason) ? u.reason : "failed" }));
     const num = (v) => (Number.isFinite(v) && v >= 0 ? Math.floor(v) : null);
-    return { state: "checked", found, read: num(r.read), of: num(r.of), unread, raw: r.raw ? String(r.raw) : "" };
+    const notes = (Array.isArray(r.notes) ? r.notes : []).filter((t) => t != null && String(t).trim()).map(String);
+    return { state: "checked", found, read: num(r.read), of: num(r.of), unread, notes, raw: r.raw ? String(r.raw) : "" };
   } catch (e) {
     return bad(String(e?.message || e));
   }
@@ -295,6 +297,7 @@ function applyReader(line, r, p) {
   if (line.via) line.via = `${DEP_VIA} and this page's own read`;
   if (r.read != null && r.of != null) { line.read = (line.read || 0) + r.read; line.of = (line.of || 0) + r.of; }
   line.unread.push(...r.unread);
+  for (const t of r.notes || []) if (!line.notes.includes(t)) line.notes.push(t);
   if (r.raw) line.raw = [line.raw, r.raw].filter(Boolean).join("\n");
 }
 
@@ -370,6 +373,7 @@ export function coverageLines(m, headline = "") {
     for (const it of l.items) out.push(`  - ${itemText(it)}`);
     for (const name of l.mayNames || []) out.push(`  - ${name} - may use it`);
     if (l.extra.length) { out.push(`  ${l.extraHeading || "More"}:`); for (const it of l.extra) out.push(`  - ${itemText(it)}`); }
+    for (const u of l.unread) out.push(`  Could not be read: ${u.name}: ${REASONS[u.reason].short}`);
     for (const nt of l.notes) out.push(`  Note: ${nt}`);
   }
   for (const nt of m.notes) out.push("", nt);
@@ -389,7 +393,8 @@ export function coverageCsvRows(m) {
   const rows = [[m.summary], COVERAGE_CSV_HEADER];
   for (const l of m.other ? [...m.lines, m.other] : m.lines) {
     const state = l.state === "notChecked" ? "Not checked" : l.state === "partial" ? "Checked in part" : "Checked";
-    rows.push([l.label, state, l.state === "notChecked" ? "" : l.found, "", "", statusText(l) + (l.via && l.state !== "notChecked" ? ` (${l.via})` : "") + (l.state === "notChecked" && l.detail ? `. ${l.detail}` : "")]);
+    rows.push([l.label, state, l.state === "notChecked" ? "" : l.found, "", "", statusText(l) + (l.via && l.state !== "notChecked" ? ` (${l.via})` : "") + (l.state === "notChecked" && l.detail ? `. ${l.detail}` : "") + l.notes.map((t) => `; ${t}`).join("")]);
+    for (const u of l.unread) rows.push([l.label, "Could not be read", "", u.name, "", `Not read: ${REASONS[u.reason].short}`]);
     for (const it of l.items) rows.push([l.label, "Found", "", it.name, it.objectLabel, [it.kind, HOW_WORDS[it.how], it.why].filter(Boolean).join("; ")]);
     for (const name of l.mayNames || []) rows.push([l.label, "May use it", "", name, "", "See Possible matches"]);
     for (const it of l.extra) rows.push([l.label, "Named only by Salesforce's list", "", it.name, it.objectLabel, l.extraHeading]);
