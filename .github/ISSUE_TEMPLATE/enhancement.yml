@@ -26,7 +26,7 @@ body:
         - Where is it used? (extension)
         - Field list for Excel (extension)
         - Page details for a ticket (extension)
-        - Error Tracer: read a debug log (extension)
+        - Why did this fail? (extension)
         - Where does a user get this permission? (extension)
         - Why can't this user see this field? (extension)
         - Who has this permission? (extension)

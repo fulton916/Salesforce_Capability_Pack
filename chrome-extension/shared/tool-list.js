@@ -89,7 +89,7 @@ export const TOOLS = [
   {
     id: "error-tracer",
     page: "tools/error-tracer/error-tracer.html",
-    title: "Error Tracer: read a debug log",
+    title: "Why did this fail?",
     section: "problems",
     description: "Read a debug log: what failed, where, and for which user.",
     keywords: "error log apex debug",

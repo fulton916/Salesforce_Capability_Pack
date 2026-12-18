@@ -554,19 +554,19 @@ export async function run(test) {
     const last = TOOLS.find((t) => t.id === "error-tracer");
     assert.equal(last.section, "problems");
     assert.equal(last.page, "tools/error-tracer/error-tracer.html");
-    assert.equal(last.title, "Error Tracer: read a debug log");
+    assert.equal(last.title, "Why did this fail?");
     assert.match(last.description, /^read a debug log: what failed, where, and for which user\.$/i);
-    assert.equal(FEEDBACK_TOOLS.errors, "Error Tracer: read a debug log (extension)");
+    assert.equal(FEEDBACK_TOOLS.errors, "Why did this fail? (extension)");
     for (const f of ["bug.yml", "enhancement.yml"]) {
       const y = read(path.join(here, "../..", ".github/ISSUE_TEMPLATE", f)).replace(/\r\n/g, "\n");
       const i = y.indexOf("- Page details for a ticket (extension)\n");
       assert.ok(i > 0, f);
-      assert.ok(y.slice(i).startsWith("- Page details for a ticket (extension)\n        - Error Tracer: read a debug log (extension)\n"), `${f}: the new option comes right after Page details`);
+      assert.ok(y.slice(i).startsWith("- Page details for a ticket (extension)\n        - Why did this fail? (extension)\n"), `${f}: the new option comes right after Page details`);
     }
     const js = read(ext("tools/error-tracer/error-tracer.js"));
     assert.ok(js.includes("FEEDBACK_TOOLS.errors"));
     const html = read(ext("tools/error-tracer/error-tracer.html"));
-    assert.ok(html.includes("<title>Error Tracer: read a debug log</title>"));
+    assert.ok(html.includes("<title>Why did this fail?</title>"));
     assert.ok(html.includes('id="feedback"') && html.includes("../../shared/pack.css"));
     assert.match(JSON.parse(read(ext("manifest.json"))).version, /^\d+\.\d+\.\d+$/);
     assert.match(JSON.parse(read(ext("manifest.json"))).description, /debug logs/);

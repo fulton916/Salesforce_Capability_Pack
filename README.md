@@ -34,7 +34,7 @@ They use the Salesforce login you already have. They are read-only unless you tu
 - **Where is it used?**: find the flows, Apex, page layouts, validation rules and other places that use an object, a field or a record Id.
 - **Field list for Excel**: pick one or more objects and get every field with its type, description, help text, required setting, picklist values and last change; search, filter (custom fields only, fields with no description) and download a CSV that Excel opens correctly.
 - **Page details for a ticket**: copy who you are, which org and which page, to paste into a ticket.
-- **Error Tracer: read a debug log**: see what failed, where and for which user.
+- **Why did this fail?**: see what failed, where and for which user.
 - **Where does a user get this permission?**: find every profile, permission set and group that gives a user one permission.
 - **Why can't this user see this field?**: pick a user, an object, a record type and a field, and find the one thing that hides it (object access, field access, record type, page layout or Lightning page).
 - **Why can't this user log in?**: find out why a user cannot sign in (inactive, frozen, locked, login hours, IP address, verification) and what to do. With "Allow changes to Salesforce" on, it can also unfreeze or unlock that user.
