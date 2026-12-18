@@ -4,7 +4,7 @@
 
 A Chrome extension with tools that only read your org by default: **Compare profiles, permission sets or groups**, **User access summary and
 comparison**, **What broke since yesterday?**, **Einstein Activity Capture (email and calendar)**, **Territory & role hierarchy**, **Why can a user see this record?**, **All fields of this record**, **Edit a related list**, **Where is it used?**, **Field list for Excel**,
-**Page details for a ticket**, **Error Tracer: read a debug log**, **Where does a user get this permission?**, **Why can't this user see this field?**, **Who has this permission?**, **Why can't this user log in?**, **What breaks if this person leaves?**, **Will this email be delivered?** and
+**Page details for a ticket**, **Why did this fail?**, **Where does a user get this permission?**, **Why can't this user see this field?**, **Who has this permission?**, **Why can't this user log in?**, **What breaks if this person leaves?**, **Will this email be delivered?** and
 **Search the Setup Audit Trail**, **Why does this case have this owner?** and **Did everything reach production?**. The developer tools, **Run a query (SOQL)**, **Import or update records**, **What changed recently, with package.xml**, **Check a flow for common problems** and **Compare one flow, class or rule between two orgs**, are off until you turn on "Show developer tools in the menu" in Settings.
 
 It works in any org you can log in to. It uses the Salesforce login you already have in the
@@ -54,7 +54,7 @@ Where is it used?:
 Page details for a ticket:
 - Who am I, which org is this, and which page was I on, in a form I can paste into a support ticket?
 
-Error Tracer: read a debug log:
+Why did this fail?:
 - What failed, where, and for which user, in a debug log a user's failing action left behind?
 - Which validation rule, flow step or line of Apex was it?
 
@@ -93,7 +93,7 @@ Did everything reach production?:
 - On 2026-12-05 the real extension (version 0.12.0) was loaded in Playwright's Chromium and checked read-only against a
   sandbox, using the browser's own Salesforce sign-in. These tools opened from the real toolbar popup and showed real data:
   Compare profiles, permission sets or groups, User access summary and comparison, Territory & role hierarchy, Why can a user see this
-  record?, Where is it used?, Page details for a ticket, Error Tracer, Where does a user get this permission?, Search the
+  record?, Where is it used?, Page details for a ticket, Why did this fail?, Where does a user get this permission?, Search the
   Setup Audit Trail and Why does this case have this owner? A second independent pass agreed. The popup was opened by
   script (`chrome.action.openPopup()`), not with a mouse click.
   Not covered: your own Chrome profile and a real click on the toolbar icon; opening a debug log through the toolbar (the
@@ -292,7 +292,7 @@ Try it: `python dev/dev_server.py --no-org`, then open
 <http://127.0.0.1:8780/tools/page-details/page-details.html?demo=1> (made-up details). The toolbar menu opens it as
 `tools/page-details/page-details.html?host=<org host>&url=<cleaned address>`. Checked read-only against a sandbox (org, user, record pages, a list view, a Setup page and home). Checked from the toolbar in Playwright's Chromium against a sandbox on 2026-12-05. Not checked: your own Chrome with a real click on the toolbar button, and the real clipboard.
 
-## Error Tracer: read a debug log
+## Why did this fail?
 
 Use it when a user hit an error and you want to know **what failed, where, and for which user**
 without reading a debug log by hand. The page does not turn logging on (you do that in Setup, see
@@ -307,7 +307,7 @@ below); it reads logs Salesforce has already written.
    running Apex from the Developer Console or the command line use their own levels, so some areas may
    not be recorded.
 2. Ask the user to repeat what failed.
-3. Open **Error Tracer: read a debug log** from the Salesforce Capability Pack button, press **Refresh the list**, and pick the log.
+3. Open **Why did this fail?** from the Salesforce Capability Pack button, press **Refresh the list**, and pick the log.
 
 The list shows the newest 100 logs first. When exactly 100 come back, the page says "Showing the newest 100 logs. Older ones are not listed." Otherwise the columns are: when (a short local date; the time zone is named once in the column title, for example "When (your time, New York)"), the result (a long result is cut to its first line, with the full text on hover), whose log, what ran and the
 size. You can tick **Hide logs that say Success** (a save stopped by a validation rule can still say Success), or choose one user in the **Whose log** drop-down. The "How to turn on a debug log" fold is closed unless the list is empty or cannot be read. Picking a log shows a
@@ -325,7 +325,7 @@ many queries, CPU time), and errors that were raised but may have been handled b
 separately, never as the cause). The line under the headline says once when the log was cut off, or when a category was not
 recorded at a level high enough; Notes say what to change in Setup (so "no flow errors" is never claimed when flows were not recorded). The green headline "No errors found in this log" appears only when the log is complete and everything above was recorded. If an area was not recorded (for example Workflow below Info) or the log was cut off, the headline is plain, not green: "No errors found in the parts of this log that were recorded", and the line under it says what was not recorded. A log with no levels line at all also gets the plain headline "No errors found in this log", and the line under it says the log does not say what it recorded.
 
-If Salesforce turns a request away because the org has used up its daily API request limit (Error Tracer, Search the Setup Audit Trail and Page details for a ticket), the page says: "Salesforce turned this request away because the org has used up its daily API request limit. This is not a missing permission. Try again later, or ask your Salesforce admin to check API usage."
+If Salesforce turns a request away because the org has used up its daily API request limit (Why did this fail?, Search the Setup Audit Trail and Page details for a ticket), the page says: "Salesforce turned this request away because the org has used up its daily API request limit. This is not a missing permission. Try again later, or ask your Salesforce admin to check API usage."
 
 A validation rule's error message is not in the log. When a log blames a rule and gives no message, the page looks the rule up once (one read-only query on `ValidationRule` for all the rules in the log) and shows the message "from its setup in the org (not from this log)", with where it shows (for example "Shown at: Top of Page"); this is in the Copy text too. If the lookup does not work (no access, the rule was deleted), the card says the log does not include the message and that it could not be looked up in the org either, and Notes hold Salesforce's text. The log still shows. The **Result** of a log is the log's own status: a save blocked by a rule still says Success, so when the status is Success and the log has a problem that was not handled, the Result says "Success (the log ran to the end; this does not mean the save worked: see the problem below)", on the page and in the Copy text. The list column stays as it is.
 
@@ -888,7 +888,7 @@ push it by policy.
 - API Enabled.
 - View Setup and Configuration (to read permission sets, groups and their permissions).
 - For User access summary and comparison, also access to see users.
-- For Error Tracer, permission to see debug logs (seeing other people's logs may need more; ask your administrator).
+- For "Why did this fail?", permission to see debug logs (seeing other people's logs may need more; ask your administrator).
 - For Where does a user get this permission?, access to see users, permission sets, groups and their object and field permissions (View Setup and Configuration is normal).
 - For Why can't this user log in?, access to see users, Login History, Verification History and profiles (View Setup and Configuration, plus Manage Users for Login History, is normal). A part you cannot read is named on the page, never shown as fine.
 - For Will this email be delivered?, access to see DKIM keys, Authorized Email Domains, org-wide addresses, users, flows and email alerts (View Setup and Configuration is normal). A list you cannot read is named on the page, and no domain is then called "not verified".
@@ -911,7 +911,7 @@ push it by policy.
    **What broke since yesterday?** ("See in plain words what failed in this org and what needs attention now: flows, background jobs, data loads, deployments, failed sign-ins, approvals waiting on inactive people, limits and quiet integrations"),
    **Einstein Activity Capture (email and calendar)** ("See who is in each configuration and who is not connected; prepare adds, moves and removes for Salesforce Inspector"),
    **Page details for a ticket** ("Copy who you are, which org and which page, to paste into a
-   ticket"), **Error Tracer: read a debug log** ("See what failed, where and for which user, from a
+   ticket"), **Why did this fail?** ("See what failed, where and for which user, from a
    debug log") and **Where does a user get this permission?** ("Find every profile, permission set and group that
    gives a user one permission"), **Why can't this user see this field?** ("Pick a user, an object, a record type and a field, and find the one thing that hides it: object access, field access, record type, page layout or Lightning page"), **Who has this permission?** ("List every active user who has one permission, and
    how each one gets it"), **Why can't this user log in?** ("Find out why a user cannot sign in (inactive, frozen, locked, login hours, IP address, verification) and what to do"), **What breaks if this person leaves?** ("Before you deactivate someone, list what stops working (scheduled jobs, dashboards, integrations, approvals) and what needs a new owner"), **Will this email be delivered?** ("Find the sender addresses Salesforce will not send from because their domain is not verified, and the flows and email alerts that use them") and **Search the Setup Audit Trail** ("Find who changed what in Setup, without
@@ -1438,7 +1438,7 @@ one again, or press **Show all tools**, to bring it back. Each change saves at o
 **Change the order.** The menu lists the tools in the order Settings shows them. Moves stay inside a group: a developer tool moves only among developer tools, and the first and last tool of each group have that arrow switched off. Press the up or down arrow beside a tool to move it
 one place (the arrow stays under your keyboard focus, so you can press it again), or drag a row to a new place. The default order is three sections, then the developer tools:
 - **Who can see or do what:** Why can a user see this record?, Where does a user get this permission?, Why can't this user see this field?, Who has this permission?, User access summary and comparison, Compare profiles, permission sets or groups, Why can't this user log in?
-- **Problems and tickets:** What broke since yesterday?, Error Tracer: read a debug log, Why does this case have this owner?, Will this email be delivered?, What breaks if this person leaves?, Did everything reach production?, Page details for a ticket
+- **Problems and tickets:** What broke since yesterday?, Why did this fail?, Why does this case have this owner?, Will this email be delivered?, What breaks if this person leaves?, Did everything reach production?, Page details for a ticket
 - **Records, fields and setup:** All fields of this record, Edit a related list, Where is it used?, Field list for Excel, Search the Setup Audit Trail, Territory & role hierarchy, Einstein Activity Capture (email and calendar)
 
 The developer group holds: Run a query (SOQL), Import or update records, What changed recently, with package.xml, Check a flow for common problems and Compare one flow, class or rule between two orgs. **Put tools back in the default order** returns both groups to it and does not change which tools are on
@@ -1583,7 +1583,7 @@ Each tool has its own folder under `tools/`: `<tool>.html/.js/.css` is the page,
 | `tools/flow-usage/flow-usage-places-read.js` | Reads those places from Salesforce's dependency list (Tooling `MetadataComponentDependency`, `SELECT` only) |
 | `tools/flow-usage/flow-usage-coverage.js` | The coverage list of a field search: the 22 places, the reasons, the lines, the top line, ticket text and CSV rows. Pure, no browser APIs |
 | `tools/flow-usage/flow-usage-readers.js` | The slot a place reader plugs into (`READERS`) and `runReaders`; the reader shape is in its header |
-| `tools/error-tracer/error-tracer.*` | The Error Tracer: read a debug log page (html, js, extra css on top of `shared/pack.css`) |
+| `tools/error-tracer/error-tracer.*` | The "Why did this fail?" page (html, js, extra css on top of `shared/pack.css`) |
 | `tools/error-tracer/error-tracer-logic.js` | Reads one debug log text in a single pass into plain findings (what failed, where, which rule or flow step, notes); Copy text. Pure, no browser APIs |
 | `tools/error-tracer/error-tracer-read.js` | Reads the log list (one `SELECT` on `ApexLog`), one log's body (`GET`) and the error messages of the validation rules a log blames (one `SELECT` on `ValidationRule`, Tooling API). GET only; never touches a trace flag or debug level |
 | `tools/who-grants/who-grants.*` | The "Where does a user get this permission?" page (html, js, extra css on top of `shared/pack.css` and `shared/user-picker.css`) |

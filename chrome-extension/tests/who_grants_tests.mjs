@@ -1197,7 +1197,7 @@ export async function run(test) {
     for (const f of ["bug.yml", "enhancement.yml"]) {
       const y = read(path.join(here, "../..", ".github/ISSUE_TEMPLATE", f)).replace(/\r\n/g, "\n");
       // It follows Error Tracer in the form; the tools added after it (Who has this permission? and later ones) are not pinned here.
-      assert.ok(y.includes("- Error Tracer: read a debug log (extension)\n        - Where does a user get this permission? (extension)\n"), f);
+      assert.ok(y.includes("- Why did this fail? (extension)\n        - Where does a user get this permission? (extension)\n"), f);
     }
     const js = pageJs();
     assert.ok(js.includes("FEEDBACK_TOOLS.grants"));

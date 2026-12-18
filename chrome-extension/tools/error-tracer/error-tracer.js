@@ -252,7 +252,7 @@ async function start() {
   try {
     const org = await readOrg(api, host);
     const shown = showOrg($("#org"), { org, host: DEV ? "" : host, dev: DEV });
-    if (shown.name) document.title = `Error Tracer: read a debug log \u2013 ${shown.name}`;
+    if (shown.name) document.title = `Why did this fail? \u2013 ${shown.name}`;
   } catch { /* the header keeps the host */ }
   return refresh();
 }

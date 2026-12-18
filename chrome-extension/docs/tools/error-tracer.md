@@ -1,9 +1,11 @@
 <!-- Copyright (c) 2026 Sean R Fulton. All rights reserved. No permission is granted to use, copy, modify,
      or distribute this software without written permission. -->
 
-# Error Tracer: read a debug log
+# Why did this fail?
 
-## Error Tracer: read a debug log (seventh tool)
+Before #312 this tool was called "Error Tracer: read a debug log"; its folder and id are still `error-tracer`.
+
+## Why did this fail? (seventh tool)
 
 A read-only page, `tools/error-tracer/error-tracer.html`, for an admin chasing an error a user hit. The page
 lists the steps for turning on a debug log in Setup (done by the person, never by the page), reads the list of
