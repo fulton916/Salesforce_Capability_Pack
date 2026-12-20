@@ -43,6 +43,16 @@
     </div>
     <div class="actions"><span id="progress" role="status"></span> <button type="button" id="stopReaders" hidden>Stop</button></div>
     <div id="error" class="error" hidden></div>
+    <div id="lowWarn" class="error" role="alert" hidden>
+      <p id="lowWarnText"></p>
+      <div class="toolbar"><button type="button" id="lowGo" class="primary">Search anyway</button> <button type="button" id="lowCancel">Cancel</button></div>
+    </div>
+    <div id="costBox" hidden>
+      <div id="limitBanner" class="error" hidden></div>
+      <p id="cost" class="hint" role="status"></p>
+      <p id="kept" class="hint"></p>
+      <div class="toolbar"><button type="button" id="readAgain" hidden>Read again</button></div>
+    </div>
   </section>
 
   <section id="results" hidden>
