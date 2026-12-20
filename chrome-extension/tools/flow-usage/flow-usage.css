@@ -90,3 +90,8 @@ li > .flowmeta + .flowmeta, li > .why + .flowmeta { margin-top: 0; }
 #coveragePanel .tech div { margin-top: 4px; font-family: var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
 #coverageCopyBox textarea { width: 100%; min-height: 120px; font: 13px var(--mono); }
 #coveragePanel [hidden] { display: none !important; }
+#lowWarn { white-space: normal; }
+#lowWarn p { margin: 0 0 10px; }
+#lowWarn .toolbar { margin: 0; }
+#limitBanner .tech div { overflow-wrap: anywhere; white-space: break-spaces; }
+#lowWarn:not([hidden]) ~ #costBox #cost, #lowWarn:not([hidden]) ~ #costBox #kept { display: none; }

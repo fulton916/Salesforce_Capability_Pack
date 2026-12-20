@@ -178,6 +178,7 @@ Finds the flows that use an object, a field, a piece of text or a record ID, and
   version of every flow where that is not the active one (it applies to the object view too). Contents are read a few at a
   time, with "Reading flows: 37 of 212" shown, kept in memory for the page session, and reused for every search: a field
   search after the object view (or the reverse) reads nothing again.
+- **Calls to Salesforce.** A first field search can use about 900 of the org's daily API calls, because it reads every list of page layouts, list views, reports and so on. The page keeps what it read until you close it, so the next search, on any field, reuses it and costs only a few calls. A line under the search box says how many calls the search used and how many the org has left today, and when the page first read from Salesforce. "Read again" empties what was kept and searches again, for changes made since. When the org has fewer than 2,000 calls left, a search that is not in memory yet waits for "Search anyway" or "Cancel". If Salesforce says the org has used its calls for the last 24 hours, the page says so plainly and those places show as not checked.
 
 **Object view** ("I am about to change how Account records work"):
 - **Before the record is saved**, **After the record is saved** and **Before the record is deleted**: the record-triggered
@@ -1583,6 +1584,7 @@ Each tool has its own folder under `tools/`: `<tool>.html/.js/.css` is the page,
 | `tools/flow-usage/flow-usage-places-read.js` | Reads those places from Salesforce's dependency list (Tooling `MetadataComponentDependency`, `SELECT` only) |
 | `tools/flow-usage/flow-usage-coverage.js` | The coverage list of a field search: the 22 places, the reasons, the lines, the top line, ticket text and CSV rows. Pure, no browser APIs |
 | `tools/flow-usage/flow-usage-readers.js` | The slot a place reader plugs into (`READERS`) and `runReaders`; the reader shape is in its header |
+| `tools/flow-usage/flow-usage-memory.js` | What the page keeps for its life (GET answers by address, memory only), the calls-left words and the low-calls limit |
 | `tools/error-tracer/error-tracer.*` | The "Why did this fail?" page (html, js, extra css on top of `shared/pack.css`) |
 | `tools/error-tracer/error-tracer-logic.js` | Reads one debug log text in a single pass into plain findings (what failed, where, which rule or flow step, notes); Copy text. Pure, no browser APIs |
 | `tools/error-tracer/error-tracer-read.js` | Reads the log list (one `SELECT` on `ApexLog`), one log's body (`GET`) and the error messages of the validation rules a log blames (one `SELECT` on `ValidationRule`, Tooling API). GET only; never touches a trace flag or debug level |

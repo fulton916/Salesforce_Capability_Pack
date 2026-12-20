@@ -1,7 +1,8 @@
 // Copyright (c) 2026 Sean R Fulton. All rights reserved. No permission is granted to use, copy, modify,
 // or distribute this software without written permission.
 
-import { SfApi, findSession, isSalesforceHost } from "../../shared/sfconn.js";
+import { findSession, isSalesforceHost } from "../../shared/sfconn.js";
+import { MemoryApi, readLimits, limitsOf, isLimitError, isLow, costLine, lowCallsText, keptLine, LIMIT_BANNER, CONNECT_LIMIT_TEXT } from "./flow-usage-memory.js";
 import { readOrg } from "../../shared/sfread.js";
 import { searchWords, matchesWords } from "../../shared/pick.js";
 import { readFlowList, versionsToRead, readFlowVersion, readVersions, whyUnreadable, resolveContext } from "./flow-usage-read.js";
@@ -21,6 +22,7 @@ import { issueUrl, FEEDBACK_TOOLS, versionText } from "../../shared/feedback.js"
 
 const params = new URLSearchParams(location.search);
 const DEMO = params.has("demo");
+const DEMO_LOW_CALLS = DEMO && params.has("lowcalls"); // demo only: show the low-calls warning
 const DEV = params.has("dev"); // served by dev/dev_server.py, which forwards API calls to the org
 const HOST = params.get("host");
 
@@ -67,6 +69,12 @@ const state = {
   stopSeq: 0, // the search whose place readers the person stopped (a new search has a new number, so the flag resets)
   flowCounts: null, // {total, read, unread} flows of the search on screen
   flowsRaw: "", // technical text of a failed flow read
+  gate: 0, // the newest search waiting for the org's API call count (a newer one replaces it)
+  meter: null, // the search on screen: what the page had used when it started, and which of its parts are done
+  running: false, // a search is running now ("Read again" waits)
+  readersWarm: false, // a field search has read every place reader completely, so the next one finds them in memory
+  lastUsed: 0, // calls the last finished search used
+  keptAt: null, // when the page first kept something (a Date), for the line under the cost
 };
 
 // ---------- where the data comes from: the org, or the made-up sample in demo mode ----------
@@ -106,6 +114,14 @@ const source = {
     const e = d[key] || { rows: [] };
     return { status: "ok", rows: e.rows, objectOf: e.objectOf || {}, capped: !!e.capped };
   },
+  /** The org's daily API calls {max, remaining}, or null. One GET /limits (the sample in demo mode, with no call). */
+  async limits() {
+    if (DEMO) {
+      const lim = (await sample()).limits;
+      return limitsOf(DEMO_LOW_CALLS ? { ...lim, Remaining: 1500 } : lim);
+    }
+    return state.api ? readLimits(state.api) : null;
+  },
   async readerDemo() {
     return DEMO ? (await sample()).readers || {} : null;
   },
@@ -133,7 +149,7 @@ function showError(msg, raw) {
   if (raw) box.append(el("details", { class: "tech" }, el("summary", { text: "Technical details" }), el("div", { text: raw })));
 }
 
-const plainError = (e, fallback) => (e?.status === 401 ? e.message : fallback);
+const plainError = (e, fallback) => (e?.status === 401 ? e.message : isLimitError(e) ? LIMIT_BANNER : fallback);
 const rawOf = (e) => (e?.status === 401 ? "" : e?.message || String(e || ""));
 const setProgress = (t) => { $("#progress").textContent = t || ""; };
 
@@ -161,13 +177,13 @@ async function connect() {
       $("#org").textContent = "No org connected. Open this page from the Salesforce Capability Pack button on a Salesforce tab.";
       return false;
     }
-    state.api = new SfApi(session);
+    state.api = new MemoryApi(session);
     const org = await readOrg(state.api, DEV ? "local dev server" : session.apiHost);
     showOrgLine(org, DEV ? "" : session.apiHost, DEV);
     return true;
   } catch (e) {
-    $("#org").textContent = `Could not connect${HOST ? " to " + HOST : ""}.`;
-    showError(plainError(e, "Could not connect to the org. If you have been away a while, reload the Salesforce tab and try again."), rawOf(e));
+    $("#org").textContent = isLimitError(e) ? "Not connected: the org's API calls are used up." : `Could not connect${HOST ? " to " + HOST : ""}.`;
+    showError(isLimitError(e) ? CONNECT_LIMIT_TEXT : plainError(e, "Could not connect to the org. If you have been away a while, reload the Salesforce tab and try again."), rawOf(e));
     return false;
   }
 }
@@ -283,6 +299,7 @@ function setFindLabel(field) {
 
 /** Back to "no object": the object view (if it is what is on screen) goes away. */
 function clearObject() {
+  closeLowAsk(); // a waiting low-calls question or a search still reading /limits belongs to the old object
   setObject(null);
   if (state.target?.kind === "object") {
     state.seq++;
@@ -293,7 +310,7 @@ function clearObject() {
   }
 }
 
-const runObject = (o) => run({ kind: "object", object: o.name, objectLabel: o.label });
+const runObject = (o) => search({ kind: "object", object: o.name, objectLabel: o.label });
 
 function choose(it) {
   closeFind();
@@ -301,10 +318,10 @@ function choose(it) {
   if (it.kind === "field") {
     $("#find").value = it.f.label;
     setFindLabel(it.f);
-    run({ kind: "field", object: state.object.name, field: it.f.name, objectLabel: state.object.label, fieldLabel: it.f.label });
+    search({ kind: "field", object: state.object.name, field: it.f.name, objectLabel: state.object.label, fieldLabel: it.f.label });
     return;
   }
-  run({ kind: "text", text: it.text });
+  search({ kind: "text", text: it.text });
 }
 
 {
@@ -322,7 +339,7 @@ function choose(it) {
     else if (e.key === "Backspace" && !input.value && state.object) { clearObject(); openFind(); }
   });
   $("#objectChipClear").addEventListener("click", () => { clearObject(); input.focus(); });
-  $("#inactive").addEventListener("change", () => { if (state.target) run(state.target); });
+  $("#inactive").addEventListener("change", () => { if (state.target) search(state.target); });
 }
 
 // ---------- reading the flows ----------
@@ -344,8 +361,59 @@ async function ensureFlows(includeInactive) {
 
 // ---------- running a search ----------
 
-function run(target) {
+const sinceStart = () => ({ calls0: state.api?.calls ?? 0, hits0: state.api?.hits ?? 0, limit0: state.api?.limitHits ?? 0 });
+
+/** Every search starts here: read the org's API calls once, and when few are left and the search is not already in memory,
+ *  wait for the person ("Search anyway" or "Cancel"). Then `run`. */
+async function search(target, { limits, begin, anyway = false, forget = false } = {}) {
+  const gate = ++state.gate;
+  state.lowAsk = null;
+  $("#lowWarn").hidden = true;
+  const b = begin || sinceStart();
+  let lim = limits;
+  if (lim === undefined) {
+    lim = await source.limits();
+    if (gate !== state.gate) return; // a newer search took over
+  }
+  // "Read again" (forget) counts as not in memory: the memory is emptied only when the search really goes ahead.
+  if (!anyway && isLow(lim) && (forget || !isInMemory(target))) {
+    $("#lowWarnText").textContent = lowCallsText(lim, state.lastUsed);
+    $("#lowWarn").hidden = false;
+    state.lowAsk = { target, limits: lim, begin: b, forget };
+    return;
+  }
+  if (forget) forgetKept();
+  return run(target, { begin: b, limits: lim, afterLimits: state.api?.calls ?? 0 });
+}
+
+/** Would this search be answered from what the page already holds (no new reads worth warning about)? */
+function isInMemory(target) {
+  if (!state.defs) return false;
+  const jobs = versionsToRead(state.defs, { includeInactive: $("#inactive").checked });
+  if (!jobs.every((j) => !j.versionId || state.cache.has(j.versionId))) return false;
+  return target.kind === "field" ? state.readersWarm : true;
+}
+
+/** Close the low-calls question, drop it, and cancel a search still waiting for /limits. Keeps memory and results. */
+function closeLowAsk() {
+  state.lowAsk = null;
+  ++state.gate;
+  $("#lowWarn").hidden = true;
+}
+
+$("#lowGo").addEventListener("click", () => {
+  const a = state.lowAsk;
+  closeLowAsk();
+  if (a) search(a.target, { limits: a.limits, begin: a.begin, anyway: true, forget: a.forget });
+});
+$("#lowCancel").addEventListener("click", closeLowAsk);
+
+function run(target, ctx = {}) {
   const my = ++state.seq;
+  const begin = ctx.begin || sinceStart();
+  state.meter = { my, ...begin, afterLimits: ctx.afterLimits ?? (state.api?.calls ?? 0), limits: ctx.limits ?? null, flows: false, other: target.kind === "text" };
+  state.running = true;
+  showCostBox({});
   Object.assign(state, startSearchNotes(state.pending));
   state.target = target;
   // One at a time: a second search waits for the first read, then finds everything already in memory.
@@ -372,20 +440,25 @@ const placesKey = (t) => (t.kind === "field" ? `${t.object}.${t.field}` : t.obje
 
 /** Read the other places for a field or an object. Runs beside the flow reading; the panel draws when both are ready. */
 async function loadPlaces(target, my) {
-  const result = await readDependency(target);
-  if (my !== state.seq) return;
-  if (result.status === "failed" && result.error?.raw) state.tech.push(`Other places: ${result.error.raw}`);
-  state.places = { target, result };
-  maybeDrawPlaces();
+  try {
+    const result = await readDependency(target);
+    if (my !== state.seq) return;
+    if (result.status === "failed" && result.error?.raw) state.tech.push(`Other places: ${result.error.raw}`);
+    state.places = { target, result };
+    maybeDrawPlaces();
+  } finally {
+    markDone("other", my);
+  }
 }
 
-/** What Salesforce's dependency list says (cached for the page session, except a failed read). */
+/** What Salesforce's dependency list says (cached for the page session, except a failed read or one made while the org stopped answering). */
 async function readDependency(target) {
   const key = placesKey(target);
   let result = state.placesCache.get(key);
   if (!result) {
+    const limit0 = state.api?.limitHits ?? 0;
     try { result = await source.places(target); } catch (e) { result = { status: "failed", error: { message: e.message, raw: e.message } }; }
-    if (result.status === "ok" || result.status === "standard" || result.status === "unsupported" || result.status === "notfound") state.placesCache.set(key, result); // a failed read is tried again
+    if ((state.api?.limitHits ?? 0) === limit0 && (result.status === "ok" || result.status === "standard" || result.status === "unsupported" || result.status === "notfound")) state.placesCache.set(key, result); // a failed read is tried again
   }
   return result;
 }
@@ -410,6 +483,7 @@ async function readPlaceReaders(target, my) {
   const key = placesKey(target);
   let out = state.readersCache.get(key);
   if (!out) {
+    const limit0 = state.api?.limitHits ?? 0;
     if (my === state.seq) showStop(true);
     try {
       out = await runReaders(state.api, target, {
@@ -422,19 +496,24 @@ async function readPlaceReaders(target, my) {
       if (my === state.seq) showStop(false);
     }
     const stopped = out.some((r) => r.result.reason === "stopped" || (r.result.unread || []).some((u) => u.reason === "stopped"));
-    if (!stopped && out.every((r) => r.result.state === "checked")) state.readersCache.set(key, out);
+    const limited = (state.api?.limitHits ?? 0) !== limit0; // the org stopped answering during this read: never kept
+    if (!stopped && !limited && out.every((r) => r.result.state === "checked")) { state.readersCache.set(key, out); state.readersWarm = true; }
   }
   return out;
 }
 
 /** A field search: the dependency list and the place readers run beside the flow search; the list draws when all are ready. */
 async function loadCoverage(target, my) {
-  const [dep, readers] = await Promise.all([readDependency(target), readPlaceReaders(target, my)]);
-  if (my !== state.seq) return;
-  if (dep.status === "failed" && dep.error?.raw) state.tech.push(`Other places: ${dep.error.raw}`);
-  for (const r of readers) if (r.result.state === "notChecked" && r.result.raw) state.tech.push(`${r.place}: ${r.result.raw}`);
-  state.cov = { target, dep, readers };
-  maybeDrawCoverage();
+  try {
+    const [dep, readers] = await Promise.all([readDependency(target), readPlaceReaders(target, my)]);
+    if (my !== state.seq) return;
+    if (dep.status === "failed" && dep.error?.raw) state.tech.push(`Other places: ${dep.error.raw}`);
+    for (const r of readers) if (r.result.state === "notChecked" && r.result.raw) state.tech.push(`${r.place}: ${r.result.raw}`);
+    state.cov = { target, dep, readers };
+    maybeDrawCoverage();
+  } finally {
+    markDone("other", my);
+  }
 }
 
 const NO_FLOWS = { sure: [], possible: [], unreadable: [] };
@@ -587,6 +666,7 @@ async function doRun(target, my) {
     if (my === state.seq) { state.flowsFailed = true; state.flowsRaw = rawOf(e); state.results = null; state.flowsDone = target; maybeDrawCoverage(); } // the other places do not depend on the flow read
   } finally {
     $("#find").disabled = false;
+    markDone("flows", my);
   }
 }
 
@@ -675,8 +755,82 @@ async function doRunObject(target, my) {
     setProgress("");
     showError(plainError(e, "The flows could not be read. Your user may not be allowed to see them."), rawOf(e));
     state.tech.push(`Flows: ${rawOf(e)}`);
+  } finally {
+    markDone("flows", my);
   }
 }
+
+// ---------- the cost of a search, what is kept, and "Read again" ----------
+
+/** One part of the search on screen (the flows, or the other places) is done. When both are, say what the search cost. */
+function markDone(part, my) {
+  const m = state.meter;
+  if (!m || m.my !== my || my !== state.seq) return; // a newer search replaced this one
+  m[part] = true;
+  if (m.flows && m.other && !m.finished) finishSearch(m);
+}
+
+function hasKept() {
+  return !!(state.api?.memory?.size || state.defs || state.readersCache.size || state.placesCache.size);
+}
+
+/** The words under the search box: the banner when the org stopped answering, the cost, and what is kept. */
+function showCostBox({ cost = "", kept = "", banner = null, rawBanner = "" }) {
+  const b = $("#limitBanner");
+  b.hidden = !banner;
+  b.replaceChildren();
+  if (banner) {
+    b.append(banner);
+    if (rawBanner) b.append(el("details", { class: "tech" }, el("summary", { text: "Technical details" }), el("div", { text: rawBanner })));
+  }
+  $("#cost").textContent = cost;
+  $("#kept").textContent = kept;
+  const again = $("#readAgain");
+  again.hidden = !hasKept();
+  again.disabled = state.running;
+  $("#costBox").hidden = !(banner || cost || kept || !again.hidden);
+}
+
+function finishSearch(m) {
+  m.finished = true;
+  state.running = false;
+  const api = state.api;
+  const used = api ? api.calls - m.calls0 : 0;
+  const fromMemory = api ? api.hits - m.hits0 : 0;
+  const limitHit = api ? api.limitHits > m.limit0 : false;
+  state.lastUsed = used;
+  state.keptAt ||= api?.firstReadAt || new Date();
+  const answers = fromMemory + Math.max(0, used - (m.afterLimits - m.calls0));
+  showCostBox({
+    cost: costLine({ used, usedAfterLimits: api ? api.calls - m.afterLimits : 0, limits: m.limits }),
+    kept: hasKept() ? keptLine(api?.firstReadAt || state.keptAt, { fromMemory, answers, demo: DEMO }) : "",
+    banner: limitHit ? LIMIT_BANNER : null,
+    rawBanner: limitHit ? api.limitRaw : "",
+  });
+}
+
+/** Empty everything the page kept, then search again for what is on screen (the "Read again" button). */
+function forgetKept() {
+  state.api?.forget();
+  state.readersCache.clear();
+  state.placesCache.clear();
+  state.cache.clear();
+  state.scans.clear();
+  state.describes.clear();
+  state.defs = null;
+  state.readCalls = 0;
+  state.objects = null;
+  state.fields = null;
+  state.readersWarm = false;
+  state.keptAt = null;
+}
+
+$("#readAgain").addEventListener("click", async () => {
+  if (state.running || state.againBusy) return; // disabled while a search runs; a second click while /limits is read does nothing
+  if (!state.target) { forgetKept(); showCostBox({}); return; }
+  state.againBusy = true;
+  try { await search(state.target, { forget: true }); } finally { state.againBusy = false; }
+});
 
 // ---------- showing the results ----------
 
@@ -900,7 +1054,7 @@ async function applyContext() {
     if (!f) { runObject(obj); $("#find").focus(); return; }
     $("#find").value = f.label;
     setFindLabel(f);
-    run({ kind: "field", object: obj.name, field: f.name, objectLabel: obj.label, fieldLabel: f.label });
+    search({ kind: "field", object: obj.name, field: f.name, objectLabel: obj.label, fieldLabel: f.label });
   } catch (e) {
     state.pending.push(`Starting values: ${rawOf(e)}`);
   }

@@ -4,6 +4,10 @@
   "id": "00D000000000001AAA",
   "isSandbox": true
  },
+ "limits": {
+  "Max": 15000,
+  "Remaining": 12340
+ },
  "objects": {
   "Account": {
    "label": "Account",
