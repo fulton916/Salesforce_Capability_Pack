@@ -42,6 +42,9 @@
 //      COLUMN_TOKEN_FIELDS lists whole tokens that stand for a fixed field: ACTIVITY.TASK is the "Task" tick on the open
 //      activities and activity history lists, IsTask on OpenActivity and ActivityHistory (both describes have it; checked in a
 //      developer org on 2026-12-17): a "may" find for those two targets, "other" (never counted) for any other target.
+//      Issue #316: the picker also offers OpenActivity and ActivityHistory (not queryable), so for those two targets only the
+//      columns of RelatedActivityList / RelatedHistoryList (Task and Event) also stand for them (ACTIVITY_VIEW_LISTS), and
+//      CORE.USERS.FULL_NAME on those two lists may be OwnerId. Every other target is unchanged.
 // - A layout's table: TableEnumOrId is an object name or a 01I Id, except "UserAlt" (the "User Profile Layout"), which is a
 //   layout of User (LAYOUT_TABLE_OBJECTS). It was the only "...Alt" value among 250 distinct values in a developer org on
 //   2026-12-17, so it is the only one mapped.
@@ -211,6 +214,8 @@ export const FIELD_ALIASES = {
   },
   Task: { DUE_DATE: ["ActivityDate"], WHAT_NAME: ["WhatId"], WHO_NAME: ["WhoId"] },
   Event: { DUE_DATE: ["ActivityDate"], WHAT_NAME: ["WhatId"], WHO_NAME: ["WhoId"] },
+  OpenActivity: { DUE_DATE: ["ActivityDate"], WHAT_NAME: ["WhatId"], WHO_NAME: ["WhoId"] }, // issue #316: same columns as Task
+  ActivityHistory: { DUE_DATE: ["ActivityDate"], WHAT_NAME: ["WhatId"], WHO_NAME: ["WhoId"] },
   Case: { NAME: ["ContactId"] }, // the case list's "Contact Name" column
   Campaign: {
     CAMPAIGN_TYPE: ["Type"], TOTAL_NUM_LEADS: ["NumberOfLeads"], TOT_CONTACTS: ["NumberOfContacts"], TOT_CONVERTED_LEADS: ["NumberOfConvertedLeads"],
@@ -240,6 +245,15 @@ export const NOT_A_FIELD = ["M.CRITERIA", "M.MINUTES_TO_COMPLETE"];
  *  open activities and activity history lists: IsTask (label "Task", boolean) on OpenActivity and ActivityHistory, seen in both
  *  describes of a developer org on 2026-12-17. For any other target the token is "other": never matched, never counted. */
 export const COLUMN_TOKEN_FIELDS = { "ACTIVITY.TASK": ["OpenActivity.IsTask", "ActivityHistory.IsTask"] };
+
+/** Issue #316: the columns of the open activities and activity history lists show tasks and events, and Salesforce builds
+ *  OpenActivity and ActivityHistory from the same rows. So a column whose objects are Task or Event on one of these lists also
+ *  stands for the list's view object, and on a list named "Activity.<lookup>" (a custom lookup on Activity; seen "Activity.SFTL_Widget__c" in a
+ *  developer org on 2026-12-20; it is not known which of the two) for both. Only for a search for OpenActivity or ActivityHistory;
+ *  never on another list (ACTIVITY.SUBJECT on RelatedEmailStatusList stays Task and Event) and never for another target. */
+export const ACTIVITY_VIEW_LISTS = { RelatedActivityList: ["OpenActivity"], RelatedHistoryList: ["ActivityHistory"], "Activity.*": ["OpenActivity", "ActivityHistory"] };
+/** On those two named lists CORE.USERS.FULL_NAME ("Assigned To") may also be OwnerId of the list's object (target only). */
+export const ACTIVITY_OWNER_TOKEN = "CORE.USERS.FULL_NAME";
 
 /** Layout TableEnumOrId values that are not an object name but belong to one object: "UserAlt" is the "User Profile Layout",
  *  a layout of User. The only "...Alt" value among 250 distinct TableEnumOrId values (281 layouts) in a developer org on
@@ -278,6 +292,14 @@ export function columnInfo(token, list = "") {
   const fromList = LIST_MAP.get(norm(listName));
   if (fromList) return { token: raw, style, field, objects: fromList };
   return { token: raw, style, field, objects: null, byRelationship: style === "api" && !!listName };
+}
+
+/** The view objects a column of `list` also stands for when the target is one of them (see ACTIVITY_VIEW_LISTS), else []. */
+function activityViews(list, target) {
+  const name = String(list ?? "").trim();
+  const dot = name.indexOf(".");
+  const views = Object.hasOwn(ACTIVITY_VIEW_LISTS, name) ? ACTIVITY_VIEW_LISTS[name] : dot > 0 && norm(name.slice(0, dot)) === "activity" ? ACTIVITY_VIEW_LISTS["Activity.*"] : [];
+  return views.some((v) => same(v, target.object)) ? views : [];
 }
 
 /** The field names a token can stand for on `object`: [{object, field}] (an alias may point to another object). */
@@ -344,6 +366,9 @@ export function columnVerdict(token, list, layoutObject, target, lookup = () => 
     objects = [rel.childSObject];
   }
   if (!objects) return { verdict: "unmapped", missing };
+  const views = activityViews(list, target);
+  if (views.length && objects.some((o) => /^(task|event)$/i.test(o))) objects = [...objects, ...views.filter((v) => !objects.some((o) => same(o, v)))];
+  if (views.length && norm(info.token) === norm(ACTIVITY_OWNER_TOKEN) && ACTIVITY_VIEW_LISTS[String(list).trim()] && norm(target.field) === "ownerid") return { verdict: "match", missing };
   const cands = objects.flatMap((o) => fieldCandidates(o, info.field));
   if (cands.some((c) => same(c.object, target.object) && norm(c.field) === norm(target.field))) return { verdict: "match", missing };
   const byName = nameColumnIsTarget(info.field, objects, target, lookup);

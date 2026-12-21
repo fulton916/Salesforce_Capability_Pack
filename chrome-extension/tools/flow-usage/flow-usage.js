@@ -5,7 +5,7 @@ import { findSession, isSalesforceHost } from "../../shared/sfconn.js";
 import { MemoryApi, readLimits, limitsOf, isLimitError, isLow, costLine, lowCallsText, keptLine, LIMIT_BANNER, CONNECT_LIMIT_TEXT } from "./flow-usage-memory.js";
 import { readOrg } from "../../shared/sfread.js";
 import { searchWords, matchesWords } from "../../shared/pick.js";
-import { readFlowList, versionsToRead, readFlowVersion, readVersions, whyUnreadable, resolveContext } from "./flow-usage-read.js";
+import { readFlowList, pickableObjects, versionsToRead, readFlowVersion, readVersions, whyUnreadable, resolveContext } from "./flow-usage-read.js";
 import { scanFlow, startInfo, stepName, buildResults, summaryLine, possibleTitle, plainFlowType, versionWords, nameWithApi, uniqueSteps, looksLikeId, csvFileName, localStamp, startSearchNotes } from "./flow-usage-scan.js";
 import { buildObjectView, RUN_ORDER_RULE, noOrderBlockText, metaWords, objectSummary, objectCsvRows, objectCsvFileName } from "./flow-usage-object.js";
 import { readPlaces, unreadResult } from "./flow-usage-places-read.js";
@@ -91,9 +91,8 @@ async function sample() {
 
 const source = {
   async objects() {
-    if (DEMO) return Object.entries((await sample()).objects).map(([name, o]) => ({ name, label: o.label }));
-    const g = await state.api.describeGlobal();
-    return g.sobjects.filter((s) => s.queryable !== false).map((s) => ({ name: s.name, label: s.label || s.name }));
+    if (DEMO) return pickableObjects(Object.entries((await sample()).objects).map(([name, o]) => ({ name, label: o.label, queryable: o.queryable })));
+    return pickableObjects((await state.api.describeGlobal()).sobjects);
   },
   describe(name) {
     const k = String(name).toLowerCase();

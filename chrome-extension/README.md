@@ -167,7 +167,7 @@ in the demo.
 
 Finds the flows that use an object, a field, a piece of text or a record ID, and shows the step inside each flow. A field search also lists every place a field can be used (validation rules, page layouts, Apex, reports and so on) and says for each whether it was checked, found something, or was not checked and why. For a custom object it lists the other places that use it, from Salesforce's own dependency list.
 
-- One search box, labelled "What do you want to find?". Under it a "Try: Account · Opportunity · Case" row offers an object with one click (only objects the org has; the row is hidden when it has none), and a closed "How this works" fold holds the longer explanation. Type an object (label or API name) and pick it: the page at once shows the **object view** (below).
+- One search box, labelled "What do you want to find?". Under it a "Try: Account · Opportunity · Case" row offers an object with one click (only objects the org has; the row is hidden when it has none), and a closed "How this works" fold holds the longer explanation. Type an object (label or API name) and pick it: the page at once shows the **object view** (below). Open Activity and Activity History are offered too, although Salesforce cannot list their records; a layout or report that shows an activity column is then found as "may".
   Then type a field of that object and pick it to see which flows use that field. Suggestions show the label first and
   the API name second. To look for a piece of text or a record Id instead, type it and choose "Find this text in flows".
   A record ID matches in its 15 and 18 character forms.

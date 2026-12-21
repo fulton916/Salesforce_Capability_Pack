@@ -8,7 +8,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 
-import { pageLayoutsReader, readPageLayouts, matchColumnToken, matchLayout, matchCompactLayout, compoundOf, columnInfo, columnVerdict, checkLayout, unmappedNote, PREFIX_OBJECTS, LIST_OBJECTS, FIELD_ALIASES, NOT_A_FIELD, COLUMN_TOKEN_FIELDS, LAYOUT_TABLE_OBJECTS } from "../tools/flow-usage/flow-usage-layouts-read.js";
+import { pageLayoutsReader, readPageLayouts, matchColumnToken, matchLayout, matchCompactLayout, compoundOf, columnInfo, columnVerdict, checkLayout, unmappedNote, PREFIX_OBJECTS, LIST_OBJECTS, FIELD_ALIASES, NOT_A_FIELD, COLUMN_TOKEN_FIELDS, LAYOUT_TABLE_OBJECTS, ACTIVITY_VIEW_LISTS, ACTIVITY_OWNER_TOKEN } from "../tools/flow-usage/flow-usage-layouts-read.js";
 import { lightningPagesReader, quickActionsReader, readLightningPages, readQuickActions, collectPageRefs } from "../tools/flow-usage/flow-usage-pages-read.js";
 import { READERS, runReaders } from "../tools/flow-usage/flow-usage-readers.js";
 
@@ -497,7 +497,7 @@ export async function run(test) {
   });
 
   await test("#307: a UserAlt layout is a layout of User; ACTIVITY.TASK may be IsTask on OpenActivity and ActivityHistory, with no unmapped note", async () => {
-    const demo = (layouts) => ({ pageLayouts: { layouts, compactLayouts: [], objects: [] } });
+    const demo = (layouts) => ({ pageLayouts: { layouts, compactLayouts: [], objects: [] }, describes: { OpenActivity: { fields: [{ name: "IsTask" }, { name: "Subject" }] }, ActivityHistory: { fields: [{ name: "IsTask" }, { name: "Subject" }] } } });
     const userLayouts = [
       { id: "00h000000000001AAA", name: "User Layout", table: "User", metadata: { layoutSections: [section("Name")] } },
       { id: "00h000000000002AAA", name: "User Profile Layout", table: "UserAlt", metadata: { layoutSections: [section("Name")] } },
@@ -508,7 +508,7 @@ export async function run(test) {
     const act = [{ id: "00h000000000004AAA", name: "Account Layout", table: "Account", metadata: { layoutSections: [section("Name")], relatedLists: [
       { relatedList: "RelatedActivityList", fields: ["ACTIVITY.TASK", "TASK.SUBJECT"] }, { relatedList: "RelatedHistoryList", fields: ["ACTIVITY.TASK"] }] } }];
     for (const object of ["OpenActivity", "ActivityHistory"]) {
-      const a = await readPageLayouts(null, { kind: "field", object, field: "IsTask" }, { describe: async () => null, demo: demo(act) });
+      const a = await readPageLayouts(null, { kind: "field", object, field: "IsTask" }, { describe: async (o) => ({ label: o, fields: [{ name: "IsTask" }, { name: "Subject" }] }), demo: demo(act) });
       assert.equal(a.found.length, 1);
       assert.equal(a.found[0].how, "may");
       assert.match(a.found[0].why, /related list Related(Activity|History)List: column ACTIVITY\.TASK may be (OpenActivity|ActivityHistory)\.IsTask/);
@@ -518,6 +518,55 @@ export async function run(test) {
     assert.equal(o.found.length, 1, "TASK.SUBJECT only");
     assert.doesNotMatch(o.found[0].why, /ACTIVITY\.TASK/);
     assert.equal(o.notes, undefined, "ACTIVITY.TASK is never unmapped");
+  });
+
+  await test("#316: activity lists also stand for OpenActivity and ActivityHistory, only for those two targets", async () => {
+    const book = { ...CD, OpenActivity: { fields: [{ name: "Subject" }, { name: "Priority" }, { name: "IsTask" }, { name: "OwnerId", relationshipName: "Owner" }, { name: "Status" }] }, ActivityHistory: { fields: [{ name: "Subject" }, { name: "IsTask" }, { name: "OwnerId", relationshipName: "Owner" }, { name: "Status" }] } };
+    const oa = (f) => t("OpenActivity", f);
+    const ah = (f) => t("ActivityHistory", f);
+    assert.equal(verdict("TASK.SUBJECT", "RelatedActivityList", "Account", oa("Subject"), book), "match");
+    assert.equal(verdict("TASK.SUBJECT", "RelatedHistoryList", "Account", oa("Subject"), book), "other", "the history list is not OpenActivity");
+    assert.equal(verdict("TASK.SUBJECT", "RelatedHistoryList", "Account", ah("Subject"), book), "match");
+    assert.equal(verdict("TASK.SUBJECT", "RelatedActivityList", "Account", ah("Subject"), book), "other");
+    assert.equal(verdict("TASK.SUBJECT", "Activity.Widget__c", "Account", oa("Subject"), book), "match", "a lookup on Activity: not known which");
+    assert.equal(verdict("TASK.SUBJECT", "Activity.Widget__c", "Account", ah("Subject"), book), "match");
+    assert.equal(verdict("ACTIVITY.SUBJECT", "RelatedEmailStatusList", "Account", oa("Subject"), book), "other", "not on another list");
+    assert.equal(verdict("TASK.SUBJECT", "RelatedEmailStatusList", "Account", oa("Subject"), book), "other");
+    assert.equal(verdict("TASK.PRIORITY", "RelatedActivityList", "Account", oa("Subject"), book), "other", "another field of the object");
+    assert.equal(verdict("TASK.PRIORITY", "RelatedActivityList", "Account", oa("Priority"), book), "match");
+    assert.equal(verdict("TASK.NOPE", "RelatedActivityList", "Account", oa("Subject"), book), "unmapped", "no field of the object: still counted");
+    // aliases
+    assert.equal(verdict("TASK.DUE_DATE", "RelatedActivityList", "Account", oa("ActivityDate"), book), "match");
+    assert.equal(verdict("TASK.WHAT_NAME", "RelatedHistoryList", "Account", ah("WhatId"), book), "match");
+    assert.equal(verdict("TASK.WHO_NAME", "RelatedHistoryList", "Account", ah("WhoId"), book), "match");
+    assert.equal(verdict("TASK.WHO_NAME", "RelatedHistoryList", "Account", ah("Subject"), book), "other");
+    assert.equal(verdict("TASK.LAST_UPDATE", "RelatedHistoryList", "Account", ah("LastModifiedDate"), book), "match");
+    // the Assigned To column
+    assert.equal(ACTIVITY_OWNER_TOKEN, "CORE.USERS.FULL_NAME");
+    assert.equal(verdict("CORE.USERS.FULL_NAME", "RelatedActivityList", "Account", oa("OwnerId"), book), "match");
+    assert.equal(verdict("CORE.USERS.FULL_NAME", "RelatedHistoryList", "Account", ah("OwnerId"), book), "match");
+    assert.equal(verdict("CORE.USERS.FULL_NAME", "RelatedHistoryList", "Account", oa("OwnerId"), book), "other", "history list, not OpenActivity");
+    assert.equal(verdict("CORE.USERS.FULL_NAME", "RelatedSolutionList", "Account", oa("OwnerId"), book), "other", "not on another list");
+    assert.equal(verdict("CORE.USERS.FULL_NAME", "RelatedActivityList", "Account", oa("Subject"), book), "other");
+    assert.equal(verdict("CORE.USERS.FULL_NAME", "RelatedActivityList", "Account", t("User", "Name"), book), "match", "User.Name keeps matching");
+    // every other target is unchanged
+    assert.equal(verdict("TASK.SUBJECT", "RelatedActivityList", "Account", t("Task", "Subject"), book), "match");
+    assert.equal(verdict("TASK.SUBJECT", "RelatedHistoryList", "Account", t("Event", "Subject"), book), "match");
+    const asked = [];
+    assert.equal(verdict("TASK.NOPE", "RelatedActivityList", "Account", t("Task", "Subject"), book, asked), "unmapped");
+    assert.ok(!asked.includes("OpenActivity") && !asked.includes("ActivityHistory"), "no extra describe for a Task search");
+    assert.equal(verdict("ACTIVITY.TASK", "RelatedActivityList", "Account", oa("IsTask"), book), "match", "ACTIVITY.TASK as before");
+    assert.deepEqual(ACTIVITY_VIEW_LISTS, { RelatedActivityList: ["OpenActivity"], RelatedHistoryList: ["ActivityHistory"], "Activity.*": ["OpenActivity", "ActivityHistory"] });
+  });
+
+  await test("#316: a failing layout read for OpenActivity is 'not checked' or unread, never 'none found'", async () => {
+    const target = { kind: "field", object: "OpenActivity", field: "Subject" };
+    const bad = await readPageLayouts(fakeApi([[/FROM Layout$/, () => { throw new Error("boom"); }]]), target, { describe: async () => null });
+    assert.equal(bad.state, "notChecked");
+    const act = { id: "00h000000000004AAA", name: "Account Layout", table: "Account", metadata: { layoutSections: [], relatedLists: [{ relatedList: "RelatedActivityList", fields: ["TASK.SUBJECT"] }] } };
+    const one = await readPageLayouts(null, target, { describe: async () => null, demo: { pageLayouts: { layouts: [act, { id: "00h000000000005AAA", name: "Bad", table: "Account", error: "Cannot retrieve layout from object" }], compactLayouts: [], objects: [] } } });
+    assert.equal(one.found.length, 1);
+    assert.deepEqual([one.read, one.of, one.unread.length], [1, 2, 1], "the unread layout is counted, not dropped");
   });
 
   // ---------- the demo ----------
