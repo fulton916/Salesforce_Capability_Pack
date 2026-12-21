@@ -158,17 +158,24 @@ export async function run(test) {
     assert.equal(matchReport(noToken, STAGE).how, null, "only the whole token counts");
   });
 
-  await test("#316: Activity.<field> is 'may' for OpenActivity and ActivityHistory only; Task and Event unchanged", () => {
+  await test("#316, #322: Activity.<field> is 'may' for Task, Event, OpenActivity and ActivityHistory only", async () => {
     const OA = { kind: "field", object: "OpenActivity", field: "Subject", objectLabel: "Open Activity" };
     const AH = { kind: "field", object: "ActivityHistory", field: "Subject" };
+    const TK = { kind: "field", object: "Task", field: "Subject" };
+    const EV = { kind: "field", object: "Event", field: "Subject" };
     const d = rdesc({ detailColumns: ["SUBJECT"], reportFilters: [{ column: "SUBJECT" }] }, { SUBJECT: col("Activity.Subject") });
-    for (const tg of [OA, AH]) {
+    for (const tg of [OA, AH, TK, EV]) {
       const m = matchReport(d, tg);
       assert.equal(m.how, "may");
       assert.match(m.why, new RegExp(`^column Activity\\.Subject may be ${tg.object}\\.Subject \\(a report's activities are open and past tasks and events\\); filter Activity\\.Subject may be`));
     }
     assert.equal(matchReport(d, { kind: "field", object: "OpenActivity", field: "IsTask" }).how, null, "another field");
-    for (const o of ["Task", "Event"]) assert.equal(matchReport(d, { kind: "field", object: o, field: "Subject" }).how, null, `${o} is not changed`);
+    for (const o of ["Task", "Event"]) assert.equal(matchReport(d, { kind: "field", object: o, field: "IsTask" }).how, null, `${o}: another field`);
+    for (const o of ["Account", "Case", "Contact"]) assert.equal(matchReport(d, { kind: "field", object: o, field: "Subject" }).how, null, `${o} is not an activity object`);
+    // a direct Task token stays a sure "uses" for Task, and is nothing for Event
+    const direct = rdesc({ detailColumns: ["TS"] }, { TS: col("Task.Subject") });
+    assert.equal(matchReport(direct, TK).how, "uses");
+    assert.equal(matchReport(direct, EV).how, null);
     // a formula that names such a column is 'may', never 'mentions' or 'uses'
     const f = rdesc({ detailColumns: ["SUBJECT"], customDetailFormula: { F1: { label: "Short", formula: "LEFT(SUBJECT, 3)" } } }, { SUBJECT: col("Activity.Subject") });
     const only = rdesc({ customDetailFormula: { F1: { label: "Short", formula: "LEFT(SUBJECT, 3)" } } }, { SUBJECT: col("Activity.Subject") });
@@ -176,7 +183,16 @@ export async function run(test) {
     assert.equal(mf.how, "may");
     assert.match(mf.why, /^row-level formula Short names Activity\.Subject, which may be OpenActivity\.Subject/);
     assert.equal(matchReport(f, OA).how, "may");
-    assert.equal(matchReport(only, { kind: "field", object: "Task", field: "Subject" }).how, null);
+    for (const tg of [TK, EV]) {
+      assert.equal(matchReport(only, tg).how, "may", `${tg.object}: formula`);
+      assert.match(matchReport(only, tg).why, new RegExp(`^row-level formula Short names Activity\\.Subject, which may be ${tg.object}\\.Subject`));
+    }
+    assert.equal(matchReport(only, { kind: "field", object: "Account", field: "Subject" }).how, null);
+    // readReports: a Task search finds a report that has Activity.Subject as a "may"
+    const rows = [{ Id: "00O000000000001AAA", Name: "A", FolderName: "F" }];
+    const gets = [[/00O000000000001AAA\/describe$/, () => rdesc({ detailColumns: ["SUBJECT"] }, { SUBJECT: col("Activity.Subject") })]];
+    const r = await readReports(fakeApi([[/allPrivate$/, () => ({ records: [] })], [/FROM Report$/, () => ({ records: rows })]], gets), TK, { describe: describeFn });
+    assert.deepEqual([r.found.length, r.found[0].how], [1, "may"]);
   });
 
   await test("#316: a failing report read for OpenActivity is unread, never 'none found'", async () => {

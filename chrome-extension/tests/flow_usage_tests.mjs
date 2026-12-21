@@ -1240,6 +1240,29 @@ export async function run(test) {
     assert.equal((await readPlaces(api, { kind: "field", object: "Account", field: "acme__Status__c" })).status, "ok");
   });
 
+  await test("places (#322): a custom field of Task, Event, OpenActivity or ActivityHistory is looked up under TableEnumOrId 'Activity'", async () => {
+    for (const object of ["Task", "Event", "OpenActivity", "ActivityHistory"]) {
+      const log = [];
+      const api = fakeApi([
+        [/FROM CustomField WHERE TableEnumOrId = 'Activity' AND DeveloperName = 'Score' AND NamespacePrefix = null/, () => [{ Id: FLD_ID }]],
+        [/FROM CustomField WHERE TableEnumOrId = 'Activity' AND DeveloperName = 'Tag' AND NamespacePrefix = 'acme'/, () => [{ Id: FLD_ID }]],
+        [/FROM MetadataComponentDependency/, () => [dep("ApexClass", "01p000000000001AAA", "Reader")]],
+      ], log);
+      const r = await readPlaces(api, { kind: "field", object, field: "Score__c" });
+      assert.equal(r.status, "ok", object);
+      assert.equal(r.rows.length, 1, object);
+      assert.equal((await readPlaces(api, { kind: "field", object, field: "acme__Tag__c" })).status, "ok", `${object}: namespace kept`);
+      assert.ok(!log.some((c) => c.q.includes(`TableEnumOrId = '${object}'`)), `${object}: its own name is never used`);
+      assert.ok(!log.some((c) => /FROM CustomObject/.test(c.q)), `${object}: no object lookup`);
+      assert.ok(log.every((c) => c.method === "GET" && c.tooling));
+      assert.equal((await readPlaces(fakeApi([[/FROM CustomField/, () => []]]), { kind: "field", object, field: "Gone__c" })).status, "notfound", `${object}: not found under Activity`);
+    }
+    // another standard object still uses its own name
+    const log = [];
+    await readPlaces(fakeApi(placesRoutes(), log), { kind: "field", object: "Account", field: "Status__c" });
+    assert.ok(log.some((c) => c.q.includes("TableEnumOrId = 'Account'")) && !log.some((c) => c.q.includes("TableEnumOrId = 'Activity'")));
+  });
+
   await test("places: an object is looked up by its Id and its list is read; a field the org does not list is 'notfound'", async () => {
     const r = await readPlaces(fakeApi(placesRoutes()), { kind: "object", object: "Rec__c" });
     assert.equal(r.status, "ok");

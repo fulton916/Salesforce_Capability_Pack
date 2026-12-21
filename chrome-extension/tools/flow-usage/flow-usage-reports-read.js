@@ -24,8 +24,8 @@
 // (`customSummaryFormula`) is searched for the tokens that map to the target: "mentions".
 // A polymorphic token whose field reads `Name.Name` (seen for `Activity.What.Name`) cannot be pinned to one object: "may",
 // and only when the target field is Name (`...Who.Name` only for Contact and Lead, the objects a Who can be). A token that cannot be mapped is not a match; how many there were is said in a note.
-// Issue #316: for the targets OpenActivity and ActivityHistory only, a token whose field is Activity.<target field> is "may",
-// also when a row-level or summary formula names it (isActivityViewField). Task and Event are not changed.
+// Issues #316 and #322: for the targets Task, Event, OpenActivity and ActivityHistory only (ACTIVITY_OBJECTS), a token whose
+// field is Activity.<target field> is "may", also when a row-level or summary formula names it (isActivityViewField).
 // One found item per report; its `why` lists where ("as a column and filter; report in the folder Sales").
 // A describe answer FORBIDDEN (HTTP 403) is unread with the reason noPermission; NOT_FOUND or anything else is "failed". Unread
 // reports are named by name and folder.
@@ -37,7 +37,7 @@
 // matching.
 
 import { reasonOf, rawOf, errorResult, appliesToStandardField, unreadName, describeSource } from "./flow-usage-formula-read.js";
-import { NON_QUERYABLE_OBJECTS } from "./flow-usage-read.js";
+import { ACTIVITY_OBJECTS } from "./flow-usage-read.js";
 
 const lc = (s) => String(s ?? "").trim().toLowerCase();
 const isObj = (x) => x && typeof x === "object" && !Array.isArray(x);
@@ -100,11 +100,11 @@ export function fieldHow(entity, target) {
 
 /** Issue #316: a report's activity columns are named "Activity.Subject", "Activity.IsTask" ... (3 readable reports of a developer org
  *  used Activity.Subject, 2026-12-20). A report's activities are the open and past tasks and events, so for a search for
- *  OpenActivity or ActivityHistory such a field "may" be the target. Only these two targets; Task and Event are not changed. */
+ *  Task, Event, OpenActivity or ActivityHistory such a field "may" be the target (#322 added Task and Event). Only these four targets. */
 export function isActivityViewField(entity, target) {
   const s = String(entity ?? "");
   const dot = s.lastIndexOf(".");
-  return dot > 0 && NON_QUERYABLE_OBJECTS.includes(target.object) && lc(s.slice(0, dot)) === "activity" && lc(s.slice(dot + 1)) === lc(target.field);
+  return dot > 0 && ACTIVITY_OBJECTS.includes(target.object) && lc(s.slice(0, dot)) === "activity" && lc(s.slice(dot + 1)) === lc(target.field);
 }
 const activityTail = (target) => `${target.object}.${target.field} (a report's activities are open and past tasks and events)`;
 const activityWhy = (entity, target) => `${entity} may be ${activityTail(target)}`;

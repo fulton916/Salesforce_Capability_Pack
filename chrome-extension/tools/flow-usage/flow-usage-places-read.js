@@ -8,6 +8,7 @@
 import { soqlString, chunk } from "../../shared/sfconn.js";
 import { isObjectId, isFieldId } from "../../shared/urlcontext.js";
 import { LIST_LIMIT } from "./flow-usage-places.js";
+import { ACTIVITY_OBJECTS } from "./flow-usage-read.js";
 
 const ID = /^[A-Za-z0-9]{15,18}$/;
 
@@ -32,7 +33,8 @@ export const customObjectQuery = (objectApi) => {
   return `SELECT Id FROM CustomObject WHERE DeveloperName = ${soqlString(o.dev)} AND ${nsClause(o.ns)}`;
 };
 
-/** `tableKey`: the API name of a standard object, or the 01I Id of a custom one (that is what CustomField.TableEnumOrId holds). */
+/** `tableKey`: the API name of a standard object, or the 01I Id of a custom one (that is what CustomField.TableEnumOrId holds).
+ *  For Task, Event, OpenActivity and ActivityHistory it is "Activity" (issue #322; readPlaces passes that). */
 export const customFieldQuery = (tableKey, fieldApi) => {
   const f = splitApiName(fieldApi);
   return `SELECT Id FROM CustomField WHERE TableEnumOrId = ${soqlString(tableKey)} AND DeveloperName = ${soqlString(f.dev)} AND ${nsClause(f.ns)}`;
@@ -126,7 +128,7 @@ export async function readPlaces(api, target) {
     if (target.kind === "object") {
       refId = await firstId(api, customObjectQuery(target.object), isObjectId);
     } else {
-      let table = target.object;
+      let table = ACTIVITY_OBJECTS.includes(target.object) ? "Activity" : target.object; // Salesforce keeps these four's custom fields under "Activity"
       if (splitApiName(target.object).custom) { // __c, __mdt and __e objects: a field's TableEnumOrId is the object's 01I Id
         table = await firstId(api, customObjectQuery(target.object), isObjectId);
         if (!table) return { status: "notfound" };

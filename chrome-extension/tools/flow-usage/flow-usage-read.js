@@ -13,6 +13,10 @@ import { pickByDeveloperName, isObjectId, isFieldId } from "../../shared/urlcont
  *  2026-12-20) and layouts and reports name their fields. Exact API names: no other non-queryable object is offered. */
 export const NON_QUERYABLE_OBJECTS = ["OpenActivity", "ActivityHistory"];
 
+/** The four objects Salesforce shows as "Activity" in reports (columns `Activity.<Field>`) and stores custom fields for under
+ *  CustomField.TableEnumOrId = "Activity" (issue #322): Task and Event, and the two views built from them. */
+export const ACTIVITY_OBJECTS = ["Task", "Event", ...NON_QUERYABLE_OBJECTS];
+
 /** The objects the picker offers, from describeGlobal's `sobjects`: [{name, label}]. Everything with queryable !== false, plus
  *  the NON_QUERYABLE_OBJECTS by exact name. The label falls back to the name. Pure. */
 export function pickableObjects(sobjects) {
