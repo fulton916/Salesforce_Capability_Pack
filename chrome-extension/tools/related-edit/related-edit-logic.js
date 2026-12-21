@@ -4,7 +4,7 @@
 // "Edit a related list": the pure part (no browser, no network, nothing sent). Which lists can be edited, the columns and why one cannot be changed,
 // the one query that reads the rows, the 200-row cap, what a cell shows, and the plain words of the page.
 // The rules for one field's value are in shared/field-edit-logic.js; the wording that belongs only to this page is here.
-import { NAME_RE, whyNotEditable, compoundParents, formatDateTime, timeText, changedSinceRead, changedSinceText } from "../../shared/field-edit-logic.js";
+import { NAME_RE, whyNotEditable, compoundParents, formatDateTime, timeText, changedSinceRead, changedSinceText, picklistChoices } from "../../shared/field-edit-logic.js";
 import { looksLikeId } from "../../shared/recordid.js";
 
 /** The most rows one list shows (and edits). More rows are not drawn and not read. */
@@ -94,6 +94,8 @@ export function buildColumns(info, fields, { extra = [], parentField = "" } = {}
     if (cf && safeName(name) && !name.includes(".") && cf.type !== "base64") c.controller = name;
     else c.why = `This list depends on ${cf?.label || name}, which this page cannot read, so it cannot be changed here.`;
   }
+  // The field that controls a dependent picklist, to name a stored code by it (a state code such as "WA" is a state in more than one country).
+  for (const c of columns) c.controlling = (c.field?.controllerName && by.get(c.field.controllerName)) || null;
   for (const c of columns) c.editable = !c.why;
   return columns;
 }
@@ -149,7 +151,15 @@ export function cellText(col, record, { locale, timeZone, names = new Map() } = 
   const f = col.field, t = f?.type;
   if (typeof v === "object") return { text: JSON.stringify(v), empty: false };
   if (t === "boolean" || v === true || v === false) return { text: v === true || v === "true" ? "Yes" : "No", empty: false };
-  if (t === "picklist") return { text: (f.picklistValues || []).find((p) => p.value === v)?.label || String(v), empty: false };
+  if (t === "picklist") {
+    const same = (f.picklistValues || []).filter((p) => p.value === v);
+    let hit = same[0];
+    if (same.length > 1 && col.controlling) { // the same code in several countries: the one that fits this record's country, else the code itself
+      const fits = picklistChoices(f, { fieldsByName: new Map([[col.controlling.name, col.controlling]]), controllerValue: record[col.controlling.name] }).choices.filter((c) => c.value === v);
+      hit = fits.length === 1 ? fits[0] : null;
+    }
+    return { text: hit?.label || String(v), empty: false };
+  }
   if (t === "multipicklist") return { text: String(v).split(";").filter(Boolean).map((x) => (f.picklistValues || []).find((p) => p.value === x)?.label || x).join("; "), empty: false };
   if (t === "datetime") return { text: formatDateTime(v, locale, timeZone), empty: false };
   if (t === "time") return { text: timeText(v), empty: false };

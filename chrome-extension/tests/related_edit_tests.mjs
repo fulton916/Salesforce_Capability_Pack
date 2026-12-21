@@ -1,8 +1,8 @@
 // Copyright (c) 2026 Sean R Fulton. All rights reserved. No permission is granted to use, copy, modify,
 // or distribute this software without written permission.
 
-// Offline tests for "Edit a related list" (issue 276). Called from run_tests.mjs with its shared `test` function.
-// Uses the made-up org of the page's demo (it takes saves in memory); nothing here touches a real org.
+// Offline tests for "Edit a related list" (issue 276; copy a value from the parent: issue 330). Called from run_tests.mjs with its shared `test`
+// function. Uses the made-up org of the page's demo (it takes saves in memory); nothing here touches a real org.
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -18,6 +18,14 @@ import {
   decodeLabel, classifyLists, buildColumns, addableColumns, buildRowsQuery, buildCountQuery, orderClause, capRows, cellText, cellMode, rowLabel, referenceIds,
   planChanges, pendingCounts, pendingHeading, changedSinceAll, sentFromPlan, safeName, judgeEdited, recheckNames, leftOutSentence, sharedLabels, showsNameColumn, CHANGED_LEFT_OUT, GONE_LEFT_OUT, MOVED_LEFT_OUT, MAX_ROWS, UNSUPPORTED_WHY, PARENT_FIELD_WHY, errorWords,
 } from "../tools/related-edit/related-edit-logic.js";
+import { sameValue } from "../shared/org-write.js";
+import { picklistChoices } from "../shared/field-edit-logic.js";
+import { readParentValues, readOwner } from "../tools/related-edit/related-edit-read.js";
+import {
+  compoundUnits, buildCandidates, judgeCandidates, parentNames, planRow, summarize, previewLines, fillButtonText, filledSentences, groupRefused, codeLabel, oneLine, LINK_WHY, RECORD_TYPE_WHY, MAP_POSITION_WHY,
+} from "../tools/related-edit/related-edit-copy-logic.js";
+import { createEditor } from "../tools/related-edit/related-edit-edit.js";
+import { createCopier } from "../tools/related-edit/related-edit-copy.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const ext = (...p) => path.join(here, "..", ...p);
@@ -331,9 +339,9 @@ export async function run(test) {
 
   await test("related-edit: -read.js and -logic.js send nothing; only -edit.js imports the plan and the panel; no file here sets a request method or inserts HTML", () => {
     const dir = ext("tools/related-edit"), files = readdirSync(dir).filter((f) => f.endsWith(".js"));
-    assert.deepEqual(files.sort(), ["related-edit-demo.js", "related-edit-edit.js", "related-edit-logic.js", "related-edit-read.js", "related-edit.js"]);
+    assert.deepEqual(files.sort(), ["related-edit-copy-logic.js", "related-edit-copy.js", "related-edit-demo.js", "related-edit-edit.js", "related-edit-logic.js", "related-edit-read.js", "related-edit.js"]);
     const WRITE = /planUpdate|planCreate|savePlan|mountChangePanel|org-write|change-panel|composite|\bmethod\b|"PATCH"|"POST"|"PUT"|"DELETE"|fetch\s*\(|XMLHttpRequest|sendBeacon/;
-    for (const f of ["related-edit-read.js", "related-edit-logic.js"]) { const s = code(read(path.join(dir, f))); assert.ok(!WRITE.test(s), `${f} has no write call: ${(WRITE.exec(s) || [])[0]}`); }
+    for (const f of ["related-edit-read.js", "related-edit-logic.js", "related-edit-copy-logic.js"]) { const s = code(read(path.join(dir, f))); assert.ok(!WRITE.test(s), `${f} has no write call: ${(WRITE.exec(s) || [])[0]}`); }
     for (const f of files) {
       const s = code(read(path.join(dir, f)));
       assert.ok(!/\bmethod\s*:/.test(s) || f === "related-edit-demo.js" && !/fetch\(/.test(s), `${f} sets no request method`);
@@ -344,6 +352,7 @@ export async function run(test) {
     const page = read(path.join(dir, "related-edit.js"));
     assert.ok(/import \{ canChangeObject, blockedByName \} from "..\/..\/shared\/org-write.js"/.test(page), "the page only borrows the two checks");
     assert.ok(!/\bfetch\s*\(/.test(code(page)), "the page never calls fetch");
+    assert.deepEqual(read(path.join(dir, "related-edit-copy.js")).match(/^import .*org-write.*$/gm), ['import { sameValue } from "../../shared/org-write.js";'], "the copy box only borrows the comparison: what it makes are waiting changes");
     const edit = code(read(path.join(dir, "related-edit-edit.js")));
     assert.ok(/planUpdate\(s\.api, \{ object: s\.object, changes: planChanges\(snapshot\) \}\)/.test(edit), "one planUpdate for the whole list");
     assert.ok(/mountChangePanel\(\$\("#changePanel"\), plan, \{ describeValue/.test(edit), "shown with the shared panel, with values a person recognises");
@@ -443,5 +452,668 @@ export async function run(test) {
     assert.match(page, /"aria-label": `Remove column \$\{c\.label\}`/);
     assert.match(page, /c\.added \?/, "only added columns have the control");
     assert.match(page, /pendingInColumn\(c\.key\)/, "a column with waiting changes is not removed");
+  });
+
+  // ---------- copy a value from the parent record (issue 330) ----------
+  const describesOf = async (api, ...names) => Promise.all(names.map(async (n) => (await api.describe(n)).fields));
+  const namesOfAll = (r) => new Set([...r.items.flatMap((i) => [...i.parts.map((p) => p.dst.name), ...i.legacy.map((l) => l.text.name), i.to.name]), ...r.refused.flatMap((x) => x.names)]);
+  const orgFetch = async (fetchImpl, body) => {
+    const api = new SfApi({ apiHost: "demo.invalid", sessionId: "demo", base: "http://127.0.0.1:1/sf", fetchImpl });
+    return body(api);
+  };
+
+  await test("related-edit copy: what Account -> Contact offers, and every other contact field is listed with a reason (State and Country picklists on)", async () => {
+    await withOrg(async (api) => {
+      const [parentFields, childFields] = await describesOf(api, "Account", "Contact");
+      const r = buildCandidates({ parentFields, childFields, linkField: "AccountId", parentName: "Account", childName: "Contact" });
+      assert.deepEqual(r.items.filter((i) => i.kind === "address").map((i) => i.label), ["Billing address \u2192 Mailing address", "Billing address \u2192 Other address", "Shipping address \u2192 Mailing address", "Shipping address \u2192 Other address"]);
+      assert.deepEqual(r.items.filter((i) => i.kind === "owner").map((i) => i.label), ["Owner \u2192 Owner"]);
+      assert.deepEqual(r.items.filter((i) => i.kind === "field").map((i) => i.to.name).sort(), ["Description", "Fax", "Nickname__c", "Phone", "Tier__c"]);
+      const mail = r.items[0];
+      assert.deepEqual(mail.parts.map((p) => p.dst.name), ["MailingStreet", "MailingCity", "MailingPostalCode", "MailingStateCode", "MailingCountryCode"], "the codes, not the text; no map position");
+      assert.deepEqual(mail.legacy.map((l) => l.text.name), ["MailingState", "MailingCountry"]);
+      const why = (name) => r.refused.find((x) => x.names.includes(name))?.why;
+      assert.equal(why("AccountId"), LINK_WHY);
+      assert.equal(why("RecordTypeId"), RECORD_TYPE_WHY);
+      assert.match(why("Region_Code__c"), /permission|does not allow/, "read only for this person");
+      assert.match(why("Level__c"), /different kind of field/);
+      assert.match(r.refused.find((x) => x.names.includes("Level__c")).label, /Level \(picklist here, text on Account\)/);
+      assert.match(why("Title"), /Account has no field with this API name/);
+      assert.match(why("Name"), /several parts/);
+      assert.equal(why("MailingLatitude"), MAP_POSITION_WHY);
+      assert.match(why("SystemModstamp"), /Filled in by Salesforce/);
+      const covered = namesOfAll(r);
+      assert.deepEqual(childFields.map((f) => f.name).filter((n) => !covered.has(n) && !compoundUnits(childFields).some((u) => u.name === n || Object.values(u.parts).some((p) => p.name === n))), [], "every field is offered or listed");
+      assert.ok(groupRefused(r.refused).length < r.refused.length, "grouped by reason");
+      assert.equal(groupRefused(r.refused).reduce((n, [, l]) => n + l.length, 0), r.refused.length, "no reason drops a field: no cap");
+      // a related list whose link field has a match on the parent: copying it would move the record
+      const self = buildCandidates({ parentFields: childFields, childFields, linkField: "ReportsToId", parentName: "Contact", childName: "Contact" });
+      assert.equal(self.refused.find((x) => x.names.includes("ReportsToId")).why, LINK_WHY);
+      assert.ok(self.items.some((i) => i.label === "Mailing address \u2192 Other address"), "any other parent offers the addresses it has");
+    });
+  });
+
+  await test("related-edit copy: what the parent's values rule out (empty address, state text with no code, too long, queue or inactive owner, required, failed check)", async () => {
+    await withOrg(async (api) => {
+      const [parentFields, childFields] = await describesOf(api, "Account", "Contact");
+      const c = buildCandidates({ parentFields, childFields, linkField: "AccountId", parentName: "Account", childName: "Contact" });
+      const names = parentNames(c.items);
+      const big = await readParentValues(api, "Account", IDS.big, names);
+      const objectOf = (id) => ({ "005": "User", "00G": "Group" })[String(id).slice(0, 3)];
+      const ctx = { parentName: "Account", childName: "Contact", objectOf, owner: await readOwner(api, big.OwnerId, "Contact") };
+      const j = judgeCandidates(c, big, ctx), whyOf = (label) => j.refused.find((x) => x.label === label)?.why || "";
+      assert.match(whyOf("Billing address \u2192 Mailing address"), /completely empty/);
+      assert.match(whyOf("Shipping address \u2192 Mailing address"), /state written as text \("Yorks"\) but no state code/);
+      assert.match(whyOf("Owner"), /owner of Account is a queue, and Contact records cannot be owned by a queue/);
+      assert.ok(j.offered.some((i) => i.to.name === "Fax" && i.empty), "an empty value can be copied, and the item says it is empty");
+      const acme = await readParentValues(api, "Account", IDS.account, names);
+      const owner = await readOwner(api, acme.OwnerId, "Contact");
+      assert.deepEqual(owner, { name: "Alex Admin", active: true, queueOk: null });
+      const ok = judgeCandidates(c, acme, { ...ctx, owner });
+      assert.ok(ok.offered.some((i) => i.kind === "owner"));
+      assert.match(ok.refused.find((x) => x.label === "Nickname").why, /longer than the 10 characters/);
+      assert.ok(!ok.offered.some((i) => i.to.name === "Nickname__c"));
+      assert.match(judgeCandidates(c, acme, { ...ctx, owner: { ...owner, active: false } }).refused.find((x) => x.label === "Owner").why, /inactive user/);
+      assert.match(judgeCandidates(c, acme, { ...ctx, owner: { ...owner, active: null } }).refused.find((x) => x.label === "Owner").why, /could not be checked.*read failed/);
+      // a queue: only when the child may be owned by one, and this queue for this object; an unread check is never a yes
+      const queueable = { ...c, items: c.items.map((i) => (i.kind === "owner" ? { ...i, to: { ...i.to, referenceTo: ["Group", "User"] } } : i)) };
+      const q = { ...acme, OwnerId: "00G000000000001AAA" };
+      assert.ok(judgeCandidates(queueable, q, { ...ctx, owner: { queueOk: true } }).offered.some((i) => i.kind === "owner"));
+      assert.match(judgeCandidates(queueable, q, { ...ctx, owner: { queueOk: false } }).refused.find((x) => x.label === "Owner").why, /not set up to own/);
+      assert.match(judgeCandidates(queueable, q, { ...ctx, owner: { queueOk: null } }).refused.find((x) => x.label === "Owner").why, /could not be checked/);
+      // parts of an address: a code that cannot be chosen, a part that is too long, a read-only part, a part the parent does not have
+      const address = (over) => judgeCandidates(c, { ...acme, ...over }, { ...ctx, owner }).refused.find((x) => x.label === "Billing address \u2192 Mailing address")?.why || "";
+      assert.match(address({ BillingStateCode: "ZZ" }), /state code "ZZ" is not a value that can be chosen/);
+      assert.match(address({ BillingStateCode: "ON" }), /state code "ON"/, "a state of another country");
+      assert.match(address({ BillingCity: "x".repeat(41) }), /longer than the 40 characters/);
+      const locked = childFields.map((f) => (f.name === "MailingCity" ? { ...f, updateable: false } : f));
+      const half = buildCandidates({ parentFields, childFields: locked, linkField: "AccountId", parentName: "Account", childName: "Contact" });
+      assert.ok(!half.items.some((i) => i.to.name === "MailingAddress"), "never half an address");
+      assert.match(half.refused.find((x) => x.label === "Billing address \u2192 Mailing address").why, /Mailing City cannot be changed here/);
+      const noZip = buildCandidates({ parentFields: parentFields.filter((f) => f.name !== "BillingPostalCode"), childFields, linkField: "AccountId", parentName: "Account", childName: "Contact" });
+      assert.match(noZip.refused.find((x) => x.label === "Billing address \u2192 Mailing address").why, /Account's Billing address has no postal code/);
+      // single fields: empty onto a required field; decimals the child cannot hold; a lookup to a kind of record the child cannot point to
+      const one = (to, from, value, more = {}) => judgeCandidates({ items: [{ id: "f", kind: "field", label: "X", from: { name: "X", label: "X", ...from }, to: { name: "X", label: "X", ...to }, parts: [{ role: "", src: { name: "X", ...from }, dst: { name: "X", label: "X", ...to } }], legacy: [] }], refused: [] }, { X: value }, { ...ctx, ...more });
+      assert.match(one({ type: "string", nillable: false }, { type: "string" }, null).refused[0].why, /required, and it is empty on Account/);
+      assert.match(one({ type: "currency", precision: 10, scale: 0 }, { type: "currency" }, 1.5).refused[0].why, /does not fit/);
+      assert.match(one({ type: "reference", referenceTo: ["Contact"] }, { type: "reference", referenceTo: ["Contact", "User"] }, "005000000000001AAA").refused[0].why, /cannot point to/);
+      assert.equal(one({ type: "boolean" }, { type: "boolean" }, false).offered[0].empty, false, "No is a value");
+    });
+    await assert.rejects(readParentValues({ query: async () => { throw Object.assign(new Error("x"), { status: 400 }); } }, "Account", IDS.account, ["Phone"]), /nothing can be copied/);
+    await assert.rejects(readParentValues({ query: async () => ({ records: [] }) }, "Account", IDS.account, ["Phone"]), /no record to copy from/);
+    assert.deepEqual(await readOwner({ query: async () => { throw Object.assign(new Error("x"), { status: 400 }); } }, "00G000000000001AAA", "Case"), { name: null, active: null, queueOk: null });
+    await assert.rejects(readOwner({ query: async () => { throw Object.assign(new Error("x"), { status: 401 }); } }, IDS.user, "Contact"), (e) => e.status === 401);
+  });
+
+  /** The Billing -> Mailing item of an account, ready for planRow, and a row runner. */
+  async function billingItem(api, account = IDS.account, over = {}, label = "Billing address \u2192 Mailing address") {
+    const [parentFields, childFields] = await describesOf(api, "Account", "Contact");
+    const c = buildCandidates({ parentFields, childFields, linkField: "AccountId", parentName: "Account", childName: "Contact" });
+    const parent = { ...(await readParentValues(api, "Account", account, parentNames(c.items))), ...over };
+    const item = judgeCandidates(c, parent, { parentName: "Account", childName: "Contact", objectOf: () => "User", owner: { active: true } }).offered.find((i) => i.label === label);
+    const byName = new Map(childFields.map((f) => [f.name, f]));
+    const run = (row, waiting = {}, values = null) => planRow(item, {
+      stored: (n) => row[n] ?? null, pending: (n) => (n in waiting ? { value: waiting[n]?.value !== undefined ? waiting[n].value : waiting[n], fromCopy: !!waiting[n]?.fromCopy } : undefined),
+      choices: (f, ctl) => (values ? values : picklistChoices(f, { fieldsByName: byName, controllerValue: ctl }).choices), same: sameValue,
+    });
+    return { item, parent, run };
+  }
+  const BILLED = { MailingStreet: "1 Harbor Way\r\nSuite 400", MailingCity: "Austin", MailingPostalCode: "73301", MailingStateCode: "TX", MailingCountryCode: "US", MailingState: "Texas", MailingCountry: "United States" };
+  const setOf = (r) => Object.fromEntries(r.cells.map((c) => [c.field.name, c.value]));
+
+  await test("related-edit copy: one row of an address: match (line breaks aside), empty, different, partly filled, waiting changes counted", async () => {
+    await withOrg(async (api) => {
+      const { run } = await billingItem(api);
+      assert.deepEqual(run(BILLED), { status: "match", why: "", cells: [] }, "\\r\\n and \\n are the same street");
+      const empty = run({});
+      assert.equal(empty.status, "fill");
+      assert.deepEqual(setOf(empty), { MailingStreet: "1 Harbor Way\nSuite 400", MailingCity: "Austin", MailingPostalCode: "73301", MailingStateCode: "TX", MailingCountryCode: "US" });
+      assert.equal(run({ MailingCity: "Austin", MailingCountryCode: "US" }).status, "fill", "only gaps are filled");
+      const other = run({ ...BILLED, MailingCity: "Dallas" });
+      assert.equal(other.status, "replace");
+      assert.deepEqual(setOf(other), { MailingCity: "Austin" }, "only cells that differ");
+      const back = run(BILLED, { MailingCity: "Waco" });
+      assert.equal(back.status, "remove", "the stored value is already right: only the waiting change goes, and that is not a filled row");
+      assert.deepEqual([back.cells[0].drop, back.cells[0].typed], [true, true]);
+      assert.equal(run(BILLED, { MailingCity: { value: "Waco", fromCopy: true } }).cells[0].typed, false, "what an earlier copy made was not typed");
+      const over = run({ ...BILLED, MailingCity: "Dallas" }, { MailingCity: "Waco" });
+      assert.deepEqual([over.status, over.cells[0].drop, over.cells[0].typed], ["replace", false, true], "a typed value replaced by the parent's");
+      assert.equal(run({ ...BILLED, MailingCity: "Dallas" }, { MailingCity: "Austin" }).status, "match");
+      assert.equal(oneLine(["1 A St\r\nB", "", "Austin"]), "1 A St, B, Austin");
+      assert.equal(oneLine([null, ""]), "(empty)");
+    });
+  });
+
+  await test("related-edit copy: state and country codes: emptying, left over state text, a country change under the same state code, a typed state text", async () => {
+    await withOrg(async (api) => {
+      const noState = await billingItem(api, IDS.account, {}, "Shipping address \u2192 Mailing address"); // Sydney, AU, no state
+      const had = noState.run(BILLED);
+      assert.equal(had.status, "replace");
+      assert.equal(setOf(had).MailingStateCode, null, "the state is emptied");
+      assert.equal(setOf(had).MailingCountryCode, "AU");
+      assert.ok(!("MailingState" in setOf(had)), "emptying the code empties the text in Salesforce, so the text is not sent");
+      // a state typed as text with no code: the code is already empty, so the text is emptied itself
+      const left = noState.run({ MailingCountryCode: "US", MailingCountry: "United States", MailingState: "Tex." });
+      assert.equal(left.status, "replace");
+      assert.equal(setOf(left).MailingState, null);
+      // the same code means another state in another country: Salesforce would empty it when only the country is sent
+      const wa = await billingItem(api, IDS.account, { BillingCountryCode: "US", BillingStateCode: "WA" });
+      const au = wa.run({ MailingCountryCode: "AU", MailingStateCode: "WA" });
+      assert.equal(au.status, "skip");
+      assert.match(au.why, /state code \(WA\) stays the same.*Change Mailing Country Code on this row, save, then copy again/);
+      assert.match(au.why, /no Mailing Country Code column, add it first with "Add a column", saving any waiting changes before that/);
+      assert.deepEqual(au.cells, [], "never half an address");
+      assert.equal(wa.run({ MailingCountryCode: "US", MailingStateCode: "WA" }).status, "fill");
+      assert.equal(wa.run({ MailingCountryCode: "AU", MailingStateCode: "NSW" }).status, "replace");
+      // a waiting change the person typed on the state TEXT would clash with the code; one an earlier copy made is taken back
+      const tx = await billingItem(api);
+      const typed = tx.run({}, { MailingState: "Texas" });
+      assert.equal(typed.status, "skip");
+      assert.match(typed.why, /waiting change to Mailing State\/Province.*Undo it first/);
+      const mine = tx.run({ MailingState: "Tex.", MailingCountryCode: "US" }, { MailingState: { value: null, fromCopy: true } });
+      assert.equal(mine.status, "fill", "with its text waiting to be emptied, the row would hold nothing there");
+      assert.equal(mine.cells.find((c) => c.field.name === "MailingState").drop, true);
+      // the STORED code decides what is left over: a waiting "empty the code" already empties the text in Salesforce
+      const again = noState.run({ ...BILLED, MailingStateCode: "CO", MailingState: "Colorado" }, { MailingStreet: { value: "20 Dock Road", fromCopy: true }, MailingCity: { value: "Sydney", fromCopy: true }, MailingPostalCode: { value: "2000", fromCopy: true }, MailingCountryCode: { value: "AU", fromCopy: true }, MailingStateCode: { value: null, fromCopy: true } });
+      assert.deepEqual(again, { status: "match", why: "", cells: [] }, "the same copy twice adds nothing");
+      // a text with no code is replaced by the new code's name, so it counts as replaced, not as a gap
+      const gaps = { ...BILLED, MailingStateCode: null };
+      assert.equal(tx.run({ ...gaps, MailingState: "Ohio" }).status, "replace");
+      assert.equal(tx.run({ ...gaps, MailingState: " texas " }).status, "fill", "it already is the name the code gives");
+      assert.equal(tx.run({ ...gaps, MailingState: null }).status, "fill");
+      const noCodes = { ...gaps, MailingCountryCode: null, MailingState: null };
+      assert.equal(tx.run({ ...noCodes, MailingCountry: "USA" }).status, "replace", "the country the same way");
+      assert.equal(tx.run({ ...noCodes, MailingCountry: "united states" }).status, "fill");
+    });
+  });
+
+  await test("related-edit copy: without State and Country picklists the text fields are set, and there are no codes", async () => {
+    await withOrg(async () => {
+      await orgFetch(makeDemoFetch({ statePicklists: false }), async (api) => {
+        const { item, run } = await billingItem(api);
+        assert.deepEqual(item.parts.map((p) => p.dst.name), ["MailingStreet", "MailingCity", "MailingPostalCode", "MailingState", "MailingCountry"]);
+        assert.deepEqual(item.legacy, []);
+        assert.equal(setOf(run({})).MailingState, "Texas");
+        assert.equal(setOf(run({})).MailingCountry, "United States");
+        assert.equal(run(BILLED).status, "match");
+        const { run: toEmpty } = await billingItem(api, IDS.account, { BillingState: null });
+        assert.equal(setOf(toEmpty(BILLED)).MailingState, null, "an empty part is emptied");
+      });
+    });
+  });
+
+  await test("related-edit copy: a picklist a row cannot take is skipped with the reason; a lookup, an empty value and the counts' words", async () => {
+    await withOrg(async (api) => {
+      const { run } = await billingItem(api, IDS.account, {}, "Tier \u2192 Tier");
+      assert.equal(run({}, {}, [{ value: "Gold" }]).status, "fill");
+      const no = run({ Tier__c: "Silver" }, {}, [{ value: "Silver" }, { value: "Bronze" }]);
+      assert.equal(no.status, "skip");
+      assert.match(no.why, /Tier does not allow "Gold" for this row's record type/);
+      assert.equal(run({ Tier__c: "Gold" }, {}, []).status, "match", "what a row already holds is no change");
+      const { run: fax } = await billingItem(api, IDS.account, {}, "Fax \u2192 Fax");
+      assert.equal(fax({ Fax: "+1" }).status, "replace");
+      assert.equal(setOf(fax({ Fax: "+1" })).Fax, null);
+      assert.equal(fax({}).status, "match");
+    });
+    const sum = summarize([{ status: "replace" }, { status: "fill" }, { status: "match" }, { status: "skip", name: "Pat", why: "because" }]);
+    assert.deepEqual([sum.ticked, sum.toFill], [4, 2]);
+    assert.deepEqual(previewLines(sum), ["1 holds something different: it will be replaced.", "1 is empty or has gaps: it will be filled.", "1 already matches (no change).", "1 will be skipped."]);
+    assert.match(previewLines(sum, { empty: true })[0], /value that will be REMOVED/);
+    // "it" or "they" goes with the count, and with no rows nothing "will be" done
+    const counted = (n) => previewLines(summarize(["replace", "fill"].flatMap((status) => Array.from({ length: n }, () => ({ status }))))).slice(0, 2);
+    assert.deepEqual(counted(5), ["5 hold something different: they will be replaced.", "5 are empty or have gaps: they will be filled."]);
+    assert.deepEqual(counted(0), ["0 hold something different.", "0 are empty or have gaps."]);
+    assert.equal(fillButtonText(sum), "Fill 2 rows");
+    assert.equal(fillButtonText(sum, { empty: true, label: "Fax" }), "Empty Fax in 2 rows");
+    const said = filledSentences(sum, { what: "Fax \u2192 Fax", parentName: "Acme" });
+    assert.match(said[0], /^Filled 2 of 4 ticked rows from Acme/);
+    assert.match(said[2], /1 of 4 skipped: Pat \(because\)/);
+    // only removals: not counted as filled, and the typed change is named
+    const only = summarize([{ status: "remove", name: "Maria", cells: [{ drop: true, typed: true }] }]);
+    assert.deepEqual([only.toFill, only.remove.length, only.typed], [0, 1, 1]);
+    assert.equal(fillButtonText(only), "Remove waiting changes in 1 row");
+    assert.ok(previewLines(only).includes("1 needs no filling: only a waiting change is removed, because Salesforce already holds what would be copied."));
+    assert.ok(previewLines(only).includes("1 change you typed will be replaced or removed (listed below)."));
+    const gone = filledSentences(only, { what: "X", parentName: "Acme", typed: [{ name: "Maria", label: "Mailing City", was: "Waco", now: "Austin", removed: true }] });
+    assert.match(gone[0], /^Filled 0 of 1 ticked row from Acme \(X\): only waiting changes were removed/);
+    assert.ok(!/Review and save/.test(gone[0]));
+    assert.match(gone.join(" "), /1 change you typed was replaced or removed\. Maria, Mailing City: your change to "Waco" is removed \(Salesforce already has "Austin"\)\./);
+  });
+
+  await test("related-edit copy: a state code is named by its country (the same code is a state in two countries)", () => {
+    const country = { name: "MailingCountryCode", type: "picklist", picklistValues: [{ value: "US", label: "United States", active: true }, { value: "AU", label: "Australia", active: true }] };
+    const state = { name: "MailingStateCode", type: "picklist", controllerName: "MailingCountryCode", picklistValues: [{ value: "WA", label: "Washington", active: true, validFor: "gA==" }, { value: "WA", label: "Western Australia", active: true, validFor: "QA==" }] };
+    assert.equal(codeLabel(state, "WA", country, "AU"), "Western Australia");
+    assert.equal(codeLabel(state, "WA", country, "US"), "Washington");
+    const col = { key: "MailingStateCode", field: state, controlling: country };
+    assert.equal(cellText(col, { MailingStateCode: "WA", MailingCountryCode: "AU" }).text, "Western Australia");
+    assert.equal(cellText(col, { MailingStateCode: "WA" }).text, "WA", "when the country is not known the code itself is shown, not a guess");
+    const built = buildColumns({ displayColumns: [{ fieldApiName: "MailingStateCode", label: "State" }] }, [country, { ...state, updateable: true }], {});
+    assert.equal(built[0].controlling.name, "MailingCountryCode");
+  });
+
+  // ---------- the flow: the real editor and the real copy box on a stand-in page ----------
+  class TextNode { constructor(t) { this.text = String(t); } get textContent() { return this.text; } }
+  class El {
+    constructor(tag) {
+      Object.assign(this, { tagName: tag.toUpperCase(), attrs: new Map(), kids: [], on: {}, value: "", className: "", dataset: {}, validity: {}, checked: false, indeterminate: false, parent: null, isConnected: false, inert: false });
+      const names = () => new Set(this.className.split(" ").filter(Boolean)), put = (s) => { this.className = [...s].join(" "); };
+      this.classList = { add: (c) => put(names().add(c)), remove: (c) => { const s = names(); s.delete(c); put(s); }, toggle: (c, on) => { const s = names(); if (on ?? !s.has(c)) s.add(c); else s.delete(c); put(s); }, contains: (c) => names().has(c) };
+    }
+    setAttribute(k, v) { this.attrs.set(k, String(v)); if (k === "id") this.id = String(v); if (k === "value") this.value = String(v); if (k.startsWith("data-")) this.dataset[k.slice(5)] = String(v); }
+    getAttribute(k) { return this.attrs.get(k) ?? null; }
+    removeAttribute(k) { this.attrs.delete(k); }
+    get hidden() { return this.attrs.has("hidden"); } set hidden(v) { if (v) this.attrs.set("hidden", ""); else this.attrs.delete("hidden"); }
+    get disabled() { return this.attrs.has("disabled"); } set disabled(v) { if (v) this.attrs.set("disabled", ""); else this.attrs.delete("disabled"); }
+    append(...k) { for (const c of k) { const n = c instanceof El || c instanceof TextNode ? c : new TextNode(c); n.parent = this; this.kids.push(n); } }
+    replaceChildren(...k) { this.kids = []; this.append(...k); } // like a real page: a null child becomes the text "null"
+    get firstChild() { return this.kids[0] ?? null; }
+    get textContent() { return this.kids.map((k) => k.textContent).join(""); }
+    set textContent(v) { this.kids = [new TextNode(v)]; }
+    addEventListener(t, f) { (this.on[t] ||= []).push(f); }
+    fire(t) { for (const f of this.on[t] || []) f({ key: "", preventDefault() {}, target: this }); }
+    click() { if (!this.disabled) this.fire("click"); }
+    closest(sel) { let n = this; while (n && n.tagName !== sel.toUpperCase()) n = n.parent; return n || null; }
+    // sizes a real page measures: the tick cell 36 wide, the name cell 110, the rest 50; the header row 37 high
+    get offsetWidth() { return this.classList.contains("tick") ? 36 : this.classList.contains("c0") ? 110 : this.classList.contains("rec") ? 200 : 50; }
+    get offsetHeight() { return 37; }
+    get style() { this._style ||= { props: new Map(), setProperty(k, v) { this.props.set(k, v); } }; return this._style; }
+    querySelector() { return null; }
+    after() {}
+    focus() {} scrollIntoView() {} remove() {}
+  }
+  const walk = (n, out = []) => { out.push(n); if (n.kids) n.kids.forEach((k) => walk(k, out)); return out; };
+  const waitFor = async (f, what = "", ms = 3000) => { const end = Date.now() + ms; while (!f() && Date.now() < end) await new Promise((r) => setTimeout(r, 2)); assert.ok(f(), `waited too long ${what}`); };
+  const settle = () => new Promise((r) => setTimeout(r, 40));
+
+  /** The page as related-edit.js puts it together, for the Contacts of the demo account. `rowsShown`: how many of its rows are in the table.
+   *  `block(url)`: return true to make that read fail. */
+  async function onPage(body, { rowsShown = 5, statePicklists = true, block = () => false, extra = [], fresh = () => {} } = {}) {
+    const saved = Object.fromEntries(["location", "document", "addEventListener", "chrome"].map((k) => [k, Object.getOwnPropertyDescriptor(globalThis, k)]));
+    const put = (k, value) => Object.defineProperty(globalThis, k, { value, configurable: true, writable: true });
+    const store = { on: true }, listeners = new Set(), ids = new Map();
+    let head = null;
+    const $ = (sel) => { if (!ids.has(sel)) { const n = new El("div"); n.id = sel.slice(1); ids.set(sel, n); } return ids.get(sel); };
+    const el = (tag, attrs = {}, ...children) => {
+      const n = new El(tag);
+      for (const [k, v] of Object.entries(attrs)) { if (v === undefined || v === null || v === false) continue; if (k === "class") n.className = v; else if (k === "text") n.textContent = v; else n.setAttribute(k, v === true ? "" : v); }
+      n.append(...children.flat().filter((c) => c !== null && c !== undefined && c !== false));
+      return n;
+    };
+    const all = () => [...ids.values()].flatMap((n) => walk(n));
+    put("location", { origin: "http://127.0.0.1:1", search: "" });
+    put("document", { activeElement: null, body: null, getElementById: (id) => all().find((n) => n.id === id) || null, querySelector: () => null, createElement: (t) => new El(t), createTextNode: (t) => new TextNode(t) });
+    put("addEventListener", () => {});
+    put("chrome", { storage: { onChanged: { addListener: (f) => listeners.add(f), removeListener: (f) => listeners.delete(f) } } });
+    useDevStorage({ get: async () => ({ allowChanges: store.on }) });
+    const log = [], demo = makeDemoFetch({ statePicklists });
+    const fetchImpl = async (url, init) => {
+      const u = decodeURIComponent(String(url));
+      log.push({ url: u, init });
+      if (!init?.body && block(u)) return { ok: false, status: 500, text: async () => JSON.stringify([{ message: "blocked in the test", errorCode: "UNKNOWN_EXCEPTION" }]) };
+      const res = await demo(url, init);
+      if (init?.body || !/FROM\+Contact\+WHERE\+Id\+IN|FROM Contact WHERE Id IN/.test(u)) return res;
+      const answer = JSON.parse(await res.text()); // `fresh(record)`: what the read before a copy finds on a row
+      answer.records?.forEach(fresh);
+      return { ok: res.ok, status: res.status, text: async () => JSON.stringify(answer) };
+    };
+    const api = new SfApi({ apiHost: "demo.invalid", sessionId: "demo", base: "http://127.0.0.1:1/sf", fetchImpl });
+    try {
+      const got = await openList(api, IDS.account, "Contacts", extra);
+      const shown = got.records.slice(0, rowsShown);
+      const state = { api, parent: got.parent, entry: got.entry, info: got.got.info, describe: got.describe, columns: got.columns, extra: [...extra], rows: shown, byId: new Map(shown.map((r) => [r.Id, r])), names: new Map(), token: {}, object: "Contact", parentField: "AccountId" };
+      let copier = null, boxes = [];
+      const editor = createEditor({ el, $, getState: () => state, rerender: async () => { await editor.prepare("list", state.describe); render(); }, reload: async () => true, onPending: () => copier?.refresh(), locale: "en-US", timeZone: "UTC" });
+      const render = () => {
+        head = copier.tickHead();
+        editor.resetCells();
+        const ticks = [];
+        const trs = state.rows.map((r) => {
+          const tr = el("tr"), th = el("th"), tick = head ? copier.tickCell(r) : null;
+          if (tick) { tr.append(tick); ticks.push(walk(tick).find((n) => n.tagName === "INPUT")); }
+          tr.append(th); editor.rowHead(th, r);
+          for (const c of state.columns) { const td = el("td"); tr.append(td); editor.cell(td, r, c); }
+          return tr;
+        });
+        boxes = ticks;
+        $("#gridBody").replaceChildren(...trs);
+        editor.afterRender(); copier.draw();
+      };
+      copier = createCopier({ el, $, getState: () => state, editor, redraw: () => render(), locale: "en-US", timeZone: "UTC" });
+      await editor.init();
+      await editor.prepare("list", state.describe);
+      render();
+      const find = (pred) => walk($("#copyBody")).find(pred);
+      const page = {
+        api, state, editor, $, log, boxes: () => boxes, head: () => head, find,
+        /** Types a new value into one cell, the way a person does. */
+        type: (name, column, value) => {
+          const i = state.rows.findIndex((r) => r.Name === name), c = state.columns.findIndex((x) => x.key === column);
+          assert.ok(i >= 0 && c >= 0, `${name} has a ${column} cell`);
+          const td = $("#gridBody").kids[i].kids[2 + c];
+          walk(td).find((n) => n.tagName === "BUTTON" && n.className.startsWith("cbtn")).click();
+          walk(td).find((n) => n.tagName === "INPUT").value = value;
+          walk(td).find((n) => n.tagName === "BUTTON" && n.textContent === "Set value").click();
+        },
+        text: () => $("#copyBody").textContent, redraw: () => render(),
+        tick: (name, on = true) => { const i = state.rows.findIndex((r) => r.Name === name); boxes[i].checked = on; boxes[i].fire("change"); },
+        open: async () => { $("#copyOpen").click(); await waitFor(() => find((n) => n.tagName === "SELECT" || n.className === "error"), "for the box"); },
+        options: () => walk($("#copyBody")).filter((n) => n.tagName === "OPTION" && n.getAttribute("value")).map((n) => n.textContent),
+        choose: async (label) => {
+          const select = find((n) => n.tagName === "SELECT"), option = walk(select).find((n) => n.tagName === "OPTION" && n.textContent === label);
+          assert.ok(option, `"${label}" is offered: ${page.options().join(" / ")}`);
+          select.value = option.value; select.fire("change");
+          await waitFor(() => !/Reading what the rows hold/.test($("#copyBody").textContent), "for the rows");
+        },
+        fillButton: () => find((n) => n.tagName === "BUTTON" && /^(Fill|Empty|Remove waiting) /.test(n.textContent)),
+        fill: async () => { page.fillButton().click(); await settle(); },
+        waiting: () => walk($("#pendingList")).filter((n) => n.tagName === "LI").map((n) => n.kids[0].textContent),
+        waitingRows: () => [...new Set(page.waiting().map((t) => t.split(" \u00b7 ")[0]))].sort(),
+        switchOff: async () => { store.on = false; for (const f of listeners) f({ allowChanges: { newValue: false } }, "local"); await settle(); },
+        /** Someone else saves a value in Salesforce, behind the page. */
+        elsewhere: async (id, values) => { const plan = await planUpdate(api, { object: "Contact", changes: [{ id, values }] }); const r = await savePlan(plan, { count: "1" }); assert.equal(r.rows[0].status, "saved"); },
+      };
+      return await body(page);
+    } finally {
+      useDevStorage(null);
+      for (const [k, d] of Object.entries(saved)) { if (d) Object.defineProperty(globalThis, k, d); else delete globalThis[k]; }
+    }
+  }
+  // By last name the first five contacts of the demo account are: Maria Example, Kim Kowalski, Lee Locked, Nia North, Omar Oak.
+  const BILL = "Billing address \u2192 Mailing address";
+
+  for (const statePicklists of [true, false]) {
+    await test(`related-edit copy, the page (State and Country picklists ${statePicklists ? "on" : "off"}): 3 of 5 ticked, only those 3 get waiting changes; stamps kept; undo and discard put them back`, async () => {
+      await onPage(async (page) => {
+        assert.equal(page.boxes().length, 5);
+        assert.equal(page.$("#copyBox").hidden, false);
+        for (const n of ["Maria Example", "Kim Kowalski", "Omar Oak"]) page.tick(n);
+        assert.equal(page.$("#tickCount").textContent, "3 of 5 rows ticked");
+        await page.open();
+        await page.choose(BILL);
+        const preview = page.$("#copyBody").textContent;
+        assert.match(preview, /On Example Trading Co \(Account\)/);
+        assert.match(preview, /Of the 3 ticked rows/);
+        assert.match(preview, /1 holds something different: it will be replaced\./, "Kim has another city");
+        assert.match(preview, /1 is empty or has gaps: it will be filled\./, "Omar");
+        assert.match(preview, /1 already matches \(no change\)\./, "Maria");
+        assert.match(preview, /Kim Kowalski now has: 8 Pine Rd, Houston/);
+        assert.equal(page.fillButton().textContent, "Fill 2 rows");
+        assert.ok(!/null|undefined/.test(preview), "no part that is left out prints as a word (nothing is skipped here)");
+        assert.equal(page.waiting().length, 0, "looking changes nothing");
+        const before = page.state.rows.map((r) => ({ ...r }));
+        const moved = [], box = page.$("#editStatus");
+        Object.assign(box, { isConnected: true, focus: (o) => moved.push(["focus", o]), scrollIntoView: (o) => moved.push(["scroll", o]) });
+        await page.fill();
+        assert.deepEqual(moved, [["focus", { preventScroll: true }], ["scroll", { block: "nearest" }]], "the status box is focused and then scrolled to: focus() alone leaves it behind the sticky header");
+        assert.deepEqual(page.waitingRows(), ["Kim Kowalski", "Omar Oak"], "Maria already matched; nobody unticked");
+        assert.match(page.$("#editStatus").textContent, /Filled 2 of 3 ticked rows from Example Trading Co/);
+        const added = statePicklists ? ["MailingStreet", "MailingCity", "MailingPostalCode", "MailingStateCode", "MailingCountryCode"] : ["MailingStreet", "MailingCity", "MailingPostalCode", "MailingState", "MailingCountry"];
+        for (const n of added) assert.ok(page.state.columns.some((c) => c.key === n && c.added), `${n} is now a column`);
+        assert.deepEqual(page.state.extra.slice(0, 5), added);
+        for (const [i, r] of page.state.rows.entries()) {
+          assert.equal(r.SystemModstamp, before[i].SystemModstamp, "the stamp the page read is kept");
+          for (const k of Object.keys(before[i])) assert.equal(r[k], before[i][k], `${k} keeps what the page read`);
+        }
+        assert.equal(page.$("#tickCount").textContent, "3 of 5 rows ticked", "ticks survive the redraw");
+        assert.ok(page.boxes()[0].checked);
+        assert.equal(sent(page.log).length, 0, "nothing is sent");
+        assert.equal(page.log.filter((l) => /FROM Contact WHERE Id IN/.test(l.url)).length, 1, "one read of the rows");
+        // per cell Undo, then Discard all, put every filled cell back
+        const n = page.waiting().length;
+        walk(page.$("#pendingList")).find((x) => x.tagName === "BUTTON" && x.textContent === "Undo").click();
+        assert.equal(page.waiting().length, n - 1);
+        page.$("#discardAll").click();
+        assert.equal(page.waiting().length, 0);
+        assert.equal(page.$("#pendingBox").hidden, true);
+        // and a second copy onto the same columns works from the same box
+        await page.choose(BILL);
+        assert.equal(page.fillButton().textContent, "Fill 2 rows");
+      }, { statePicklists });
+    });
+  }
+
+  await test("related-edit copy, the page: owner and an empty value; tick all; Review still leaves out a row that someone else changed after the copy", async () => {
+    await onPage(async (page) => {
+      page.$("#tickAll").click();
+      assert.equal(page.$("#tickCount").textContent, "9 of 9 rows ticked");
+      await page.open();
+      assert.ok(page.options().includes("Fax \u2192 Fax (empty on the Account)"));
+      await page.choose("Fax \u2192 Fax (empty on the Account)");
+      assert.match(page.$("#copyBody").textContent, /EMPTIES Fax on the rows that have a value/);
+      assert.match(page.$("#copyBody").textContent, /value that will be REMOVED/);
+      assert.equal(page.fillButton().textContent, "Empty Fax in 1 row");
+      await page.choose("Owner \u2192 Owner");
+      assert.match(page.$("#copyBody").textContent, /Alex Admin/);
+      page.$("#tickNone").click();
+      assert.equal(page.fillButton(), undefined, "no rows ticked, no Fill button");
+      page.tick("Maria Example");
+      assert.equal(page.fillButton().textContent, "Fill 1 row");
+      await page.fill();
+      assert.deepEqual(page.waiting(), ["Maria Example \u00b7 Owner ID: Sam Sample \u2192 Alex Admin (005000000002DEMOAA)"]);
+      await page.elsewhere(CONTACT(1), { Title: "Changed by someone else" });
+      page.$("#review").click();
+      await waitFor(() => /left out/.test(page.$("#editStatus").textContent), "for the review check");
+      assert.match(page.$("#editStatus").textContent, /1 of 1 edited row was left out because it changed in Salesforce/);
+    }, { rowsShown: 9 });
+  });
+
+  await test("related-edit copy, the page: a row changed behind the page before the copy is skipped and says so", async () => {
+    await onPage(async (page) => {
+      await page.elsewhere(CONTACT(7), { Title: "Changed by someone else" }); // Omar
+      page.tick("Omar Oak"); page.tick("Kim Kowalski");
+      await page.open();
+      await page.choose(BILL);
+      assert.match(page.$("#copyBody").textContent, /Omar Oak: changed in Salesforce since this page read it: press Refresh to read the list again \(if changes are waiting, save them first/);
+      assert.equal(page.fillButton().textContent, "Fill 1 row");
+      await page.fill();
+      assert.deepEqual(page.waitingRows(), ["Kim Kowalski"]);
+      assert.match(page.$("#editStatus").textContent, /Filled 1 of 2 ticked rows/);
+      assert.ok(page.editor.pendingInColumn("MailingCity"), "so the column is not removed while changes wait");
+    });
+  });
+
+  await test("related-edit copy, the page: a read that fails is named, and no count or Fill button is built on it", async () => {
+    const counted = (page) => /ticked row/.test(page.$("#copyBody").textContent) || !!page.fillButton();
+    await onPage(async (page) => {
+      page.tick("Maria Example");
+      await page.open();
+      assert.match(page.$("#copyBody").textContent, /Salesforce could not read this record's values, so nothing can be copied/);
+      assert.equal(page.find((n) => n.tagName === "SELECT"), undefined);
+      assert.ok(!counted(page));
+    }, { block: (u) => /BillingStreet/.test(u) });
+    await onPage(async (page) => {
+      page.tick("Maria Example");
+      await page.open();
+      await page.choose(BILL);
+      assert.match(page.$("#copyBody").textContent, /could not read what these rows hold now/);
+      assert.ok(!counted(page) && !/already match/.test(page.$("#copyBody").textContent), "never shown as all matching");
+    }, { block: (u) => /FROM\+?%?2?0?\s*Contact\s*WHERE\s*Id\s*IN/.test(u.replace(/\+/g, " ")) });
+    await onPage(async (page) => {
+      page.tick("Maria Example");
+      await page.open();
+      await page.choose("Tier \u2192 Tier");
+      assert.match(page.$("#copyBody").textContent, /did not say which values Tier allows/);
+      assert.ok(!counted(page));
+    }, { block: (u) => /picklist-values\/\w+\/Tier__c/.test(u) });
+    await onPage(async (page) => {
+      await page.open();
+      assert.ok(!page.options().includes("Owner \u2192 Owner"), "an owner that could not be checked is not offered");
+      assert.ok(page.find((n) => n.className === "error" && /^Owner is not offered\. It could not be checked whether the owner of Account is an active user \(the read failed\)/.test(n.textContent)), "named in the open, not only in the folded list");
+    }, { block: (u) => /FROM User WHERE Id = /.test(u.replace(/\+/g, " ")) });
+  });
+
+  await test("related-edit copy, the page: tick boxes and the box exist only while changes are on; switching off takes them away with the ticks", async () => {
+    await onPage(async (page) => {
+      page.tick("Maria Example"); page.tick("Kim Kowalski");
+      await page.open();
+      await page.choose(BILL);
+      await page.switchOff();
+      assert.equal(page.$("#copyBox").hidden, true);
+      assert.equal(page.boxes().length, 0, "no tick column");
+      assert.equal(page.$("#copyBody").textContent, "");
+      assert.equal(page.waiting().length, 0);
+    });
+    assert.match(read(ext("tools/related-edit/related-edit.html")), /<section id="copyBox"[^>]*hidden>/, "hidden until the page knows changes are on");
+  });
+
+  const SHIP = "Shipping address \u2192 Mailing address"; // Sydney, no state
+  await test("related-edit copy, the page: the same copy again has nothing to fill, also after one more row is ticked; Undo still puts things back", async () => {
+    await onPage(async (page) => {
+      page.tick("Sam Sample");
+      await page.open();
+      await page.choose(SHIP);
+      await page.fill();
+      const once = page.waiting();
+      assert.ok(once.some((t) => /State\/Province Code: Colorado \u2192 \(empty\)/.test(t)), once.join(" | "));
+      await page.choose(SHIP);
+      assert.match(page.text(), /0 hold something different/);
+      assert.match(page.text(), /1 already matches \(no change\)/);
+      assert.ok(!/now has/.test(page.text()));
+      assert.equal(page.fillButton(), undefined);
+      page.tick("Maria Example");
+      assert.match(page.text(), /1 holds something different.*1 already matches/);
+      await page.fill();
+      assert.deepEqual(page.waiting().filter((t) => t.startsWith("Sam Sample")), once, "nothing was added to the row already copied");
+      for (let i = page.waiting().length; i; i--) walk(page.$("#pendingList")).find((x) => x.tagName === "BUTTON" && x.textContent === "Undo").click();
+      assert.equal(page.waiting().length, 0);
+      await page.choose(SHIP);
+      assert.equal(page.fillButton().textContent, "Fill 2 rows", "everything is back as it was");
+    }, { rowsShown: 9 });
+  });
+
+  await test("related-edit copy, the page: a state written as text with no code is listed as replaced, with the text", async () => {
+    await onPage(async (page) => {
+      page.tick("Omar Oak"); // stored: Austin, United States, no state code
+      await page.open();
+      await page.choose(BILL);
+      assert.match(page.text(), /1 holds something different: it will be replaced\.0 are empty or have gaps/);
+      assert.match(page.text(), /Omar Oak now has: Austin, Ohio, United States/);
+    }, { fresh: (r) => { if (r.Id === CONTACT(7)) r.MailingState = "Ohio"; } });
+  });
+
+  await test("related-edit copy, the page: a typed change that a copy removes or replaces is said so, and a removal is not a filled row", async () => {
+    await onPage(async (page) => {
+      page.type("Maria Example", "MailingCity", "Waco"); // Salesforce already has Austin, the parent's city
+      assert.equal(page.waiting().length, 1);
+      page.tick("Maria Example");
+      await page.open();
+      await page.choose(BILL);
+      assert.match(page.text(), /0 hold something different.*0 are empty or have gaps.*0 already match.*1 needs no filling.*1 change you typed will be replaced or removed/);
+      assert.match(page.text(), /Maria Example, Mailing City: your change to "Waco" is removed \(Salesforce already has "Austin"\)/);
+      assert.equal(page.fillButton().textContent, "Remove waiting changes in 1 row");
+      await page.fill();
+      assert.equal(page.waiting().length, 0);
+      assert.match(page.$("#editStatus").textContent, /Filled 0 of 1 ticked row from Example Trading Co.*only waiting changes were removed/);
+      assert.match(page.$("#editStatus").textContent, /your change to "Waco" is removed/);
+      assert.deepEqual(page.state.extra, ["MailingCity"], "no column is added when nothing is filled");
+
+      page.type("Kim Kowalski", "MailingCity", "Waco"); // stored: Houston
+      page.tick("Maria Example", false); page.tick("Kim Kowalski");
+      await page.choose(BILL);
+      assert.match(page.text(), /Kim Kowalski, Mailing City: your change to "Waco" is replaced by "Austin"/);
+      assert.equal(page.fillButton().textContent, "Fill 1 row");
+      await page.fill();
+      assert.match(page.$("#editStatus").textContent, /Filled 1 of 1 ticked row.*1 change you typed was replaced or removed\. Kim Kowalski, Mailing City: your change to "Waco" is replaced by "Austin"/);
+    }, { extra: ["MailingCity"] });
+  });
+
+  await test("related-edit copy, the page: changes already waiting on other cells and rows are still there after a copy", async () => {
+    await onPage(async (page) => {
+      page.type("Maria Example", "Title", "Lead buyer"); // a ticked row that already matches
+      page.type("Nia North", "Title", "Partner lead"); // a row that is not ticked
+      page.type("Omar Oak", "Phone", "+1 555 7777"); // another cell of a row that is filled
+      const typed = page.waiting();
+      assert.equal(typed.length, 3);
+      for (const n of ["Maria Example", "Kim Kowalski", "Omar Oak"]) page.tick(n);
+      await page.open();
+      await page.choose(BILL);
+      assert.ok(!/you typed/.test(page.text()), "the copy touches none of them");
+      await page.fill();
+      for (const t of typed) assert.ok(page.waiting().includes(t), `still waiting: ${t}`);
+      assert.ok(page.waiting().length > typed.length);
+    });
+  });
+
+  await test("related-edit copy, the page: each tick box sits in a click target of 28 x 28, and a list with no rows has no tick box", async () => {
+    await onPage(async (page) => {
+      for (const box of [...page.boxes(), walk(page.head()).find((n) => n.tagName === "INPUT")]) assert.deepEqual([box.parent.tagName, box.parent.className], ["LABEL", "tickhit"]);
+    });
+    assert.match(read(ext("tools/related-edit/related-edit.css")), /\.tickhit \{[^}]*width: 28px; height: 28px;/);
+    await onPage(async (page) => {
+      assert.equal(page.head(), null);
+      assert.equal(page.$("#copyBox").hidden, true);
+    }, { rowsShown: 0 });
+  });
+
+  await test("related-edit copy, the page: another list that holds the same records starts unticked", async () => {
+    await onPage(async (page) => {
+      page.tick("Maria Example"); page.redraw();
+      assert.equal(page.$("#tickCount").textContent, "1 of 5 rows ticked", "a redraw of the same list keeps the tick");
+      page.state.entry = { ...page.state.entry, id: "Former_Contacts" }; // a second list of the parent with the same rows
+      page.redraw();
+      assert.equal(page.$("#tickCount").textContent, "0 of 5 rows ticked");
+      assert.ok(page.boxes().every((b) => !b.checked));
+    });
+  });
+
+  await test("related-edit copy, the page: Tab and Shift+Tab leave a cell beside the sticky columns and below the sticky header, not under them", async () => {
+    const css = read(ext("tools/related-edit/related-edit.css"));
+    assert.match(css, /\.tablewrap \{[^}]*scroll-padding-left: var\(--stick-w, 0px\);[^}]*scroll-padding-top: var\(--thead-h, 0px\);/, "the scroll padding is the measured size, not a fixed number");
+    assert.match(css, /html \{ scroll-padding-top: calc\(var\(--head-h, 64px\) \+ 8px\); \}/, "the page-wide padding under the page header stays");
+    assert.match(read(ext("tools/related-edit/related-edit.html")), /<div class="tablewrap" id="tableWrap"/);
+    const page = code(read(ext("tools/related-edit/related-edit.js")));
+    assert.match(page, /setProperty\("--stick-w"/);
+    assert.match(page, /setProperty\("--thead-h"/);
+    assert.match(page, /copier\.draw\(\);\s*measureSticky\(\);/, "measured each time the table is drawn");
+    assert.match(page, /new ResizeObserver\(measureSticky\)/, "and again when the table or those cells change size");
+  });
+
+  await test("related-edit copy, the whole page: ticks survive Refresh, and are gone after another list, the same record again or another record", async () => {
+    const saved = Object.fromEntries(["location", "document", "addEventListener", "chrome", "navigator", "Node"].map((k) => [k, Object.getOwnPropertyDescriptor(globalThis, k)]));
+    const put = (k, value) => Object.defineProperty(globalThis, k, { value, configurable: true, writable: true });
+    const ids = new Map(), $ = (sel) => { if (!ids.has(sel)) { const n = new El("div"); n.id = sel.slice(1); ids.set(sel, n); } return ids.get(sel); };
+    put("location", { origin: "http://127.0.0.1:1", search: "?demo=1", protocol: "test:", hostname: "" });
+    put("document", { activeElement: null, body: null, querySelector: (s) => (/^#[\w-]+$/.test(s) ? $(s) : null), querySelectorAll: () => [], getElementById: (id) => [...ids.values()].flatMap((n) => walk(n)).find((n) => n.id === id) || null, createElement: (t) => new El(t), createTextNode: (t) => new TextNode(t) });
+    put("addEventListener", () => {});
+    put("chrome", { storage: { onChanged: { addListener: () => {}, removeListener: () => {} } } });
+    put("navigator", { userAgent: "test", language: "en-US" });
+    put("Node", El);
+    $("#guardBox").hidden = true; // as in the page's HTML
+    useDevStorage({ get: async () => ({ allowChanges: true }) });
+    try {
+      await import("../tools/related-edit/related-edit.js?whole-page");
+      const first = () => $("#gridBody").kids[0];
+      const count = () => $("#tickCount").textContent;
+      const drawn = async (before, what) => waitFor(() => first() && first() !== before && !$("#results").hidden, what);
+      const open = async (list) => { const before = first(); $("#listPick").value = list; $("#openList").click(); await drawn(before, `for ${list}`); };
+      const tickTwo = () => { for (const tr of $("#gridBody").kids.slice(0, 2)) { const box = walk(tr).find((n) => n.tagName === "INPUT"); box.checked = true; box.fire("change"); } assert.match(count(), /^2 of /); };
+      const record = async (id) => { $("#recordInput").value = id; $("#show").click(); await waitFor(() => $("#results").hidden && !$("#show").disabled, "for the record"); };
+      await waitFor(() => $("#listPick").kids.length > 0 && !$("#show").disabled, "for the lists");
+      await open("Contacts");
+      // The tick column and the name column stay at the left; the table keeps their measured width as its scroll padding, so Tab does not stop under them.
+      const wrap = $("#tableWrap").style.props;
+      assert.deepEqual([wrap.get("--stick-w"), wrap.get("--thead-h")], ["146px", "37px"], "tick column 36 plus name column 110; the header row");
+      tickTwo();
+      const before = first();
+      $("#refresh").click();
+      await drawn(before, "for Refresh");
+      assert.match(count(), /^2 of 9 /, "the same list read again keeps them");
+      await open("Opportunities");
+      assert.match(count(), /^0 of /, "another list");
+      await open("Contacts");
+      assert.match(count(), /^0 of 9 /, "and coming back");
+      tickTwo();
+      await record(IDS.account);
+      await open("Contacts");
+      assert.match(count(), /^0 of 9 /, "the same record opened again");
+      tickTwo();
+      await record(IDS.big);
+      await open("Contacts");
+      assert.match(count(), /^0 of 200 /, "another record");
+    } finally {
+      useDevStorage(null);
+      for (const [k, d] of Object.entries(saved)) { if (d) Object.defineProperty(globalThis, k, d); else delete globalThis[k]; }
+    }
   });
 }

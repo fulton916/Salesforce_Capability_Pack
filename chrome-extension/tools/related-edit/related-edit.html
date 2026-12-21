@@ -23,7 +23,7 @@
     <p>Open one record's related list, such as the contacts of an account, change values in the table and save them all at once.</p>
     <details class="how">
       <summary>How this works</summary>
-      <p>Pick a record and one of its related lists. The page reads up to 200 rows. Press a value to change it; changed values are marked and counted. Nothing is sent until you press Review and save, check the old and new values, and type the confirmation. Changing values only works while "Allow changes to Salesforce" is turned on in Settings; otherwise this page only shows the list.</p>
+      <p>Pick a record and one of its related lists. The page reads up to 200 rows. Press a value to change it, or tick rows and copy the parent record's address, owner or another matching value into them; changed values are marked and counted. Nothing is sent until you press Review and save, check the old and new values, and type the confirmation. Changing values only works while "Allow changes to Salesforce" is turned on in Settings; otherwise this page only shows the list.</p>
     </details>
     <details class="demo-try" id="demoHints" hidden>
       <summary id="demoTrySummary">Things to try in this demo</summary>
@@ -67,6 +67,16 @@
       <span id="editLive" class="sr" role="status" aria-live="polite"></span>
       <div id="guardBox" class="guard" role="alertdialog" aria-labelledby="guardText" hidden></div>
       <div id="editStatus" class="editstatus" role="status" tabindex="-1" hidden></div>
+      <section id="copyBox" class="copybox" aria-labelledby="copyHead" hidden>
+        <div class="copytop">
+          <h3 id="copyHead">Copy from the parent</h3>
+          <span id="tickCount" class="hint" role="status"></span>
+          <button id="tickAll" type="button">Tick all shown</button>
+          <button id="tickNone" type="button">Clear ticks</button>
+          <button id="copyOpen" type="button" aria-expanded="false">Copy from the parent</button>
+        </div>
+        <div id="copyBody" hidden></div>
+      </section>
       <section id="pendingBox" class="pending" aria-labelledby="pendingHead" hidden>
         <h3 id="pendingHead" tabindex="-1">0 changes waiting</h3>
         <ul id="pendingList"></ul>
@@ -79,7 +89,7 @@
         <select id="addCol"></select>
         <button id="addColBtn" type="button">Add the column</button>
       </div>
-      <div class="tablewrap" tabindex="-1">
+      <div class="tablewrap" id="tableWrap" tabindex="-1">
         <table id="grid">
           <caption class="sr" id="gridCaption">Rows of the list</caption>
           <thead><tr id="gridHead"></tr></thead>
