@@ -297,6 +297,238 @@ def test_classify_sf_json() -> None:
         C.subprocess.run = real
 
 
+def _write_csv(path: Path, header: list, rows: list) -> None:
+    with open(path, "w", newline="", encoding="utf-8") as fh:
+        w = csv.writer(fh)
+        w.writerow(header)
+        w.writerows(rows)
+
+
+def test_merge_label_csvs(tmp: Path) -> None:
+    print("merge_label_csvs:")
+    a, b, out = tmp / "ml_a", tmp / "ml_b", tmp / "ml_out"
+    a.mkdir(); b.mkdir()
+    hdr = ["type", "field", "translation"]
+    _write_csv(a / "de.csv", hdr, [["custom-label", "Hello", "Hallo"]])
+    _write_csv(b / "de.csv", hdr, [["ui-label", "Save", "Speichern"], ["ui-label", "Back", "Zurueck"]])
+    _write_csv(a / "fr.csv", hdr, [["custom-label", "Hello", "Bonjour"]])
+    r = run(SCRIPTS / "merge_label_csvs.py", a, b, out)
+    rows = list(csv.reader(open(out / "de.csv", newline="", encoding="utf-8")))
+    check("merge: header once, rows from both folders", rows[0] == hdr and len(rows) == 4, str(rows))
+    check("merge: custom labels first", rows[1][1] == "Hello" and rows[2][1] == "Save")
+    check("merge: summary counts", "3 rows (1 custom labels + 2 app & UI)" in r.stdout, r.stdout)
+    check("merge: file in one folder is kept", len(list(csv.reader(open(out / "fr.csv", encoding="utf-8")))) == 2)
+    check("merge: one-sided file warns", "fr.csv is only in" in r.stderr, r.stderr)
+    # header mismatch and missing folder fail
+    _write_csv(b / "fr.csv", ["type", "other", "translation"], [["x", "y", "z"]])
+    bad = subprocess.run([PY, str(SCRIPTS / "merge_label_csvs.py"), str(a), str(b), str(tmp / "ml_o2")],
+                         capture_output=True, text=True)
+    check("merge: header mismatch exits non-zero", bad.returncode != 0 and "header mismatch" in bad.stderr, bad.stderr)
+    bad = subprocess.run([PY, str(SCRIPTS / "merge_label_csvs.py"), str(tmp / "nope"), str(b), str(tmp / "ml_o3")],
+                         capture_output=True, text=True)
+    check("merge: missing folder exits non-zero", bad.returncode != 0 and "folder not found" in bad.stderr)
+
+
+def test_prefill_from_stf(tmp: Path) -> None:
+    print("prefill_from_stf:")
+    import prefill_from_stf as P
+    stf = tmp / "stf" / "nested"
+    stf.mkdir(parents=True)
+    f = stf / "Bilingual_de_2026-01-01.stf"
+    f.write_bytes(("# Bilingual export\n"
+                   "------------------\nTRANSLATED\n"
+                   "CustomField.Account.Foo.FieldLabel\tFoo\tFuu\t-\n"
+                   "PicklistValue.Account.Stage.Open\tOpen\tOffen\t-\n"
+                   "LayoutSection.Account.Acct Layout.Info_3\tInfo\tInfos\t-\n"
+                   "CustomLabel.Hi\tHi\t\t-\n"
+                   "CustomLabel.Only\tOnly\n").encode("utf-8-sig"))
+    t = P.parse_bilingual(str(f))
+    check("stf: parses translated rows", t.get("CustomField.Account.Foo.FieldLabel") == "Fuu")
+    check("stf: skips blank translation and short rows", "CustomLabel.Hi" not in t and "CustomLabel.Only" not in t)
+    check("stf: keys drop __c", P.stf_keys({"type": "field-label", "component": "Account", "field": "Foo__c"})
+          == ["CustomField.Account.Foo.FieldLabel"])
+    check("stf: Task also tries Activity", P.stf_keys({"type": "field-label", "component": "Task", "field": "X__c"})
+          == ["CustomField.Task.X.FieldLabel", "CustomField.Activity.X.FieldLabel"])
+    check("stf: unknown type has no keys", P.stf_keys({"type": "nope"}) == [])
+    check("stf: standard value lower-cases set name",
+          "PicklistValue.Standard.accountContactMultiRoles.V" in
+          P.stf_keys({"type": "standard-value", "component": "AccountContactMultiRoles", "masterLabel": "V"}))
+    pre = P.build_prefix_index(t)
+    check("stf: prefix index strips _<n>", pre.get("LayoutSection.Account.Acct Layout.Info") == "Infos")
+    row = {"type": "layout-section", "component": "Account", "field": "Acct Layout", "masterLabel": "Info"}
+    check("stf: layout section matches by prefix", P.lookup(row, t, pre) == "Infos")
+    check("stf: non-prefix type needs exact key",
+          P.lookup({"type": "custom-label", "field": "Nope"}, t, pre) is None)
+
+    cdir = tmp / "stf_csv"
+    cdir.mkdir()
+    hdr = ["file", "type", "component", "field", "masterLabel", "translation"]
+    _write_csv(cdir / "de.csv", hdr, [
+        ["translations/de.translation-meta.xml", "field-label", "Account", "Foo__c", "", ""],
+        ["translations/de.translation-meta.xml", "field-label", "Account", "Zed__c", "", ""]])
+    sd = str(tmp / "stf")
+    r = run(SCRIPTS / "prefill_from_stf.py", cdir, "--stf-dir", sd)
+    check("stf: report-only leaves CSV untouched", list(csv.DictReader(open(cdir / "de.csv", encoding="utf-8")))[0]["translation"] == "")
+    check("stf: report counts 1 / 2", "TOTAL matched 1 / 2" in r.stdout, r.stdout)
+    run(SCRIPTS / "prefill_from_stf.py", cdir, "--stf-dir", sd, "--write")
+    got = list(csv.DictReader(open(cdir / "de.csv", encoding="utf-8")))
+    check("stf: --write fills matched row only", got[0]["translation"] == "Fuu" and got[1]["translation"] == "")
+    # CSV language with no export -> exit non-zero
+    _write_csv(cdir / "xx.csv", hdr, [["translations/xx.translation-meta.xml", "field-label", "A", "B", "", ""]])
+    bad = subprocess.run([PY, str(SCRIPTS / "prefill_from_stf.py"), str(cdir), "--stf-dir", sd],
+                         capture_output=True, text=True)
+    check("stf: CSV with no export exits non-zero", bad.returncode != 0 and "xx.csv" in bad.stderr, bad.stderr)
+    bad = subprocess.run([PY, str(SCRIPTS / "prefill_from_stf.py"), str(cdir), "--stf-dir", str(tmp / "empty_none")],
+                         capture_output=True, text=True)
+    check("stf: no exports exits non-zero", bad.returncode != 0)
+
+
+def test_apply_layout_verdicts(tmp: Path) -> None:
+    print("apply_layout_verdicts:")
+    import json
+    import openpyxl
+    from sf_languages import name as lang_name
+    ev = f"{lang_name('de')} Existing Value"
+    tr = f"{lang_name('de')} Translation"
+    hdr = ["type", "component", "field", "masterLabel", ev, tr, "Layout Section Status"]
+    wbp = tmp / "alv.xlsx"
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "Fields"
+    ws.append(hdr)
+    ws.append(["Do Not Edit"] + [None] * 6)
+    ws.append(["layout-section", "Account", "L1", "Info", "", "Infos", ""])
+    ws.append(["layout-section", "Account", "L1", "System", "", "", ""])
+    ws.append(["layout-section", "Account", "L1", "Mystery", "", "", ""])
+    ws.append(["field-label", "Account", "Foo__c", "", "", "", ""])
+    wb.save(wbp)
+    vp = tmp / "verdicts.json"
+    vp.write_text(json.dumps({
+        "_meta": {"languages": ["de"], "probe_language": "ja"},
+        "verdicts": {"Account|L1|Info": {"editable": True},
+                     "Account|L1|System": {"editable": False, "labels": {"de": "System-DE"}}}}),
+        encoding="utf-8")
+    r = run(SCRIPTS / "apply_layout_verdicts.py", wbp, "--verdicts", vp, "--dry-run")
+    check("alv: dry run counts verdicts", "1 editable, 1 Salesforce-owned" in r.stdout, r.stdout)
+    check("alv: dry run writes nothing", openpyxl.load_workbook(wbp).sheetnames == ["Fields"])
+    run(SCRIPTS / "apply_layout_verdicts.py", wbp, "--verdicts", vp)
+    wb2 = openpyxl.load_workbook(wbp)
+    main_rows = [r_[3] for r_ in wb2["Fields"].iter_rows(min_row=2, values_only=True) if r_[0] == "layout-section"]
+    check("alv: editable and unverified stay on main tab", sorted(main_rows) == ["Info", "Mystery"], str(main_rows))
+    ex = wb2["Salesforce-Owned"]
+    data = [r_ for r_ in ex.iter_rows(min_row=5, values_only=True) if r_[0] == "layout-section"]
+    check("alv: owned row moved", len(data) == 1 and data[0][3] == "System", str(data))
+    check("alv: rendered text filled", data[0][4] == "System-DE", str(data))
+    check("alv: evidence set", data[0][6] == "Org rendering (probe language)")
+    check("alv: translation column marked not read", ex.cell(3, 6).value == tr + " (not read)")
+    check("alv: backup written", len(list(tmp.glob("alv_PRE-verdicts_*.xlsx"))) == 1)
+    # idempotent: a second run leaves the same row sets
+    run(SCRIPTS / "apply_layout_verdicts.py", wbp, "--verdicts", vp)
+    wb3 = openpyxl.load_workbook(wbp)
+    again = [r_[3] for r_ in wb3["Salesforce-Owned"].iter_rows(min_row=5, values_only=True) if r_[0] == "layout-section"]
+    main2 = [r_[3] for r_ in wb3["Fields"].iter_rows(min_row=2, values_only=True) if r_[0] == "layout-section"]
+    check("alv: second run is stable", again == ["System"] and sorted(main2) == ["Info", "Mystery"], f"{again} {main2}")
+    # empty verdicts refused
+    ep = tmp / "empty_verdicts.json"
+    ep.write_text("{}", encoding="utf-8")
+    bad = subprocess.run([PY, str(SCRIPTS / "apply_layout_verdicts.py"), str(wbp), "--verdicts", str(ep)],
+                         capture_output=True, text=True)
+    check("alv: empty verdicts refused", bad.returncode != 0 and "empty" in (bad.stderr + bad.stdout))
+
+
+def test_prevalidate_payload(tmp: Path) -> None:
+    print("prevalidate_payload:")
+    import io
+    import contextlib
+    import prevalidate_payload as V
+    ns = "http://soap.sforce.com/2006/04/metadata"
+
+    def build(name: str) -> Path:
+        root = tmp / name
+        d = root / "objectTranslations" / "Account-de"
+        d.mkdir(parents=True)
+        (d / "Account-de.objectTranslation-meta.xml").write_text(
+            f'<?xml version="1.0"?><CustomObjectTranslation xmlns="{ns}">'
+            '<recordTypes><name>Good</name><label>G</label></recordTypes>'
+            '<recordTypes><name>Gone</name><label>X</label></recordTypes>'
+            '<validationRules><name>VR_ok</name><errorMessage>m</errorMessage></validationRules>'
+            '</CustomObjectTranslation>', encoding="utf-8")
+        (d / "Stage__c.fieldTranslation-meta.xml").write_text(
+            f'<?xml version="1.0"?><CustomFieldTranslation xmlns="{ns}"><label>L</label>'
+            '<picklistValues><masterLabel>Open</masterLabel><translation>Offen</translation></picklistValues>'
+            '<picklistValues><masterLabel>Bogus</masterLabel><translation>B</translation></picklistValues>'
+            '</CustomFieldTranslation>', encoding="utf-8")
+        (d / "Dead__c.fieldTranslation-meta.xml").write_text(
+            f'<?xml version="1.0"?><CustomFieldTranslation xmlns="{ns}"><label>D</label></CustomFieldTranslation>',
+            encoding="utf-8")
+        t = root / "translations"
+        t.mkdir()
+        (t / "de.translation-meta.xml").write_text(
+            f'<?xml version="1.0"?><Translations xmlns="{ns}">'
+            '<customLabels><name>Keep</name><label>k</label></customLabels>'
+            '<customLabels><name>Drop</name><label>d</label></customLabels></Translations>',
+            encoding="utf-8")
+        return root
+
+    fields = [{"name": "Stage__c", "picklistValues": [{"label": "Open", "value": "Open"}]}]
+
+    def fake_query(org, soql, tooling=False):
+        if "RecordType" in soql:
+            return [{"DeveloperName": "Good", "SobjectType": "Account"}]
+        if "ValidationRule" in soql:
+            return [{"ValidationName": "VR_ok", "EntityDefinition": {"QualifiedApiName": "Account"}}]
+        return [{"Name": "Keep"}]
+
+    def run_main(root: Path, lang: str, *extra: str):
+        V._cache.clear()
+        V.describe = lambda org, obj: {"fields": fields} if obj in ("Account",) else {}
+        V.query = fake_query
+        V.running_user_language = lambda org: lang
+        argv = sys.argv
+        sys.argv = ["prevalidate_payload.py", str(root), "-o", "fake", *extra]
+        out = io.StringIO()
+        try:
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+                try:
+                    rc = V.main()
+                except SystemExit as e:
+                    rc = e.code
+        finally:
+            sys.argv = argv
+        return rc, out.getvalue()
+
+    saved = (V.describe, V.query, V.running_user_language)
+    try:
+        root = build("pv1")
+        rc, out = run_main(root, "en_US")
+        acct = root / "objectTranslations" / "Account-de"
+        check("pv: report-only returns 0 and lists drops", rc == 0 and "WOULD DROP" in out, out)
+        check("pv: report-only changes nothing", (acct / "Dead__c.fieldTranslation-meta.xml").exists()
+              and "Bogus" in (acct / "Stage__c.fieldTranslation-meta.xml").read_text(encoding="utf-8"))
+        check("pv: counts record type, label, picklist, field file",
+              "recordType dropped" in out and "customLabel dropped" in out
+              and "picklist values dropped" in out and "field file dropped (field absent)" in out, out)
+        rc, out = run_main(root, "en_US", "--apply")
+        ot = (acct / "Account-de.objectTranslation-meta.xml").read_text(encoding="utf-8")
+        check("pv: apply drops unknown record type only", "Gone" not in ot and "Good" in ot and "VR_ok" in ot, ot)
+        check("pv: apply drops absent __c field file", not (acct / "Dead__c.fieldTranslation-meta.xml").exists())
+        st = (acct / "Stage__c.fieldTranslation-meta.xml").read_text(encoding="utf-8")
+        check("pv: apply drops bad picklist value only", "Bogus" not in st and "Open" in st)
+        lb = (root / "translations" / "de.translation-meta.xml").read_text(encoding="utf-8")
+        check("pv: apply drops unknown custom label only", "Drop" not in lb and "Keep" in lb)
+        rc, _ = run_main(build("pv2"), "de")
+        check("pv: non-English running user refused", rc not in (0, None) and "language" in str(rc), str(rc))
+        rc, _ = run_main(tmp / "pv_missing", "en_US")
+        check("pv: payload without objectTranslations refused", rc not in (0, None), str(rc))
+        fa = tmp / "force-app" / "pv3"
+        fa.parent.mkdir()
+        shutil.copytree(build("pv3"), fa)
+        rc, _ = run_main(fa, "en_US", "--apply")
+        check("pv: --apply inside force-app refused", rc not in (0, None) and "force-app" in str(rc), str(rc))
+    finally:
+        V.describe, V.query, V.running_user_language = saved
+
+
 def main() -> None:
     with tempfile.TemporaryDirectory() as td:
         try:
@@ -310,6 +542,10 @@ def main() -> None:
             test_namespaced_filter()
             test_verify_load_cp1252_console()
             test_classify_sf_json()
+            test_merge_label_csvs(Path(td))
+            test_prefill_from_stf(Path(td))
+            test_apply_layout_verdicts(Path(td))
+            test_prevalidate_payload(Path(td))
         except AssertionError as e:
             print(f"\n{e}", file=sys.stderr)
             sys.exit(1)
