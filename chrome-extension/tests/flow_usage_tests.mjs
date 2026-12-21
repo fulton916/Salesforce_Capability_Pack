@@ -1126,6 +1126,7 @@ export async function run(test) {
     assert.ok(!/\.triggerObject\b(?!Name)/.test(lib.replace(/\/\/.*$/gm, "").replace(/\/\*\*[\s\S]*?\*\//g, "")), "flow-usage-object.js never reads the label");
     const html = text("tools/flow-usage/flow-usage.html");
     for (const id of ["objectView", "objSummary", "objSections", "objDownload", "fieldView"]) assert.ok(html.includes(`id="${id}"`), id);
+    assert.ok(/id="download"[^>]*>Download CSV<\/button>/.test(html) && /id="objDownload"[^>]*>Download CSV<\/button>/.test(html) && !html.includes("Download for Excel"), "both download buttons read Download CSV");
   });
 
   // ---------- other places (Salesforce's dependency list) ----------

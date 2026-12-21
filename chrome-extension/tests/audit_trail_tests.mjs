@@ -2474,7 +2474,7 @@ ${x.meta.hay}`;
     assert.ok(html.indexOf('id="choice"') < html.indexOf('class="field actions"'), "the buttons come after every box");
     assert.ok(html.includes("<h2 class=\"step\">Find a change</h2>") && !html.includes("What are you looking for?"));
     assert.ok(html.includes(">Their part in the change</label>") && !html.includes(">Which changes<"));
-    assert.ok(html.includes(">Copy for a ticket</button>") && !html.includes("Copy the list shown") && html.includes("Download the list shown (CSV for Excel)"));
+    assert.ok(html.includes(">Copy for a ticket</button>") && !html.includes("Copy the list shown") && html.includes(">Download CSV</button>") && !html.includes("CSV for Excel"));
     assert.ok(html.includes('<p class="footer">Read-only: nothing in Salesforce is changed.</p>'));
     assert.ok(/<details class="demo-try" id="demoHints" hidden>\s*<summary id="demoTrySummary">Things to try in this demo<\/summary>/.test(html), "closed demo fold");
     assert.ok(html.indexOf('class="demo-try"') > html.indexOf("Find a change") && html.indexOf('class="demo-try"') < html.indexOf('id="search"'), "fold is right under the heading");
