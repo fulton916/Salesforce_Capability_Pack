@@ -20,6 +20,7 @@ export const FEEDBACK_TOOLS = {
   record: "Why can a user see this record? (extension)",
   fields: "All fields of this record (extension)",
   relatededit: "Edit a related list (extension)",
+  ownerchange: "What happens if I change this account's owner? (extension)",
   flows: "Where is it used? (extension)",
   fieldlist: "Field list for Excel (extension)",
   snapshot: "Page details for a ticket (extension)",

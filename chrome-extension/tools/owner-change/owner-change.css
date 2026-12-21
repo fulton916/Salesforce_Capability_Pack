@@ -1,0 +1,61 @@
+/* Copyright (c) 2026 Sean R Fulton. All rights reserved. No permission is granted to use, copy, modify,
+   or distribute this software without written permission. */
+/* Additions for the "What happens if I change this account's owner?" page. pack.css and user-picker.css (shared) come first. */
+.fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 20px; align-items: start; }
+.field { margin: 12px 0 0; min-width: 0; }
+.field > input { width: 100%; }
+.psg-list li.none { color: var(--muted); cursor: default; }
+.demo-hints button.link { margin-left: 8px; font-size: 14px; }
+
+/* the choice: how, and which boxes */
+.who-line { margin: 0 0 12px; overflow-wrap: anywhere; }
+#warnings p { margin: 0 0 12px; }
+#warnings .alert { overflow-wrap: anywhere; }
+.choice { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 20px; }
+fieldset { border: 1px solid var(--line); border-radius: var(--radius); margin: 0; padding: 8px 16px 12px; min-width: 0; }
+legend { font-weight: 600; padding: 0 4px; margin-left: -4px; }
+.pickone { display: flex; gap: 8px; align-items: baseline; padding: 4px 0; cursor: pointer; }
+.pickone input { flex: none; margin: 0; }
+#routeHint { margin: 12px 0 0; }
+#boxList .none { margin: 4px 0; color: var(--muted); }
+
+/* the answer */
+.hero { text-align: left; border-left: 4px solid var(--line); }
+.hero[data-tone="warn"] { border-left-color: var(--warn); }
+.hero[data-tone="unsure"] { border-left-color: var(--warn); border-left-style: dashed; }
+.headline { font-size: 20px; font-weight: 600; margin: 0; overflow-wrap: anywhere; }
+.resultactions { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; margin-top: 12px; }
+.resultactions .hint { margin: 0 0 0 auto; }
+#copied { color: var(--good); font-size: 14px; }
+#copyFallback { margin-top: 12px; }
+#copyFallback textarea { width: 100%; font: 13px var(--mono); }
+
+/* the three lists side by side, so a tick shows its effect at once; "Is removed" is the loudest */
+.lists { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; align-items: start; margin-bottom: 16px; }
+.lists .panel { margin: 0; padding: 16px; min-width: 0; }
+.list-removed { border-color: var(--warn); border-width: 2px; background: var(--warn-bg); }
+.list-removed > h2 { color: var(--warn); border-bottom-color: var(--warn); }
+.list-removed.empty-list { border-color: var(--line); border-width: 1px; background: var(--panel); }
+.list-removed.empty-list > h2 { color: inherit; border-bottom-color: var(--line); }
+.lines { list-style: none; margin: 0; padding: 0; }
+.lines > li { padding: 8px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; font-size: 14px; }
+.lines > li:first-child { border-top: 0; padding-top: 0; }
+.lines p { margin: 4px 0 0; }
+.lines .what { display: flex; gap: 12px; justify-content: space-between; align-items: baseline; margin: 0; font-size: 15px; font-weight: 600; }
+.lines .count { flex: none; font: 600 15px var(--mono); }
+.list-removed .count { color: var(--warn); }
+.lines .by { color: var(--muted); font-size: 13px; }
+.list-removed .by { color: var(--text); }
+.lines > li.maybe { border: 1px dashed var(--warn); border-radius: var(--radius); padding: 8px; margin: 8px 0; }
+.lines .gap { color: var(--warn); font-weight: 600; }
+.lines .off { color: var(--muted); }
+.list-removed .off, .list-removed .zeros { color: var(--text); }
+.lines details { margin-top: 4px; }
+.lines summary, .zeros summary { cursor: pointer; color: var(--link); }
+.lines details ul { margin: 4px 0 0; padding-left: 20px; }
+.zeros { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line); font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
+.zeros ul { margin: 4px 0 0; padding-left: 20px; }
+#notChecked { font-size: 14px; max-width: 900px; }
+#notChecked li { margin: 6px 0; }
+#notesPanel #tech { font: 12px var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; margin-top: 4px; }
+@media (max-width: 900px) { .lists, .choice, .fields { grid-template-columns: minmax(0, 1fr); } }

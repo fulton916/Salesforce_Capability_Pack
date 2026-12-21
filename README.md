@@ -31,6 +31,7 @@ They use the Salesforce login you already have. They are read-only unless you tu
 - **Why can a user see this record?**: explain who can see the record open in the tab, and why.
 - **All fields of this record**: see every field of the record open in the tab (or of a pasted record Id), including those not on the page layout, with readable values and API names; search, copy and download for Excel.
 - **Edit a related list**: open one related list of a record as a table (up to 200 rows), change values in place, and save them all at once after a review. Off unless "Allow changes to Salesforce" is on in Settings.
+- **What happens if I change this account's owner?**: open an account (or paste its Id), choose how you will change the owner and tick the same boxes Salesforce offers, and see what moves, what stays and what is removed (the account team, the teams on open opportunities, manual shares), with counts and the option that decides each line. Read-only: it never does the transfer.
 - **Where is it used?**: find the flows, Apex, page layouts, validation rules and other places that use an object, a field or a record Id.
 - **Field list for Excel**: pick one or more objects and get every field with its type, description, help text, required setting, picklist values and last change; search, filter (custom fields only, fields with no description) and download a CSV that Excel opens correctly.
 - **Page details for a ticket**: copy who you are, which org and which page, to paste into a ticket.
