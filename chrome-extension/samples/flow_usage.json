@@ -255,6 +255,118 @@
     }
    ],
    "childRelationships": []
+  },
+  "OpenActivity": {
+   "label": "Open Activity",
+   "queryable": false,
+   "fields": [
+    {
+     "name": "Id",
+     "label": "Record ID",
+     "type": "id"
+    },
+    {
+     "name": "WhoId",
+     "label": "Name ID",
+     "type": "reference"
+    },
+    {
+     "name": "WhatId",
+     "label": "Related To ID",
+     "type": "reference"
+    },
+    {
+     "name": "Subject",
+     "label": "Subject",
+     "type": "string"
+    },
+    {
+     "name": "IsTask",
+     "label": "Task",
+     "type": "boolean"
+    },
+    {
+     "name": "ActivityDate",
+     "label": "Due Date Only",
+     "type": "date"
+    },
+    {
+     "name": "OwnerId",
+     "label": "Assigned To ID",
+     "type": "reference",
+     "relationshipName": "Owner",
+     "referenceTo": [
+      "User"
+     ]
+    },
+    {
+     "name": "Status",
+     "label": "Status",
+     "type": "picklist"
+    },
+    {
+     "name": "Priority",
+     "label": "Priority",
+     "type": "picklist"
+    }
+   ],
+   "childRelationships": []
+  },
+  "ActivityHistory": {
+   "label": "Activity History",
+   "queryable": false,
+   "fields": [
+    {
+     "name": "Id",
+     "label": "Record ID",
+     "type": "id"
+    },
+    {
+     "name": "WhoId",
+     "label": "Name ID",
+     "type": "reference"
+    },
+    {
+     "name": "WhatId",
+     "label": "Related To ID",
+     "type": "reference"
+    },
+    {
+     "name": "Subject",
+     "label": "Subject",
+     "type": "string"
+    },
+    {
+     "name": "IsTask",
+     "label": "Task",
+     "type": "boolean"
+    },
+    {
+     "name": "ActivityDate",
+     "label": "Due Date Only",
+     "type": "date"
+    },
+    {
+     "name": "OwnerId",
+     "label": "Assigned To ID",
+     "type": "reference",
+     "relationshipName": "Owner",
+     "referenceTo": [
+      "User"
+     ]
+    },
+    {
+     "name": "Status",
+     "label": "Status",
+     "type": "picklist"
+    },
+    {
+     "name": "Priority",
+     "label": "Priority",
+     "type": "picklist"
+    }
+   ],
+   "childRelationships": []
   }
  },
  "flows": [
@@ -1676,6 +1788,64 @@
  ],
  "readers": {
   "describes": {
+   "OpenActivity": {
+    "label": "Open Activity",
+    "fields": [
+     {
+      "name": "Id",
+      "label": "Activity ID"
+     },
+     {
+      "name": "Subject",
+      "label": "Subject"
+     },
+     {
+      "name": "IsTask",
+      "label": "Task"
+     },
+     {
+      "name": "OwnerId",
+      "label": "Assigned To ID",
+      "relationshipName": "Owner",
+      "referenceTo": [
+       "User"
+      ]
+     },
+     {
+      "name": "Status",
+      "label": "Status"
+     }
+    ]
+   },
+   "ActivityHistory": {
+    "label": "Activity History",
+    "fields": [
+     {
+      "name": "Id",
+      "label": "Activity ID"
+     },
+     {
+      "name": "Subject",
+      "label": "Subject"
+     },
+     {
+      "name": "IsTask",
+      "label": "Task"
+     },
+     {
+      "name": "OwnerId",
+      "label": "Assigned To ID",
+      "relationshipName": "Owner",
+      "referenceTo": [
+       "User"
+      ]
+     },
+     {
+      "name": "Status",
+      "label": "Status"
+     }
+    ]
+   },
    "Opportunity": {
     "label": "Opportunity",
     "fields": [
@@ -2504,6 +2674,23 @@
         "fields": [
          "OPPORTUNITY.NAME",
          "OPPORTUNITY.STAGE_NAME"
+        ]
+       },
+       {
+        "relatedList": "RelatedActivityList",
+        "fields": [
+         "ACTIVITY.TASK",
+         "TASK.SUBJECT",
+         "TASK.DUE_DATE",
+         "TASK.STATUS"
+        ]
+       },
+       {
+        "relatedList": "RelatedHistoryList",
+        "fields": [
+         "ACTIVITY.TASK",
+         "TASK.SUBJECT",
+         "TASK.LAST_UPDATE"
         ]
        }
       ]

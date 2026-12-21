@@ -11,6 +11,11 @@
 import { flowKey } from "./flow-usage-scan.js";
 import { normalizeRows, splitFlows, groupItems, kindLabel, versionsNote, flowLists, CAVEAT, capText, NOT_FOUND_TEXT, failureText, unsupportedText, standardText, LIST_LIMIT } from "./flow-usage-places.js";
 
+import { NON_QUERYABLE_OBJECTS } from "./flow-usage-read.js";
+
+/** Issue #316: NON_QUERYABLE_OBJECTS are the two objects the picker offers although Salesforce says they cannot be queried. */
+const activityNote = (label) => `${label} is a read-only list that Salesforce builds from tasks and events. Flows, rules, forms and list views normally name Task or Event, so also search the same field there.`;
+
 /** Why a place was not (fully) checked. The words are the ones the page shows. */
 export const REASONS = {
   notBuilt: { short: "not built yet", text: "This page cannot look here yet." },
@@ -331,6 +336,7 @@ export function coverageModel({ target, flows, dep, readers = [] }) {
     finishLine(other);
   }
   if (d.status === "standard") notes.push(standardText(target.fieldLabel || target.field).replace(/ The flow results still cover it\.$/, ""));
+  if (NON_QUERYABLE_OBJECTS.includes(target.object)) notes.push(activityNote(target.objectLabel || target.object));
   if (d.capped) notes.push(capText);
   if (d.labelsFailed) notes.push("Which object a field or validation rule belongs to could not be read, so it is not shown.");
   const all = other ? [...lines, other] : lines;

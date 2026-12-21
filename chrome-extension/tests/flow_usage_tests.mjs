@@ -27,7 +27,7 @@ import {
 } from "../tools/flow-usage/flow-usage-coverage.js";
 import { READERS, runReaders } from "../tools/flow-usage/flow-usage-readers.js";
 import { toCsv } from "../shared/csv.js";
-import { readFlowList, versionsToRead, readFlowVersion, readVersions, whyUnreadable, resolveContext } from "../tools/flow-usage/flow-usage-read.js";
+import { readFlowList, NON_QUERYABLE_OBJECTS, pickableObjects, versionsToRead, readFlowVersion, readVersions, whyUnreadable, resolveContext } from "../tools/flow-usage/flow-usage-read.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const ext = (...p) => path.join(here, "..", ...p);
@@ -1635,6 +1635,31 @@ export async function run(test) {
     assert.deepEqual(READERS.map((r) => r.place), ["validationRules", "formulaFields", "lookupFilters", "workflowRules", "pageLayouts", "lightningPages", "quickActions", "apex", "visualforce", "lightningComponents", "emailTemplates", "routingRules", "reports", "listViews"]);
     for (const r of READERS) assert.ok(PLACES.some((p) => p.id === r.place));
     assert.deepEqual(Object.keys(REASONS), ["notBuilt", "noPermission", "failed", "tooMany", "needsNewRead", "hidden", "stopped", "notDescribable", "objectNotAvailable"]);
+  });
+
+  await test("#316: the object picker offers OpenActivity and ActivityHistory, and no other object that cannot be queried", () => {
+    assert.deepEqual(NON_QUERYABLE_OBJECTS, ["OpenActivity", "ActivityHistory"]);
+    const list = [
+      { name: "Account", label: "Account", queryable: true }, { name: "Odd__c", label: "", queryable: undefined },
+      { name: "AccountChangeEvent", label: "Account Change Event", queryable: false },
+      { name: "OpenActivity", label: "Open Activity", queryable: false }, { name: "ActivityHistory", queryable: false },
+      { name: "openactivity", label: "x", queryable: false }, { name: "OpenActivityFeed", label: "x", queryable: false },
+    ];
+    assert.deepEqual(pickableObjects(list), [
+      { name: "Account", label: "Account" }, { name: "Odd__c", label: "Odd__c" },
+      { name: "OpenActivity", label: "Open Activity" }, { name: "ActivityHistory", label: "ActivityHistory" },
+    ]);
+    assert.deepEqual(pickableObjects(null), []);
+  });
+
+  await test("#316: the coverage list says what Open Activity is, only for the two targets", () => {
+    const mk = (object, objectLabel) => coverageModel({ target: { kind: "field", object, field: "IsTask", objectLabel, fieldLabel: "Task" }, flows: flowRes([], [], 0, 0), dep: { status: "standard" } });
+    for (const [o, l] of [["OpenActivity", "Open Activity"], ["ActivityHistory", "Activity History"]]) {
+      const hit = mk(o, l).notes.filter((n) => n.startsWith(`${l} is a read-only list that Salesforce builds from tasks and events.`));
+      assert.equal(hit.length, 1);
+      assert.match(hit[0], /name Task or Event, so also search the same field there\.$/);
+    }
+    for (const o of ["Task", "Account", "AccountChangeEvent"]) assert.ok(!mk(o, o).notes.some((n) => /read-only list/.test(n)), o);
   });
 
   await test("coverage: a standard field has no dependency rows, so every place but flows and the new-read ones says not built yet; never 'not used'", () => {

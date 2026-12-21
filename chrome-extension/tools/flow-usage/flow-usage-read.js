@@ -8,6 +8,19 @@
 import { soqlString } from "../../shared/sfconn.js";
 import { pickByDeveloperName, isObjectId, isFieldId } from "../../shared/urlcontext.js";
 
+/** Objects the picker offers although describeGlobal says queryable: false (issue #316). Open Activity and Activity History are
+ *  read-only lists Salesforce builds from tasks and events; both can be described (37 fields each in a developer org, checked
+ *  2026-12-20) and layouts and reports name their fields. Exact API names: no other non-queryable object is offered. */
+export const NON_QUERYABLE_OBJECTS = ["OpenActivity", "ActivityHistory"];
+
+/** The objects the picker offers, from describeGlobal's `sobjects`: [{name, label}]. Everything with queryable !== false, plus
+ *  the NON_QUERYABLE_OBJECTS by exact name. The label falls back to the name. Pure. */
+export function pickableObjects(sobjects) {
+  return (Array.isArray(sobjects) ? sobjects : [])
+    .filter((s) => s && s.name && (s.queryable !== false || NON_QUERYABLE_OBJECTS.includes(s.name)))
+    .map((s) => ({ name: s.name, label: s.label || s.name }));
+}
+
 export { readFlowList, versionsToRead, readFlowVersion, readVersions, whyUnreadable } from "../../shared/flows-read.js";
 
 /** Turn what a Setup address held (API names or Ids) into API names, using the org. Reads: Tooling CustomObject and CustomField

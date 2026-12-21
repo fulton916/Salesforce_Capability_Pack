@@ -24,6 +24,8 @@
 // (`customSummaryFormula`) is searched for the tokens that map to the target: "mentions".
 // A polymorphic token whose field reads `Name.Name` (seen for `Activity.What.Name`) cannot be pinned to one object: "may",
 // and only when the target field is Name (`...Who.Name` only for Contact and Lead, the objects a Who can be). A token that cannot be mapped is not a match; how many there were is said in a note.
+// Issue #316: for the targets OpenActivity and ActivityHistory only, a token whose field is Activity.<target field> is "may",
+// also when a row-level or summary formula names it (isActivityViewField). Task and Event are not changed.
 // One found item per report; its `why` lists where ("as a column and filter; report in the folder Sales").
 // A describe answer FORBIDDEN (HTTP 403) is unread with the reason noPermission; NOT_FOUND or anything else is "failed". Unread
 // reports are named by name and folder.
@@ -35,6 +37,7 @@
 // matching.
 
 import { reasonOf, rawOf, errorResult, appliesToStandardField, unreadName, describeSource } from "./flow-usage-formula-read.js";
+import { NON_QUERYABLE_OBJECTS } from "./flow-usage-read.js";
 
 const lc = (s) => String(s ?? "").trim().toLowerCase();
 const isObj = (x) => x && typeof x === "object" && !Array.isArray(x);
@@ -95,6 +98,17 @@ export function fieldHow(entity, target) {
   return null;
 }
 
+/** Issue #316: a report's activity columns are named "Activity.Subject", "Activity.IsTask" ... (3 readable reports of a developer org
+ *  used Activity.Subject, 2026-12-20). A report's activities are the open and past tasks and events, so for a search for
+ *  OpenActivity or ActivityHistory such a field "may" be the target. Only these two targets; Task and Event are not changed. */
+export function isActivityViewField(entity, target) {
+  const s = String(entity ?? "");
+  const dot = s.lastIndexOf(".");
+  return dot > 0 && NON_QUERYABLE_OBJECTS.includes(target.object) && lc(s.slice(0, dot)) === "activity" && lc(s.slice(dot + 1)) === lc(target.field);
+}
+const activityTail = (target) => `${target.object}.${target.field} (a report's activities are open and past tasks and events)`;
+const activityWhy = (entity, target) => `${entity} may be ${activityTail(target)}`;
+
 /** The objects an activity's Who can be (its What can be almost anything). */
 const WHO_OBJECTS = ["contact", "lead"];
 
@@ -146,7 +160,11 @@ export function matchReport(desc, target, { childObjectOf = null } = {}) {
   const mentions = [];
   const unmapped = [];
   const hits = new Set(); // tokens that map to the target, for the formula search
-  for (const [k, v] of tokens) if (fieldHow(v, target) === "uses") hits.add(k);
+  const actHits = new Set(); // tokens that may be the target through Activity.<field> (issue #316)
+  for (const [k, v] of tokens) {
+    if (fieldHow(v, target) === "uses") hits.add(k);
+    else if (isActivityViewField(v, target)) actHits.add(k);
+  }
   for (const t of reportTokens(meta)) {
     let entity = tokens.get(t.token) ?? tokens.get(lc(t.token));
     let crossNote = "";
@@ -162,6 +180,7 @@ export function matchReport(desc, target, { childObjectOf = null } = {}) {
       crossNote = object ? ` on ${object}` : "";
     }
     if (!entity) { unmapped.push(t.token); continue; }
+    if (isActivityViewField(entity, target)) { may.push(`${t.kind} ${activityWhy(entity, target)}`); continue; }
     let how = fieldHow(entity, target);
     if (how === "may" && /(^|\.)Who\.Name$/i.test(t.token) && !WHO_OBJECTS.includes(lc(target.object))) how = null; // Who is a Contact or a Lead
     if (how === "uses") uses.push(t.kind === "cross filter" ? `cross filter${crossNote}` : t.kind);
@@ -179,6 +198,10 @@ export function matchReport(desc, target, { childObjectOf = null } = {}) {
       const named = [...hits].some((h) => new RegExp(`(?<![\\w.])${esc(h)}(?![\\w])`, "i").test(text))
         || new RegExp(`(?<![\\w.])${esc(target.object)}\\.${esc(target.field)}(?![\\w])`, "i").test(text);
       if (named) mentions.push(`${kind} ${f?.label || key}`);
+      else {
+        const h = [...actHits].find((k) => new RegExp(`(?<![\\w.])${esc(k)}(?![\\w])`, "i").test(text));
+        if (h) may.push(`${kind} ${f?.label || key} names ${tokens.get(h)}, which may be ${activityTail(target)}`);
+      }
     }
   }
   const parts = [];

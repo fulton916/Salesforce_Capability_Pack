@@ -158,6 +158,40 @@ export async function run(test) {
     assert.equal(matchReport(noToken, STAGE).how, null, "only the whole token counts");
   });
 
+  await test("#316: Activity.<field> is 'may' for OpenActivity and ActivityHistory only; Task and Event unchanged", () => {
+    const OA = { kind: "field", object: "OpenActivity", field: "Subject", objectLabel: "Open Activity" };
+    const AH = { kind: "field", object: "ActivityHistory", field: "Subject" };
+    const d = rdesc({ detailColumns: ["SUBJECT"], reportFilters: [{ column: "SUBJECT" }] }, { SUBJECT: col("Activity.Subject") });
+    for (const tg of [OA, AH]) {
+      const m = matchReport(d, tg);
+      assert.equal(m.how, "may");
+      assert.match(m.why, new RegExp(`^column Activity\\.Subject may be ${tg.object}\\.Subject \\(a report's activities are open and past tasks and events\\); filter Activity\\.Subject may be`));
+    }
+    assert.equal(matchReport(d, { kind: "field", object: "OpenActivity", field: "IsTask" }).how, null, "another field");
+    for (const o of ["Task", "Event"]) assert.equal(matchReport(d, { kind: "field", object: o, field: "Subject" }).how, null, `${o} is not changed`);
+    // a formula that names such a column is 'may', never 'mentions' or 'uses'
+    const f = rdesc({ detailColumns: ["SUBJECT"], customDetailFormula: { F1: { label: "Short", formula: "LEFT(SUBJECT, 3)" } } }, { SUBJECT: col("Activity.Subject") });
+    const only = rdesc({ customDetailFormula: { F1: { label: "Short", formula: "LEFT(SUBJECT, 3)" } } }, { SUBJECT: col("Activity.Subject") });
+    const mf = matchReport(only, OA);
+    assert.equal(mf.how, "may");
+    assert.match(mf.why, /^row-level formula Short names Activity\.Subject, which may be OpenActivity\.Subject/);
+    assert.equal(matchReport(f, OA).how, "may");
+    assert.equal(matchReport(only, { kind: "field", object: "Task", field: "Subject" }).how, null);
+  });
+
+  await test("#316: a failing report read for OpenActivity is unread, never 'none found'", async () => {
+    const OA = { kind: "field", object: "OpenActivity", field: "Subject" };
+    const gone = await readReports(fakeApi([[/FROM Report$/, () => { throw new Error("boom"); }]], []), OA, { describe: describeFn });
+    assert.equal(gone.state, "notChecked");
+    const rows = [{ Id: "00O000000000001AAA", Name: "A", FolderName: "F" }, { Id: "00O000000000002AAA", Name: "B", FolderName: "F" }];
+    const gets = [
+      [/00O000000000001AAA\/describe$/, () => rdesc({ detailColumns: ["SUBJECT"] }, { SUBJECT: col("Activity.Subject") })],
+      [/00O000000000002AAA\/describe$/, () => { throw err("FORBIDDEN", 403); }],
+    ];
+    const r = await readReports(fakeApi([[/allPrivate$/, () => ({ records: [] })], [/FROM Report$/, () => ({ records: rows })]], gets), OA, { describe: describeFn });
+    assert.deepEqual([r.found.length, r.found[0].how, r.read, r.of, r.unread.length], [1, "may", 1, 2, 1]);
+  });
+
   await test("reports: cross filters: a criteria column maps through the relationship's child object; an old-style token is unmapped", () => {
     const d = rdesc({ crossFilters: [{ primaryEntityField: "ACCOUNT_ID", relatedEntity: "Opportunities", criteria: [{ column: "StageName" }] }] }, { ACCOUNT_ID: col("Account.Id") });
     assert.equal(matchReport(d, STAGE, { childObjectOf: (o, rel) => (o === "Account" && rel === "Opportunities" ? "Opportunity" : null) }).why, "as a cross filter on Opportunity");
