@@ -1,0 +1,89 @@
+<!doctype html>
+<!-- Copyright (c) 2026 Sean R Fulton. All rights reserved. No permission is granted to use, copy, modify,
+     or distribute this software without written permission. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>What happens if I change this account's owner?</title>
+<link rel="stylesheet" href="../../shared/pack.css">
+<link rel="stylesheet" href="../../shared/user-picker.css">
+<link rel="stylesheet" href="owner-change.css">
+</head>
+<body>
+<header class="top">
+  <h1>What happens if I change this account's owner?</h1>
+  <div class="org" id="org">Not connected</div>
+  <div class="feedback-links" id="feedback" aria-label="Feedback"></div>
+</header>
+
+<main>
+  <section class="panel" id="panelAccount">
+    <h2 class="step">1. Choose the account</h2>
+    <p class="hint org-only">Before you change the owner in Salesforce, see what moves with the account, what stays and what is removed.</p>
+    <details class="demo-try" id="demoHints" hidden><summary id="demoHintTitle">Things to try in this demo</summary><ul class="demo-hints" id="demoHintList"></ul></details>
+    <div class="fields org-only">
+      <div class="field">
+        <label class="pick-label" for="accountInput">Account Id or address of the account page</label>
+        <input type="text" id="accountInput" autocomplete="off" spellcheck="false" placeholder="For example 001... or a link to the account">
+      </div>
+      <div class="field">
+        <label class="pick-label" for="userInput">New owner (optional)</label>
+        <div class="combo">
+          <input type="text" id="userInput" class="psg-input" role="combobox" aria-expanded="false" aria-autocomplete="list" aria-controls="userList" autocomplete="off" placeholder="Start typing a name or username">
+          <ul class="psg-list" id="userList" role="listbox" hidden></ul>
+        </div>
+      </div>
+    </div>
+    <div class="actions org-only">
+      <button id="show" class="primary" disabled>Show what happens</button>
+      <button id="stop" hidden>Stop</button>
+      <span id="progress" role="status"></span>
+    </div>
+    <div id="error" class="error" role="alert" hidden></div>
+  </section>
+
+  <div id="results" hidden>
+    <section class="panel" id="choicePanel">
+      <p class="who-line" id="accountLine"></p>
+      <div id="warnings"></div>
+      <h2 class="step">2. How will you change the owner?</h2>
+      <div class="choice">
+        <fieldset id="routes"><legend>Way of changing the owner</legend></fieldset>
+        <fieldset id="boxes"><legend>Boxes you will tick there</legend><div id="boxList"></div></fieldset>
+      </div>
+      <p class="hint" id="routeHint"></p>
+    </section>
+
+    <section class="panel hero" id="hero">
+      <p class="headline" id="headline" role="status"></p>
+      <div class="resultactions">
+        <button id="copy">Copy for a ticket</button>
+        <button id="csv">Download CSV</button>
+        <span id="copied" role="status"></span>
+        <span class="hint" id="readAt"></span>
+      </div>
+      <div id="copyFallback" hidden>
+        <p class="hint">Your browser did not allow copying. Select all and copy it yourself.</p>
+        <textarea id="copyText" rows="10" readonly spellcheck="false" aria-label="Text to copy"></textarea>
+      </div>
+    </section>
+
+    <div class="lists" id="lists"></div>
+
+    <section class="panel" id="notCheckedPanel">
+      <h2>What this did not check</h2>
+      <ul id="notChecked"></ul>
+    </section>
+
+    <details class="panel notes" id="notesPanel" hidden>
+      <summary>Technical details</summary>
+      <div id="tech"></div>
+    </details>
+  </div>
+
+  <p class="footer" id="footer">Read-only: nothing in Salesforce is changed.</p>
+</main>
+<script type="module" src="owner-change.js"></script>
+</body>
+</html>

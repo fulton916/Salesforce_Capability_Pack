@@ -3,7 +3,7 @@
 (Formerly the `sf-psg-compare` folder. Saved group files still use the schema ids `sf-psg-snapshot/1`, `/2` and `/3`.)
 
 A Chrome extension with tools that only read your org by default: **Compare profiles, permission sets or groups**, **User access summary and
-comparison**, **What broke since yesterday?**, **Einstein Activity Capture (email and calendar)**, **Territory & role hierarchy**, **Why can a user see this record?**, **All fields of this record**, **Edit a related list**, **Where is it used?**, **Field list for Excel**,
+comparison**, **What broke since yesterday?**, **Einstein Activity Capture (email and calendar)**, **Territory & role hierarchy**, **Why can a user see this record?**, **All fields of this record**, **Edit a related list**, **What happens if I change this account's owner?**, **Where is it used?**, **Field list for Excel**,
 **Page details for a ticket**, **Why did this fail?**, **Where does a user get this permission?**, **Why can't this user see this field?**, **Who has this permission?**, **Why can't this user log in?**, **What breaks if this person leaves?**, **Will this email be delivered?** and
 **Search the Setup Audit Trail**, **Why does this case have this owner?** and **Did everything reach production?**. The developer tools, **Run a query (SOQL)**, **Import or update records**, **What changed recently, with package.xml**, **Check a flow for common problems** and **Compare one flow, class or rule between two orgs**, are off until you turn on "Show developer tools in the menu" in Settings.
 
@@ -40,6 +40,10 @@ All fields of this record:
 Edit a related list:
 - Can I change the same field on many child records of one record (the Contacts of an Account, say) in one table and save them together?
 - What exactly will change, and has anyone else changed these records since I read them?
+
+What happens if I change this account's owner?:
+- If I change this account's owner, which contacts, opportunities, contracts, orders, activities, notes and attachments move with it, and which stay?
+- Which teams and manual shares are deleted, and which option decides each one?
 
 Field list for Excel:
 - Document Account and Case for a colleague: every field with its type, description, help text, whether it is required, its picklist values and when it last changed, in one Excel file.
@@ -859,6 +863,20 @@ For an admin who needs to change the same field on many child records of one par
 
 Try it without an org: `python dev/dev_server.py --no-org`, then open <http://127.0.0.1:8780/tools/related-edit/related-edit.html?demo=1> (a made-up account with its contacts; the demo takes saves in memory).
 
+## What happens if I change this account's owner?
+
+Use it before you change who owns an account. Open the account and press the tool, or paste the account's Id or its address. You can also choose the new owner. It only reads: it never does the transfer and never changes anything.
+
+- **Choose how you will change the owner:** the Change Owner window (also in a list view's row menu), Setup's Mass Transfer Records, or an import, API, Apex or flow update.
+- **Tick the same boxes Salesforce offers.** All start unticked, as in Salesforce, and the lists change at once.
+- **Three lists with counts**, each line naming the option that decides it: what **moves**, what **stays** and what is **removed**.
+- **What it found out (tested live in a developer org on 2026-12-21).** With no boxes ticked, the window and Mass Transfer move the owner's contacts, open opportunities, draft and in-approval contracts, draft orders, open activities, notes and attachments. Cases and closed opportunities stay unless ticked, and activated contracts never move. The account team and the teams on the moving open opportunities are deleted unless the keep boxes are ticked. Manual shares on the account and on everything that moves are always removed. A plain import, API, Apex or flow update moves only the account, and still deletes the account team and the account's manual shares. Mass Transfer without the keep-opportunity-team box also deletes other people's splits; the window does not.
+- **Warning.** It warns when the new owner is inactive (Salesforce refuses it).
+- **What it could not read** and which features are off in the org (teams, splits) are named on the page. It also says what it did not check: automation that runs on the change, sharing rules, custom objects and person accounts.
+- **Copy for a ticket** and **Download CSV**.
+
+Try it: `python dev/dev_server.py --no-org`, then open <http://127.0.0.1:8780/tools/owner-change/owner-change.html?demo=1>.
+
 ## Install (unpacked, for your own browser)
 
 New to GitHub or to loading an extension? Follow the [step-by-step instructions](../README.md#get-the-chrome-extension) in the main README.
@@ -907,6 +925,7 @@ push it by policy.
    **Why can a user see this record?** ("Explain who can see the record open in this tab, and why"),
    **All fields of this record** ("See every field of the record open in this tab, including those not on the page layout, with labels, values and API names"),
    **Edit a related list** ("Open one related list of a record, for example the Contacts on an Account, as a table, change values in place and save them all at once after a review; read-only unless changes are turned on in Settings"),
+   **What happens if I change this account's owner?** ("Before changing an account's owner: see what moves, stays or is removed"),
    **Where is it used?** ("Find the flows, Apex, page layouts, validation rules and other places that use an object, a field or a record Id"),
    **Field list for Excel** ("Pick one or more objects and get every field with its type, description, help text, required setting, picklist values and last change; search, filter and download for Excel"),
    **What broke since yesterday?** ("See in plain words what failed in this org and what needs attention now: flows, background jobs, data loads, deployments, failed sign-ins, approvals waiting on inactive people, limits and quiet integrations"),
@@ -1440,7 +1459,7 @@ one again, or press **Show all tools**, to bring it back. Each change saves at o
 one place (the arrow stays under your keyboard focus, so you can press it again), or drag a row to a new place. The default order is three sections, then the developer tools:
 - **Who can see or do what:** Why can a user see this record?, Where does a user get this permission?, Why can't this user see this field?, Who has this permission?, User access summary and comparison, Compare profiles, permission sets or groups, Why can't this user log in?
 - **Problems and tickets:** What broke since yesterday?, Why did this fail?, Why does this case have this owner?, Will this email be delivered?, What breaks if this person leaves?, Did everything reach production?, Page details for a ticket
-- **Records, fields and setup:** All fields of this record, Edit a related list, Where is it used?, Field list for Excel, Search the Setup Audit Trail, Territory & role hierarchy, Einstein Activity Capture (email and calendar)
+- **Records, fields and setup:** All fields of this record, Edit a related list, What happens if I change this account's owner?, Where is it used?, Field list for Excel, Search the Setup Audit Trail, Territory & role hierarchy, Einstein Activity Capture (email and calendar)
 
 The developer group holds: Run a query (SOQL), Import or update records, What changed recently, with package.xml, Check a flow for common problems and Compare one flow, class or rule between two orgs. **Put tools back in the default order** returns both groups to it and does not change which tools are on
 or off. Tools you have turned off still show in Settings, so you can move them and turn them back on.
@@ -1563,6 +1582,7 @@ Each tool has its own folder under `tools/`: `<tool>.html/.js/.css` is the page,
 | `tools/record-fields/record-fields-logic.js`, `-read.js`, `-demo.js` | Pure value formatting, rows, search, copy and CSV; the reads (GET only); the made-up org for the demo and the tests (it also takes saves, in memory) |
 | `tools/record-fields/record-fields-edit.js`, `-edit-logic.js` | Changing a value (only with the switch on): the page part (the Change buttons, the editors, the pending list, the shared panel) and the page wording and the check after a save |
 | `tools/related-edit/related-edit.*` and its other parts | The Edit a related list page (html, js, css) and its reads, rules and made-up org; see `docs/tools/related-edit.md` |
+| `tools/owner-change/owner-change.*` and its other parts | The "What happens if I change this account's owner?" page (html, js, css), its reads, rules and made-up org; see `docs/tools/owner-change.md` |
 | `shared/field-edit-logic.js`, `shared/field-edit-read.js` | The field edit rules (which field, what input, time zones, picklists, what changed since) and the two reads (allowed picklist values from the UI API, the record behind a pasted lookup), shared by "All fields of this record" and the related-list editor |
 | `dev/dev-changes.js` | Development only: the stand-in for the switch, added by `dev/dev_server.py` to tool pages (see "Changes" in the dev server section) |
 | `tools/record-access/record-access.*` | The Why can a user see this record? page (html, js, and extra css on top of `shared/pack.css` and `shared/user-picker.css`) |

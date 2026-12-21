@@ -161,6 +161,17 @@ export const TOOLS = [
     noRecordDescription: "Open a record first, or paste its Id on the page.",
   },
   {
+    id: "owner-change",
+    page: "tools/owner-change/owner-change.html",
+    title: "What happens if I change this account's owner?",
+    section: "setup",
+    description: "Before changing an account's owner: see what moves, stays or is removed.",
+    keywords: "account owner transfer reassign team opportunity",
+    // Starts from the account open in this tab: its Id goes in the address of the page (an Id or address can also be pasted there).
+    needsRecord: true,
+    noRecordDescription: "Open an account first, or paste its Id on the page.",
+  },
+  {
     id: "flow-usage",
     page: "tools/flow-usage/flow-usage.html",
     title: "Where is it used?",
