@@ -1,6 +1,8 @@
 /* Copyright (c) 2026 Sean R Fulton. All rights reserved. No permission is granted to use, copy, modify,
    or distribute this software without written permission. */
 /* Additions for the "Edit a related list" page. pack.css (shared) comes first. Desktop widths only. */
+/* The header stays at the top of the window, so what is scrolled to lands below it. --head-h is its height now (related-edit.js). */
+html { scroll-padding-top: calc(var(--head-h, 64px) + 8px); }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .inputrow { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 .inputrow input { flex: 1 1 280px; min-width: 0; font-family: var(--mono); font-size: 14px; }
@@ -29,6 +31,8 @@ button.mini { padding: 2px 10px; font-size: 13px; }
 /* The table. The page may be wider than the other pages (up to 1600px); the table fills it, and a wide list scrolls sideways with its first column fixed. */
 main { max-width: 1600px; }
 .tablewrap { margin-top: 12px; overflow: auto; max-height: 70vh; border: 1px solid var(--line); border-radius: var(--radius); }
+/* A cell reached with Tab or Shift+Tab is scrolled to just beside the sticky columns and below the sticky header row, not under them. The sizes are measured (related-edit.js). */
+.tablewrap { scroll-padding-left: var(--stick-w, 0px); scroll-padding-top: var(--thead-h, 0px); }
 .tablewrap:focus { outline: none; }
 #grid { border-collapse: separate; border-spacing: 0; width: 100%; font-size: 14px; }
 #grid th, #grid td { text-align: left; vertical-align: top; padding: 6px 8px; border-bottom: 1px solid var(--line); min-width: 110px; overflow-wrap: anywhere; }
@@ -36,10 +40,18 @@ main { max-width: 1600px; }
 #grid thead th { position: sticky; top: 0; background: var(--raised); z-index: 2; font-weight: 600; }
 #grid tbody th { width: 190px; max-width: 260px; font-weight: 600; background: var(--panel); position: sticky; left: 0; z-index: 1; min-width: 160px; }
 #grid thead th:first-child { left: 0; z-index: 3; }
+/* The tick column (only while changes can be made): it stays at the left, and what else stays there moves over by its width. */
+#grid th.tick, #grid td.tick { box-sizing: border-box; width: 36px; min-width: 36px; max-width: 36px; padding: 4px; position: sticky; left: 0; z-index: 1; text-align: center; }
+.tickhit { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; cursor: pointer; } /* the click target of a tick box */
+#grid thead th.tick { z-index: 3; }
+#grid.ticks tbody th, #grid.ticks thead th.rec { left: 36px; }
+#grid.ticks thead th.rec { z-index: 3; }
+#grid tr.ticked td.tick { background: var(--accent-bg); }
 #grid th.sr { position: absolute; left: auto; top: auto; width: 1px; height: 1px; min-width: 0; max-width: 1px; padding: 0; border: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-#grid.name-first tbody td:first-of-type, #grid.name-first thead th:nth-child(2) { position: sticky; left: 0; z-index: 1; }
-#grid.name-first thead th:nth-child(2) { z-index: 3; }
-#grid.name-first tr.has-refusal td:first-of-type { box-shadow: inset 3px 0 0 var(--risk); }
+#grid.name-first tbody td.c0, #grid.name-first thead th.c0 { position: sticky; left: 0; z-index: 1; }
+#grid.ticks.name-first tbody td.c0, #grid.ticks.name-first thead th.c0 { left: 36px; }
+#grid.name-first thead th.c0 { z-index: 3; }
+#grid.name-first tr.has-refusal td.c0 { box-shadow: inset 3px 0 0 var(--risk); }
 #grid th .sub { display: block; font: 12px var(--mono); color: var(--muted); font-weight: 400; }
 #grid th .rm { display: block; margin-top: 4px; font-weight: 400; }
 #grid:not(.name-first) tr.has-refusal th { border-left: 3px solid var(--risk); }
@@ -80,3 +92,24 @@ main { max-width: 1600px; }
 .editstatus p { margin: 4px 0; overflow-wrap: anywhere; }
 .guard { border-left-color: var(--risk); }
 .guard p { margin: 0 0 6px; }
+
+/* Copy from the parent */
+.copybox { margin: 12px 0; padding: 8px 12px; border: 1px solid var(--line); border-left: 3px solid var(--link); border-radius: var(--radius); background: var(--panel); }
+.copytop { display: flex; gap: 8px 12px; flex-wrap: wrap; align-items: center; }
+.copytop h3 { font-size: 15px; margin: 0; }
+.copytop .hint { margin: 0; }
+#copyBody { margin-top: 8px; font-size: 14px; }
+#copyBody label { font-weight: 600; }
+#copyBody select { flex: 0 1 460px; }
+#copyBody p { margin: 8px 0 4px; overflow-wrap: anywhere; }
+.copyhead { font-weight: 600; }
+.copyfrom dl { display: grid; grid-template-columns: max-content 1fr; gap: 2px 12px; margin: 0; }
+.copyfrom dt { color: var(--muted); }
+.copyfrom dd { margin: 0; white-space: pre-line; overflow-wrap: anywhere; }
+.copyempty { color: var(--warn); font-weight: 600; }
+.copycounts { margin: 0; padding-left: 20px; }
+.copylist, .copywhy { margin-top: 8px; }
+.copylist summary, .copywhy summary { cursor: pointer; color: var(--link); }
+.copylist ul, .copywhy ul { margin: 4px 0; padding-left: 20px; max-height: 180px; overflow: auto; }
+.copylist li, .copywhy li { margin: 2px 0; overflow-wrap: anywhere; }
+#copyFill { margin-top: 8px; }

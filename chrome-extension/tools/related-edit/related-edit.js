@@ -12,6 +12,7 @@ import { canChangeObject, blockedByName } from "../../shared/org-write.js";
 import { readParent, readLists, readListInfo, readDescribes, readRows, readCount, readNames, PlainError } from "./related-edit-read.js";
 import { DEMO_HINTS, IDS, makeDemoFetch } from "./related-edit-demo.js";
 import { createEditor } from "./related-edit-edit.js";
+import { createCopier } from "./related-edit-copy.js";
 import { classifyLists, buildColumns, addableColumns, capRows, referenceIds, errorWords, UNSUPPORTED_WHY, NO_FIELD_WHY, safeName, sharedLabels, showsNameColumn } from "./related-edit-logic.js";
 
 const params = new URLSearchParams(location.search);
@@ -48,7 +49,9 @@ const editor = createEditor({
   el, $, getState: () => state, locale: LOCALE,
   rerender: async () => { if (state.describe) { await editor.prepare(listKey(), state.describe); if (state.describe) render(); } },
   reload: () => openList(state.entry, { keepExtra: true, keepResults: true }), // after a save: read the list again, keeping what is on screen when that fails
+  onPending: () => copier.refresh(), // the copy box counts waiting changes, so it is drawn again with them
 });
+const copier = createCopier({ el, $, getState: () => state, editor, redraw: () => render(), locale: LOCALE });
 const listKey = () => `${state.parent?.id}|${state.entry?.id}`;
 
 function showError(msg, raw) {
@@ -94,6 +97,7 @@ async function loadParent(text, wantList = "") {
     state.parent = parent;
     state.lists = classifyLists(raw, (o) => canChangeObject(o, describes.get(o)));
     state.entry = null; state.describe = null; state.rows = []; state.token = {};
+    copier.reset(); // another record: its rows start unticked
     $("#results").hidden = true;
     drawLists();
     const want = state.lists.editable.find((l) => l.id === wantList) || state.lists.blocked.find((l) => l.id === wantList);
@@ -163,17 +167,21 @@ function render() {
   // With the name column shown there is no visible "Record" column: the name column is the first one, and a hidden row header keeps a label for screen readers.
   const nameFirst = showsNameColumn(columns, state.describe.fields), dup = sharedLabels(columns);
   $("#grid").classList.toggle("name-first", nameFirst);
-  $("#gridHead").replaceChildren(
-    el("th", { scope: "col", class: nameFirst ? "sr" : "", text: "Record" }),
-    ...columns.map((c) => el("th", { scope: "col", title: c.key }, c.label,
-      dup.has(c.label) ? el("span", { class: "sub", text: c.key }) : null, // the API name is under the label only when two columns share a label; otherwise it is the hover text
-      c.added ? el("button", { type: "button", class: "mini rm", text: "Remove", "aria-label": `Remove column ${c.label}`, onclick: () => removeColumn(c) }) : null)));
+  const tickAll = copier.tickHead(); // only while changes can be made
+  $("#grid").classList.toggle("ticks", !!tickAll);
+  const recHead = el("th", { scope: "col", class: nameFirst ? "sr" : "rec", text: "Record" });
+  const colHeads = columns.map((c, i) => el("th", { scope: "col", class: i ? "" : "c0", title: c.key }, c.label,
+    dup.has(c.label) ? el("span", { class: "sub", text: c.key }) : null, // the API name is under the label only when two columns share a label; otherwise it is the hover text
+    c.added ? el("button", { type: "button", class: "mini rm", text: "Remove", "aria-label": `Remove column ${c.label}`, onclick: () => removeColumn(c) }) : null));
+  $("#gridHead").replaceChildren(...(tickAll ? [tickAll] : []), recHead, ...colHeads);
+  stickyHeads = [tickAll, nameFirst ? colHeads[0] : recHead].filter(Boolean); // the header cells that stay at the left: the tick column and the name column
   editor.resetCells();
   const body = rows.map((r) => {
     const tr = el("tr", {}), th = el("th", { scope: "row" });
+    if (tickAll) tr.append(copier.tickCell(r));
     tr.append(th);
     editor.rowHead(th, r);
-    for (const c of columns) { const td = el("td", {}); tr.append(td); editor.cell(td, r, c); }
+    columns.forEach((c, i) => { const td = el("td", { class: i ? "" : "c0", "data-col": c.key }); tr.append(td); editor.cell(td, r, c); });
     return tr;
   });
   $("#gridBody").replaceChildren(...body);
@@ -185,6 +193,27 @@ function render() {
   $("#notesPanel").hidden = false;
   $("#results").hidden = false;
   editor.afterRender();
+  copier.draw();
+  measureSticky();
+  watchSticky();
+}
+
+// The tick column and the name column stay at the left, and the header row at the top, while the table scrolls. A cell reached with Tab
+// must not stop under them, so the table keeps their sizes as the space its scrolling leaves free (scroll-padding in the CSS).
+// They are measured, not fixed: the name column is 160 to 260px, and the tick column is there only while changes can be made.
+let stickyHeads = [];
+function measureSticky() {
+  const wrap = $("#tableWrap");
+  if (!wrap?.style) return;
+  wrap.style.setProperty("--stick-w", `${stickyHeads.reduce((sum, th) => sum + (th.offsetWidth || 0), 0)}px`);
+  wrap.style.setProperty("--thead-h", `${$("#gridHead")?.offsetHeight || 0}px`);
+}
+// The sizes change with the window and with what is in the cells: measure again when the table or one of those cells changes size.
+const stickyWatch = typeof ResizeObserver !== "undefined" ? new ResizeObserver(measureSticky) : null;
+function watchSticky() {
+  if (!stickyWatch) return;
+  stickyWatch.disconnect();
+  for (const n of [$("#grid"), ...stickyHeads]) if (n) stickyWatch.observe(n);
 }
 
 /** Takes an added column out of the table (no new read). A column with waiting changes is not removed: the person is told to undo or save them first. */
@@ -254,6 +283,10 @@ async function start() {
 }
 start().catch((e) => showError("Something went wrong while starting.", e?.message || String(e)));
 startLiveReload();
+
+// The sticky header takes more lines in a narrow window: the CSS needs its height to scroll things below it.
+const header = $("header.top");
+if (typeof ResizeObserver !== "undefined") new ResizeObserver(() => document.documentElement.style.setProperty("--head-h", `${header.offsetHeight}px`)).observe(header);
 
 // Header links to GitHub's new-issue form. Only tool, extension version and browser go in the link.
 {

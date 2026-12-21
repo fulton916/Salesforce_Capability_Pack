@@ -22,8 +22,8 @@ import {
 const key15 = (id) => String(id).slice(0, 15);
 const textOf = (v) => (Array.isArray(v) ? v.join(";") : v === null || v === undefined ? "" : String(v));
 
-/** `deps`: { el, $, getState() -> {api, token, object, describe, columns, rows, byId, names}, rerender(), reload() -> promise (reads the list again, true when it was read), locale, timeZone }. */
-export function createEditor({ el, $, getState, rerender, reload, locale, timeZone = browserZone() }) {
+/** `deps`: { el, $, getState() -> {api, token, object, describe, columns, rows, byId, names}, rerender(), reload() -> promise (reads the list again, true when it was read), onPending() (the waiting changes were drawn again), locale, timeZone }. */
+export function createEditor({ el, $, getState, rerender, reload, onPending = () => {}, locale, timeZone = browserZone() }) {
   let allowed = false, objectCheck = { ok: false }, fields = [], byName = new Map(), listKey = "";
   const pending = new Map(); // row Id -> Map(field API name -> {name, label, type, value, display, stored, note, input})
   const refused = new Map(); // row Id -> {general: [sentences], byField: Map(field -> [sentences])}
@@ -36,12 +36,20 @@ export function createEditor({ el, $, getState, rerender, reload, locale, timeZo
   const usable = (n) => !!n && n.isConnected && !n.disabled && !n.inert && !n.closest("[inert]") && n.checkVisibility?.() !== false;
   const focusIf = (n) => { if (!usable(n)) return false; n.focus(); return document.activeElement === n; };
   const lost = () => { const a = document.activeElement; return !a || a === document.body || !usable(a); };
-  const toStatus = () => focusIf($("#editStatus"));
+  /** Focus on the status box, and its first sentence in view below the sticky header (the CSS keeps the header's room free when scrolling).
+   *  focus() alone does not scroll for a box that is inside the window but behind the header; a tall box is shown from its start. */
+  const toStatus = () => {
+    const box = $("#editStatus");
+    if (!usable(box)) return false;
+    box.focus({ preventScroll: true });
+    box.scrollIntoView?.({ block: box.offsetHeight > globalThis.innerHeight / 2 ? "start" : "nearest" });
+    return document.activeElement === box;
+  };
   const cellKey = (rowId, name) => `${rowId}|${name}`;
   const rowPending = (id) => pending.get(id);
   const colOf = (name) => getState().columns.find((c) => c.key === name);
   const labelOfRow = (id) => { const s = getState(), r = s.byId.get(id); return r ? rowLabel(r, s.columns, fields) : id; };
-  const cellValue = (x) => { const s = getState(), col = colOf(x.field); return col ? cellText(col, { [col.key]: x.old }, { locale, timeZone, names: s.names }) : null; };
+  const cellValue = (x, row) => { const s = getState(), col = colOf(x.field); return col ? cellText(col, { ...row, [col.key]: x.old }, { locale, timeZone, names: s.names }) : null; }; // `row`: the old state code is named by the row's country
 
   // ---------- the switch and the object ----------
   async function readSwitch() { const t = ++switchSeq, v = await readAllowChanges(); if (t === switchSeq) allowed = v; } // an older answer never replaces a newer one
@@ -159,7 +167,7 @@ export function createEditor({ el, $, getState, rerender, reload, locale, timeZo
     pending.clear(); refused.clear(); leftOut.clear(); touch(); closeEditor(); paintAll(); renderPending(); updateWarnings(); say(`All ${n} waiting changes were discarded.`);
     status = []; showStatus();
   }
-  const lock = (on) => { saving = on; if (open) { open.node.inert = on; open.node.classList.toggle("locked", on); } paintAll(); renderPending(); if (on) say("A save is running."); };
+  const lock = (on) => { saving = on; if (open) { open.node.inert = on; open.node.classList.toggle("locked", on); } paintAll(); renderPending(); if (on) say("A save is running."); }; // renderPending also tells the copy box
 
   // ---------- reading values for the inputs ----------
   function picklistUi(rt, name) {
@@ -330,7 +338,27 @@ export function createEditor({ el, $, getState, rerender, reload, locale, timeZo
       items.push(el("li", { "data-cell": cellKey(rowId, p.name) }, el("span", { text: `${labelOfRow(rowId)} · ${p.label}: ${co} → ${cn}${p.stored ? ` (${p.stored})` : ""}${p.note ? ` ${p.note}` : ""}` }), undo));
     }
     $("#pendingList").replaceChildren(...items);
+    onPending();
   }
+  /** Waiting changes made by "Copy from the parent": [{rowId, name, entry}] or [{rowId, name, drop: true}]. Nothing is sent: they are
+   *  ordinary waiting changes, with their Undo, Discard all and Review. False (and nothing done) while a save or a review is running. */
+  function applyCopy(changes, sentences) {
+    if (saving || reviewing || !active()) return false;
+    closeEditor();
+    for (const c of changes) {
+      const m = pending.get(c.rowId) || new Map();
+      if (c.drop) m.delete(c.name); else m.set(c.name, c.entry);
+      if (m.size) pending.set(c.rowId, m); else pending.delete(c.rowId);
+      refused.get(c.rowId)?.byField.delete(c.name);
+    }
+    const unused = reviewOpen;
+    touch();
+    status = [...(unused ? [ALTERED_NOTE] : []), ...sentences];
+    say(sentences[0]);
+    return true;
+  }
+  const pendingOf = (rowId, name) => pending.get(rowId)?.get(name);
+  const busy = () => saving || reviewing;
   async function updateWarnings() {
     const token = ++warnToken, s = getState();
     const lines = [];
@@ -410,7 +438,8 @@ export function createEditor({ el, $, getState, rerender, reload, locale, timeZo
     const sent = sentFromPlan(snapshot, plan);
     const shown = new Map(); // "field|new value" -> what a person recognises (a picklist's label, a lookup's name)
     for (const m of snapshot.values()) for (const p of m.values()) shown.set(`${p.name}|${textOf(p.value)}`, p.display);
-    const describeValue = (x, side) => { if (side === "new") return shown.get(`${x.field}|${x.newText}`); const t = cellValue(x); return t && !t.empty ? t.text : undefined; };
+    const rowOf = new Map(plan.rows.flatMap((r) => r.fields.map((f) => [f, s.byId.get(r.id)])));
+    const describeValue = (x, side) => { if (side === "new") return shown.get(`${x.field}|${x.newText}`); const t = cellValue(x, rowOf.get(x)); return t && !t.empty ? t.text : undefined; };
     const panel = await mountChangePanel($("#changePanel"), plan, { describeValue, fieldLabel: (n) => colOf(n)?.label, onPress: () => lock(true), onAbort: aborted, onDone: (result) => { reviewOpen = false; finished(s, snapshot, sent, result).catch((e) => failedAfter(e)); } });
     if (stale() || my !== rev) { panel.destroy(); if (stale()) dropped(); else altered(); return; }
     mounted = panel; reviewOpen = true;
@@ -518,5 +547,5 @@ export function createEditor({ el, $, getState, rerender, reload, locale, timeZo
   const pendingInColumn = (name) => [...pending.values()].some((m) => m.has(name));
   /** Says a sentence in the status box and moves focus to it. */
   const tell = (text) => { status = [text]; showStatus(); toStatus(); };
-  return { pendingInColumn, tell, init, prepare, resetCells: () => { cellUi.clear(); rowUi.clear(); }, cell, rowHead, afterRender, guard, isActive: active, pendingCount: () => pendingCounts(pending).cells, closeEditor };
+  return { applyCopy, pendingOf, busy, pendingInColumn, tell, toStatus, init, prepare, resetCells: () => { cellUi.clear(); rowUi.clear(); }, cell, rowHead, afterRender, guard, isActive: active, pendingCount: () => pendingCounts(pending).cells, closeEditor };
 }

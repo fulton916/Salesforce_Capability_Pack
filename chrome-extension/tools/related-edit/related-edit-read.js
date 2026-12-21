@@ -86,9 +86,40 @@ export async function readCount(api, args) {
   try { const n = await api.count(buildCountQuery(args)); return Number.isInteger(n) ? n : null; } catch { return null; }
 }
 
-/** The edited rows as Salesforce has them now (for the check before a preview): Map(first 15 characters of the Id -> record). Reads in chunks of 100 Ids.
+/** The parent record's values that a copy would take (one query). Throws PlainError when Salesforce cannot answer or gives no record. */
+export async function readParentValues(api, object, id, names) {
+  const select = [...new Set(["Id", ...names])];
+  if (!safeName(object) || object.includes(".") || !looksLikeId(id) || !select.every((n) => safeName(n) && !n.includes("."))) throw new PlainError("A name or Id is not plain.");
+  let records;
+  try { ({ records } = await api.query(`SELECT ${select.join(", ")} FROM ${object} WHERE Id = ${soqlString(id)} LIMIT 1`)); } catch (e) {
+    if (stop(e)) throw e;
+    throw new PlainError("Salesforce could not read this record's values, so nothing can be copied from it.", e.message);
+  }
+  if (!records[0]) throw new PlainError("Salesforce gave no record to copy from (it may be deleted, or you can no longer see it), so nothing can be copied.");
+  return records[0];
+}
+
+/** What matters about an owner before copying it: {name, active (a user), queueOk (a queue: may it own records of `childObject`)}.
+ *  Each is null when it could not be read, never guessed. Throws only for an expired login or a lost connection. */
+export async function readOwner(api, ownerId, childObject) {
+  const out = { name: null, active: null, queueOk: null };
+  if (!looksLikeId(ownerId) || !NAME_RE.test(childObject)) return out;
+  const one = async (soql) => { try { return (await api.query(soql)).records; } catch (e) { if (stop(e)) throw e; return null; } };
+  if (ownerId.startsWith("00G")) {
+    out.name = (await one(`SELECT Id, Name FROM Group WHERE Id = ${soqlString(ownerId)} LIMIT 1`))?.[0]?.Name ?? null;
+    const may = await one(`SELECT Id FROM QueueSobject WHERE QueueId = ${soqlString(ownerId)} AND SobjectType = ${soqlString(childObject)} LIMIT 1`);
+    out.queueOk = may ? may.length > 0 : null;
+  } else {
+    const u = (await one(`SELECT Id, Name, IsActive FROM User WHERE Id = ${soqlString(ownerId)} LIMIT 1`))?.[0];
+    out.name = u?.Name ?? null;
+    out.active = typeof u?.IsActive === "boolean" ? u.IsActive : null;
+  }
+  return out;
+}
+
+/** The edited rows as Salesforce has them now (for the check before a preview, and before a copy): Map(first 15 characters of the Id -> record). Reads in chunks of 100 Ids.
  *  `names`: the fields to read (plain API names only). Throws PlainError when Salesforce cannot answer, so the caller never goes on without the check. */
-export async function readEditedRows(api, object, ids, names) {
+export async function readEditedRows(api, object, ids, names, failed = "Salesforce could not say whether these rows were changed since this page read them, so nothing was reviewed.") {
   if (!safeName(object) || object.includes(".")) throw new PlainError("The object name is not a plain API name.");
   const select = [...new Set(names)];
   if (!select.length || !select.every((n) => safeName(n) && !n.includes("."))) throw new PlainError("A field name is not a plain API name.");
@@ -100,7 +131,7 @@ export async function readEditedRows(api, object, ids, names) {
       for (const r of records) out.set(String(r.Id).slice(0, 15), r);
     } catch (e) {
       if (stop(e)) throw e;
-      throw new PlainError("Salesforce could not say whether these rows were changed since this page read them, so nothing was reviewed.", e.message);
+      throw new PlainError(failed, e.message);
     }
   }
   return out;
