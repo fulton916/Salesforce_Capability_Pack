@@ -27,9 +27,12 @@ export function pickableObjects(sobjects) {
 
 export { readFlowList, versionsToRead, readFlowVersion, readVersions, whyUnreadable } from "../../shared/flows-read.js";
 
+const isActivity = (o) => String(o).toLowerCase() === "activity";
+
 /** Turn what a Setup address held (API names or Ids) into API names, using the org. Reads: Tooling CustomObject and CustomField
- *  by Id, then the org's own list of names to settle the suffix. Returns {object, field, notes}; a part that cannot be
- *  turned into a name comes back "". */
+ *  by Id, then the org's own list of names to settle the suffix. The object "Activity" (it has no describe) becomes Task, or
+ *  Event when only Event has the field (#328); a field on neither, or no field, gives Task and "". Returns {object, field,
+ *  notes}; a part that cannot be turned into a name comes back "". */
 export async function resolveContext(api, { object = "", field = "" } = {}) {
   const notes = [];
   let obj = object;
@@ -53,12 +56,26 @@ export async function resolveContext(api, { object = "", field = "" } = {}) {
       const names = r ? (await api.describeGlobal()).sobjects.map((s) => s.name) : [];
       obj = r ? pickByDeveloperName(names, r.NamespacePrefix || "", r.DeveloperName) : "";
     }
-    if (parts && obj) {
+    if (isActivity(obj)) {
+      // Salesforce files custom activity fields under "Activity", which cannot be described (404): use Task, or Event when only Event has the field (#328).
+      const asked = fld.toLowerCase();
+      const want = parts ? (names) => pickByDeveloperName(names, parts.ns, parts.dev)
+        : fld ? (names) => names.find((n) => n.toLowerCase() === asked) || "" : null;
+      obj = "Task";
+      fld = "";
+      if (want) {
+        for (const o of ["Task", "Event"]) {
+          const found = want((await api.describe(o)).fields.map((f) => f.name));
+          if (found) { obj = o; fld = found; break; }
+        }
+      }
+    } else if (parts && obj) {
       const d = await api.describe(obj);
       fld = pickByDeveloperName(d.fields.map((f) => f.name), parts.ns, parts.dev);
     }
   } catch (e) {
     notes.push(`Could not turn the address of this Setup page into names (${e.message}).`);
+    if (isActivity(obj)) obj = "Task";
     if (isObjectId(obj)) obj = "";
     if (isFieldId(fld)) fld = "";
   }

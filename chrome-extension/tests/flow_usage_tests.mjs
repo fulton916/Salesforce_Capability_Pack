@@ -526,6 +526,56 @@ export async function run(test) {
     assert.equal(bad.notes.length, 1);
   });
 
+  await test("flow reads: the object Activity becomes Task, or Event when only Event has the field (#328)", async () => {
+    const F1 = "00N000000000001AAA";
+    const fieldRow = (dev, ns = null) => [{ DeveloperName: dev, NamespacePrefix: ns, TableEnumOrId: "Activity" }];
+    const mk = (row, task, event, log = []) => {
+      const api = fakeApi(row ? [[/FROM CustomField WHERE Id = '00N000000000001AAA'/, () => row]] : [], log);
+      api.describe = async (o) => {
+        log.push({ described: o });
+        if (o === "Task") { if (task === "fail") throw new Error("boom"); return { fields: task.map((name) => ({ name })) }; }
+        if (o === "Event") return { fields: event.map((name) => ({ name })) };
+        throw new Error(`404 ${o}`);
+      };
+      return api;
+    };
+    const described = (log) => log.filter((c) => c.described).map((c) => c.described);
+    // Id with object Activity, and Id with an empty object (TableEnumOrId is Activity): Task has it, Event is not asked
+    let log = [];
+    assert.deepEqual(await resolveContext(mk(fieldRow("Rank"), ["Subject", "Rank__c"], ["Rank__c"], log), { object: "Activity", field: F1 }), { object: "Task", field: "Rank__c", notes: [] });
+    assert.deepEqual(described(log), ["Task"]);
+    log = [];
+    assert.deepEqual(await resolveContext(mk(fieldRow("Rank"), ["Rank__c"], [], log), { object: "", field: F1 }), { object: "Task", field: "Rank__c", notes: [] });
+    // only on Event
+    log = [];
+    assert.deepEqual(await resolveContext(mk(fieldRow("Venue"), ["Subject"], ["Venue__c"], log), { object: "ACTIVITY", field: F1 }), { object: "Event", field: "Venue__c", notes: [] });
+    assert.deepEqual(described(log), ["Task", "Event"]);
+    // namespaced field
+    assert.deepEqual(await resolveContext(mk(fieldRow("Rank", "acme"), ["acme__Rank__c", "Rank__c"], []), { object: "Activity", field: F1 }), { object: "Task", field: "acme__Rank__c", notes: [] });
+    // API name in the wrong case: the describe's spelling comes back
+    assert.deepEqual(await resolveContext(mk(null, ["Subject"], ["Venue__c"]), { object: "activity", field: "venue__C" }), { object: "Event", field: "Venue__c", notes: [] });
+    assert.deepEqual(await resolveContext(mk(null, ["Subject"], []), { object: "Activity", field: "SUBJECT" }), { object: "Task", field: "Subject", notes: [] });
+    // on neither: Task, no field, no note
+    assert.deepEqual(await resolveContext(mk(fieldRow("Hidden"), ["Subject"], ["Subject"]), { object: "Activity", field: F1 }), { object: "Task", field: "", notes: [] });
+    assert.deepEqual(await resolveContext(mk(null, ["Subject"], []), { object: "Activity", field: "Nope__c" }), { object: "Task", field: "", notes: [] });
+    // no field: nothing described
+    log = [];
+    assert.deepEqual(await resolveContext(mk(null, [], [], log), { object: "Activity", field: "" }), { object: "Task", field: "", notes: [] });
+    assert.deepEqual(described(log), []);
+    // a failing describe: one note, no throw, never Activity or an Id
+    const bad = await resolveContext(mk(fieldRow("Rank"), "fail", []), { object: "Activity", field: F1 });
+    assert.deepEqual([bad.object, bad.field, bad.notes.length], ["Task", "", 1]);
+    // Activity itself is never described
+    log = [];
+    await resolveContext(mk(fieldRow("Venue"), ["Subject"], ["Venue__c"], log), { object: "Activity", field: F1 });
+    assert.ok(!described(log).includes("Activity"));
+    // a real Setup address, through the page address and back
+    const ctx = contextFromParams(new URLSearchParams(contextQuery(parseUrlContext(
+      `https://acme.lightning.force.com/lightning/setup/ObjectManager/Activity/FieldsAndRelationships/${F1}/view`))));
+    assert.deepEqual(ctx, { object: "Activity", field: F1 });
+    assert.deepEqual(await resolveContext(mk(fieldRow("Venue"), ["Subject"], ["Venue__c"]), ctx), { object: "Event", field: "Venue__c", notes: [] });
+  });
+
   // ---------- the demo sample ----------
 
   await test("flow sample: sure hits, possible hits and flows we cannot look inside, found by the same code the page uses", async () => {

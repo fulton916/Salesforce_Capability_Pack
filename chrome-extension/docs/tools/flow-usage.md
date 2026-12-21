@@ -79,7 +79,8 @@ Account records"). Links `shared/pack.css` and adds `flow-usage.css`.
   (`MktCloud__Name-1`), becomes `versionId: null`), `readFlowVersion` (Tooling `SELECT Id, Metadata FROM Flow WHERE Id = '301...'`,
   one row per call, or Salesforce returns no Metadata), `readVersions` (5 in flight, progress callback, one failure never
   stops the rest, a version already in the cache is not read again), `whyUnreadable`, `resolveContext` (Tooling
-  `CustomField` / `CustomObject` by Id).
+  `CustomField` / `CustomObject` by Id; the object "Activity", which cannot be described, becomes Task, or Event when only
+  Event has the field, and Task with no field when neither has it, #328).
 - `shared/urlcontext.js` — pure: `parseUrlContext(url)` (Setup field and object pages, `/lightning/r/...`,
   `/lightning/o/...`), `contextQuery`, `contextFromParams` (keeps API names and 00N / 01I Ids, drops anything else), `pickByDeveloperName`. `menu.js` passes only `object` and
   `field`, never the address.
