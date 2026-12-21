@@ -1470,7 +1470,7 @@ Settings has a switch, **Allow changes to Salesforce**. It is off. While it is o
 
 ## Report a bug or suggest an improvement
 
-The popup ends with a small footer line, "Report a bug · Suggest an improvement · Settings · v0.16.0", and every tool page has the same two links at the top right. They open a new tab on GitHub with a short form already started: which
+The popup ends with a small footer line, "Report a bug · Suggest an improvement · v0.16.0", and every tool page has the same two links at the top right. They open a new tab on GitHub with a short form already started: which
 tool, the extension version and your browser (for example "Chrome 131"). You read it, add what
 happened, and press Submit yourself.
 
@@ -1651,7 +1651,7 @@ Each tool has its own folder under `tools/`: `<tool>.html/.js/.css` is the page,
 | `tools/audit-trail/audit-trail-read.js` | The query text and the reader (the whole period, six pages at a time handed over in order, retries, Stop and Keep searching, the limit, plain errors). GET only |
 | `shared/urlcontext.js` | Turns a Salesforce page address into an object and field. Pure |
 | `shared/sfread.js` | `readOrg`: the org name and edition shown in each page's header |
-| `shared/org-write.js` | The only code that sends a change to an org: previews, the typed confirmation, the two fixed requests (update and create), the object allow list. Used by no tool yet |
+| `shared/org-write.js` | The only code that sends a change to an org: previews, the typed confirmation, the two fixed requests (update and create), the object allow list. Used by the tools that can change something (`record-fields`, `related-edit`, `import-records`, `login-check`, `eac`), through `change-panel.js` |
 | `shared/change-panel.js`, `shared/change-panel.css` | The panel every tool uses to show a planned change and save it: preview, confirmation boxes, progress, results, two downloads. Draws one sentence and no button while the switch is off |
 | `shared/csv.js` | `toCsv`: CSV with a BOM, formula-guarded (a plain negative number is not guarded); `csvGuards`: the rule. Pure |
 | `shared/pack.css` | The stylesheet every page loads first |
