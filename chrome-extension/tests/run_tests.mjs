@@ -76,6 +76,7 @@ const TEST_FILES = [
   "record_fields_longtext_tests.mjs",
   "related_edit_tests.mjs",
   "owner_change_tests.mjs",
+  "merge_check_tests.mjs",
   "who_has_tests.mjs",
   "audit_trail_tests.mjs",
   "what_broke_tests.mjs",

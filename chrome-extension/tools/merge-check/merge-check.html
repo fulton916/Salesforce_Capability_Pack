@@ -1,0 +1,116 @@
+<!doctype html>
+<!-- Copyright (c) 2026 Sean R Fulton. All rights reserved. No permission is granted to use, copy, modify,
+     or distribute this software without written permission. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>What happens if I merge these accounts?</title>
+<link rel="stylesheet" href="../../shared/pack.css">
+<link rel="stylesheet" href="merge-check.css">
+</head>
+<body>
+<header class="top">
+  <h1>What happens if I merge these accounts?</h1>
+  <div class="org" id="org">Not connected</div>
+  <div class="feedback-links" id="feedback" aria-label="Feedback"></div>
+</header>
+
+<main>
+  <section class="panel" id="panelAccounts">
+    <h2 class="step">1. Choose the accounts</h2>
+    <p class="hint org-only">Before you merge duplicate accounts, see what you will lose and whether Salesforce will allow it.</p>
+    <details class="demo-try" id="demoHints" hidden><summary id="demoHintTitle">Things to try in this demo</summary><ul class="demo-hints" id="demoHintList"></ul></details>
+    <div class="fields org-only">
+      <div class="field">
+        <label class="pick-label" for="account1">Account 1</label>
+        <input type="text" id="account1" autocomplete="off" spellcheck="false" placeholder="Id or link of an account" aria-describedby="problem1">
+        <p class="field-problem" id="problem1" role="alert" hidden></p>
+      </div>
+      <div class="field">
+        <label class="pick-label" for="account2">Account 2</label>
+        <input type="text" id="account2" autocomplete="off" spellcheck="false" placeholder="Id or link of an account" aria-describedby="problem2">
+        <p class="field-problem" id="problem2" role="alert" hidden></p>
+      </div>
+      <div class="field">
+        <label class="pick-label" for="account3">Account 3 (optional)</label>
+        <input type="text" id="account3" autocomplete="off" spellcheck="false" placeholder="Id or link of an account" aria-describedby="problem3">
+        <p class="field-problem" id="problem3" role="alert" hidden></p>
+      </div>
+    </div>
+    <div class="actions org-only">
+      <button id="show" class="primary" disabled>Show what happens</button>
+      <button id="stop" hidden>Stop</button>
+      <span id="progress" role="status"></span>
+    </div>
+    <div id="error" class="error" role="alert" hidden></div>
+  </section>
+
+  <div id="results" hidden>
+    <section class="panel">
+      <fieldset id="keepSet"><legend>Which account will you keep?</legend><div id="keepList"></div></fieldset>
+    </section>
+
+    <section class="panel hero" id="hero">
+      <p class="headline" id="headline" role="status"></p>
+      <div class="resultactions">
+        <button id="copy">Copy for a ticket</button>
+        <button id="csv">Download CSV</button>
+        <span id="copied" role="status"></span>
+        <span class="hint" id="readAt"></span>
+      </div>
+      <div id="copyFallback" hidden>
+        <p class="hint">Your browser did not allow copying. Select all and copy it yourself.</p>
+        <textarea id="copyText" rows="10" readonly spellcheck="false" aria-label="Text to copy"></textarea>
+      </div>
+    </section>
+
+    <section class="panel refused" id="refusedPanel" hidden>
+      <h2>Salesforce will refuse this merge</h2>
+      <ul id="refusedList"></ul>
+    </section>
+
+    <section class="panel" id="checkPanel">
+      <h2>Check before you merge</h2>
+      <ul class="plain" id="checkList"></ul>
+    </section>
+
+    <section class="panel" id="fieldsPanel">
+      <h2>Fields that differ</h2>
+      <p class="hint">The kept account keeps its own value for every field, also when it is empty. A duplicate's value is lost unless you pick it on the merge screen or put it on the kept account first.</p>
+      <div class="toolbar">
+        <div class="seg" role="group" aria-label="Which fields">
+          <button type="button" id="onlyLost" aria-pressed="true">Only values that would be lost</button>
+          <button type="button" id="allDiffer" aria-pressed="false">All fields that differ</button>
+        </div>
+        <input type="search" id="filter" aria-label="Filter by field label or API name" placeholder="Filter by field label or API name">
+      </div>
+      <p class="hint" id="layoutExplain" hidden></p>
+      <div class="tablewrap" id="fieldTable"></div>
+      <p id="createdLine"></p>
+      <div id="fieldExtra"></div>
+    </section>
+
+    <section class="panel" id="relatedPanel">
+      <h2>Related records</h2>
+      <div id="relatedList"></div>
+    </section>
+
+    <section class="panel" id="notCheckedPanel">
+      <h2>What this did not check</h2>
+      <ul id="gapList"></ul>
+      <ul id="notChecked"></ul>
+      <details id="skipped"><summary id="skippedTitle"></summary><ul id="skippedList"></ul></details>
+    </section>
+
+    <details class="panel notes" id="notesPanel" hidden>
+      <summary>Technical details</summary>
+      <div id="tech"></div>
+    </details>
+  </div>
+
+  <p class="footer" id="footer">Read-only: nothing in Salesforce is changed.</p>
+</main>
+<script type="module" src="merge-check.js"></script>
+</body>
+</html>

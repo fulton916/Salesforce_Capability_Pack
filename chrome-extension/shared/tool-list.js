@@ -172,6 +172,17 @@ export const TOOLS = [
     noRecordDescription: "Open an account first, or paste its Id on the page.",
   },
   {
+    id: "merge-check",
+    page: "tools/merge-check/merge-check.html",
+    title: "What happens if I merge these accounts?",
+    section: "setup",
+    description: "Before merging duplicate accounts: see what is lost, moved or refused.",
+    keywords: "merge duplicate accounts dedupe combine",
+    // Starts from the account open in this tab, which becomes the first of the accounts (Ids or addresses can also be pasted there).
+    needsRecord: true,
+    noRecordDescription: "Open an account first, or paste the Ids on the page.",
+  },
+  {
     id: "flow-usage",
     page: "tools/flow-usage/flow-usage.html",
     title: "Where is it used?",
