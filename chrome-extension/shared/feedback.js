@@ -17,6 +17,7 @@ export const FEEDBACK_TOOLS = {
   eac: "Einstein Activity Capture (email and calendar) (extension)",
   broke: "What broke since yesterday? (extension)",
   hierarchy: "Territory & role hierarchy (extension)",
+  "territory-check": "Why is this account in this territory, or not? (extension)",
   record: "Why can a user see this record? (extension)",
   fields: "All fields of this record (extension)",
   relatededit: "Edit a related list (extension)",

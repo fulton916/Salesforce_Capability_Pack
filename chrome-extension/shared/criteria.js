@@ -2,8 +2,8 @@
 // or distribute this software without written permission.
 
 // Criteria of a rule (field, operation, value, with an optional boolean filter) checked against ONE record's own values, in plain
-// words. Pure: no browser, no network. Shared by the record access page (sharing rule criteria) and the case routing page
-// (case assignment rule entries). The answer is three-valued: "yes", "no" (only when certain) or "maybe"; anything that cannot be
+// words. Pure: no browser, no network. Shared by the record access page (sharing rule criteria), the case routing page
+// (case assignment rule entries) and the territory check page (territory assignment rule lines). The answer is three-valued: "yes", "no" (only when certain) or "maybe"; anything that cannot be
 // worked out is "maybe", never a guess.
 //
 // Salesforce writes a picklist by its LABEL and a record type by its NAME in a rule, while the record holds the API value and the Id,
@@ -13,8 +13,17 @@
 // lessThan and greaterThan, never "maybe" (seen live: Salesforce sharing rules do not share a record whose number is blank). lessOrEqual and
 // greaterOrEqual on a blank stay "maybe" (not verified), and so do dates and text. The record access page turns it on for sharing and guest
 // rules; the case routing page does not pass it, so its answers are exactly what they were.
+//
+// The options below are also off unless the caller turns them on. Only the territory check page does (measured for territory assignment
+// rules, see docs/tools/territory-check.md); the record access and case routing pages pass none of them.
+//   `blankOrderIsNo`: a blank number, date or date-time gives "no" for lessThan, greaterThan, lessOrEqual and greaterOrEqual.
+//   `blankDateIsNo`: a blank date or date-time gives "no" for every operator with a written value, notEqual included.
+//   `emptyLimitIsNo`: lessThan on a number field with an empty rule value gives "no".
+//   `numberList`: a comma list in a number ordering means any of its numbers ("1,000" is more than 1 or more than 000).
+//   `textOrder`: text and picklist values are ordered as text, ignoring case (see `orderText`); uncertain where punctuation or spaces matter.
+//   `dateTimes`: date-times are compared as moments ("2026-01-01 08:00:00" is UTC).
 
-const OP_WORDS = {
+export const OP_WORDS = {
   equals: "equals", notEqual: "does not equal", lessThan: "is less than", greaterThan: "is greater than", lessOrEqual: "is at most", greaterOrEqual: "is at least",
   contains: "contains", notContain: "does not contain", startsWith: "starts with", includes: "includes", excludes: "excludes", within: "is within",
 };
@@ -25,6 +34,29 @@ const sameId = (a, b) => looksId(a) && looksId(b) && a.slice(0, 15) === b.slice(
 const STRINGY = new Set(["string", "textarea", "email", "phone", "url", "combobox"]);
 const NUMERIC = new Set(["int", "double", "currency", "percent", "long"]);
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
+const DATEY = new Set(["date", "datetime"]);
+const MOMENT = /^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}:\d{2})(\.\d+)?(Z|\+00:?00)?$/;
+const moment = (s) => { const m = MOMENT.exec(s); return m ? Date.parse(`${m[1]}T${m[2]}${m[3] || ""}Z`) : NaN; };
+const PLAIN = /^[a-z0-9]*$/;
+
+/** Order of two texts, ignoring case: -1, 0, 1, or null when it is not certain. A blank sorts first, digits before letters, and a shorter text
+ *  before a longer one that starts with it. Punctuation and spaces are not compared plainly by Salesforce, so null when the first difference is
+ *  not between two plain letters or digits, or another character comes before it. */
+function orderText(left, right) {
+  const a = left.toLowerCase();
+  const b = right.toLowerCase();
+  if (b === "") return null;
+  if (a === b) return 0;
+  if (a === "") return /[a-z0-9]/.test(b) ? -1 : null;
+  let i = 0;
+  while (i < a.length && i < b.length && a[i] === b[i]) i++;
+  if (!PLAIN.test(a.slice(0, i))) return null;
+  if (i === a.length) return PLAIN.test(b[i]) ? -1 : null;
+  if (i === b.length) return PLAIN.test(a[i]) ? 1 : null;
+  return PLAIN.test(a[i]) && PLAIN.test(b[i]) ? (a[i] < b[i] ? -1 : 1) : null;
+}
+
+const ordered = (op, a, b) => ((op === "lessThan" ? a < b : op === "greaterThan" ? a > b : op === "lessOrEqual" ? a <= b : a >= b) ? "yes" : "no");
 
 /** What the page knows about one field of the object (from describe): {field: {name, label, type, picklist: [{value, label}]}|null, recordTypes: [{id, name, developerName}]|null}. */
 function fieldMeta(name, desc) {
@@ -81,6 +113,17 @@ function evalTerm(op, recordValue, ruleValue, meta, opts = {}) {
   const rv = recordValue === null ? "" : String(recordValue).trim();
   const wanted = String(ruleValue).split(",").map((v) => v.trim());
   const lc = (s) => s.toLowerCase();
+  const type = meta.field?.type;
+  if (opts.blankDateIsNo && rv === "" && DATEY.has(type) && String(ruleValue).trim() !== "") return "no";
+  if (opts.dateTimes && type === "datetime" && rv !== "" && ["equals", "notEqual", "lessThan", "greaterThan", "lessOrEqual", "greaterOrEqual"].includes(op)) {
+    if (wanted.length === 1 && wanted[0] === "") return op === "equals" ? "no" : op === "notEqual" ? "yes" : "maybe";
+    const a = moment(rv);
+    const bs = wanted.map(moment);
+    if (Number.isNaN(a) || bs.some(Number.isNaN)) return "maybe";
+    if (op === "equals") return bs.includes(a) ? "yes" : "no";
+    if (op === "notEqual") return bs.includes(a) ? "no" : "yes";
+    return bs.length === 1 ? ordered(op, a, bs[0]) : "maybe";
+  }
   const multi = meta.field?.type === "multipicklist";
   const have = multi || op === "includes" || op === "excludes" ? rv.split(";").map((v) => v.trim()).filter(Boolean) : [rv];
   // does the record equal one of the written values (a multi-select: does it hold one of them)
@@ -116,11 +159,20 @@ function evalTerm(op, recordValue, ruleValue, meta, opts = {}) {
     case "lessThan": case "greaterThan": case "lessOrEqual": case "greaterOrEqual": {
       const w = String(ruleValue).trim();
       if (opts.blankNumberIsNo && rv === "" && (op === "lessThan" || op === "greaterThan") && meta.field && NUMERIC.has(meta.field.type)) return "no";
+      if (opts.blankOrderIsNo && rv === "" && (NUMERIC.has(type) || DATEY.has(type))) return "no";
+      if (opts.emptyLimitIsNo && op === "lessThan" && w === "" && NUMERIC.has(type)) return "no";
+      if (opts.numberList && NUMERIC.has(type) && wanted.length > 1) {
+        return isNum(rv) && wanted.every(isNum) ? anyOf(wanted.map((x) => ordered(op, Number(rv), Number(x)))) : "maybe";
+      }
+      if (opts.textOrder && (STRINGY.has(type) || type === "picklist")) {
+        const c = wanted.length === 1 ? orderText(rv, w) : null;
+        return c === null ? "maybe" : ordered(op, c, 0);
+      }
       let a, b;
       if (isNum(rv) && isNum(w) && (!meta.field || NUMERIC.has(meta.field.type))) { a = Number(rv); b = Number(w); }
       else if (meta.field?.type === "date" && ISO_DATE.test(rv) && ISO_DATE.test(w)) { a = rv; b = w; }
       else return "maybe"; // other dates and text are not compared
-      return (op === "lessThan" ? a < b : op === "greaterThan" ? a > b : op === "lessOrEqual" ? a <= b : a >= b) ? "yes" : "no";
+      return ordered(op, a, b);
     }
     default: return "maybe";
   }
@@ -152,7 +204,7 @@ function combine(results, filter) {
 
 /** Does the record's own data meet the criteria of this rule? `values` = {Field: value} as read (a field that was not read is absent).
  *  `desc` = the object's describe facts ({fields: {lowercase name: {label, type, picklist}}, recordTypes}), or nothing when it could not be read.
- *  `opts.blankNumberIsNo` (see the header) is off unless the caller turns it on. {state: yes|no|maybe, words, detail}. */
+ *  Every option in `opts` (see the header) is off unless the caller turns it on. {state: yes|no|maybe, words, detail}. */
 export function checkCriteria(rule, values, desc, opts = {}) {
   const terms = rule.criteria || [];
   const word = (c) => `${fieldLabelOf(c.field, desc)} ${OP_WORDS[c.op] || c.op} ${c.value === "" ? "(empty)" : c.value}`;

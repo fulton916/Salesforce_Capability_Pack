@@ -3,7 +3,7 @@
 (Formerly the `sf-psg-compare` folder. Saved group files still use the schema ids `sf-psg-snapshot/1`, `/2` and `/3`.)
 
 A Chrome extension with tools that only read your org by default: **Compare profiles, permission sets or groups**, **User access summary and
-comparison**, **What broke since yesterday?**, **Einstein Activity Capture (email and calendar)**, **Territory & role hierarchy**, **Why can a user see this record?**, **All fields of this record**, **Edit a related list**, **What happens if I change this account's owner?**, **Where is it used?**, **Field list for Excel**,
+comparison**, **What broke since yesterday?**, **Einstein Activity Capture (email and calendar)**, **Territory & role hierarchy**, **Why is this account in this territory, or not?**, **Why can a user see this record?**, **All fields of this record**, **Edit a related list**, **What happens if I change this account's owner?**, **Where is it used?**, **Field list for Excel**,
 **Page details for a ticket**, **Why did this fail?**, **Where does a user get this permission?**, **Why can't this user see this field?**, **Who has this permission?**, **Why can't this user log in?**, **What breaks if this person leaves?**, **Will this email be delivered?** and
 **Search the Setup Audit Trail**, **Why does this case have this owner?** and **Did everything reach production?**. The developer tools, **Run a query (SOQL)**, **Import or update records**, **What changed recently, with package.xml**, **Check a flow for common problems** and **Compare one flow, class or rule between two orgs**, are off until you turn on "Show developer tools in the menu" in Settings.
 
@@ -27,6 +27,10 @@ User access summary and comparison:
 Territory & role hierarchy:
 - What does the whole territory or role tree look like, and what is under this one branch?
 - Can I get a branch into Excel?
+
+Why is this account in this territory, or not?:
+- Why is this account in this territory: which rule matched, or was it added by hand?
+- Why is it not in that one: which rule line failed, and what is the account's value there?
 
 Why can a user see this record?:
 - How can this user see the record I have open: owner, role hierarchy, which sharing rule (and which roles it shares from and to), a team, a
@@ -166,6 +170,19 @@ the dev server: `?dev=1`. The toolbar menu opens it as `hierarchy.html?host=<org
 
 Not checked against a live org yet: the reads were tested only against faked answers, and the page only
 in the demo.
+
+## Why is this account in this territory, or not?
+
+Use it when someone asks why an account landed in a territory, or is missing from one. Open the account and press the tool, or paste the account's Id or its link. It only reads: it never changes anything.
+
+- **Check a territory:** search for it and see its rules line by line (also the ones from territories above that count for it), with the account's value and **Yes**, **No** or **May match**, and a plain headline that says why the account is or is not in it. Only the lines that caused a rule's No are highlighted, including a line that must not match because of NOT.
+- **Territories the account is in now**, each with its parent territories and how the account got there: by a rule (with the rule names) or added by hand (with who and when).
+- **Rules and territories do not agree:** the territories where the rules clearly say yes and the account is not there, or it is there by a rule and the rules clearly say no. The page words the reasons as possibilities and, for an active or planning model, says what to do.
+- **Copy for a ticket:** the account, the chosen territory's answer with its lines, and where the account is and how.
+- **Limits.** It checks the account as it is now. It says **May match** when it cannot be sure, for example for rules with TODAY. Whether **Run Rules** in Setup uses rules that are switched off was not tested. It does not cover territories of opportunities or leads, or who can see the account because of a territory.
+- **When something cannot be read** it is named on the page. If the territories of the model cannot be read, the page only says how many territories the account is in. If Territory Management (Sales Territories) is not turned on in the org, or your user cannot see it, the page says so.
+
+Try it: `python dev/dev_server.py --no-org`, then open <http://127.0.0.1:8780/tools/territory-check/territory-check.html?demo=1>.
 
 ## Where is it used?
 
@@ -923,6 +940,7 @@ push it by policy.
 2. Click the Salesforce Capability Pack button in Chrome's toolbar. On a Salesforce tab it shows "Connected to this org:"
    and one button for each tool: **Compare profiles, permission sets or groups** ("See what one permission set group, permission set or profile gives, or how two of the same kind differ"), **User access summary and comparison** ("See what a user can access, compare two users or the same person in two orgs (also their email and calendar connection)"),
    **Territory & role hierarchy** ("See the whole territory or role tree; export it for Excel"),
+   **Why is this account in this territory, or not?** ("See which territory rule matched an account, or which line failed."),
    **Why can a user see this record?** ("Explain who can see the record open in this tab, and why"),
    **All fields of this record** ("See every field of the record open in this tab, including those not on the page layout, with labels, values and API names"),
    **Edit a related list** ("Open one related list of a record, for example the Contacts on an Account, as a table, change values in place and save them all at once after a review; read-only unless changes are turned on in Settings"),
@@ -1460,7 +1478,7 @@ one again, or press **Show all tools**, to bring it back. Each change saves at o
 one place (the arrow stays under your keyboard focus, so you can press it again), or drag a row to a new place. The default order is three sections, then the developer tools:
 - **Who can see or do what:** Why can a user see this record?, Where does a user get this permission?, Why can't this user see this field?, Who has this permission?, User access summary and comparison, Compare profiles, permission sets or groups, Why can't this user log in?
 - **Problems and tickets:** What broke since yesterday?, Why did this fail?, Why does this case have this owner?, Will this email be delivered?, What breaks if this person leaves?, Did everything reach production?, Page details for a ticket
-- **Records, fields and setup:** All fields of this record, Edit a related list, What happens if I change this account's owner?, Where is it used?, Field list for Excel, Search the Setup Audit Trail, Territory & role hierarchy, Einstein Activity Capture (email and calendar)
+- **Records, fields and setup:** All fields of this record, Edit a related list, What happens if I change this account's owner?, Where is it used?, Field list for Excel, Search the Setup Audit Trail, Territory & role hierarchy, Why is this account in this territory, or not?, Einstein Activity Capture (email and calendar)
 
 The developer group holds: Run a query (SOQL), Import or update records, What changed recently, with package.xml, Check a flow for common problems and Compare one flow, class or rule between two orgs. **Put tools back in the default order** returns both groups to it and does not change which tools are on
 or off. Tools you have turned off still show in Settings, so you can move them and turn them back on.
@@ -1579,6 +1597,7 @@ Each tool has its own folder under `tools/`: `<tool>.html/.js/.css` is the page,
 | `tools/hierarchy/hierarchy.*` | The Territory & role hierarchy page (html, js, and extra css on top of `shared/pack.css`) |
 | `tools/hierarchy/hierarchy-logic.js` | Builds, searches and exports a hierarchy (tree, branch, Excel layout). Pure, no browser APIs |
 | `tools/hierarchy/hierarchy-read.js` | Reads territory models and territories from the org (`SELECT` only; roles come from `shared/roles-read.js`) |
+| `tools/territory-check/territory-check.*` and its other parts | The "Why is this account in this territory, or not?" page (html, js, css), its reads, rules and made-up org; see `docs/tools/territory-check.md` |
 | `tools/record-fields/record-fields.*` | The All fields of this record page (html, js, and extra css on top of `shared/pack.css`) |
 | `tools/record-fields/record-fields-logic.js`, `-read.js`, `-demo.js` | Pure value formatting, rows, search, copy and CSV; the reads (GET only); the made-up org for the demo and the tests (it also takes saves, in memory) |
 | `tools/record-fields/record-fields-edit.js`, `-edit-logic.js` | Changing a value (only with the switch on): the page part (the Change buttons, the editors, the pending list, the shared panel) and the page wording and the check after a save |

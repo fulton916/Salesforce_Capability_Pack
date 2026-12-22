@@ -637,7 +637,7 @@ export async function run(test) {
     const tools = TOOLS.filter((t) => t.group !== "developer").map((t) => t.id); // the main group
     assert.equal(tools.indexOf("eac"), tools.length - 1, "eac is the last of the main tools");
     assert.equal(TOOLS.find((t) => t.id === "eac").section, "setup", "in the Records, fields and setup section");
-    assert.deepEqual(tools.slice(-3), ["audit-trail", "hierarchy", "eac"]);
+    assert.deepEqual(tools.slice(-4), ["audit-trail", "hierarchy", "territory-check", "eac"]);
     assert.match(page, /<button id="eacLoad" class="primary">Read the users<\/button>/);
     assert.ok(!page.includes("Show everyone"));
     assert.match(page, /<h2 class="step">See who is in each configuration<\/h2>\s*<p class="hint">Also shows who is not connected, and who has access but is in no configuration\. Takes a moment in a large org\.<\/p>/);
