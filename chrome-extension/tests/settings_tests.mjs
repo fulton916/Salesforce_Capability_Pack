@@ -475,7 +475,7 @@ export async function run(test) {
 
   await test("order: the default order is the tool list, main tools in their sections first and the developer tools last", () => {
     assert.deepEqual(MAIN.slice(0, 7), ["record-access", "who-grants", "field-visibility", "who-has", "user-access", "compare-groups", "login-check"], "the first section");
-    assert.deepEqual(MAIN.slice(-2), ["hierarchy", "eac"], "the last section ends with the territory tree and Einstein Activity Capture");
+    assert.deepEqual(MAIN.slice(-3), ["hierarchy", "territory-check", "eac"], "the last section ends with the territory tree, the territory check and Einstein Activity Capture");
     assert.deepEqual(names(TOOLS), DEFAULT);
     assert.deepEqual(cleanOrder(undefined, TOOLS), DEFAULT);
     assert.deepEqual(names(visibleTools(TOOLS, [])), MAIN, "no order given: the default");
@@ -517,7 +517,7 @@ export async function run(test) {
     assert.deepEqual(await store.getOrder(), DEFAULT);
     assert.deepEqual((await store.getState()), { hidden: [], order: DEFAULT, showDeveloper: false });
     await store.moveTool("eac", -1);
-    assert.deepEqual(st.data.toolOrder.filter((id) => MAIN.includes(id)).slice(-3), ["audit-trail", "eac", "hierarchy"]);
+    assert.deepEqual(st.data.toolOrder.filter((id) => MAIN.includes(id)).slice(-4), ["audit-trail", "hierarchy", "eac", "territory-check"]);
     for (const call of st.calls.set) assert.deepEqual(Object.keys(call), ["toolOrder"]);
     assert.deepEqual(Object.keys(st.data).sort(), ["other", "toolOrder"], "nothing else is stored");
     assert.equal(st.data.other, "x");

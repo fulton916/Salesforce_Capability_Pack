@@ -1,0 +1,65 @@
+/* Copyright (c) 2026 Sean R Fulton. All rights reserved. No permission is granted to use, copy, modify,
+   or distribute this software without written permission. */
+/* Additions for the "Why is this account in this territory, or not?" page. pack.css and user-picker.css (shared) come first. */
+.panel h2 { font-size: 17px; }
+.inputrow { display: flex; gap: 8px; }
+.inputrow input { flex: 1; min-width: 0; }
+#progress { color: var(--muted); font-size: 14px; }
+.demo-hints button.link { margin-left: 8px; font-size: 14px; }
+.psg-list li.none { color: var(--muted); cursor: default; }
+
+.who-line { margin: 0 0 8px; font-size: 18px; overflow-wrap: anywhere; }
+.modelrow { display: flex; gap: 12px; align-items: center; margin: 8px 0; }
+.modelrow .pick-label { margin: 0; }
+#warnings p { margin: 8px 0; overflow-wrap: anywhere; }
+.resultactions { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; margin-top: 12px; }
+.resultactions .hint { margin: 0 0 0 auto; }
+#copied { color: var(--good); font-size: 14px; }
+#copyFallback { margin-top: 12px; }
+#copyFallback textarea { width: 100%; font: 13px var(--mono); }
+
+.terrs { list-style: none; margin: 8px 0 0; padding: 0; }
+.terrs li { padding: 8px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+.terrs li:first-child { border-top: 0; }
+.terrs .path { color: var(--muted); font-size: 13px; }
+.terrs .how { font-size: 14px; }
+button.terr { font-weight: 600; text-align: left; }
+
+#answer:not(:empty) { margin-top: 16px; }
+.verdict { border-left: 4px solid var(--line); padding: 4px 0 4px 12px; font-size: 19px; font-weight: 600; margin: 0 0 4px; max-width: 90ch; overflow-wrap: anywhere; }
+.verdict.in { border-left-color: var(--good); }
+.verdict.out, .verdict.warn { border-left-color: var(--warn); }
+.verdict.unsure { border-left-color: var(--warn); border-left-style: dashed; }
+.answerpath { color: var(--muted); font-size: 13px; margin: 0 0 12px; overflow-wrap: anywhere; }
+.answernote { margin: 8px 0; max-width: 90ch; overflow-wrap: anywhere; }
+
+.rules { list-style: none; margin: 12px 0 0; padding: 0; display: grid; gap: 8px; }
+.rules > li { border: 1px solid var(--line); border-left: 3px solid var(--muted); border-radius: var(--radius); padding: 8px 12px; }
+.rules > li.yes { border-left-color: var(--good); }
+.rules > li.no { border-left-color: var(--warn); }
+.rules > li.maybe { border-left-style: dashed; }
+.rules > li.off { border-left-color: var(--line); color: var(--muted); }
+.rulehead { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; font-weight: 600; overflow-wrap: anywhere; }
+.rulesub { font-size: 13px; color: var(--muted); margin: 4px 0; }
+.chip { font-weight: 500; background: var(--raised); color: var(--muted); border: 1px solid var(--line); }
+.chip.yes { background: var(--good-bg); color: var(--good); border-color: var(--good); }
+.chip.no { background: var(--warn-bg); color: var(--warn); border: 2px solid var(--warn); font-weight: 600; }
+.chip.maybe { background: none; color: var(--text); border: 1px dashed var(--muted); }
+
+table.lines { width: 100%; border-collapse: collapse; font-size: 14px; table-layout: fixed; }
+table.lines th, table.lines td { text-align: left; padding: 4px 8px; border-top: 1px solid var(--line); vertical-align: top; overflow-wrap: anywhere; }
+table.lines th { font-weight: 500; color: var(--muted); font-size: 13px; border-top: 0; }
+table.lines .n { width: 36px; }
+table.lines .res { width: 110px; }
+table.lines tr.fails td { background: var(--warn-bg); color: var(--text); font-weight: 600; }
+table.lines tr.fails td:first-child { box-shadow: inset 4px 0 0 var(--warn); }
+.why { display: block; font-weight: 400; font-size: 13px; color: var(--muted); }
+table.lines tr.fails .why { color: var(--text); }
+.logic { margin: 8px 0 0; font-size: 14px; }
+.explain { border: 1px solid var(--warn); border-radius: var(--radius); padding: 8px 12px; margin-top: 12px; }
+.explain ul { margin: 4px 0 8px; padding-left: 20px; }
+#disagree p { margin: 8px 0; }
+#disagree summary { cursor: pointer; color: var(--link); }
+#notChecked { font-size: 14px; max-width: 900px; }
+#notChecked li { margin: 6px 0; }
+#notesPanel #tech { font: 12px var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; margin-top: 4px; }

@@ -206,6 +206,17 @@ export const TOOLS = [
     keywords: "territory role tree",
   },
   {
+    id: "territory-check",
+    page: "tools/territory-check/territory-check.html",
+    title: "Why is this account in this territory, or not?",
+    section: "setup",
+    description: "See which territory rule matched an account, or which line failed.",
+    keywords: "territory assignment rule account",
+    // Starts from the account open in this tab: its Id goes in the address of the page (an Id or link can also be pasted there).
+    needsRecord: true,
+    noRecordDescription: "Open an account first, or paste its Id on the page.",
+  },
+  {
     id: "eac",
     page: "tools/eac/eac.html",
     title: "Einstein Activity Capture (email and calendar)",

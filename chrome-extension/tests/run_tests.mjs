@@ -54,6 +54,7 @@ const TEST_FILES = [
   "org_write_leftovers_tests.mjs",
   "org_write_complete_reads_tests.mjs",
   "record_access_tests.mjs",
+  "territory_check_tests.mjs",
   "flow_usage_tests.mjs",
   "flow_usage_formula_tests.mjs",
   "flow_usage_rules_tests.mjs",

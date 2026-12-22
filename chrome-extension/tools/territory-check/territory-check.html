@@ -1,0 +1,92 @@
+<!doctype html>
+<!-- Copyright (c) 2026 Sean R Fulton. All rights reserved. No permission is granted to use, copy, modify,
+     or distribute this software without written permission. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Why is this account in this territory, or not?</title>
+<link rel="stylesheet" href="../../shared/pack.css">
+<link rel="stylesheet" href="../../shared/user-picker.css">
+<link rel="stylesheet" href="territory-check.css">
+</head>
+<body>
+<header class="top">
+  <h1>Why is this account in this territory, or not?</h1>
+  <div class="org" id="org">Not connected</div>
+  <div class="feedback-links" id="feedback" aria-label="Feedback"></div>
+</header>
+
+<main>
+  <section class="panel" id="panelAccount">
+    <p class="hint org-only">See which territory rule matched an account, or which line failed and what the account holds there.</p>
+    <details class="demo-try" id="demoHints" hidden><summary id="demoHintTitle">Things to try in this demo</summary><ul class="demo-hints" id="demoHintList"></ul></details>
+    <div class="org-only">
+      <label class="pick-label" for="accountInput">Account Id or address of the account page</label>
+      <div class="inputrow">
+        <input type="text" id="accountInput" autocomplete="off" spellcheck="false" placeholder="For example 001... or a link to the account">
+        <button id="show" class="primary" disabled>Check this account</button>
+        <button id="stop" hidden>Stop</button>
+      </div>
+      <span id="progress" role="status"></span>
+    </div>
+    <div id="error" class="error" role="alert" hidden></div>
+  </section>
+
+  <div id="results" hidden>
+    <section class="panel" id="accountPanel">
+      <p class="who-line" id="accountLine"></p>
+      <div class="modelrow" id="modelRow" hidden>
+        <label class="pick-label" for="modelSelect">Territory model</label>
+        <select id="modelSelect"></select>
+      </div>
+      <div id="warnings"></div>
+      <div class="resultactions" id="actions">
+        <button id="copy">Copy for a ticket</button>
+        <span id="copied" role="status"></span>
+        <span class="hint" id="readAt"></span>
+      </div>
+      <div id="copyFallback" hidden>
+        <p class="hint">Your browser did not allow copying. Select all and copy it yourself.</p>
+        <textarea id="copyText" rows="10" readonly spellcheck="false" aria-label="Text to copy"></textarea>
+      </div>
+    </section>
+
+    <div id="modelParts">
+      <section class="panel" id="checkPanel">
+        <h2>Check a territory</h2>
+        <label class="pick-label" for="territoryInput">Territory</label>
+        <div class="combo">
+          <input type="text" id="territoryInput" class="psg-input" role="combobox" aria-expanded="false" aria-autocomplete="list" aria-controls="territoryList" autocomplete="off" placeholder="Start typing a territory name, or choose from the list">
+          <ul class="psg-list" id="territoryList" role="listbox" hidden></ul>
+        </div>
+        <div id="answer"></div>
+      </section>
+
+      <section class="panel" id="inPanel">
+        <h2>Territories this account is in now</h2>
+        <div id="inList"></div>
+      </section>
+
+      <section class="panel" id="disagreePanel">
+        <h2>Rules and territories do not agree</h2>
+        <div id="disagree"></div>
+      </section>
+    </div>
+
+    <section class="panel" id="notCheckedPanel">
+      <h2>What this did not check</h2>
+      <ul id="notChecked"></ul>
+    </section>
+
+    <details class="panel notes" id="notesPanel" hidden>
+      <summary>Technical details</summary>
+      <div id="tech"></div>
+    </details>
+  </div>
+
+  <p class="footer" id="footer">Read-only: nothing in Salesforce is changed.</p>
+</main>
+<script type="module" src="territory-check.js"></script>
+</body>
+</html>
