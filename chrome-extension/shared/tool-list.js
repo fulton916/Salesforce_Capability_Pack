@@ -201,6 +201,14 @@ export const TOOLS = [
     context: true, // the page can start from the object of the Salesforce page that is open
   },
   {
+    id: "stage-map",
+    page: "tools/stage-map/stage-map.html",
+    title: "Opportunity stage map",
+    section: "setup",
+    description: "Every stage, its probability, and which record types use it.",
+    keywords: "opportunity stages sales process forecast category record type pipeline",
+  },
+  {
     id: "audit-trail",
     page: "tools/audit-trail/audit-trail.html",
     title: "Search the Setup Audit Trail",

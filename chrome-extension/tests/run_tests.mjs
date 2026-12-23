@@ -77,6 +77,7 @@ const TEST_FILES = [
   "related_edit_tests.mjs",
   "owner_change_tests.mjs",
   "merge_check_tests.mjs",
+  "stage_map_tests.mjs",
   "who_has_tests.mjs",
   "audit_trail_tests.mjs",
   "what_broke_tests.mjs",

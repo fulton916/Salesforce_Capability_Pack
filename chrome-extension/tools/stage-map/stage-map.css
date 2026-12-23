@@ -1,0 +1,57 @@
+/* Copyright (c) 2026 Sean R Fulton. All rights reserved. No permission is granted to use, copy, modify,
+   or distribute this software without written permission. */
+/* Additions for the "Opportunity stage map" page. pack.css (shared) comes first. Desktop only. */
+main { max-width: 1600px; }
+#progress { color: var(--muted); font-size: 14px; margin: 0; }
+details.how ul { margin: 4px 0; padding-left: 20px; }
+
+.hero { text-align: left; border-left: 4px solid var(--line); }
+.hero[data-tone="good"] { border-left-color: var(--good); }
+.hero[data-tone="warn"] { border-left-color: var(--warn); }
+.hero[data-tone="unsure"] { border-left-color: var(--warn); border-left-style: dashed; }
+.headline { font-size: 20px; font-weight: 600; margin: 0; overflow-wrap: anywhere; }
+.failed { margin: 8px 0 0; padding-left: 20px; color: var(--warn); font-weight: 500; overflow-wrap: anywhere; }
+#summaryLine { margin: 8px 0 0; }
+#downloaded { color: var(--good); font-size: 14px; }
+#uncheckedNote { margin-top: -4px; color: var(--warn); font-weight: 500; }
+#recordTypeHint { margin-top: -8px; }
+/* Salesforce's own error text can hold a long run with no spaces. One error per line. */
+#tech { margin-top: 12px; font: 12px var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+
+/* The table scrolls inside its own box: the header row and the stage name stay in view. "Needs a look" is the second
+   column, so it is read without scrolling sideways at any desktop width. Columns are kept narrow so a few record types
+   fit a 1280px window without scrolling sideways. */
+.tablewrap { overflow: auto; max-height: 80vh; border: 1px solid var(--line); border-radius: var(--radius); }
+.tablewrap:focus-visible { outline-offset: -2px; }
+.tablewrap table { border-collapse: separate; border-spacing: 0; font-size: 13px; }
+.tablewrap th, .tablewrap td { overflow-wrap: break-word; padding: 7px 6px; }
+.tablewrap thead th { white-space: normal; vertical-align: bottom; z-index: 2; }
+.tablewrap tbody th { position: static; white-space: normal; border-bottom: 1px solid var(--line); }
+.tablewrap .stage { position: sticky; left: 0; z-index: 1; background: var(--panel); min-width: 150px; max-width: 240px; padding-left: 10px; border-right: 1px solid var(--line); }
+.tablewrap thead .stage { z-index: 3; }
+.stage-name { display: block; font-weight: 600; font-size: 14px; }
+.api { display: block; font-weight: 400; }
+/* --head is set from the length of the names (stage-map.js). The record type columns have less side padding, so four of
+   them with 25-character names fit a 1280px window. A column is never narrower than the longest word in its names, so
+   long words in all four can need a short scroll there. .long-word is a run of more than 20 letters and digits. */
+.tablewrap th.rt, .tablewrap td.cell { padding-left: 4px; padding-right: 4px; }
+th.rt { min-width: clamp(76px, var(--head, 76px), 180px); max-width: 180px; line-height: 1.25; }
+th.rt .long-word { overflow-wrap: anywhere; }
+th.rt .rt-name { display: block; }
+th.rt .sub { display: block; font-weight: 400; font-size: 12px; }
+th.rt .tag { display: block; font-size: 12px; font-weight: 500; color: var(--warn); }
+.num { text-align: right; font-variant-numeric: tabular-nums; }
+th.count { min-width: 84px; max-width: 100px; }
+/* The column is as wide as its longest line (a name of 80 characters fits), so each process takes one line. The width
+   sits on the inner box, which the table cannot squeeze; the table scrolls inside its own box. */
+.processes { min-width: 120px; }
+.tablewrap td.processes { font-size: 12px; }
+.processes > div { width: max-content; max-width: 640px; overflow-wrap: anywhere; }
+.look { min-width: 144px; max-width: 250px; }
+td.cell.yes { color: var(--good); font-weight: 600; }
+td.cell.no, td.cell.none, td.quiet { color: var(--muted); }
+.unread { color: var(--warn); font-style: italic; }
+.flag { color: var(--warn); font-weight: 600; }
+.flag + .flag, .flag + .unread { margin-top: 4px; }
+tr.flagged > * { background: var(--warn-bg); }
+tr.flagged > .stage { background: var(--warn-bg); box-shadow: inset 4px 0 var(--warn); }
