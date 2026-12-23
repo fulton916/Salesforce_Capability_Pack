@@ -162,7 +162,7 @@ export function ruleFor(object, field) {
   return { group: "moves", what: EXPECTED_WHAT, tested: false };
 }
 
-// ---------- the contact relationship rule (measurement pending: keep it here) ----------
+// ---------- the contact relationship rule (from Salesforce's documentation, not measured) ----------
 
 /** Contacts related (directly or not) to more than one of the merged accounts. `rows`: {accountId, contactId, contactName, direct}.
  *  Returns [{contactId, name, accounts: [ids], remove: [ids whose relationship should be removed], direct: id | ""}]. */
@@ -512,7 +512,7 @@ export function analyze(facts, keepId, { timeZone } = {}) {
       const fix = c.direct
         ? `Remove the contact's relationship with ${joined(c.remove.map(nameOf))} first (${nameOf(c.direct)} is the contact's own account).`
         : `Remove the contact's relationship with all but one of them first (${joined(c.accounts.map(nameOf))}).`;
-      blockers.push(`Salesforce says accounts related to the same contact cannot be merged. ${c.name} is related to ${joined(c.accounts.map(nameOf))}. ${fix}`);
+      blockers.push(`Salesforce says accounts related to the same contact cannot be merged (not tested). ${c.name} is related to ${joined(c.accounts.map(nameOf))}. ${fix}`);
     }
   } else if (unread("relations")) cannotCheck("whether a contact related to more than one of these accounts makes Salesforce refuse the merge", parts.relations);
 

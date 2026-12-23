@@ -37,7 +37,10 @@ legend { font-weight: 600; font-size: 17px; padding: 0; margin-bottom: 8px; }
 table { table-layout: auto; }
 td { overflow-wrap: anywhere; }
 th { white-space: normal; }
-#fieldTable td.value { min-width: 160px; max-width: 360px; }
+/* Field tables: a set Field column; the account columns share the rest evenly, however long the names are. */
+#fieldTable table, #fieldExtra table { table-layout: fixed; }
+#fieldTable th, #fieldExtra th { overflow-wrap: anywhere; }
+#fieldTable th:first-child, #fieldExtra th:first-child { width: 200px; }
 .api { display: block; }
 .lost-tag { display: inline-block; margin-right: 8px; padding: 0 4px; border: 1px solid var(--risk); border-radius: var(--radius); color: var(--risk); background: var(--risk-bg); font-size: 12px; font-weight: 600; }
 .layout-tag, .kept-tag, .empty-tag { display: block; color: var(--warn); font-size: 13px; font-weight: 500; }

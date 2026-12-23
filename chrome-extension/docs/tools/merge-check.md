@@ -73,7 +73,7 @@ Real merges run with Apex. The page's words come from this table; do not add a r
 #### Related contacts (Contacts to Multiple Accounts)
 
 Salesforce's documentation says accounts related to the same contact cannot be merged; remove the redundant relationship (AccountContactRelation) first.
-<!-- ACR-MEASUREMENT -->
+This was not tested, because the feature did not become available in the developer org used for the measurements: the setting was on, and the object was still not queryable after more than a day. That other (not direct) relationships move is also not tested.
 
 ### Salesforce says, not tested
 
@@ -93,12 +93,13 @@ Sources: Salesforce Help `sales.account_merge_considerations.htm` and `sales.acc
 ### Not tested live
 
 - Salesforce's merge screen itself (the merges were run with Apex).
-- Campaign members, partner and portal users, person accounts, and territories assigned by a rule.
+- Campaign members, partner and portal users, person accounts, territories assigned by a rule, and related contacts (Contacts to Multiple Accounts).
 - The real toolbar path and the cookie session.
 
 ### Live checks
 
 - The page's own reads were run live through the dev server in the developer org on 2026-12-21 (119 GET requests, about 10 seconds); its forecast was compared with the real merge of three accounts: 88 of 89 kinds of record matched, and the difference (a duplicate below another duplicate counted as a child account) was fixed.
+- Final run, 2026-12-21: a real merge of a third set of three ZZ_ accounts. The predicted staged share record refusal really happened first, and the merge was run after that record was removed. 90 kinds of record were compared and 89 matched in the comparison script. The one it flagged (Account.ParentId) was the script counting the duplicate that sat below another duplicate: the forecast of 1 child account moving was right. One kind (ContactPointOttSvc.ParentId) had no snapshot to compare.
 
 ### Not done
 

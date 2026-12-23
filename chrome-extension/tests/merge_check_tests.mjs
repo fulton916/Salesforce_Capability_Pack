@@ -287,6 +287,7 @@ export async function run(test) {
     const f = { ...facts, parts: { ...facts.parts, relations: { state: "read", rows } }, kinds: [kind("ExtlRecShrStagedRecord", "RecordId", { [A]: 1, [B]: 1 })] };
     const m = analyze(f, A);
     assert.match(m.blockers.join(" "), /Jo is related to Alpha and Beta\. Remove the contact's relationship with Beta first/);
+    assert.match(m.blockers.join(" "), /accounts related to the same contact cannot be merged \(not tested\)\. Jo is related to/);
     assert.match(m.blockers.join(" "), /external record share staged record.*DUPLICATE_VALUE/);
     assert.match(analyze(f, C).blockers.join(" "), /Alpha and Beta each have an external record share staged record/, "refused whichever is kept");
   });
