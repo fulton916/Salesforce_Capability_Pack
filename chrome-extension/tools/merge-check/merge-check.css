@@ -1,0 +1,59 @@
+/* Copyright (c) 2026 Sean R Fulton. All rights reserved. No permission is granted to use, copy, modify,
+   or distribute this software without written permission. */
+/* Additions for the "What happens if I merge these accounts?" page. pack.css (shared) comes first. Desktop only. */
+main { max-width: 1600px; }
+.fields { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0 20px; align-items: start; }
+.field { margin: 12px 0 0; min-width: 0; }
+.field > input { width: 100%; }
+.field > input[aria-invalid="true"] { border-color: var(--risk); }
+.field-problem { color: var(--risk); font-size: 14px; margin: 4px 0 0; overflow-wrap: anywhere; }
+.demo-hints button.link { margin-left: 8px; font-size: 14px; }
+
+fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
+legend { font-weight: 600; font-size: 17px; padding: 0; margin-bottom: 8px; }
+.keep { display: flex; gap: 12px; align-items: baseline; padding: 8px 0; border-top: 1px solid var(--line); cursor: pointer; overflow-wrap: anywhere; }
+.keep:first-child { border-top: 0; }
+.keep input { flex: none; margin: 0; }
+.keep > span { min-width: 0; }
+.keep .result { display: block; }
+.keep .sub { display: block; }
+
+.hero { text-align: left; border-left: 4px solid var(--line); }
+.hero[data-tone="warn"] { border-left-color: var(--warn); }
+.hero[data-tone="unsure"] { border-left-color: var(--warn); border-left-style: dashed; }
+.hero[data-tone="refused"] { border-left-color: var(--risk); }
+.headline { font-size: 20px; font-weight: 600; margin: 0; overflow-wrap: anywhere; }
+.resultactions { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; margin-top: 12px; }
+.resultactions .hint { margin: 0 0 0 auto; }
+#copied { color: var(--good); font-size: 14px; }
+#copyFallback { margin-top: 12px; }
+#copyFallback textarea { width: 100%; font: 13px var(--mono); }
+
+.refused { border: 2px solid var(--risk); background: var(--risk-bg); }
+.refused > h2 { color: var(--risk); border-bottom-color: var(--risk); }
+.panel ul { margin: 0; padding-left: 20px; overflow-wrap: anywhere; }
+.panel li { margin: 6px 0; }
+
+table { table-layout: auto; }
+td { overflow-wrap: anywhere; }
+th { white-space: normal; }
+/* Field tables: a set Field column; the account columns share the rest evenly, however long the names are. */
+#fieldTable table, #fieldExtra table { table-layout: fixed; }
+#fieldTable th, #fieldExtra th { overflow-wrap: anywhere; }
+#fieldTable th:first-child, #fieldExtra th:first-child { width: 200px; }
+.api { display: block; }
+.lost-tag { display: inline-block; margin-right: 8px; padding: 0 4px; border: 1px solid var(--risk); border-radius: var(--radius); color: var(--risk); background: var(--risk-bg); font-size: 12px; font-weight: 600; }
+.layout-tag, .kept-tag, .empty-tag { display: block; color: var(--warn); font-size: 13px; font-weight: 500; }
+.kept-tag { color: var(--muted); }
+td details summary, #fieldExtra summary, #relatedList summary, #skipped summary { cursor: pointer; color: var(--link); }
+.full { white-space: pre-wrap; }
+#createdLine { margin: 12px 0 0; }
+#fieldExtra details, #relatedList details { margin-top: 12px; }
+#relatedList h3 { margin: 16px 0 4px; font-size: 15px; }
+#relatedList h3:first-child { margin-top: 0; }
+#relatedList td.num, #relatedList th.num { text-align: right; font-variant-numeric: tabular-nums; width: 110px; }
+#relatedList td.kind { width: 260px; font-weight: 500; }
+#relatedList td.tested { width: 90px; color: var(--muted); }
+#gapList li { color: var(--warn); font-weight: 500; }
+#skipped { margin-top: 12px; font-size: 14px; }
+#notesPanel #tech { font: 12px var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; margin-top: 4px; }

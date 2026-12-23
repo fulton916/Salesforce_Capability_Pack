@@ -22,6 +22,7 @@ export const FEEDBACK_TOOLS = {
   fields: "All fields of this record (extension)",
   relatededit: "Edit a related list (extension)",
   ownerchange: "What happens if I change this account's owner? (extension)",
+  mergecheck: "What happens if I merge these accounts? (extension)",
   flows: "Where is it used? (extension)",
   fieldlist: "Field list for Excel (extension)",
   snapshot: "Page details for a ticket (extension)",
