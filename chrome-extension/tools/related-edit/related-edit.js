@@ -82,7 +82,8 @@ function drawLists() {
 async function loadParent(text, wantList = "") {
   const p = parseInput(text);
   showError("");
-  if (p.error) { seq++; state.parent = null; state.describe = null; $("#panelLists").hidden = true; $("#results").hidden = true; setProgress(""); showError(p.error); return false; }
+  // seq++ drops a read still running, so that read will not free the button: do it here
+  if (p.error) { seq++; $("#show").disabled = false; state.parent = null; state.describe = null; $("#panelLists").hidden = true; $("#results").hidden = true; setProgress(""); showError(p.error); return false; }
   $("#recordInput").value = p.id;
   const my = ++seq;
   setProgress("Reading the record and its lists…");
@@ -117,6 +118,7 @@ async function loadParent(text, wantList = "") {
 async function openList(entry, { keepExtra = false, keepResults = false, extra = null } = {}) {
   if (!entry || !state.parent) return false;
   const my = ++seq;
+  $("#show").disabled = false; // a loadParent this takes over (also the one that opens a list straight away) will not free the button itself
   showError("");
   const extraNames = extra || (keepExtra && state.entry?.id === entry.id ? state.extra : []);
   if (!keepResults) { $("#results").hidden = true; state.describe = null; }
