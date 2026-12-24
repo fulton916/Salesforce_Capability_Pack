@@ -1069,20 +1069,31 @@ export async function run(test) {
     assert.match(page, /new ResizeObserver\(measureSticky\)/, "and again when the table or those cells change size");
   });
 
-  await test("related-edit copy, the whole page: ticks survive Refresh, and are gone after another list, the same record again or another record", async () => {
+  /** The whole of related-edit.js against a stand-in document, on the demo. `search`: the page's address; `copy`: a name of its own, for a fresh module. */
+  async function wholePage(search, copy, body) {
     const saved = Object.fromEntries(["location", "document", "addEventListener", "chrome", "navigator", "Node"].map((k) => [k, Object.getOwnPropertyDescriptor(globalThis, k)]));
     const put = (k, value) => Object.defineProperty(globalThis, k, { value, configurable: true, writable: true });
     const ids = new Map(), $ = (sel) => { if (!ids.has(sel)) { const n = new El("div"); n.id = sel.slice(1); ids.set(sel, n); } return ids.get(sel); };
-    put("location", { origin: "http://127.0.0.1:1", search: "?demo=1", protocol: "test:", hostname: "" });
+    put("location", { origin: "http://127.0.0.1:1", search, protocol: "test:", hostname: "" });
     put("document", { activeElement: null, body: null, querySelector: (s) => (/^#[\w-]+$/.test(s) ? $(s) : null), querySelectorAll: () => [], getElementById: (id) => [...ids.values()].flatMap((n) => walk(n)).find((n) => n.id === id) || null, createElement: (t) => new El(t), createTextNode: (t) => new TextNode(t) });
     put("addEventListener", () => {});
     put("chrome", { storage: { onChanged: { addListener: () => {}, removeListener: () => {} } } });
     put("navigator", { userAgent: "test", language: "en-US" });
     put("Node", El);
     $("#guardBox").hidden = true; // as in the page's HTML
+    $("#results").hidden = true;
     useDevStorage({ get: async () => ({ allowChanges: true }) });
     try {
-      await import("../tools/related-edit/related-edit.js?whole-page");
+      await import(`../tools/related-edit/related-edit.js?${copy}`);
+      await body($);
+    } finally {
+      useDevStorage(null);
+      for (const [k, d] of Object.entries(saved)) { if (d) Object.defineProperty(globalThis, k, d); else delete globalThis[k]; }
+    }
+  }
+
+  await test("related-edit copy, the whole page: ticks survive Refresh, and are gone after another list, the same record again or another record", async () => {
+    await wholePage("?demo=1", "whole-page", async ($) => {
       const first = () => $("#gridBody").kids[0];
       const count = () => $("#tickCount").textContent;
       const drawn = async (before, what) => waitFor(() => first() && first() !== before && !$("#results").hidden, what);
@@ -1111,9 +1122,27 @@ export async function run(test) {
       await record(IDS.big);
       await open("Contacts");
       assert.match(count(), /^0 of 200 /, "another record");
-    } finally {
-      useDevStorage(null);
-      for (const [k, d] of Object.entries(saved)) { if (d) Object.defineProperty(globalThis, k, d); else delete globalThis[k]; }
-    }
+    });
+  });
+
+  await test("related-edit, the whole page: \"Show its related lists\" works after a list opened straight away (&list=)", async () => {
+    await wholePage(`?demo=1&record=${IDS.account}&list=Contacts`, "list-at-once", async ($) => {
+      await waitFor(() => !$("#results").hidden, "for the list");
+      assert.equal($("#show").disabled, false);
+      $("#show").click();
+      await waitFor(() => $("#results").hidden && !$("#show").disabled, "for the record to be read again");
+    });
+  });
+
+  await test("related-edit, the whole page: a bad Id entered while a record is being read leaves \"Show its related lists\" enabled", async () => {
+    await wholePage("?demo=1", "bad-id-meanwhile", async ($) => {
+      await waitFor(() => $("#listPick").kids.length > 0 && !$("#show").disabled, "for the lists");
+      $("#show").click();
+      assert.equal($("#show").disabled, true, "the record is still being read");
+      $("#recordInput").value = "not an Id";
+      for (const f of $("#recordInput").on.keydown) f({ key: "Enter", preventDefault() {} });
+      assert.equal($("#error").hidden, false);
+      assert.equal($("#show").disabled, false);
+    });
   });
 }
