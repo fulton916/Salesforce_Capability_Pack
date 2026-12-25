@@ -139,6 +139,14 @@ export const TOOLS = [
     withPageAddress: true,
   },
   {
+    id: "record-finder",
+    page: "tools/record-finder/record-finder.html",
+    title: "Record Finder",
+    section: "setup",
+    description: "Find a record from part of a name, number or phone.",
+    keywords: "search find lookup phone number partial",
+  },
+  {
     id: "record-fields",
     page: "tools/record-fields/record-fields.html",
     title: "All fields of this record",

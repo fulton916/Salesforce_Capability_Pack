@@ -1,0 +1,89 @@
+<!doctype html>
+<!-- Copyright (c) 2026 Sean R Fulton. All rights reserved. No permission is granted to use, copy, modify,
+     or distribute this software without written permission. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Record Finder</title>
+<link rel="stylesheet" href="../../shared/pack.css">
+<link rel="stylesheet" href="record-finder.css">
+</head>
+<body>
+<header class="top">
+  <h1>Record Finder</h1>
+  <div class="org" id="org">Not connected</div>
+  <div class="feedback-links" id="feedback" aria-label="Feedback"></div>
+</header>
+
+<main>
+  <section class="panel">
+    <p class="hint org-only">Find a record from any part of its name, number or phone number, then click it to open it.</p>
+    <details class="how org-only">
+      <summary>How the search works</summary>
+      <ul>
+        <li>Only records you can see are found.</li>
+        <li>Type any part of a value: its start, middle or end. Capital letters do not matter. Accents do: “muller” does not find “Müller”.</li>
+        <li>Text, text formula, phone, email, web address and auto-number fields can be searched. Picklists, numbers, dates, lookups, Ids and long text cannot.</li>
+        <li>With a phone number, spaces, dashes, dots and brackets do not matter, and a “(0)” can be typed or left out. Leave off the country code to find numbers stored with it and without it, and leave off a leading 0 to find numbers stored with a country code.</li>
+        <li>Up to 50 records are shown. With more, they are the first 50 Salesforce returned, not the newest or the first by name.</li>
+      </ul>
+    </details>
+    <details class="demo-try" id="demoHints" hidden><summary id="demoHintTitle">Things to try in this demo</summary><ul class="demo-hints" id="demoHintList"></ul></details>
+    <div id="error" class="error" role="alert" hidden></div>
+
+    <div id="form" class="org-only">
+      <div class="finder-row">
+        <div class="finder-field">
+          <label for="object">Object</label>
+          <div class="combo">
+            <input id="object" type="text" role="combobox" aria-expanded="false" aria-controls="objectList" aria-autocomplete="list" autocomplete="off" spellcheck="false" placeholder="Loading objects…" disabled>
+            <ul id="objectList" class="psg-list" role="listbox" aria-label="Objects" hidden></ul>
+          </div>
+          <p class="sub" id="objectCount"></p>
+        </div>
+        <div class="finder-field">
+          <label for="text">Part of a name, number or phone</label>
+          <input id="text" type="search" maxlength="200" autocomplete="off" spellcheck="false">
+        </div>
+        <div class="finder-field created" id="dateField" hidden>
+          <label for="date">Created</label>
+          <select id="date"></select>
+        </div>
+      </div>
+
+      <p id="fieldsNote" class="fields-note" role="status" hidden></p>
+      <div id="fieldsBlock" hidden>
+        <p id="fieldLine" class="field-line" role="status"></p>
+        <details class="how" id="fieldFold">
+          <summary>Choose fields to search</summary>
+          <div class="field-tools">
+            <button type="button" class="link" id="tickAll">Tick all</button>
+            <button type="button" class="link" id="tickDefault">Back to the default</button>
+          </div>
+          <div id="fieldList" class="field-grid" role="group" aria-label="Fields to search"></div>
+        </details>
+      </div>
+
+      <div class="actions">
+        <button type="button" class="primary" id="search" disabled>Search</button>
+        <button type="button" id="stop" hidden>Stop</button>
+        <span class="disabled-reason" id="why"></span>
+      </div>
+    </div>
+  </section>
+
+  <section class="panel" id="results" hidden>
+    <p class="answer" id="answer" role="status"></p>
+    <div id="answerNotes"></div>
+    <p class="slow" id="slow" role="status" hidden></p>
+    <div class="next" id="next" hidden></div>
+    <details class="tech-fold" id="techFold" hidden><summary>Technical details</summary><div id="tech"></div></details>
+    <div class="tablewrap" id="tableWrap" hidden></div>
+  </section>
+
+  <p class="footer">Read-only: nothing in Salesforce is changed.</p>
+</main>
+<script type="module" src="record-finder.js"></script>
+</body>
+</html>
