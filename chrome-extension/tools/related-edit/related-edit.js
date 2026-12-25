@@ -202,6 +202,7 @@ function render() {
 
 // The tick column and the name column stay at the left, and the header row at the top, while the table scrolls. A cell reached with Tab
 // must not stop under them, so the table keeps their sizes as the space its scrolling leaves free (scroll-padding in the CSS).
+// The padding alone is not enough: on focus Chrome does not scroll a control that is already partly visible, so Tab also scrolls it into view (below).
 // They are measured, not fixed: the name column is 160 to 260px, and the tick column is there only while changes can be made.
 let stickyHeads = [];
 function measureSticky() {
@@ -217,6 +218,14 @@ function watchSticky() {
   stickyWatch.disconnect();
   for (const n of [$("#grid"), ...stickyHeads]) if (n) stickyWatch.observe(n);
 }
+
+// Only for Tab: scrolling on a mouse press would move the cell between mousedown and mouseup, and the click would be lost.
+let byTab = false;
+document.addEventListener?.("keydown", (e) => { byTab = e.key === "Tab"; }, true);
+document.addEventListener?.("pointerdown", () => { byTab = false; }, true);
+$("#tableWrap")?.addEventListener("focusin", (e) => {
+  if (byTab && e.target !== e.currentTarget) e.target.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+});
 
 /** Takes an added column out of the table (no new read). A column with waiting changes is not removed: the person is told to undo or save them first. */
 function removeColumn(c) {
