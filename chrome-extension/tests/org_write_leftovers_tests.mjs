@@ -92,7 +92,7 @@ export async function run(test) {
       st.data[ALLOW_KEY] = false; fireStorage(); await new Promise((r) => setTimeout(r, 20));
       assert.ok(save.hidden, "still hidden after the switch is turned off");
       assert.ok(byText(box, "button", "Download the results (.csv)"), "results stay after the switch is turned off");
-      assert.ok(!/Changes to Salesforce are turned off/.test(box.textContent) || true);
+      assert.ok(!/Changes to Salesforce are turned off/.test(box.textContent), "a finished save is not replaced by the off note");
     });
   });
 
