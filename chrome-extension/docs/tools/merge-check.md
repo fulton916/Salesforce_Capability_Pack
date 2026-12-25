@@ -33,7 +33,7 @@ A read-only page, `tools/merge-check/merge-check.html`, id `merge-check`. For 2 
   - A kind with 0 on every duplicate goes to "None on the duplicates", only when it was read completely. A standard object that is not in the tested lists is "Expected to move (Salesforce says related records do), not tested". Custom objects use the tested custom rule. The kept account's own records are never counted as moving. A merged account that sits below a duplicate is not counted under "Child accounts": it is deleted, or it is the kept account.
   - The external record share staged record refusal is read from the object's `AccountId` lookup. When two or more of the merged accounts each have one, whichever account is kept, it is one refusal that names those accounts. If they could not be read, the page says it could not be checked whether two of these accounts each have one.
   - Person account and partner account refusals are shown as "Salesforce says".
-  - **Related contacts:** a contact related (directly or not) to more than one of the merged accounts is a blocker that names the contact, the accounts and which relationship to remove (an indirect one; a direct one is the contact's own account). Other (not direct) relationships are listed as moving, marked "not tested". If they could not be read, the page says it could not be checked whether a shared contact makes Salesforce refuse the merge; it says the same for the unique team field when the account team, or its field list, could not be read. The rule is in one small function.
+  - **Related contacts:** a contact related (directly or not) to more than one of the merged accounts is a blocker that names the contact, the accounts and which relationship to remove (an indirect one; a direct one is the contact's own account). Other (not direct) relationships of the duplicates are listed as moving, with their roles (measured, below). "Related contacts" is listed under "None on the duplicates" only when no relationship row, direct or not, belongs to a duplicate. If they could not be read, the page says it could not be checked whether a shared contact makes Salesforce refuse the merge; it says the same for the unique team field when the account team, or its field list, could not be read. The rule is in one small function.
 - **Fields that differ:** one column per account, the kept one first, marked "Kept". Every lost value carries the word "Lost", not only a color. Rows where the kept account is empty and a duplicate has a value come first ("Kept account is empty"). Filters: "Only values that would be lost" (default) or "All fields that differ", and text on the label or API name. A field that is not on the kept account's page layout, or is read-only there, is marked (never the owner: it is not known that the merge screen hides it): Salesforce says its merge screen does not show those fields and always keeps the kept account's value, so copy the value to the kept account first. Long text is shortened on the page and complete in the CSV.
 - **What this did not check** is always shown, copied and in the CSV: that a validation rule marked "Could not be worked out" may still refuse the merge, and that the other marks use the values the kept account has now; flows and triggers on Account and what they do; campaign members, partner and portal users, person accounts and territories assigned by a rule (not tested); that a record pointing at a duplicate through two fields is counted twice; that fields the person cannot see are not compared, and a duplicate's value in one of them would be lost too; records the person cannot see; and that the tests used Apex, not Salesforce's merge screen.
 - **CSV** sections: Summary, Refusals, Checks, Validation rules (rule, mark, message, why, formula; the copied text has the same without the formula), Fields (formula and encrypted fields included), Related records (with a "None on the duplicates" row), Not counted (what could not be counted, and the lookups not asked on purpose), Not checked (what could not be checked, the parts that are off, and the fixed list). The name ends `-not-complete` when something could not be read.
@@ -113,8 +113,20 @@ Real merges run with Apex. The page's words come from this table; do not add a r
 
 #### Related contacts (Contacts to Multiple Accounts)
 
-Salesforce's documentation says accounts related to the same contact cannot be merged; remove the redundant relationship (AccountContactRelation) first.
-This was not tested, because the feature did not become available in the developer org used for the measurements: the setting was on, and the object was still not queryable after more than a day. That other (not direct) relationships move is also not tested.
+Measured on 2026-12-25 in a scratch org with Contacts to Multiple Accounts on, with real merges run from Apex (`Database.merge`) and made-up accounts. K is the kept account, D a duplicate, Other an account that is not merged. "Direct" is the contact's own account (`IsDirect`); the relationships are `AccountContactRelation` records.
+
+| The contact is | Result |
+|---|---|
+| 1. Direct on K, indirect on D | Refused. After removing the D relationship, the merge works. |
+| 2. Direct on D, indirect on K | Refused. After removing the K relationship it works; the contact and its direct relationship move to K. |
+| 3. Indirect on K and D (direct on Other) | Refused. After removing D's it works; K's relationship stays. |
+| 4a. Three accounts, not on K: direct on D1, indirect on D2 | Refused. After removing D2's it works; the direct relationship moves to K. |
+| 4b. Three accounts, not on K: indirect on D1 and D2 (direct on Other) | Refused. After removing D2's it works; D1's relationship moves to K. |
+| 5. Indirect on one duplicate only (direct on Other) | Works. The relationship moves to K: same record Id, still not direct, roles kept. The contact's own account stays Other. |
+| Direct on that one duplicate | Moves with its direct relationship, roles kept. |
+| 6. Direct on K, inactive relationship on D (`IsActive` false, end date in the past) | Refused too. |
+
+Every refusal has the status code `MERGE_FAILED` and the message "Can't merge accounts. These accounts have the same related contact. Remove the redundant account–contact relationships and then try merging again."
 
 ### Salesforce says, not tested
 
@@ -134,7 +146,7 @@ Sources: Salesforce Help `sales.account_merge_considerations.htm` and `sales.acc
 ### Not tested live
 
 - Salesforce's merge screen itself (the merges were run with Apex).
-- Campaign members, partner and portal users, person accounts, territories assigned by a rule, and related contacts (Contacts to Multiple Accounts).
+- Campaign members, partner and portal users, person accounts, and territories assigned by a rule.
 - The real toolbar path and the cookie session.
 - Validation rule marks (issue 343): Stop, an expired session, encrypted, percent and rich text fields, email fields, managed package rules, and flows or triggers that change a value.
 
@@ -144,6 +156,7 @@ Sources: Salesforce Help `sales.account_merge_considerations.htm` and `sales.acc
 - Final run, 2026-12-21: a real merge of a third set of three ZZ_ accounts. The predicted staged share record refusal really happened first, and the merge was run after that record was removed. 90 kinds of record were compared and 89 matched in the comparison script. The one it flagged (Account.ParentId) was the script counting the duplicate that sat below another duplicate: the forecast of 1 child account moving was right. One kind (ContactPointOttSvc.ParentId) had no snapshot to compare.
 - Validation rule marks (issue 343), 2026-12-25, developer org: two kept ZZ_ accounts (one filled in, one mostly empty) and 48 temporary rules limited to those two accounts by name. The page's own reader (dev server, GET only) read the formulas of all 49 active rules (one other rule was already there). A real merge was tried for each account with Apex; Salesforce refused both and listed every broken rule (22 for each account). All 67 marks of "Would refuse the merge" or "Passes" matched (41 on the filled account, 26 on the empty one). 29 were "Could not be worked out" (7 and 22). `ISBLANK` on number, currency, date, lookup, text, long text and `TEXT(picklist)` matched.
 - Then the rules that did not pass for the filled account were removed. The page said it passes the 23 active rules (22 test rules and the other one) and the real merge went through. The live page was opened once at 1280 px: 23 rules shown, GET requests only. All test data was removed.
+- Related contacts (issue 345), 2026-12-25, scratch org: the page's forecast (dev server, GET only) was compared with the real Apex merge for 7 sets of made-up ZZ_ accounts, covering every case in the table above. 7 of 7 matched: 6 refusals (cases 1, 2, 3, 4a, 4b and 6), and one merge that went through and moved one related contact and one direct contact, as the page said (case 5 and the direct row). The scratch org was deleted afterwards.
 
 ### Not done
 

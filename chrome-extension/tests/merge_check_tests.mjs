@@ -290,9 +290,37 @@ export async function run(test) {
     const f = { ...facts, parts: { ...facts.parts, relations: { state: "read", rows } }, kinds: [kind("ExtlRecShrStagedRecord", "RecordId", { [A]: 1, [B]: 1 })] };
     const m = analyze(f, A);
     assert.match(m.blockers.join(" "), /Jo is related to Alpha and Beta\. Remove the contact's relationship with Beta first/);
-    assert.match(m.blockers.join(" "), /accounts related to the same contact cannot be merged \(not tested\)\. Jo is related to/);
+    assert.match(m.blockers.join(" "), /Salesforce refuses to merge accounts related to the same contact \(MERGE_FAILED\), even when a relationship is inactive\. Jo is related to/);
     assert.match(m.blockers.join(" "), /external record share staged record.*DUPLICATE_VALUE/);
     assert.match(analyze(f, C).blockers.join(" "), /Alpha and Beta each have an external record share staged record/, "refused whichever is kept");
+  });
+
+  await test("merge check: the measured related contacts cases: refused or not, what to remove, what moves", () => {
+    const at = (accountId, direct = false) => ({ accountId, contactId: "c", contactName: "Jo", direct });
+    const run = (...rows) => analyze({ ...facts, parts: { ...facts.parts, relations: { state: "read", rows } } }, A);
+    const first = (who, own) => `Remove the contact's relationship with ${who} first (${own} is the contact's own account).`;
+    const allButOne = (who) => `Remove the contact's relationship with all but one of them first (${who}).`;
+    const none = "Related contacts (Contacts to Multiple Accounts)";
+    for (const [name, rows, fix] of [
+      ["1: direct on kept, indirect on duplicate", [at(A, true), at(B)], first("Beta", "Alpha")],
+      ["2: direct on duplicate, indirect on kept", [at(A), at(B, true)], first("Alpha", "Beta")],
+      ["3: indirect on both", [at(A), at(B)], allButOne("Alpha and Beta")],
+      ["4a: two duplicates, direct on one", [at(B, true), at(C)], first("Gamma", "Beta")],
+      ["4b: two duplicates, indirect on both", [at(B), at(C)], allButOne("Beta and Gamma")],
+    ]) {
+      const m = run(...rows);
+      const refusals = m.blockers.filter((b) => b.includes("same contact"));
+      assert.equal(refusals.length, 1, name);
+      assert.ok(refusals[0].endsWith(fix), `${name}: ${refusals[0]}`);
+      assert.equal(lineOf(m, "Related contacts (not direct)"), undefined, name);
+      assert.ok(!m.zeros.includes(none), `${name}: not "none on the duplicates"`);
+    }
+    const one = run(at(B));
+    assert.ok(!one.blockers.some((b) => b.includes("same contact")), "5: on one duplicate only");
+    const line = lineOf(one, "Related contacts (not direct)", "moves");
+    assert.deepEqual([line.total, line.tested, line.what], [1, true, "Move to the kept account, with their roles."]);
+    assert.ok(!run(at(B, true)).zeros.includes(none), "only a direct row on a duplicate");
+    assert.ok(run(at(A)).zeros.includes(none), "only the kept account has a row");
   });
 
   await test("merge check: Salesforce says person and partner accounts can be refused", () => {
