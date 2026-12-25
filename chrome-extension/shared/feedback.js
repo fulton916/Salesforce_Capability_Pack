@@ -19,6 +19,7 @@ export const FEEDBACK_TOOLS = {
   hierarchy: "Territory & role hierarchy (extension)",
   "territory-check": "Why is this account in this territory, or not? (extension)",
   record: "Why can a user see this record? (extension)",
+  recordfinder: "Record Finder (extension)",
   fields: "All fields of this record (extension)",
   relatededit: "Edit a related list (extension)",
   ownerchange: "What happens if I change this account's owner? (extension)",

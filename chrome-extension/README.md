@@ -3,7 +3,7 @@
 (Formerly the `sf-psg-compare` folder. Saved group files still use the schema ids `sf-psg-snapshot/1`, `/2` and `/3`.)
 
 A Chrome extension with tools that only read your org by default: **Compare profiles, permission sets or groups**, **User access summary and
-comparison**, **What broke since yesterday?**, **Einstein Activity Capture (email and calendar)**, **Territory & role hierarchy**, **Why is this account in this territory, or not?**, **Why can a user see this record?**, **All fields of this record**, **Edit a related list**, **What happens if I change this account's owner?**, **What happens if I merge these accounts?**, **Where is it used?**, **Field list for Excel**, **Opportunity stage map**, **Forecast setup check**,
+comparison**, **What broke since yesterday?**, **Einstein Activity Capture (email and calendar)**, **Territory & role hierarchy**, **Why is this account in this territory, or not?**, **Why can a user see this record?**, **Record Finder**, **All fields of this record**, **Edit a related list**, **What happens if I change this account's owner?**, **What happens if I merge these accounts?**, **Where is it used?**, **Field list for Excel**, **Opportunity stage map**, **Forecast setup check**,
 **Page details for a ticket**, **Why did this fail?**, **Where does a user get this permission?**, **Why can't this user see this field?**, **Who has this permission?**, **Why can't this user log in?**, **What breaks if this person leaves?**, **Will this email be delivered?** and
 **Search the Setup Audit Trail**, **Why does this case have this owner?** and **Did everything reach production?**. The developer tools, **Run a query (SOQL)**, **Import or update records**, **What changed recently, with package.xml**, **Check a flow for common problems** and **Compare one flow, class or rule between two orgs**, are off until you turn on "Show developer tools in the menu" in Settings.
 
@@ -36,6 +36,9 @@ Why can a user see this record?:
 - How can this user see the record I have open: owner, role hierarchy, which sharing rule (and which roles it shares from and to), a team, a
   territory, a manual share, the org-wide default, View All?
 - Why can one user see it and another can't, and what would change that?
+
+Record Finder:
+- I know only part of a name, number or phone number. Which record is it, and can I open it, without writing a query?
 
 All fields of this record:
 - What is the value of a field that is not on the page layout of the record I have open, and can I copy it?
@@ -831,6 +834,25 @@ and capital letters do not matter. Two flows with the same label but different A
 
 Try it without an org: `tools/go-live-check/go-live-check.html?demo=1` (made-up orgs; pick "Example Sandbox" to see every kind of difference, or "Example Partner Sandbox" to see a list that could not be read).
 
+## Record Finder
+
+For an admin who knows only part of a name, number or phone number and wants the record, without writing a query.
+
+1. Pick an **Object** (Account, Contact, Lead, Opportunity and Case are listed first; type to find any other).
+2. Type any part of a value: its start, middle or end. Press **Enter** or **Search**.
+3. Click a result to open the record in a new tab. **Found in** shows which fields matched, with the matching part marked. For some objects (List View, for example) Salesforce may have no record page: the page says so, and if a link shows an error, that is why.
+
+- **Fields searched.** At first the record's name field, every phone field (also text fields whose name says phone, fax or mobile) and record numbers (auto-number fields, and fields whose name ends in "Number", such as Account Number). Under **Choose fields to search** you can tick any text, text formula, phone, email, web address or auto-number field. Picklists, numbers, dates, lookups, Ids and long text cannot be searched.
+- **Phone numbers** match with or without spaces, dashes, dots and brackets, and a "(0)" can be typed or left out. Leave off the country code to find numbers stored with it and without it, and leave off a leading 0 to find numbers stored with a country code. Two numbers in one field (` / `, a comma or a semicolon between them) are never joined into one.
+- **Capitals** do not matter; **accents** do ("muller" does not find "Müller").
+- **Created** narrows the search: this month, last 90 days, this year or last year (only for objects that record when a record was created).
+- **Up to 50 records** are shown, sorted by name. With more, the page says so: they are the first 50 Salesforce returned, not the newest or the first by name.
+- **Slow searches.** After about 10 seconds the page says it is still searching; large objects can take up to 2 minutes. **Stop** keeps what was found. If Salesforce gives up, the page suggests narrower searches (a Created choice only when it lies inside the one you have) and, from "Any time", can search this year only.
+- **Never a false "nothing found".** "No records found" is shown only after a search that finished. A search that failed, was stopped or timed out says so.
+- Only records you can see are found. The page only reads.
+
+Try it without an org: `tools/record-finder/record-finder.html?demo=1` (made-up data; "Things to try in this demo" has more than 50 matches, a slow search, a timeout and failed reads).
+
 ## All fields of this record
 
 For an admin who has a record open and needs a value that is not on its page layout. Open a record, click the icon and choose
@@ -1007,6 +1029,7 @@ push it by policy.
    **Territory & role hierarchy** ("See the whole territory or role tree; export it for Excel"),
    **Why is this account in this territory, or not?** ("See which territory rule matched an account, or which line failed."),
    **Why can a user see this record?** ("Explain who can see the record open in this tab, and why"),
+   **Record Finder** ("Find a record from part of a name, number or phone."),
    **All fields of this record** ("See every field of the record open in this tab, including those not on the page layout, with labels, values and API names"),
    **Edit a related list** ("Open one related list of a record, for example the Contacts on an Account, as a table, change values in place and save them all at once after a review; read-only unless changes are turned on in Settings"),
    **What happens if I change this account's owner?** ("Before changing an account's owner: see what moves, stays or is removed"),
@@ -1546,7 +1569,7 @@ one again, or press **Show all tools**, to bring it back. Each change saves at o
 one place (the arrow stays under your keyboard focus, so you can press it again), or drag a row to a new place. The default order is three sections, then the developer tools:
 - **Who can see or do what:** Why can a user see this record?, Where does a user get this permission?, Why can't this user see this field?, Who has this permission?, User access summary and comparison, Compare profiles, permission sets or groups, Why can't this user log in?
 - **Problems and tickets:** What broke since yesterday?, Why did this fail?, Why does this case have this owner?, Will this email be delivered?, What breaks if this person leaves?, Did everything reach production?, Page details for a ticket
-- **Records, fields and setup:** All fields of this record, Edit a related list, What happens if I change this account's owner?, What happens if I merge these accounts?, Where is it used?, Field list for Excel, Opportunity stage map, Forecast setup check, Search the Setup Audit Trail, Territory & role hierarchy, Why is this account in this territory, or not?, Einstein Activity Capture (email and calendar)
+- **Records, fields and setup:** Record Finder, All fields of this record, Edit a related list, What happens if I change this account's owner?, What happens if I merge these accounts?, Where is it used?, Field list for Excel, Opportunity stage map, Forecast setup check, Search the Setup Audit Trail, Territory & role hierarchy, Why is this account in this territory, or not?, Einstein Activity Capture (email and calendar)
 
 The developer group holds: Run a query (SOQL), Import or update records, What changed recently, with package.xml, Check a flow for common problems and Compare one flow, class or rule between two orgs. **Put tools back in the default order** returns both groups to it and does not change which tools are on
 or off. Tools you have turned off still show in Settings, so you can move them and turn them back on.
@@ -1666,6 +1689,7 @@ Each tool has its own folder under `tools/`: `<tool>.html/.js/.css` is the page,
 | `tools/hierarchy/hierarchy-logic.js` | Builds, searches and exports a hierarchy (tree, branch, Excel layout). Pure, no browser APIs |
 | `tools/hierarchy/hierarchy-read.js` | Reads territory models and territories from the org (`SELECT` only; roles come from `shared/roles-read.js`) |
 | `tools/territory-check/territory-check.*` and its other parts | The "Why is this account in this territory, or not?" page (html, js, css), its reads, rules and made-up org; see `docs/tools/territory-check.md` |
+| `tools/record-finder/record-finder.*` and its other parts | The "Record Finder" page (html, js, css), its search rules, reads and made-up org; see `docs/tools/record-finder.md` |
 | `tools/record-fields/record-fields.*` | The All fields of this record page (html, js, and extra css on top of `shared/pack.css`) |
 | `tools/record-fields/record-fields-logic.js`, `-read.js`, `-demo.js` | Pure value formatting, rows, search, copy and CSV; the reads (GET only); the made-up org for the demo and the tests (it also takes saves, in memory) |
 | `tools/record-fields/record-fields-edit.js`, `-edit-logic.js` | Changing a value (only with the switch on): the page part (the Change buttons, the editors, the pending list, the shared panel) and the page wording and the check after a save |

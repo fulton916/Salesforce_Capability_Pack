@@ -22,6 +22,7 @@ body:
         - Territory & role hierarchy (extension)
         - Why is this account in this territory, or not? (extension)
         - Why can a user see this record? (extension)
+        - Record Finder (extension)
         - All fields of this record (extension)
         - Edit a related list (extension)
         - What happens if I change this account's owner? (extension)
