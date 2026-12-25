@@ -308,7 +308,6 @@ export async function run(test) {
     assert.ok(/never changes its field\.$/.test(shortRowsText(t)), "the sentence ends in one stop; the page joins parts without adding another");
     const page = read("tools/import-records/import-records.js");
     assert.ok(/map\(\(b\) => b\.replace\(\/\[\.!\?\]\+\$\/, ""\)\)\.join\("\. "\) \+ "\."/.test(page));
-    const shown = ["a 1 cell", "x"].map((b) => b.replace(/[.!?]+$/, "")); assert.ok(shown);
     for (const [text, sign] of [["5%", "%"], ["$5", "$"], ["€5", "€"]]) for (const fmt of ["", "dot", "comma"]) {
       const r = convertNumber(text, fmt); assert.equal(r.ok, false);
       assert.ok(r.why.includes(`has the sign "${sign}" in it, which a number cannot hold`), `${text} ${fmt}: ${r.why}`);

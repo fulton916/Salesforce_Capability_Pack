@@ -336,7 +336,7 @@ export async function run(test) {
     const org = fakeOrg({ status: [st("005USER00000001", "Sales", null)], sync: [{ AssignedId: "005USER00000001", ConfigurationId: "063A" }], configs: [{ Id: "063A", Name: "Sales" }], users: [] }, log);
     await readUserAccess(org, "005USER00000001");
     await readEacRaw(org);
-    await readEacRaw(fakeOrg({ off: true }, log)).catch(() => {});
+    await assert.rejects(readEacRaw(fakeOrg({ off: true }, log)), (e) => e.featureOff === true);
     assert.ok(log.some((c) => /ActivityUsrConnectionStatus/.test(c.q || "")));
     assert.ok(log.some((c) => /UserEmailCalendarSync/.test(c.q || "")));
     for (const c of log) assert.equal(c.method, "GET");

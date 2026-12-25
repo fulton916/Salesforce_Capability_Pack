@@ -15,6 +15,7 @@ import { FEEDBACK_TOOLS } from "../shared/feedback.js";
 import { PARTS, NOT_CHECKED, ROUTES, accountIdFrom, analyze, copyText, countText, csvName, csvRows, csvText, reasonWords } from "../tools/owner-change/owner-change-logic.js";
 import { partQueries, readOwnerFacts } from "../tools/owner-change/owner-change-read.js";
 import { DEMO_ACCOUNTS, DEMO_HINTS, DEMO_USERS, demoFacts } from "../tools/owner-change/owner-change-demo.js";
+import { waitFor, wholePage } from "./page_stub.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const text = (...p) => readFileSync(path.join(here, "..", ...p), "utf-8");
@@ -789,5 +790,61 @@ export async function run(test) {
       const m = analyze({ ...facts, newOwner: nu ? { id: nu, name: "Gus Gone", isActive: false } : null }, choose(r.id));
       assert.ok(!/SOQL|AccountTeamMember|OpportunitySplit|RowCause|StatusCode|__c|licence|undefined|null|NaN/.test(copyText(m)), r.id);
     }
+  });
+
+  // ---------- the whole page: owner-change.js against a stand-in document, on the demo ----------
+
+  const PAGE = "../tools/owner-change/owner-change.js";
+  const answerFor = (at, route = "window", ticks = {}, newOwnerId = "") => analyze(demoFacts(DEMO_ACCOUNTS[at].id, newOwnerId), { route, ticks }).headline.text;
+
+  await test("owner change, the whole page: the demo is answered on load; a box, another way and a new owner redraw; an edit clears it", async () => {
+    await wholePage(PAGE, "?demo=1", async ({ $, all, copied }) => {
+      await waitFor(() => !$("#results").hidden, "for the answer");
+      assert.equal($("#accountInput").value, DEMO_ACCOUNTS[0].id);
+      assert.equal($("#headline").textContent, answerFor(0));
+      assert.equal($("#lists").kids.length, 3);
+      const boxes = () => all("#boxList").filter((n) => n.tagName === "INPUT");
+      assert.deepEqual(boxes().map((b) => b.value), ROUTES[0].boxes.map((b) => b.key));
+      const listsBefore = $("#lists").textContent;
+      const box = boxes()[0];
+      box.checked = true;
+      box.fire("change");
+      assert.equal($("#headline").textContent, answerFor(0, "window", { [box.value]: true }));
+      assert.notEqual($("#lists").textContent, listsBefore, "the ticked box moves lines");
+      assert.equal(boxes()[0], box, "ticking does not rebuild the boxes");
+      all("#routes").find((n) => n.tagName === "INPUT" && n.value === "update").fire("change");
+      assert.equal(boxes().length, 0);
+      assert.equal($("#boxList").textContent, "There are no boxes this way.");
+      assert.equal($("#headline").textContent, answerFor(0, "update", { [box.value]: true }));
+      const former = DEMO_USERS.find((u) => !u.isActive);
+      $("#userInput").value = former.name;
+      $("#userInput").fire("input");
+      const option = () => all("#userList").find((n) => n.tagName === "LI" && n.getAttribute("role") === "option");
+      await waitFor(option, "for the user found");
+      option().fire("mousedown");
+      assert.match($("#warnings").textContent, /is inactive/);
+      assert.ok($("#accountLine").textContent.includes(former.name));
+      $("#copy").click();
+      await waitFor(() => $("#copied").textContent !== "", "for the copy");
+      assert.equal(copied.length, 1);
+      assert.ok(copied[0].includes(former.name), copied[0]);
+      $("#accountInput").fire("input");
+      assert.equal($("#results").hidden, true);
+    });
+  });
+
+  await test("owner change, the whole page: a demo hint shows its account; an account the demo does not have says so", async () => {
+    await wholePage(PAGE, "?demo=1", async ({ $, all }) => {
+      await waitFor(() => !$("#results").hidden, "for the first answer");
+      all("#demoHintList").find((n) => n.tagName === "BUTTON" && n.textContent === `Show ${DEMO_ACCOUNTS[1].name}`).click();
+      await waitFor(() => !$("#results").hidden && $("#headline").textContent === answerFor(1), "for the second account");
+      assert.ok($("#accountLine").textContent.startsWith(DEMO_ACCOUNTS[1].name));
+      $("#accountInput").value = id("001", 77);
+      $("#accountInput").fire("input");
+      $("#show").click();
+      await waitFor(() => !$("#error").hidden, "for the message");
+      assert.match($("#error").textContent, /^That account is not in this demo\./);
+      assert.equal($("#results").hidden, true);
+    });
   });
 }
