@@ -54,10 +54,21 @@
     </section>
 
     <div class="searchbar" id="searchBar" role="search" hidden>
-      <label for="search">Search the gaps</label>
-      <input type="search" id="search" placeholder="Name, username, role, territory or what to fix" autocomplete="off" spellcheck="false">
-      <button type="button" id="clearSearch" hidden>Clear search</button>
-      <span id="searchCount" role="status"></span>
+      <div class="bar-row">
+        <label for="search">Search the gaps</label>
+        <input type="search" id="search" placeholder="Name, username or what to fix" autocomplete="off" spellcheck="false">
+        <label for="place">Role or territory</label>
+        <div class="combo">
+          <input type="text" id="place" class="psg-input" role="combobox" aria-expanded="false" aria-autocomplete="list" aria-controls="placeList" autocomplete="off" spellcheck="false" placeholder="All. Type to pick one">
+          <ul class="psg-list" id="placeList" role="listbox" hidden></ul>
+        </div>
+        <label class="below off" id="belowLabel"><input type="checkbox" id="below" checked> Include below it</label>
+      </div>
+      <div class="bar-status">
+        <span id="searchCount" role="status"></span>
+        <nav class="bar-counts" id="barCounts" aria-label="Gaps in each check" hidden></nav>
+        <button type="button" id="clearSearch" hidden>Clear</button>
+      </div>
     </div>
 
     <div id="checks"></div>

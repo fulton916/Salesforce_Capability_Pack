@@ -24,9 +24,9 @@ export const TYPES_SOQL = typesQuery(", Territory2ModelId");
 export const TYPES_SOQL_NO_TERRITORY = typesQuery("");
 export const SETTINGS_SOQL = "SELECT IsForecastsEnabled, Metadata FROM ForecastingSettings";
 export const ACCESS_SOQL = "SELECT PermissionsViewAllForecasts FROM UserPermissionAccess";
-export const PERIOD_SOQL = "SELECT Id, Type, StartDate, EndDate FROM Period WHERE StartDate <= TODAY AND EndDate >= TODAY";
+export const PERIOD_SOQL = "SELECT Id, Type, StartDate, EndDate, FullyQualifiedLabel FROM Period WHERE StartDate <= TODAY AND EndDate >= TODAY";
 export const USERS_SOQL = "SELECT Id, Name, Username, IsActive, UserRoleId FROM User WHERE ForecastEnabled = true";
-export const ROLES_SOQL = "SELECT Id, Name, ParentRoleId, ForecastUserId FROM UserRole WHERE PortalType = 'None'";
+export const ROLES_SOQL = "SELECT Id, Name, DeveloperName, ParentRoleId, ForecastUserId FROM UserRole WHERE PortalType = 'None'";
 export const TERRITORIES_SOQL = "SELECT Id, Name, DeveloperName, ForecastUserId, ParentTerritory2Id, Territory2ModelId FROM Territory2 WHERE Territory2Model.State = 'Active'";
 export const MEMBERS_SOQL = "SELECT UserId, Territory2Id FROM UserTerritory2Association";
 export const usersByIdSoql = (ids) => `SELECT Id, Name, Username, IsActive, UserRoleId FROM User WHERE Id IN (${ids.map(soqlString).join(",")})`;
@@ -101,7 +101,7 @@ export async function readForecastCheck(api, { progress = () => {}, now = new Da
     : list(api, TERRITORIES_SOQL, (t) => ({ id: t.Id, name: t.Name || "", apiName: t.DeveloperName || "", parentId: t.ParentTerritory2Id || "", managerId: t.ForecastUserId || "", modelId: t.Territory2ModelId || "" })));
   [facts.users, facts.roles, facts.territories, facts.members] = await Promise.all([
     list(api, USERS_SOQL, userOf),
-    list(api, ROLES_SOQL, (r) => ({ id: r.Id, name: r.Name || "", parentId: r.ParentRoleId || "", managerId: r.ForecastUserId || "" })),
+    list(api, ROLES_SOQL, (r) => ({ id: r.Id, name: r.Name || "", apiName: r.DeveloperName || "", parentId: r.ParentRoleId || "", managerId: r.ForecastUserId || "" })),
     territoryTypes ? territoryList() : undefined,
     territoryTypes ? list(api, MEMBERS_SOQL, (m) => ({ userId: m.UserId, territoryId: m.Territory2Id })) : undefined,
   ]);
@@ -129,7 +129,7 @@ export async function readForecastCheck(api, { progress = () => {}, now = new Da
     });
     facts.period = await part(async () => {
       const row = (await allRows(api, PERIOD_SOQL)).find((p) => p.Type === facts.settings.periodType);
-      return { row: row ? { id: row.Id, type: row.Type, start: row.StartDate, end: row.EndDate } : null };
+      return { row: row ? { id: row.Id, type: row.Type, start: row.StartDate, end: row.EndDate, label: row.FullyQualifiedLabel || "" } : null };
     });
     if (facts.access.viewAll === true && facts.period.row) {
       const periodId = facts.period.row.id;

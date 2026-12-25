@@ -4,11 +4,11 @@
 import { SfApi, findSession, isSalesforceHost, useNewestVersion } from "../../shared/sfconn.js";
 import { readOrg } from "../../shared/sfread.js";
 import { errorWords, connectErrorWords, SessionLookupError } from "../../shared/permission-logic.js";
-import { el } from "../../shared/combo.js";
+import { el, makeCombo } from "../../shared/combo.js";
 import { showOrg as drawOrg, showDemoOrg } from "../../shared/org-line.js";
 import { startLiveReload } from "../../shared/livereload.js";
 import { issueUrl, FEEDBACK_TOOLS, versionText } from "../../shared/feedback.js";
-import { NEVER_CHECKED, PAGE_ROWS, analyze, countWords, csvName, csvText, linkUrl, linkWords, matchFindings, plural, scopeWords, searchWords } from "./forecast-check-logic.js";
+import { NEVER_CHECKED, NOBODY_TO_CHECK, NO_ROLE, PAGE_ROWS, analyze, countWords, csvName, csvText, foldedMatches, linkUrl, linkWords, narrow, pickerRows, placeFilter, plural, scopeWords, searchWords } from "./forecast-check-logic.js";
 import { readForecastCheck } from "./forecast-check-read.js";
 import { DEMO_CASES, demoFetch } from "./forecast-check-demo.js";
 
@@ -24,9 +24,11 @@ let manifestVersion = "";
 try { manifestVersion = chrome.runtime.getManifest().version; } catch { /* dev server */ }
 
 // Kept in memory for this page only.
-const state = { api: null, model: null, query: "" };
+const state = { api: null, model: null, query: "", place: "", below: true };
 const nf = (n) => Number(n).toLocaleString("en-US");
 const searching = () => searchWords(state.query).length > 0;
+const filtering = () => !!state.place;
+const narrowed = () => searching() || filtering();
 
 function showError(msg, raw) {
   const box = $("#error");
@@ -45,11 +47,16 @@ function listInto(box, lines) {
   box.replaceChildren(...lines.map((t) => el("li", { text: t })));
 }
 
-/** The names behind a count: written out when there are a few, folded (never cut) when there are many. */
-function names(f) {
+/** The names behind a count: written out when there are a few, folded (never cut) when there are many. A searched word
+ *  that only a folded name has is pointed out under the fold. */
+function names(check, f) {
   if (!f.items.length) return null;
   if (f.items.length <= 5) return el("p", { class: "people", text: `${f.itemsTitle}: ${f.items.join("; ")}` });
-  return el("details", {}, el("summary", { text: `${f.itemsTitle}: show all ${f.items.length}` }), el("p", { class: "people", text: f.items.join("; ") }));
+  const hit = foldedMatches(check, f, state.query);
+  return [
+    el("details", {}, el("summary", { text: `${f.itemsTitle}: show all ${f.items.length}` }), el("p", { class: "people", text: f.items.join("; ") })),
+    hit ? el("p", { class: "people matches", text: `Your search matches: ${hit.names.join("; ")}${hit.more ? ` and ${nf(hit.more)} more in the list` : ""}` }) : null,
+  ];
 }
 
 /** A username that wraps only before "@" or after ".", not in the middle of a word. */
@@ -70,7 +77,7 @@ function findingRow(check, f) {
   return el("tr", {},
     el("th", { scope: "row", tabindex: "-1" }, f.name, f.username ? username(f.username) : null),
     check.contextHeader ? el("td", { text: check.contextHeader === "Kind" ? f.kind : f.place }) : null,
-    el("td", {}, f.rowWhat, names(f)),
+    el("td", {}, f.rowWhat, names(check, f)),
     el("td", { class: "fix" }, f.short, (f.extra || []).map((t) => el("div", { class: "extra", text: t })), link ? el("div", {}, link) : null));
 }
 
@@ -125,16 +132,32 @@ function affectedList(p) {
     el("p", { text: p.affected.map((a) => a.name).join("; ") }));
 }
 
+/** What a check without any gap says. During a search or filter it is said that there is none at all. */
+function noneWords(check) {
+  if (check.state !== "checked" && check.state !== "partial") return "";
+  if (check.nobody) return NOBODY_TO_CHECK;
+  const parts = check.state === "partial" ? " in the parts that were checked" : "";
+  if (narrowed()) return `This check has no gaps at all${parts}, whatever you search for or pick.`;
+  return `Nothing found${parts}.`;
+}
+
+/** What a check says when it has gaps and the search or filter leaves none. */
+function noMatchWords(total) {
+  const picked = state.place === NO_ROLE ? "people with no role" : "the role or territory you picked";
+  const what = !filtering() ? "No match for your search." : searching() ? `No match for your search for ${picked}.` : `Nothing for ${picked}.`;
+  return `${what} This check has ${nf(total)} ${plural(total, "gap", "gaps")}, not shown.`;
+}
+
 function checkPanel(check, found) {
   const several = check.parts.length > 1;
   const line = (p) => [el("p", { class: p.state === "not-used" ? "unused" : "unread", text: `Not checked${several ? ` (${p.label})` : ""}: ${p.reason}.` }), affectedList(p)];
-  const none = check.state === "checked" ? "Nothing found." : check.state === "partial" ? "Nothing found in the parts that were checked." : "";
+  const none = noneWords(check);
   const total = check.findings.length;
   let list = none ? [el("p", { class: "empty small", text: none })] : [];
-  if (total && !found.length) list = [el("p", { class: "nomatch", text: `No match for your search. This check has ${nf(total)} ${plural(total, "gap", "gaps")}, not shown.` })];
+  if (total && !found.length) list = [el("p", { class: "nomatch", text: noMatchWords(total) })];
   else if (total) list = [howToFix(check), ...findingTable(check, found)];
   return el("section", { class: "panel check-panel", id: `check-${check.id}` },
-    el("h2", { text: `${check.title} (${countWords(check, searching() ? found.length : undefined)})` }),
+    el("h2", { text: `${check.title} (${countWords(check, narrowed() ? found.length : undefined)})` }),
     el("p", { class: "hint", text: check.why }),
     check.parts.filter((p) => p.state !== "checked").flatMap(line),
     check.notes.map((t) => el("p", { class: "unread", text: t })),
@@ -143,30 +166,87 @@ function checkPanel(check, found) {
 
 function overviewRow(check, found) {
   const cls = check.state === "not-checked" || check.state === "partial" ? "unrun" : check.state === "not-used" ? "unused" : check.findings.length ? "found" : "";
-  return el("li", {}, el("a", { href: `#check-${check.id}`, text: check.title }), el("span", { class: `n ${cls}`, text: countWords(check, searching() ? found.length : undefined) }));
+  return el("li", {}, el("a", { href: `#check-${check.id}`, text: check.title }), el("span", { class: `n ${cls}`, text: countWords(check, narrowed() ? found.length : undefined) }));
 }
 
-/** Everything the search changes: the counts, the checks and their rows (each check starts again at its first rows). */
+const SHORT_NAMES = { "role-manager": "Roles without a manager", "inactive-manager": "Inactive managers", "inactive-allowed": "Inactive users", "no-quota": "No quota", "territory-manager": "Territories without a manager" };
+
+/** The search bar's second row: one link per check with what the search and filter leave of it. */
+function barCount(check, found) {
+  const count = check.state === "not-checked" || check.state === "not-used" ? countWords(check) : `${nf(found.length)}${check.state === "partial" ? ", not all checked" : ""}`;
+  return el("a", { href: `#check-${check.id}`, text: `${SHORT_NAMES[check.id]} ${count}` });
+}
+
+/** The search bar's height, so headings and jumps land below it. */
+function fitBar() {
+  const height = $("#searchBar").offsetHeight;
+  if (height) $("#results").style.setProperty("--bar-h", `${height}px`);
+}
+
+/** Everything the search and filter change: the counts, the checks and their rows (each check starts again at its first rows). */
 function drawResults() {
   const { model } = state;
-  const found = model.checks.map((c) => matchFindings(c.findings, state.query));
-  const on = searching();
+  const filter = placeFilter(model.places, state.place, state.below);
+  const found = model.checks.map((c) => narrow(c.findings, state.query, filter));
+  const on = narrowed();
   const matched = found.reduce((n, list) => n + list.length, 0);
   $("#overview").replaceChildren(...model.checks.map((c, i) => overviewRow(c, found[i])));
   $("#checks").replaceChildren(...model.checks.map((c, i) => checkPanel(c, found[i])));
   $("#searchCount").textContent = on ? `Showing ${nf(matched)} of ${nf(model.total)} ${plural(model.total, "gap", "gaps")}` : `${nf(model.total)} ${plural(model.total, "gap", "gaps")}`;
-  $("#clearSearch").hidden = !state.query;
+  const place = model.places.options.find((o) => o.id === state.place);
+  // the box cuts off a long label: the tooltip has all of it
+  if (place) $("#place").setAttribute("title", place.path ? `${place.box} · under ${place.path}` : place.box);
+  else $("#place").removeAttribute("title");
+  // its space is kept while it is hidden (visibility), so nothing in the bar's first row moves
+  $("#belowLabel").className = place?.hasBelow ? "below" : "below off";
+  $("#clearSearch").hidden = !state.query && !state.place;
+  $("#barCounts").hidden = !on;
+  $("#barCounts").replaceChildren(...(on ? model.checks.flatMap((c, i) => (i ? [" · ", barCount(c, found[i])] : [barCount(c, found[i])])) : []));
+  const shows = [searching() ? "the search" : "", filtering() ? "the filter" : ""].filter(Boolean);
   $("#csvNote").hidden = !on;
-  $("#csvNote").textContent = on ? `The CSV has every gap (${nf(model.total)}), whatever the search shows.` : "";
+  $("#csvNote").textContent = on ? `The CSV has every gap (${nf(model.total)}), whatever ${shows.join(" and ")} ${shows.length > 1 ? "show" : "shows"}.` : "";
+  fitBar();
+}
+
+/** Draw again after the search or filter changed. Scrolled down the results: start again at the first check, under the bar. */
+function refine() {
+  drawResults();
+  if ($("#searchBar").getBoundingClientRect?.().top <= 0) $("#checks").scrollIntoView();
 }
 
 function search(query) {
   if (!state.model || query === state.query) return;
   state.query = query;
-  drawResults();
-  // scrolled down the results: start again at the first check, under the search bar
-  if ($("#searchBar").getBoundingClientRect?.().top <= 0) $("#checks").scrollIntoView();
+  refine();
 }
+
+function pickPlace(id) {
+  if (!state.model || id === state.place) return;
+  state.place = id;
+  state.below = true;
+  $("#below").checked = true;
+  refine();
+}
+
+const placeBox = makeCombo({
+  input: $("#place"),
+  list: $("#placeList"),
+  search: (typed) => pickerRows(state.model.places, typed),
+  render: (o) => ({ main: o.main, small: [o.kind, o.path ? `under ${o.path}` : "", `${nf(o.gaps)} ${plural(o.gaps, "gap", "gaps")}`].filter(Boolean).join(" · ") }),
+  text: (o) => o.box,
+  onPick: (o) => pickPlace(o.id),
+  onClear: () => pickPlace(""),
+});
+// emptied by typing: the filter goes at once, not only when the box is left
+$("#place").addEventListener("input", () => {
+  if ($("#place").value !== "" || !state.place) return;
+  placeBox.set(null);
+  pickPlace("");
+});
+$("#below").addEventListener("change", () => {
+  state.below = !!$("#below").checked;
+  refine();
+});
 
 let typing = 0;
 $("#search").addEventListener("input", () => {
@@ -176,13 +256,20 @@ $("#search").addEventListener("input", () => {
 $("#clearSearch").addEventListener("click", () => {
   clearTimeout(typing);
   $("#search").value = "";
-  search("");
+  placeBox.set(null);
+  placeBox.close();
+  state.query = "";
+  state.place = "";
+  refine();
   $("#search").focus();
 });
+if (typeof ResizeObserver === "function") new ResizeObserver(fitBar).observe($("#searchBar"));
 
 function draw(model) {
   state.model = model;
   state.query = "";
+  state.place = "";
+  placeBox.set(null);
   const off = model.forecasting === "off";
   $("#hero").dataset.tone = model.headline.tone;
   $("#headline").textContent = model.headline.text;

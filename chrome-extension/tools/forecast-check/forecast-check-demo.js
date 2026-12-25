@@ -12,7 +12,7 @@
 // below them).
 //
 // The "large" case is a separate made-up company, built in code: about 3,000 people with no quota, several dozen roles,
-// territories that share a name under different parents, and some inactive users, so every check has findings.
+// two roles and several territories that share a name under different parents, and some inactive users, so every check has findings.
 
 export const DEMO_CASES = [
   { id: "", text: "Sample company with every kind of gap." },
@@ -33,7 +33,7 @@ const TYPES = [
   { Id: TERR_TYPE, DeveloperName: "TerritoryRevenue", MasterLabel: "Territory Revenue", IsActive: true, CanDisplayQuotas: true, RoleType: "Y", Territory2ModelId: MODEL },
 ];
 
-const role = (n, Name, parent, manager) => ({ Id: id("00E", n), Name, ParentRoleId: parent ? id("00E", parent) : null, ForecastUserId: manager ? id("005", manager) : null });
+const role = (n, Name, parent, manager) => ({ Id: id("00E", n), Name, DeveloperName: `${Name.replace(/ /g, "_")}_${n}`, ParentRoleId: parent ? id("00E", parent) : null, ForecastUserId: manager ? id("005", manager) : null });
 const ROLES = [
   role(1, "Head of Sales", 0, 1),
   role(2, "Sales West", 1, 0),
@@ -107,6 +107,13 @@ function largeCompany() {
     });
   });
   roles.unshift(role(1, "Head of Sales", 0, head));
+  // two roles with the same name under different regions (the first two region roles), each with one person
+  for (const region of roles.filter((r) => r.ParentRoleId === id("00E", 1)).slice(0, 2)) {
+    const n = ++number;
+    roles.push({ ...role(n, "Key Accounts", 1, 0), ParentRoleId: region.Id });
+    roles.push(role(++number, `Key Accounts Support ${n}`, n, 0));
+    person(n);
+  }
   for (let n = 0; n < 3100; n++) person(n % 97 === 0 ? 0 : teamRoles[n % teamRoles.length], n % 61 !== 0);
 
   // territories: the same team names under every region
@@ -131,11 +138,13 @@ function largeCompany() {
 }
 
 const pad = (n) => String(n).padStart(2, "0");
-/** The calendar month `now` is in, so the demo's "current period" is always right. */
+const MONTH_NAMES = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+/** The calendar month `now` is in, so the demo's "current period" is always right. Its label has the form Salesforce uses
+ *  when the fiscal year starts in January. */
 function month(now) {
   const y = now.getFullYear();
   const m = now.getMonth() + 1;
-  return { Id: id("026", 1), Type: "Month", StartDate: `${y}-${pad(m)}-01`, EndDate: `${y}-${pad(m)}-${pad(new Date(y, m, 0).getDate())}` };
+  return { Id: id("026", 1), Type: "Month", FullyQualifiedLabel: `${MONTH_NAMES[m - 1]} FY ${y}`, StartDate: `${y}-${pad(m)}-01`, EndDate: `${y}-${pad(m)}-${pad(new Date(y, m, 0).getDate())}` };
 }
 
 const answer = (status, body) => ({ ok: status < 300, status, text: async () => JSON.stringify(body) });
