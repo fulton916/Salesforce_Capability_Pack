@@ -41,11 +41,14 @@ const setProgress = (t) => { $("#progress").textContent = t || ""; };
 // long one only.
 const words = (text) => headPieces(text).flatMap((p, i) => [i ? el("wbr") : null, p.long ? el("span", { class: "long-word", text: p.text }) : p.text]).filter(Boolean);
 
+// A header's words twice: an unseen copy that gives the column its width, and the copy that is shown (stage-map.css).
+const headText = (make) => [el("div", { class: "size", "aria-hidden": "true" }, make()), el("div", { class: "shown" }, make())];
+
 function recordTypeHead(c) {
-  const th = el("th", { scope: "col", class: "rt" },
+  const th = el("th", { scope: "col", class: "rt" }, headText(() => [
     el("span", { class: "rt-name" }, words(c.name)),
     el("span", { class: "sub" }, words(`Process: ${c.processName}`)),
-    c.inactive ? el("span", { class: "tag", text: "Inactive record type" }) : null);
+    c.inactive ? el("span", { class: "tag", text: "Inactive record type" }) : null]));
   th.style.setProperty("--head", `${headWidth(c)}px`); // stage-map.css holds it between 76px and 180px
   return th;
 }
@@ -97,7 +100,7 @@ function drawTable() {
     el("th", { scope: "col", text: "Forecast category" }),
     model.recordTypesUnread ? el("th", { scope: "col", text: "Record types" }) : model.columns.map(recordTypeHead),
     el("th", { scope: "col", class: "processes", text: "Sales processes" }),
-    el("th", { scope: "col", class: "num count", text: OPEN_HEADER }));
+    el("th", { scope: "col", class: "num count" }, headText(() => OPEN_HEADER)));
   $("#table").replaceChildren(el("table", {}, el("thead", {}, head), el("tbody", {}, rows.map((r) => stageRow(model, r)))));
 }
 

@@ -19,8 +19,8 @@ details.how ul { margin: 4px 0; padding-left: 20px; }
 #tech { margin-top: 12px; font: 12px var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
 
 /* The table scrolls inside its own box: the header row and the stage name stay in view. "Needs a look" is the second
-   column, so it is read without scrolling sideways at any desktop width. Columns are kept narrow so a few record types
-   fit a 1280px window without scrolling sideways. */
+   column, so it is read without scrolling sideways. Columns are kept narrow; long names, long words, capitals or many
+   record types still make the table scroll sideways. */
 .tablewrap { overflow: auto; max-height: 80vh; border: 1px solid var(--line); border-radius: var(--radius); }
 .tablewrap:focus-visible { outline-offset: -2px; }
 .tablewrap table { border-collapse: separate; border-spacing: 0; font-size: 13px; }
@@ -31,17 +31,28 @@ details.how ul { margin: 4px 0; padding-left: 20px; }
 .tablewrap thead .stage { z-index: 3; }
 .stage-name { display: block; font-weight: 600; font-size: 14px; }
 .api { display: block; font-weight: 400; }
-/* --head is set from the length of the names (stage-map.js). The record type columns have less side padding, so four of
-   them with 25-character names fit a 1280px window. A column is never narrower than the longest word in its names, so
-   long words in all four can need a short scroll there. .long-word is a run of more than 20 letters and digits. */
+/* --head is set from the length of the names (stage-map.js). The record type columns have less side padding, to keep
+   them narrow. A column is never narrower than the longest word in its names. .long-word is a run that may break
+   anywhere (headPieces). */
 .tablewrap th.rt, .tablewrap td.cell { padding-left: 4px; padding-right: 4px; }
-th.rt { min-width: clamp(76px, var(--head, 76px), 180px); max-width: 180px; line-height: 1.25; }
+/* No width cap on a header cell: it would split a word wider than the cap (wide capitals, wider text spacing). So these
+   headers hold their words twice. .size is unseen and sets the width the column asks for: at most the cap (172px inside
+   the padding here, 180px with it), never less than the longest word. .shown adds nothing to that width and wraps at
+   whatever width the column gets. */
+.tablewrap .size { height: 0; overflow: hidden; visibility: hidden; min-width: min-content; }
+.tablewrap .shown { width: 0; min-width: 100%; }
+th.rt { min-width: clamp(76px, var(--head, 76px), 180px); line-height: 1.25; }
+th.rt .size { max-width: 172px; }
+/* Without this, these two headers take break-word from the .tablewrap rule above, which splits a word that does not
+   fit, even by a fraction of a pixel. */
+.tablewrap th.rt, .tablewrap th.count { overflow-wrap: normal; }
 th.rt .long-word { overflow-wrap: anywhere; }
 th.rt .rt-name { display: block; }
 th.rt .sub { display: block; font-weight: 400; font-size: 12px; }
 th.rt .tag { display: block; font-size: 12px; font-weight: 500; color: var(--warn); }
 .num { text-align: right; font-variant-numeric: tabular-nums; }
-th.count { min-width: 84px; max-width: 100px; }
+th.count { min-width: 84px; }
+th.count .size { max-width: 88px; }
 /* The column is as wide as its longest line (a name of 80 characters fits), so each process takes one line. The width
    sits on the inner box, which the table cannot squeeze; the table scrolls inside its own box. */
 .processes { min-width: 120px; }

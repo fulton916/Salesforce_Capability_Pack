@@ -69,10 +69,12 @@ export async function readStageMap(api, { progress = () => {}, now = new Date() 
   if (stages.state !== "read") return facts;
 
   progress("Reading sales processes, record types and open opportunities…");
+  // A 401 ends the read while sales process reads may still be in flight: they must not write progress after that.
+  let over = false;
   [facts.processes, facts.recordTypes, facts.open] = await Promise.all([
-    part(() => readProcesses(api, progress)),
+    part(() => readProcesses(api, (text) => { if (!over) progress(text); })),
     part(async () => ({ rows: (await allRows(api, RECORD_TYPE_SOQL)).map((r) => ({ id: r.Id, name: r.Name, isActive: r.IsActive === true, processId: r.BusinessProcessId })) })),
     part(async () => ({ rows: (await allRows(api, OPEN_SOQL)).map((r) => ({ stage: r.StageName, n: r.n })) })),
-  ]);
+  ]).finally(() => { over = true; });
   return facts;
 }

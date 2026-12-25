@@ -154,7 +154,8 @@ export function analyze(facts) {
     const flags = [];
     const notChecked = [];
 
-    if (active && !holders.length && (!listRead || processes.length || missing)) {
+    // With no record types every opportunity offers every active stage, so there is nothing to flag or to check.
+    if (active && !holders.length && !model.noRecordTypes && (!listRead || processes.length || missing)) {
       if (certain) flags.push({ code: "no-process", text: "In no sales process" });
       else notChecked.push("whether it is in a sales process");
     }
@@ -259,14 +260,22 @@ export function recordTypeWords(model) {
 /** The "Needs a look" cell as lines: each problem once, then what could not be checked for this stage. */
 export const lookLines = (row) => [...row.flags.map((f) => f.text), ...(row.notChecked.length ? [`Not checked: ${row.notChecked.join("; ")}`] : [])];
 
-/** A name cut into the pieces a record type header may put on separate lines: before a word that follows punctuation
- *  with no space ("_", "." and so on) and before an opening bracket (spaces need no cut). A run of more than 20 letters
- *  and digits, or of punctuation, is a piece of its own, marked `long`: only that one may break anywhere, so a word of
- *  up to 20 letters is never split. The pieces joined give the name back. */
+const SELF_WRAPPING = String.raw`[\p{scx=Hani}\p{scx=Hira}\p{scx=Kana}\p{scx=Hang}\p{scx=Thai}\p{scx=Laoo}\p{scx=Khmr}\p{scx=Mymr}]`;
+const LONG_RUN = new RegExp(String.raw`((?:(?!${SELF_WRAPPING})[\p{L}\p{N}]\p{M}*){21,}|(?:[\p{P}\p{S}]\p{M}*){21,})`, "u");
+
+/** A name cut into the pieces a record type header may put on separate lines. A line may break (spaces need no cut):
+ *  before a word that follows punctuation with no space ("_", "." and so on), before an opening bracket, after an
+ *  apostrophe or quote with 3 or more letters or digits on both sides (so "O'Brien" and "Children's" stay whole), and
+ *  between a dash and an emoji (in right-to-left text Chrome sizes the column for a break there but does not take it).
+ *  A piece marked `long` may break anywhere. It is only ever one unbroken run of more than 20 letters and digits, or of
+ *  more than 20 punctuation marks and symbols, so a word of up to 20 is never split (stage-map.css keeps the browser
+ *  from splitting one on its own). Letters and digits of the scripts the browser wraps by itself (Han, kana, Hangul,
+ *  Thai, Lao, Khmer, Myanmar) do not count toward a run, so a word beside them stays whole. The pieces joined give the
+ *  name back. */
 export function headPieces(text) {
   return str(text)
-    .split(/(?<=(?![\p{Ps}\p{Pi}'’"])[\p{P}\p{S}])(?=[\p{L}\p{N}])|(?=[\p{Ps}\p{Pi}])/u)
-    .flatMap((chunk) => chunk.split(/([\p{L}\p{M}\p{N}'’]{21,}|[^\s\p{L}\p{M}\p{N}]{21,})/u).map((part, i) => ({ text: part, long: i % 2 === 1 })))
+    .split(/(?<=(?![\p{Ps}\p{Pi}'’"])[\p{P}\p{S}])(?=[\p{L}\p{N}])|(?<=(?:[\p{L}\p{N}]\p{M}*){3}['’"]+)(?=(?:[\p{L}\p{N}]\p{M}*){3})|(?=[\p{Ps}\p{Pi}])|(?<=\p{Pd})(?=\p{Extended_Pictographic})/u)
+    .flatMap((chunk) => chunk.split(LONG_RUN).map((part, i) => ({ text: part, long: i % 2 === 1 })))
     .filter((p) => p.text);
 }
 

@@ -166,6 +166,30 @@ export async function run(test) {
     assert.equal(recordTypeWords(model), "This org has no opportunity record types, so every opportunity offers every active stage.");
   });
 
+  await test("stage map: sales processes but no record types: a stage in none of them is not flagged", async () => {
+    const stages = ordered(st("Prospecting"), st("Unused"), WON, LOST);
+    const processes = [{ id: "bp1", name: "Sales", values: ["Prospecting", "Closed Won", "Closed Lost"] }];
+    const model = await modelOf(org(tidy({ stages, processes, recordTypes: [] })));
+    assert.deepEqual(flags(model), []);
+    assert.deepEqual(lookLines(row(model, "Unused")), []);
+    assert.equal(row(model, "Unused").processes, "None", "the column still says which processes hold it");
+    assert.deepEqual(model.headline, { tone: "good", text: "Nothing needs a look." });
+    assert.deepEqual(shownRows(model, true), []);
+
+    // a process that cannot be read: still named and never an all-clear, but there is no flag it leaves open
+    const partly = await modelOf(org(tidy({ stages, processes, recordTypes: [], fail: /SELECT Id, Metadata/ })));
+    assert.deepEqual(flags(partly), []);
+    assert.deepEqual(lookLines(row(partly, "Unused")), []);
+    assert.equal(row(partly, "Unused").processes, "not checked: Sales");
+    assert.ok(partly.failed.includes("The sales process “Sales” could not be read."));
+    assert.equal(partly.headline.tone, "unsure");
+
+    // an unread record type list is not "no record types"
+    const unread = await modelOf(org(tidy({ stages, processes, recordTypes: [], fail: /FROM RecordType/ })));
+    assert.deepEqual(flags(unread), ["Unused: no-process"]);
+    assert.match(unread.headline.text, /Not everything could be read/);
+  });
+
   await test("stage map demo: an unread process says 'not read', and no stage is claimed to be in none", async () => {
     const model = await demo("failed-process");
     assert.deepEqual(flags(model).sort(), ["Pilot: inactive-open", "Verbal Agreement: check"]);
@@ -208,6 +232,24 @@ export async function run(test) {
     assert.match(model.failed[0], /stages could not be read/);
     assert.equal((await modelOf(org(tidy({ stages: [] })))).stagesUnreadable, true, "no stages at all is a failed read");
     await assert.rejects(factsOf(org(tidy({ fail: /FROM RecordType/, status: 401 }))), (e) => e.status === 401);
+  });
+
+  await test("stage map: after a 401, sales process reads still in flight write no more progress", async () => {
+    const base = org(tidy({ processes: ["a", "b", "c"].map((x) => ({ id: `bp${x}`, name: x, values: ["Prospecting"] })) }));
+    let release;
+    const held = new Promise((resolve) => { release = resolve; });
+    const fetchImpl = async (address, init) => {
+      const soql = new URL(address).searchParams.get("q");
+      if (soql === processMetaSoql("bpa")) return { ok: false, status: 401, text: async () => JSON.stringify([{ errorCode: "INVALID_SESSION_ID", message: "Session expired" }]) };
+      if (soql?.startsWith("SELECT Id, Metadata")) await held;
+      return base(address, init);
+    };
+    const said = [];
+    await assert.rejects(readStageMap(api(fetchImpl), { now: NOW, progress: (t) => said.push(t) }), (e) => e.status === 401);
+    const before = [...said];
+    release();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.deepEqual(said, before);
   });
 
   await test("stage map: each failed read is named, its cells say so, and it is never an all-clear", async () => {
@@ -337,9 +379,82 @@ export async function run(test) {
     assert.deepEqual(pieces("T_EnterpriseGovernmentRenewal and more"), ["T_", "*EnterpriseGovernmentRenewal", " and more"]);
     assert.deepEqual(pieces("x".repeat(20)), ["x".repeat(20)]);
     assert.deepEqual(pieces("x".repeat(21)), [`*${"x".repeat(21)}`]);
+    for (const dash of "-‐‒–—") assert.deepEqual(pieces(`אבגד${dash}😀Te`), [`אבגד${dash}`, "😀", "Te"], dash);
     // punctuation alone, up to the limit of a name, can always break
     for (const c of "_-()[].,!/&+'\"") assert.ok(headPieces(c.repeat(80)).every((p) => p.long || p.text.length <= 2), c);
     for (const name of ["", "A  B", "Négo (fin) / “Plus” – 50%", "x".repeat(80)]) assert.equal(headPieces(name).map((p) => p.text).join(""), name);
+  });
+
+  await test("stage map: letters of scripts the browser wraps by itself do not make a word beside them long", () => {
+    const pieces = (name) => headPieces(name).map((p) => (p.long ? `*${p.text}` : p.text));
+    for (const name of ["株式会社向けTelecommunications", "法人向けInternationalization", "カスタマーInternationalization", "Internationalization株式会社"]) {
+      assert.deepEqual(pieces(name), [name]);
+    }
+    // Han, Hiragana, Katakana, Hangul, Thai, Lao, Khmer, Myanmar
+    for (const c of ["社", "け", "カ", "회", "ก", "ກ", "ក", "က"]) {
+      const beside = `${c.repeat(25)}Internationalization`;
+      assert.deepEqual(pieces(beside), [beside], c);
+      assert.deepEqual(pieces(`${c}${"x".repeat(21)}${c}`), [c, `*${"x".repeat(21)}`, c], c);
+    }
+  });
+
+  await test("stage map: a line may break after an apostrophe or quote, but elisions stay on one line", () => {
+    const pieces = (name) => headPieces(name).map((p) => (p.long ? `*${p.text}` : p.text));
+    for (const word of ["O'Brien", "L'Oreal", "Children's", "'Counterrevolutionary'", "L'Internationalisation", "d’Internationalisation", "Internationalization'"]) {
+      assert.deepEqual(pieces(word), [word]);
+    }
+    assert.deepEqual(pieces('Renewal"Internationalization"Team'), ['Renewal"', 'Internationalization"', "Team"]);
+    assert.deepEqual(pieces("FY2025'Telecommunications"), ["FY2025'", "Telecommunications"]);
+    assert.deepEqual(pieces("FY2025’Internationalisation"), ["FY2025’", "Internationalisation"]);
+    assert.deepEqual(pieces("2025'Internationalisation"), ["2025'", "Internationalisation"]);
+    assert.deepEqual(pieces("Internationalisation''Team"), ["Internationalisation''", "Team"]);
+    assert.deepEqual(pieces("Renewal''Internationalization''Team"), ["Renewal''", "Internationalization''", "Team"]);
+    assert.deepEqual(pieces("Segment2025'COUNTERREVOLUTIONARY"), ["Segment2025'", "COUNTERREVOLUTIONARY"]);
+    assert.deepEqual(pieces("''Counterrevolutionary''Renewals"), ["''Counterrevolutionary''", "Renewals"]);
+    assert.deepEqual(pieces(`'${"x".repeat(21)}'`), ["'", `*${"x".repeat(21)}`, "'"]);
+  });
+
+  await test("stage map: only an unbroken run of more than 20 may break anywhere, and no break falls inside a word", () => {
+    const run = /^(?:(?:[\p{L}\p{N}]\p{M}*){21,}|(?:[\p{P}\p{S}]\p{M}*){21,})$/u;
+    const hidden = /(?:[\p{L}\p{N}]\p{M}*){21}|(?:[\p{P}\p{S}]\p{M}*){21}/u;
+    const parts = ["", "O", "s", "FY", "FY2025", "2025", "Team", "Internationalisation", "COUNTERREVOLUTIONARY", "x".repeat(21), "x".repeat(30), "e\u0301".repeat(20), "e\u0301".repeat(21), "-".repeat(25)];
+    const joins = ["", " ", "'", "’", '"', "''", "_", ".", "(", "'(", ")'", "“", "”"];
+    const names = [
+      "FY2025'Telecommunications", "FY2025’Internationalisation", "2025'Internationalisation", "Internationalisation''Team",
+      "Renewal''Internationalization''Team", "Segment2025'COUNTERREVOLUTIONARY", "''Counterrevolutionary''Renewals",
+      "a'".repeat(40), "'".repeat(80), "Négo (fin) / “Plus” – 50%",
+      ...parts.flatMap((a) => joins.flatMap((j) => parts.map((b) => `${j}${a}${j}${b}${j}`))),
+    ];
+    for (const name of names) {
+      const pieces = headPieces(name);
+      assert.equal(pieces.map((p) => p.text).join(""), name);
+      for (const [i, p] of pieces.entries()) {
+        assert.ok(p.long ? run.test(p.text) : !hidden.test(p.text), `${name}: ${p.text}`);
+        if (i) assert.ok(!(/[\p{L}\p{N}]\p{M}*$/u.test(pieces[i - 1].text) && /^[\p{L}\p{N}]/u.test(p.text)), `${name}: cut inside a word before ${p.text}`);
+      }
+    }
+  });
+
+  await test("stage map: no header cell has a width cap that could split a word; an unseen copy of its words carries the cap", () => {
+    const css = read("tools", "stage-map", "stage-map.css");
+    const rules = (selector) => css.split("\n").filter((line) => line.startsWith(`${selector} {`)).join(" ");
+    for (const cell of ["th.rt", "th.count"]) assert.ok(rules(cell) && !rules(cell).includes("max-width"), cell);
+    for (const size of ["th.rt .size", "th.count .size"]) assert.match(rules(size), /max-width: \d+px;/, size);
+    assert.match(rules(".tablewrap .size"), /visibility: hidden; min-width: min-content;/);
+    assert.match(rules(".tablewrap .shown"), /width: 0; min-width: 100%;/);
+    const page = read("tools", "stage-map", "stage-map.js");
+    assert.ok(page.includes('el("div", { class: "size", "aria-hidden": "true" }, make()), el("div", { class: "shown" }, make())'));
+    assert.ok(page.includes("headText(() => OPEN_HEADER)"));
+  });
+
+  await test("stage map: the browser cannot split a word in a record type or open count header", () => {
+    const css = read("tools", "stage-map", "stage-map.css");
+    // both take break-word from the .tablewrap rule unless this one, which is more specific, sets it back
+    assert.match(css, /^\.tablewrap th\.rt, \.tablewrap th\.count \{ overflow-wrap: normal; \}$/m);
+    const code = css.replace(/\/\*[\s\S]*?\*\//g, "");
+    assert.ok(!code.includes("word-break"));
+    const anywhere = code.split("\n").filter((line) => /^[^{]*th\.(rt|count)[^{]*\{.*overflow-wrap: (anywhere|break-word)/.test(line));
+    assert.deepEqual(anywhere.map((line) => line.split(" {")[0]), ["th.rt .long-word"]);
   });
 
   await test("stage map: Metadata without a list of stages is a failed read, not an empty process", async () => {
