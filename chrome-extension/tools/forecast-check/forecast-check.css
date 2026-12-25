@@ -25,21 +25,42 @@ details.how ul { margin: 4px 0; padding-left: 20px; }
 .resultactions { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; margin-top: 12px; }
 #downloaded { color: var(--good); font-size: 14px; }
 
-.check-panel { scroll-margin-top: 12px; }
+/* the search stays at the top while the results scroll; table headings stay right under it */
+#results { --bar-h: 56px; }
+.searchbar { position: sticky; top: 0; z-index: 3; display: flex; gap: 12px; align-items: center; height: var(--bar-h); margin-bottom: 8px; background: var(--bg); border-bottom: 1px solid var(--rule); }
+.searchbar label { font-weight: 600; white-space: nowrap; }
+.searchbar input { flex: 1 1 200px; min-width: 0; }
+.searchbar button { white-space: nowrap; }
+#searchCount { color: var(--muted); font-size: 14px; white-space: nowrap; }
+#checks, .check-panel { scroll-margin-top: calc(var(--bar-h) + 12px); }
+.check-panel .nomatch { font-size: 14px; margin: 4px 0; }
+.howto { background: var(--raised); border-radius: var(--radius); padding: 8px 12px; margin: 8px 0; font-size: 14px; }
+.howto h3 { font-size: 14px; }
+.howto ul { margin: 4px 0; padding-left: 20px; }
+.howto p { margin: 0; display: flex; gap: 16px; }
+.unread-list { font-size: 14px; }
+.unread-list summary { cursor: pointer; color: var(--link); }
+.unread-list p { margin: 4px 0; overflow-wrap: anywhere; }
+.more-rows { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; margin-top: 12px; font-size: 14px; }
 .check-panel .unread { color: var(--warn); font-weight: 500; font-size: 14px; margin: 4px 0; overflow-wrap: anywhere; }
 .check-panel .unused { color: var(--muted); font-size: 14px; margin: 4px 0; overflow-wrap: anywhere; }
 .check-panel .empty { padding-bottom: 0; }
 /* the same column widths in every panel, so the eye can run down "Where to fix it" */
-table.gaps { table-layout: fixed; margin-top: 8px; }
+table.gaps { table-layout: fixed; margin-top: 8px; border-collapse: separate; border-spacing: 0; }
 table.gaps th, table.gaps td { overflow-wrap: anywhere; }
-table.gaps th { position: static; white-space: normal; }
+table.gaps th { white-space: normal; }
+table.gaps thead th { position: sticky; top: var(--bar-h); z-index: 2; background: var(--panel); }
+table.gaps tbody th { position: static; }
+/* a row reached with the keyboard lands below the search bar and the headings */
+table.gaps tbody th, table.gaps a, table.gaps summary { scroll-margin-top: calc(var(--bar-h) + 48px); }
 table.gaps col.name { width: 21%; }
 table.gaps col.context { width: 14%; }
-table.gaps col.fix { width: 34%; }
+table.gaps col.fix { width: 28%; }
 table.gaps tbody th { font-weight: 600; border-bottom: 1px solid var(--line); }
 table.gaps tbody th .api { display: block; }
 table.gaps details { margin-top: 4px; }
 table.gaps summary { cursor: pointer; color: var(--link); }
 table.gaps .people { margin: 4px 0 0; color: var(--muted); font-size: 13px; }
 table.gaps .fix a { display: inline-block; margin-top: 2px; }
+table.gaps .fix .extra { margin-top: 4px; }
 #tech { margin-top: 12px; font: 12px var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
