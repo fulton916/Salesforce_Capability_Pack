@@ -1,0 +1,67 @@
+<!doctype html>
+<!-- Copyright (c) 2026 Sean R Fulton. All rights reserved. No permission is granted to use, copy, modify,
+     or distribute this software without written permission. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Forecast setup check</title>
+<link rel="stylesheet" href="../../shared/pack.css">
+<link rel="stylesheet" href="forecast-check.css">
+</head>
+<body>
+<header class="top">
+  <h1>Forecast setup check</h1>
+  <div class="org" id="org">Not connected</div>
+  <div class="feedback-links" id="feedback" aria-label="Feedback"></div>
+</header>
+
+<main>
+  <section class="panel" id="panelIntro">
+    <p class="hint org-only">The setup gaps that make a forecast wrong, where to fix each one in Setup, and the list for Excel.</p>
+    <details class="how org-only">
+      <summary>What is checked</summary>
+      <ul>
+        <li>Roles with other roles below them and no forecast manager, that have people allowed to forecast in them or below them (when a role-based forecast type is active). A role with nothing below it rolls up to the manager above, so it is not listed; a top-level role with nothing below it is not judged.</li>
+        <li>Forecast managers of roles and territories who are inactive.</li>
+        <li>Inactive users who are still allowed to forecast.</li>
+        <li>Active forecast users with no quota for the current month or quarter, for each forecast type that uses quotas. This needs the View All Forecasts permission: without it Salesforce leaves quotas out without saying so.</li>
+        <li>Territories with no forecast manager that have people allowed to forecast in them or below them (when a territory forecast type is active).</li>
+      </ul>
+      <p>Salesforce clears a territory’s forecast manager when that person is deactivated, so an inactive one should not appear.</p>
+      <p>Not checked:</p>
+      <ul id="neverList"></ul>
+    </details>
+    <details class="demo-try" id="demoHints" hidden><summary id="demoHintTitle">Things to try in this demo</summary><ul class="demo-hints" id="demoHintList"></ul></details>
+    <p id="progress" role="status"></p>
+    <div id="error" class="error" role="alert" hidden></div>
+  </section>
+
+  <div id="results" hidden>
+    <section class="panel hero" id="hero">
+      <p class="headline" id="headline" role="status"></p>
+      <p class="turn-on" id="turnOn" hidden>To turn it on: Setup &gt; Forecasts Settings, then turn on forecasting.<span id="turnOnLink"></span></p>
+      <ul class="failed" id="failedList" hidden></ul>
+      <ul class="skipped" id="skippedList" hidden></ul>
+      <ul class="overview" id="overview" hidden></ul>
+      <div class="scope" id="scope"></div>
+      <div class="resultactions" id="actions">
+        <button id="csv">Download CSV</button>
+        <span id="downloaded" role="status"></span>
+      </div>
+      <p class="hint" id="readAt"></p>
+    </section>
+
+    <div id="checks"></div>
+
+    <details class="panel notes" id="notesPanel" hidden>
+      <summary>Technical details</summary>
+      <div id="tech"></div>
+    </details>
+  </div>
+
+  <p class="footer">Read-only: nothing in Salesforce is changed.</p>
+</main>
+<script type="module" src="forecast-check.js"></script>
+</body>
+</html>

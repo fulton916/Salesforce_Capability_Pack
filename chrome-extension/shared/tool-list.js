@@ -209,6 +209,14 @@ export const TOOLS = [
     keywords: "opportunity stages sales process forecast category record type pipeline",
   },
   {
+    id: "forecast-check",
+    page: "tools/forecast-check/forecast-check.html",
+    title: "Forecast setup check",
+    section: "setup",
+    description: "Find forecast gaps: missing managers, missing quotas, inactive users.",
+    keywords: "forecasting quota manager hierarchy territory role",
+  },
+  {
     id: "audit-trail",
     page: "tools/audit-trail/audit-trail.html",
     title: "Search the Setup Audit Trail",

@@ -37,6 +37,7 @@ They use the Salesforce login you already have. They are read-only unless you tu
 - **Where is it used?**: find the flows, Apex, page layouts, validation rules and other places that use an object, a field or a record Id.
 - **Field list for Excel**: pick one or more objects and get every field with its type, description, help text, required setting, picklist values and last change; search, filter (custom fields only, fields with no description) and download a CSV that Excel opens correctly.
 - **Opportunity stage map**: every opportunity stage with its probability and forecast category, and which sales processes and record types use it, in one table; points out stages in no sales process, inactive or deleted stages still on open opportunities, and probability and forecast category worth a second look; download a CSV. Read-only.
+- **Forecast setup check**: for an admin who looks after forecasting: roles and territories with no forecast manager, forecast managers who are inactive, inactive users still allowed to forecast, and people with no quota for the current month or quarter, each with where to fix it in Setup; download a CSV. Read-only.
 - **Page details for a ticket**: copy who you are, which org and which page, to paste into a ticket.
 - **Why did this fail?**: see what failed, where and for which user.
 - **Where does a user get this permission?**: find every profile, permission set and group that gives a user one permission.
