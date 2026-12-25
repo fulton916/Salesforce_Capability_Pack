@@ -1,0 +1,50 @@
+/* Copyright (c) 2026 Sean R Fulton. All rights reserved. No permission is granted to use, copy, modify,
+   or distribute this software without written permission. */
+/* Additions for the "Record Finder" page. pack.css (shared) comes first. Desktop only. */
+details.how > summary { line-height: 24px; }
+.finder-row { display: grid; grid-template-columns: minmax(220px, 1fr) minmax(280px, 1.6fr) auto; gap: 16px; align-items: start; margin-top: 12px; }
+.finder-field { min-width: 0; }
+.finder-field > label { display: block; font-weight: 600; margin-bottom: 4px; }
+.finder-field input { width: 100%; }
+.finder-field.created select { min-width: 160px; }
+.finder-field .sub { margin: 4px 0 0; }
+
+.fields-note { font-size: 14px; color: var(--muted); margin: 12px 0 0; overflow-wrap: anywhere; }
+.fields-note.warn { color: var(--warn); font-weight: 500; }
+.fields-note details { font-weight: 400; color: var(--muted); }
+.fields-note summary, .tech-fold summary { cursor: pointer; color: var(--link); min-height: 24px; }
+.field-line { font-size: 14px; margin: 12px 0 0; overflow-wrap: anywhere; }
+#fieldFold { margin: 4px 0 0; }
+#fieldFold > summary { min-height: 24px; }
+.field-tools { display: flex; gap: 16px; margin: 4px 0 8px; }
+.field-tools button { min-height: 24px; font-size: 14px; }
+.field-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 0 16px; max-height: 240px; overflow-y: auto; padding: 8px 12px; border: 1px solid var(--line); border-radius: var(--radius); }
+.field-pick { display: flex; gap: 8px; align-items: baseline; min-height: 24px; padding: 2px 0; font-size: 14px; cursor: pointer; overflow-wrap: anywhere; }
+.field-pick > span { min-width: 0; }
+.field-pick input { flex: none; }
+.field-pick .api { display: block; }
+
+.answer { font-size: 18px; font-weight: 600; margin: 0; overflow-wrap: anywhere; }
+#results[data-state="failed"] .answer, #results[data-state="timeout"] .answer, #results[data-state="refused"] .answer, #results[data-state="stopped"] .answer,
+#results[data-state="session"] .answer, #results[data-state="complicated"] .answer, #results[data-state="limit"] .answer { color: var(--warn); }
+#answerNotes p { font-size: 14px; margin: 4px 0 0; overflow-wrap: anywhere; }
+.slow { color: var(--warn); font-weight: 500; font-size: 14px; margin: 8px 0 0; }
+.next { display: flex; gap: 12px; flex-wrap: wrap; margin-top: 8px; }
+.tech-fold { margin-top: 8px; font-size: 13px; }
+#tech { font: 12px var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; margin-top: 4px; }
+#tableWrap { margin-top: 12px; }
+
+/* fixed widths: the table stays the same width however many fields matched */
+table.finder { table-layout: fixed; }
+table.finder col.name { width: 30%; }
+table.finder col.created { width: 130px; }
+table.finder th { position: static; white-space: normal; }
+table.finder td, table.finder tbody th { overflow-wrap: anywhere; }
+table.finder tbody th { font-weight: 600; border-bottom: 1px solid var(--line); }
+table.finder tbody th a { display: inline-block; min-height: 24px; }
+table.finder tbody th .id { font-family: var(--mono); font-size: 13px; }
+.found { margin: 0; }
+.found + .found { margin-top: 4px; }
+.found .found-in { color: var(--muted); }
+.found .value { white-space: pre-wrap; }
+.found mark { background: var(--diff-bg); color: var(--text); font-weight: 600; text-decoration: underline; text-underline-offset: 2px; }
