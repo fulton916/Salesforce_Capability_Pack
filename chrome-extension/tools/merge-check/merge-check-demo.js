@@ -14,8 +14,8 @@ const SAM = id("005", 2);
 const RILEY = id("005", 3);
 
 export const DEMO_SETS = [
-  { key: "mixed", button: "Show Example Corp (3 accounts)", ids: [id("001", 1), id("001", 2), id("001", 3)], text: "Three duplicates with a bit of everything: values that would be lost, records that move, combine, are removed or are left behind. Change which account you keep." },
-  { key: "refused", button: "Show Sample Ltd (refused)", ids: [id("001", 4), id("001", 5)], text: "A merge Salesforce refuses: the kept account is below the duplicate, and one contact is related to both. Keep the other account and see what changes." },
+  { key: "mixed", button: "Show Example Corp (3 accounts)", ids: [id("001", 1), id("001", 2), id("001", 3)], text: "Three duplicates with a bit of everything: values that would be lost, records that move, combine, are removed or are left behind, and validation rules. Change which account you keep: one rule passes for one account and would refuse the merge for another." },
+  { key: "refused", button: "Show Sample Ltd (refused)", ids: [id("001", 4), id("001", 5)], text: "A merge Salesforce refuses: the kept account is below the duplicate, one contact is related to both, and the kept account breaks a validation rule. Keep the other account and see what changes." },
   { key: "partial", button: "Show Quiet Industries (failed reads)", ids: [id("001", 6), id("001", 7)], text: "Several reads failed or are off in this org. Nothing is shown as \"none\" for those, and the answer says it is not full." },
 ];
 
@@ -49,6 +49,7 @@ export function emptyParts(ids) {
   };
 }
 
+const rule = (n, name, message, formula, more = {}) => ({ id: id("03d", n), name, message, formulaState: "read", formula, raw: "", ...more });
 const kind = (object, field, objectLabel, counts, more = {}) => ({ id: `${object}.${field}`, object, field, objectLabel, fieldLabel: field, multiple: false, state: "read", counts, ...more });
 const perAccount = (ids, ...n) => Object.fromEntries(ids.map((i, at) => [i, n[at] || 0]));
 
@@ -61,7 +62,11 @@ function mixed(ids) {
   ];
   const parts = emptyParts(ids);
   parts.hierarchy.chains[c] = { above: [a], end: "top" };
-  parts.rules.rows = [{ name: "Require_Phone", message: "Enter a phone number." }];
+  parts.rules.rows = [
+    rule(1, "Require_Phone", "Enter a phone number.", "ISBLANK(Phone)"),
+    rule(2, "Big_Revenue_Needs_Staff", "An account with this revenue needs at least 10 employees.", "AND(AnnualRevenue > 100000, NumberOfEmployees < 10)"),
+    rule(3, "Keep_Industry", "The industry cannot be changed.", "ISCHANGED(Industry)"),
+  ];
   parts.team.rows = [
     { accountId: a, userId: SAM, userName: "Sam Sample", role: "Sales Engineer", unique: {} }, { accountId: b, userId: SAM, userName: "Sam Sample", role: "Account Manager", unique: {} },
     { accountId: b, userId: RILEY, userName: "Riley Demo", role: "Executive Sponsor", unique: {} }, { accountId: c, userId: RILEY, userName: "Riley Demo", role: "", unique: {} },
@@ -104,6 +109,7 @@ function refused(ids) {
   ];
   const parts = emptyParts(ids);
   parts.hierarchy.chains[a] = { above: [b], end: "top" };
+  parts.rules.rows = [rule(4, "Require_Website", "Enter the website.", "ISBLANK(Website)")];
   const contact = id("003", 40);
   parts.relations.rows = [{ accountId: a, contactId: contact, contactName: "Jamie Shared", direct: true, roles: "" }, { accountId: b, contactId: contact, contactName: "Jamie Shared", direct: false, roles: "Business User" }];
   return { accounts, parts, kinds: [kind("Contact", "AccountId", "Contact", perAccount(ids, 2, 3))], names: { ...NAMES, [b]: "Sample Limited" } };
@@ -117,7 +123,10 @@ function partial(ids) {
   const parts = emptyParts(ids);
   const failed = (raw) => ({ state: "unreadable", raw });
   parts.layout = failed("UNKNOWN_EXCEPTION: example failure text");
-  parts.rules = failed("INSUFFICIENT_ACCESS: example failure text");
+  parts.rules.rows = [
+    rule(5, "Phone_Or_Website", "Enter a phone number or a website.", "ISBLANK(Phone) && ISBLANK(Website)"),
+    rule(6, "Energy_Accounts_Need_Owner_Review", "Ask for a review first.", "", { formulaState: "unreadable", raw: "UNKNOWN_EXCEPTION: example failure text" }),
+  ];
   parts.files = failed("UNKNOWN_EXCEPTION: example failure text");
   parts.team = { state: "off", object: "AccountTeamMember" };
   parts.territories = { state: "off", object: "ObjectTerritory2Association" };
