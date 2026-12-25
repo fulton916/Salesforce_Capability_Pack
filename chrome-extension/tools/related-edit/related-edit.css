@@ -31,8 +31,11 @@ button.mini { padding: 2px 10px; font-size: 13px; }
 /* The table. The page may be wider than the other pages (up to 1600px); the table fills it, and a wide list scrolls sideways with its first column fixed. */
 main { max-width: 1600px; }
 .tablewrap { margin-top: 12px; overflow: auto; max-height: 70vh; border: 1px solid var(--line); border-radius: var(--radius); }
+/* Positioned, so it also clips the absolutely placed hidden row headers (th.sr); otherwise they escape it and leave blank page under a long list. */
+.tablewrap { position: relative; }
 /* A cell reached with Tab or Shift+Tab is scrolled to just beside the sticky columns and below the sticky header row, not under them. The sizes are measured (related-edit.js). */
 .tablewrap { scroll-padding-left: var(--stick-w, 0px); scroll-padding-top: var(--thead-h, 0px); }
+#grid :focus { scroll-margin: 6px; } /* 6px more on every side, so the focus ring is not cut */
 .tablewrap:focus { outline: none; }
 #grid { border-collapse: separate; border-spacing: 0; width: 100%; font-size: 14px; }
 #grid th, #grid td { text-align: left; vertical-align: top; padding: 6px 8px; border-bottom: 1px solid var(--line); min-width: 110px; overflow-wrap: anywhere; }
