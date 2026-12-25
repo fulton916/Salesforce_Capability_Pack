@@ -3,7 +3,7 @@
 (Formerly the `sf-psg-compare` folder. Saved group files still use the schema ids `sf-psg-snapshot/1`, `/2` and `/3`.)
 
 A Chrome extension with tools that only read your org by default: **Compare profiles, permission sets or groups**, **User access summary and
-comparison**, **What broke since yesterday?**, **Einstein Activity Capture (email and calendar)**, **Territory & role hierarchy**, **Why is this account in this territory, or not?**, **Why can a user see this record?**, **All fields of this record**, **Edit a related list**, **What happens if I change this account's owner?**, **What happens if I merge these accounts?**, **Where is it used?**, **Field list for Excel**, **Opportunity stage map**,
+comparison**, **What broke since yesterday?**, **Einstein Activity Capture (email and calendar)**, **Territory & role hierarchy**, **Why is this account in this territory, or not?**, **Why can a user see this record?**, **All fields of this record**, **Edit a related list**, **What happens if I change this account's owner?**, **What happens if I merge these accounts?**, **Where is it used?**, **Field list for Excel**, **Opportunity stage map**, **Forecast setup check**,
 **Page details for a ticket**, **Why did this fail?**, **Where does a user get this permission?**, **Why can't this user see this field?**, **Who has this permission?**, **Why can't this user log in?**, **What breaks if this person leaves?**, **Will this email be delivered?** and
 **Search the Setup Audit Trail**, **Why does this case have this owner?** and **Did everything reach production?**. The developer tools, **Run a query (SOQL)**, **Import or update records**, **What changed recently, with package.xml**, **Check a flow for common problems** and **Compare one flow, class or rule between two orgs**, are off until you turn on "Show developer tools in the menu" in Settings.
 
@@ -60,6 +60,10 @@ Field list for Excel:
 Opportunity stage map:
 - What opportunity stages does this org have, with what probability and forecast category, and which sales processes and record types use each one?
 - Which stages need a look: in no sales process, inactive but still on open opportunities, or with a probability and forecast category that do not fit?
+
+Forecast setup check:
+- Which roles and territories have no forecast manager, or an inactive one, and which people who have left are still allowed to forecast?
+- Who has no quota for this month (or quarter), and where in Setup do I fix each gap?
 
 Where is it used?:
 - I am about to change how Account records work. Which flows run when one is created, updated or deleted, in what order, and which other flows change or read Account records?
@@ -917,6 +921,28 @@ What to know:
 
 Try it: `python dev/dev_server.py --no-org`, then open <http://127.0.0.1:8780/tools/stage-map/stage-map.html?demo=1> (made-up data; "Things to try in this demo" also shows an org with no record types, a sales process that cannot be read and many record types).
 
+## Forecast setup check
+
+For an admin who looks after forecasting: the setup gaps that make a forecast wrong, each with where to fix it in Setup, and **Download CSV** to get the list into Excel. Read-only.
+
+It lists:
+- **Roles with no forecast manager** that have roles below them, and people allowed to forecast in them or only in those roles below (a gap in the roll-up). A role with nothing below it rolls up to the manager above, so it is not listed; a top-level role with nothing below it is not judged. A role you left without one on purpose can be ignored. Portal roles are left out.
+- **Forecast managers who are inactive** (roles and territories).
+- **Inactive users still allowed to forecast.**
+- **People with no quota for the current month or quarter** (whichever your org forecasts by), judged per forecast type and, for territory forecasts, per territory. One row per person.
+- **Territories with no forecast manager** that have people allowed to forecast in them, or only in territories below them.
+
+What to know:
+- Quotas are checked only if you have **View All Forecasts**. Without it Salesforce leaves quotas out without saying so (Manage Quotas is not enough), so the page says "not checked" instead of calling them missing.
+- A check that could not run is named on the page and never shown as an all-clear. "Nothing to fix" appears only when every check ran. If your org simply does not use one kind of forecast (role-based or territory), it can still say "Nothing to fix", followed by which kind was not checked.
+- If no active user is allowed to forecast, the page says so and where to turn it on.
+- Each fix can be done as worded: when there is nobody to choose as forecast manager, it says to add or enable someone first.
+- The page links to Forecasts Hierarchy, Forecasts Quotas, Territory Models, the user's Setup page and, when forecasting is off, Forecasts Settings.
+- If forecasting is turned off, the page says so and where to turn it on.
+- Not checked: quota amounts, product family and forecast group quotas, other periods, delegated forecast managers and adjustments, whether each forecast manager is still in that role or territory, and people who own opportunities but are not allowed to forecast. The page lists the rest under **What is checked**.
+
+Try it: `python dev/dev_server.py --no-org`, then open <http://127.0.0.1:8780/tools/forecast-check/forecast-check.html?demo=1> (made-up data; "Things to try in this demo" also shows forecasting turned off, no View All Forecasts, a failed read and no territory forecasts).
+
 ## What happens if I merge these accounts?
 
 Use it before you merge duplicate accounts, while you can still stop: a merge cannot be undone. Open one of the accounts and press the tool, then add the Id or address of one or two others (Salesforce merges at most 3 accounts at a time). It only reads: there is no merge button, nothing is changed and nothing is stored.
@@ -966,6 +992,7 @@ push it by policy.
 - For Where does a user get this permission?, access to see users, permission sets, groups and their object and field permissions (View Setup and Configuration is normal).
 - For Why can't this user log in?, access to see users, Login History, Verification History and profiles (View Setup and Configuration, plus Manage Users for Login History, is normal). A part you cannot read is named on the page, never shown as fine.
 - For Will this email be delivered?, access to see DKIM keys, Authorized Email Domains, org-wide addresses, users, flows and email alerts (View Setup and Configuration is normal). A list you cannot read is named on the page, and no domain is then called "not verified".
+- For Forecast setup check, View Setup and Configuration; to check quotas, also View All Forecasts.
 - For Search the Setup Audit Trail, View Setup and Configuration (the same permission Setup's audit trail page needs).
 - To name Apex classes and pages: read access to them is normal with View Setup. Items it cannot
   name (some apps, custom permissions and connected apps are listed by no source) are kept by Id. In one org they are
@@ -986,6 +1013,7 @@ push it by policy.
    **Where is it used?** ("Find the flows, Apex, page layouts, validation rules and other places that use an object, a field or a record Id"),
    **Field list for Excel** ("Pick one or more objects and get every field with its type, description, help text, required setting, picklist values and last change; search, filter and download for Excel"),
    **Opportunity stage map** ("Every stage, its probability, and which record types use it."),
+   **Forecast setup check** ("Find forecast gaps: missing managers, missing quotas, inactive users."),
    **What broke since yesterday?** ("See in plain words what failed in this org and what needs attention now: flows, background jobs, data loads, deployments, failed sign-ins, approvals waiting on inactive people, limits and quiet integrations"),
    **Einstein Activity Capture (email and calendar)** ("See who is in each configuration and who is not connected; prepare adds, moves and removes for Salesforce Inspector"),
    **Page details for a ticket** ("Copy who you are, which org and which page, to paste into a
@@ -1517,7 +1545,7 @@ one again, or press **Show all tools**, to bring it back. Each change saves at o
 one place (the arrow stays under your keyboard focus, so you can press it again), or drag a row to a new place. The default order is three sections, then the developer tools:
 - **Who can see or do what:** Why can a user see this record?, Where does a user get this permission?, Why can't this user see this field?, Who has this permission?, User access summary and comparison, Compare profiles, permission sets or groups, Why can't this user log in?
 - **Problems and tickets:** What broke since yesterday?, Why did this fail?, Why does this case have this owner?, Will this email be delivered?, What breaks if this person leaves?, Did everything reach production?, Page details for a ticket
-- **Records, fields and setup:** All fields of this record, Edit a related list, What happens if I change this account's owner?, What happens if I merge these accounts?, Where is it used?, Field list for Excel, Opportunity stage map, Search the Setup Audit Trail, Territory & role hierarchy, Why is this account in this territory, or not?, Einstein Activity Capture (email and calendar)
+- **Records, fields and setup:** All fields of this record, Edit a related list, What happens if I change this account's owner?, What happens if I merge these accounts?, Where is it used?, Field list for Excel, Opportunity stage map, Forecast setup check, Search the Setup Audit Trail, Territory & role hierarchy, Why is this account in this territory, or not?, Einstein Activity Capture (email and calendar)
 
 The developer group holds: Run a query (SOQL), Import or update records, What changed recently, with package.xml, Check a flow for common problems and Compare one flow, class or rule between two orgs. **Put tools back in the default order** returns both groups to it and does not change which tools are on
 or off. Tools you have turned off still show in Settings, so you can move them and turn them back on.
@@ -1654,6 +1682,7 @@ Each tool has its own folder under `tools/`: `<tool>.html/.js/.css` is the page,
 | `tools/flow-usage/flow-usage-scan.js` | Looks inside one flow version for a field, text or an Id; also lists each record element's object and operation (get, create, update, delete), the trigger and how the flow starts (`startInfo`). Pure, no browser APIs |
 | `tools/flow-usage/flow-usage-object.js` | The object view: groups, run order, entry conditions in words, changes and reads, CSV. Pure, no browser APIs |
 | `tools/stage-map/stage-map.*` and its other parts | The "Opportunity stage map" page (html, js, css), its reads, rules and made-up org; see `docs/tools/stage-map.md` |
+| `tools/forecast-check/forecast-check.*` and its other parts | The "Forecast setup check" page (html, js, css), its reads, checks and made-up org; see `docs/tools/forecast-check.md` |
 | `tools/field-list/field-list.*` | The Field list for Excel page (html, js, and extra css on top of `shared/pack.css` and `shared/user-picker.css`) |
 | `tools/field-list/field-list-logic.js` | The type in words, the required rule, picklist text, rows with the states of description and last change, search, filters and counts, the CSV and Excel text with the 32,767 rule. Pure |
 | `tools/field-list/field-list-read.js` | Reads the list of objects, each object's describe and its `FieldDefinition` rows (GET only, through `SfApi`, at the org's newest API version) |

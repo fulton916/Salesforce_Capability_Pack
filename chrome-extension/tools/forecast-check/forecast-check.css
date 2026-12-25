@@ -1,0 +1,45 @@
+/* Copyright (c) 2026 Sean R Fulton. All rights reserved. No permission is granted to use, copy, modify,
+   or distribute this software without written permission. */
+/* Additions for the "Forecast setup check" page. pack.css (shared) comes first. Desktop only. */
+#progress { color: var(--muted); font-size: 14px; margin: 0; }
+details.how ul { margin: 4px 0; padding-left: 20px; }
+
+.hero { text-align: left; border-left: 4px solid var(--line); }
+.hero[data-tone="good"] { border-left-color: var(--good); }
+.hero[data-tone="warn"] { border-left-color: var(--warn); }
+.hero[data-tone="unsure"] { border-left-color: var(--warn); border-left-style: dashed; }
+.headline { font-size: 20px; font-weight: 600; margin: 0; overflow-wrap: anywhere; }
+.turn-on { margin: 8px 0 0; }
+.failed, .skipped { margin: 8px 0 0; padding-left: 20px; overflow-wrap: anywhere; }
+.failed { color: var(--warn); font-weight: 500; }
+.skipped { color: var(--muted); font-size: 14px; }
+
+/* one line per check: its name, then how many gaps, or that it did not run */
+.overview { list-style: none; margin: 16px 0 0; padding: 0; max-width: 560px; border-top: 1px solid var(--line); }
+.overview li { display: flex; justify-content: space-between; align-items: baseline; gap: 16px;padding: 4px 0; border-bottom: 1px solid var(--line); }
+.overview .n { font: 600 14px var(--mono); white-space: nowrap; }
+.overview .n.found { color: var(--warn); }
+.overview .n.unrun { color: var(--warn); font-weight: 500; font-style: italic; }
+.overview .n.unused { color: var(--muted); font-weight: 400; }
+.scope p { margin: 8px 0 0; font-size: 14px; overflow-wrap: anywhere; }
+.resultactions { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; margin-top: 12px; }
+#downloaded { color: var(--good); font-size: 14px; }
+
+.check-panel { scroll-margin-top: 12px; }
+.check-panel .unread { color: var(--warn); font-weight: 500; font-size: 14px; margin: 4px 0; overflow-wrap: anywhere; }
+.check-panel .unused { color: var(--muted); font-size: 14px; margin: 4px 0; overflow-wrap: anywhere; }
+.check-panel .empty { padding-bottom: 0; }
+/* the same column widths in every panel, so the eye can run down "Where to fix it" */
+table.gaps { table-layout: fixed; margin-top: 8px; }
+table.gaps th, table.gaps td { overflow-wrap: anywhere; }
+table.gaps th { position: static; white-space: normal; }
+table.gaps col.name { width: 21%; }
+table.gaps col.context { width: 14%; }
+table.gaps col.fix { width: 34%; }
+table.gaps tbody th { font-weight: 600; border-bottom: 1px solid var(--line); }
+table.gaps tbody th .api { display: block; }
+table.gaps details { margin-top: 4px; }
+table.gaps summary { cursor: pointer; color: var(--link); }
+table.gaps .people { margin: 4px 0 0; color: var(--muted); font-size: 13px; }
+table.gaps .fix a { display: inline-block; margin-top: 2px; }
+#tech { margin-top: 12px; font: 12px var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
