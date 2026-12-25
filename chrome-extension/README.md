@@ -929,7 +929,7 @@ Use it before you merge duplicate accounts, while you can still stop: a merge ca
 - **What it could not read** is named on the page and is never shown as an all-clear. A feature that is not turned on in the org, or that you cannot see, is named too. It also lists what it did not check, such as whether a rule that could not be worked out refuses the merge, and what flows and triggers on Account do.
 - **Copy for a ticket** and **Download CSV**.
 
-The rules were measured in a developer org on 2026-12-21 with merges run from Apex, not from Salesforce's merge screen; see `docs/tools/merge-check.md`.
+The rules were measured in a developer org on 2026-12-21 with merges run from Apex, not from Salesforce's merge screen. Related contacts were measured the same way in a scratch org on 2026-12-25; see `docs/tools/merge-check.md`.
 
 Try it: `python dev/dev_server.py --no-org`, then open <http://127.0.0.1:8780/tools/merge-check/merge-check.html?demo=1>.
 
