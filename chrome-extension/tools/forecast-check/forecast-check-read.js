@@ -27,7 +27,7 @@ export const ACCESS_SOQL = "SELECT PermissionsViewAllForecasts FROM UserPermissi
 export const PERIOD_SOQL = "SELECT Id, Type, StartDate, EndDate FROM Period WHERE StartDate <= TODAY AND EndDate >= TODAY";
 export const USERS_SOQL = "SELECT Id, Name, Username, IsActive, UserRoleId FROM User WHERE ForecastEnabled = true";
 export const ROLES_SOQL = "SELECT Id, Name, ParentRoleId, ForecastUserId FROM UserRole WHERE PortalType = 'None'";
-export const TERRITORIES_SOQL = "SELECT Id, Name, ForecastUserId, ParentTerritory2Id, Territory2ModelId FROM Territory2 WHERE Territory2Model.State = 'Active'";
+export const TERRITORIES_SOQL = "SELECT Id, Name, DeveloperName, ForecastUserId, ParentTerritory2Id, Territory2ModelId FROM Territory2 WHERE Territory2Model.State = 'Active'";
 export const MEMBERS_SOQL = "SELECT UserId, Territory2Id FROM UserTerritory2Association";
 export const usersByIdSoql = (ids) => `SELECT Id, Name, Username, IsActive, UserRoleId FROM User WHERE Id IN (${ids.map(soqlString).join(",")})`;
 const quotaQuery = (fields, periodId) => `SELECT QuotaOwnerId, ForecastingTypeId${fields} FROM ForecastingQuota WHERE PeriodId = ${soqlString(periodId)}`;
@@ -98,7 +98,7 @@ export async function readForecastCheck(api, { progress = () => {}, now = new Da
   progress("Reading users, roles and territories…");
   const territoryList = () => (facts.types.refused
     ? { state: "unreadable", raw: facts.types.refused }
-    : list(api, TERRITORIES_SOQL, (t) => ({ id: t.Id, name: t.Name || "", parentId: t.ParentTerritory2Id || "", managerId: t.ForecastUserId || "", modelId: t.Territory2ModelId || "" })));
+    : list(api, TERRITORIES_SOQL, (t) => ({ id: t.Id, name: t.Name || "", apiName: t.DeveloperName || "", parentId: t.ParentTerritory2Id || "", managerId: t.ForecastUserId || "", modelId: t.Territory2ModelId || "" })));
   [facts.users, facts.roles, facts.territories, facts.members] = await Promise.all([
     list(api, USERS_SOQL, userOf),
     list(api, ROLES_SOQL, (r) => ({ id: r.Id, name: r.Name || "", parentId: r.ParentRoleId || "", managerId: r.ForecastUserId || "" })),

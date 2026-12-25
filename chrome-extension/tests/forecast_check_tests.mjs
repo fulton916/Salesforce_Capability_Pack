@@ -11,7 +11,7 @@ import path from "node:path";
 import { SfApi } from "../shared/sfconn.js";
 import { TOOLS } from "../shared/tool-list.js";
 import { FEEDBACK_TOOLS } from "../shared/feedback.js";
-import { analyze, countWords, csvName, csvRows, csvText, linkUrl, linkWords, periodWords, scopeWords, CSV_HEADER, NEVER_CHECKED } from "../tools/forecast-check/forecast-check-logic.js";
+import { analyze, countWords, csvName, csvRows, csvText, linkUrl, linkWords, matchFindings, periodWords, scopeWords, searchWords, PAGE_ROWS, CSV_HEADER, NEVER_CHECKED } from "../tools/forecast-check/forecast-check-logic.js";
 import { readForecastCheck, quotaSoql, quotaSoqlNoTerritory, usersByIdSoql, ACCESS_SOQL, MEMBERS_SOQL, PERIOD_SOQL, ROLES_SOQL, SETTINGS_SOQL, TERRITORIES_SOQL, TYPES_SOQL, TYPES_SOQL_NO_TERRITORY, USERS_SOQL } from "../tools/forecast-check/forecast-check-read.js";
 import { DEMO_CASES, demoFetch } from "../tools/forecast-check/forecast-check-demo.js";
 import { wholePage, waitFor, walk } from "./page_stub.mjs";
@@ -516,7 +516,7 @@ export async function run(test) {
   });
 
   await test("forecast check demo: every kind of finding, and each case", async () => {
-    assert.deepEqual(DEMO_CASES.map((c) => c.id), ["", "forecasting-off", "no-view-all", "failed-read", "no-territory-type"]);
+    assert.deepEqual(DEMO_CASES.map((c) => c.id), ["", "forecasting-off", "no-view-all", "failed-read", "no-territory-type", "large"]);
     const model = await demo("");
     assert.deepEqual(model.checks.map((c) => c.findings.length), [2, 1, 3, 4, 2]);
     assert.deepEqual(names(model, "role-manager"), ["Sales EMEA", "Sales West"]); // not Sales Southwest: nothing below it
@@ -640,6 +640,205 @@ export async function run(test) {
     } finally {
       globalThis.fetch = saved;
     }
+  });
+
+  // ---------- long lists (issue 353) ----------
+
+  const page = pathToFileURL(ext("tools", "forecast-check", "forecast-check.js")).href;
+  const panelOf = (all, id) => all("#checks").find((n) => n.id === `check-${id}`);
+  const tags = (node, tag) => walk(node).filter((n) => n.tagName === tag);
+  const bodyRows = (panel) => tags(panel, "TBODY").flatMap((b) => tags(b, "TR"));
+  const button = (node, text) => tags(node, "BUTTON").find((b) => b.textContent === text);
+
+  await test("forecast check search: every word, any order, any case, all the finding's text", async () => {
+    const model = await demo("");
+    const hits = (query) => model.checks.flatMap((c) => matchFindings(c.findings, query).map((f) => f.name));
+    assert.deepEqual(searchWords("  West   SALES "), ["west", "sales"]);
+    assert.equal(hits("").length, model.total);
+    assert.equal(hits("   ").length, model.total);
+    assert.deepEqual(hits("NAIR priya"), ["Sales West", "Priya Nair", "Central"]); // a name behind a count, and the row itself
+    assert.deepEqual(hits("dana.reed@example.com"), ["Sales East", "Dana Reed"]); // a username, also in "what is wrong"
+    assert.ok(hits("sales emea").includes("Sales EMEA"));
+    assert.ok(hits("untick").includes("Dana Reed")); // the fix
+    assert.ok(hits("territory central").includes("Tom Becker")); // the quota that is missing
+    assert.deepEqual(hits("priya zzz"), []);
+    assert.equal(countWords(check(model, "no-quota"), 1), "1 of 4");
+    assert.equal(countWords({ state: "partial", findings: new Array(3000) }, 12), "12 of 3,000, not all checked");
+    assert.equal(countWords({ state: "not-checked", findings: [] }, 0), "not checked");
+    assert.equal(countWords({ state: "checked", findings: [] }, 0), "0");
+  });
+
+  await test("forecast check: the full instruction is said once per check, and rows carry only the short one", async () => {
+    const model = await demo("large");
+    for (const c of model.checks) {
+      const labels = c.how.map((h) => h.label);
+      assert.equal(new Set(labels).size, labels.length, c.id);
+      for (const f of c.findings) {
+        for (const h of f.how) assert.ok(labels.includes(h.label));
+        assert.ok(f.how.some((h) => h.label === f.short), `${c.id}: the row and a How to fix line say the same: ${f.short}`);
+        for (const t of [f.short, ...(f.extra || [])]) assert.ok(!t.includes("Setup > "), t);
+      }
+    }
+    assert.equal(check(model, "no-quota").how.length, 1);
+    assert.match(check(model, "no-quota").how[0].text, /each forecast type listed in the row.*the period January 2027.*Manage Quotas permission/);
+    assert.match(check(model, "territory-manager").how.map((h) => h.text).join(" "), /the territory in the row > Edit/);
+
+    // each condition keeps its own instruction
+    const users = [user("u1", { UserRoleId: "top" }), user("left", { IsActive: false }), user("in", { IsActive: false, UserRoleId: "top" })];
+    const some = await modelOf(org({ users, roles: [role("top", { ForecastUserId: "left" }), role("sub", { ParentRoleId: "top" })] }));
+    assert.deepEqual(check(some, "inactive-allowed").findings.map((f) => f.short).sort(), ["Untick Allow Forecasting", "Untick Allow Forecasting (no role)"]);
+    assert.equal(found(some, "inactive-allowed", "User left").rowWhat, "Also the forecast manager of the role “Role top”.");
+    assert.deepEqual(found(some, "inactive-allowed", "User left").extra, ["Then choose a new manager for the role “Role top”."]);
+    assert.equal(found(some, "inactive-manager", "Role top").short, "Edit Manager");
+    const unread = await modelOf(org({ fail: /FROM User WHERE ForecastEnabled|FROM UserTerritory2Association/, others: [user("gone", { IsActive: false })], roles: [role("top", { ForecastUserId: "gone" }), role("sub", { ParentRoleId: "top" })], territories: [terr("a", { ForecastUserId: "gone" })] }));
+    assert.deepEqual(check(unread, "inactive-manager").how.map((h) => h.label), ["Edit Manager (Enable Users first if there is nobody to pick)", "Choose a Forecast Manager (add a person first if there is nobody)"]);
+
+    // nobody to choose: said in the row
+    const nobody = await modelOf(org({ users, roles: [role("top", { ForecastUserId: "u1" }), role("sub", { ParentRoleId: "top", ForecastUserId: "left" }), role("subsub", { ParentRoleId: "sub" })] }));
+    assert.deepEqual(found(nobody, "inactive-allowed", "User left").extra, ["Then choose a new manager for the role “Role sub”.", "First, so there is someone to choose: Enable Users on the role “Role sub”."]);
+    assert.ok(check(nobody, "inactive-allowed").how.some((h) => /put an active user in that role first/.test(h.text)));
+
+    // the "could not check" warning is the check's, not each row's
+    const unseen = await modelOf(org({ users, fail: /FROM UserRole/ }));
+    assert.deepEqual(check(unseen, "inactive-allowed").notes, ["Could not check whether the people listed here are the forecast manager of a role."]);
+    assert.ok(check(unseen, "inactive-allowed").findings.every((f) => !f.rowWhat.includes("Could not check")));
+    assert.ok(csvRows(unseen).some((r) => r[5].includes("Could not check whether they are the forecast manager of a role.")));
+  });
+
+  await test("forecast check: 10,000 unread managers give a short reason, the whole list, and a CSV row each", async () => {
+    const roles = Array.from({ length: 10000 }, (_, i) => role(`r${String(i).padStart(5, "0")}`, { ForecastUserId: "hidden" }));
+    const started = Date.now();
+    const model = await modelOf(org({ roles }));
+    assert.ok(Date.now() - started < 20000);
+    const part = check(model, "inactive-manager").parts[0];
+    assert.equal(part.reason, "the forecast manager users could not be read (10,000 roles, for example Role r00000, Role r00001, Role r00002)");
+    assert.equal(part.affected.length, 10000);
+    assert.ok(model.failed.every((t) => t.length < 400));
+    const rows = csvRows(model);
+    const each = rows.filter((r) => r[3] === "Role" && r[5] === "Not checked: the forecast manager user could not be read.");
+    assert.equal(each.length, 10000);
+    assert.deepEqual(each[9999].slice(0, 4), ["Forecast managers who are inactive", "Role r09999", "", "Role"]);
+    assert.ok(rows.every((r) => r.every((cell) => String(cell).length < 32767)));
+  });
+
+  await test("forecast check: territories that share a name show where they sit", async () => {
+    const t = (Id, Name, parent, DeveloperName = Id) => terr(Id, { Name, DeveloperName, ParentTerritory2Id: parent });
+    const territories = [
+      t("w", "World", null), t("e", "East", "w"), t("we", "West", "w"), t("a", "Same", "e"), t("b", "Same", "we"),
+      t("c", "Twin", "e", "Twin_1"), t("d", "Twin", "e", "Twin_2"),
+      t("x", "Loop", "y"), t("y", "Loop", "x"), t("o", "Only", "w"),
+    ];
+    const model = await modelOf(org({ territories, types: [ttype("t1")], members: ["a", "b", "c", "d", "x", "y", "o"].map((id) => ["u1", id]), quotas: [] }));
+    const list = names(model, "territory-manager");
+    for (const want of ["World > East > Same", "World > West > Same", "World > East > Twin (Twin_1)", "World > East > Twin (Twin_2)", "Only"]) assert.ok(list.includes(want), want);
+    assert.ok(list.includes("Loop > Loop (x)") || list.includes("Loop > Loop"), list.join(" | "));
+    assert.match(found(model, "territory-manager", "World > West > Same").fix, /“World > West > Same”/);
+    assert.match(found(model, "no-quota", "User u1").what, /territory World > East > Same/);
+    assert.ok(found(model, "territory-manager", "World").items.includes("World > East > Same"));
+    const row = csvRows(model).find((r) => r[1] === "World > West > Same");
+    assert.equal(row[4], "World > West > Same");
+    assert.match(TERRITORIES_SOQL, /DeveloperName/);
+    // the manager texts use the same label
+    const gone = await modelOf(org({ territories: [t("e", "East", null), t("we", "West", null), terr("a", { Name: "Same", ParentTerritory2Id: "e", ForecastUserId: "left" }), t("b", "Same", "we")], users: [user("u1", { UserRoleId: "top" }), user("left", { IsActive: false })] }));
+    assert.deepEqual(names(gone, "inactive-manager"), ["East > Same"]);
+    assert.match(found(gone, "inactive-allowed", "User left").what, /the territory “East > Same”/);
+  });
+
+  await test("forecast check: nothing on the page says it still checks who moved away", () => {
+    assert.ok(!NEVER_CHECKED.some((t) => /still in that role/.test(t)));
+    assert.match(read("tools", "forecast-check", "forecast-check.html"), /moves away from it, so it is then listed as having no manager/);
+    assert.ok(!read("README.md").includes("whether each forecast manager is still in that role"));
+  });
+
+  await test("forecast check demo: the large company has at least 3,000 findings, quickly", async () => {
+    const facts = await readForecastCheck(api(demoFetch("large", NOW)), { now: NOW });
+    const started = Date.now();
+    const model = analyze(facts);
+    assert.ok(Date.now() - started < 5000);
+    assert.ok(model.total >= 3000, String(model.total));
+    assert.ok(model.checks.every((c) => c.findings.length), "every check has findings");
+    assert.ok(facts.roles.rows.length >= 36);
+    assert.ok(names(model, "territory-manager").some((n) => / > .+ Region > /.test(n)), "a shared name shows its path");
+    assert.equal(new Set(facts.users.rows.map((u) => u.username)).size, facts.users.rows.length);
+  });
+
+  await test("forecast check page: 100 rows a check, both buttons, search over every row, and a complete CSV", async () => {
+    const model = analyze(await readForecastCheck(api(demoFetch("large"))));
+    const all3000 = check(model, "no-quota").findings;
+    const last = all3000[all3000.length - 1];
+    assert.equal(PAGE_ROWS, 100);
+    const total = model.total.toLocaleString("en-US");
+    const quota = all3000.length.toLocaleString("en-US");
+    await wholePage(page, "?demo=1&case=large", async ({ $, all }) => {
+      await waitFor(() => $("#results").hidden === false, "for the results");
+      const panel = () => panelOf(all, "no-quota");
+      assert.equal($("#searchBar").hidden, false);
+      assert.equal($("#searchCount").textContent, `${total} gaps`);
+      assert.equal($("#csvNote").hidden, true);
+      assert.equal(bodyRows(panel()).length, 100);
+      assert.match(panel().textContent, new RegExp(`Showing 100 of ${quota}`));
+      // said once above the table, not on the rows
+      assert.equal(panel().textContent.split("Setup > Forecasts Quotas").length, 2);
+      assert.equal(panel().textContent.split("Manage Quotas permission").length, 2);
+      button(panel(), "Show 100 more").click();
+      assert.equal(bodyRows(panel()).length, 200);
+      assert.match(panel().textContent, new RegExp(`Showing 200 of ${quota}`));
+      button(panel(), `Show all ${quota}`).click();
+      assert.equal(bodyRows(panel()).length, all3000.length);
+      assert.ok(!button(panel(), "Show 100 more"));
+
+      // a row that was not drawn at first
+      const type = async (value) => {
+        $("#search").value = value;
+        $("#search").fire("input");
+        const before = $("#searchCount").textContent;
+        await waitFor(() => $("#searchCount").textContent !== before, "for the search");
+      };
+      const headline = $("#headline").textContent;
+      await type(last.username.toUpperCase());
+      const hits = model.checks.map((c) => matchFindings(c.findings, last.username).length);
+      assert.equal(bodyRows(panel()).length, hits[3]);
+      assert.ok(panel().textContent.includes(last.name));
+      assert.equal($("#searchCount").textContent, `Showing ${hits.reduce((a, b) => a + b)} of ${total} gaps`);
+      assert.match(panel().textContent, new RegExp(`\\(${hits[3]} of ${quota}\\)`));
+      assert.equal($("#overview").kids[3].kids[1].textContent, `${hits[3]} of ${quota}`);
+      assert.equal($("#headline").textContent, headline);
+      assert.match($("#csvNote").textContent, new RegExp(`every gap \\(${total}\\)`));
+      assert.equal(csvRows(model).filter((r) => r[6].includes("Setup > ")).length, model.total);
+
+      await type("nothing-like-this");
+      for (const c of model.checks) {
+        const text = panelOf(all, c.id).textContent;
+        assert.match(text, /No match for your search\. This check has [\d,]+ gaps?, not shown\./);
+        assert.ok(!text.includes("Nothing found"), text);
+      }
+      // reset: the first 100 rows again
+      $("#clearSearch").click();
+      assert.equal($("#search").value, "");
+      assert.equal($("#csvNote").hidden, true);
+      assert.equal(bodyRows(panel()).length, 100);
+    });
+  });
+
+  await test("forecast check page: no findings, no search box; only a person's own link is in a row", async () => {
+    const saved = globalThis.fetch;
+    const answers = demoFetch("");
+    const organization = JSON.stringify({ totalSize: 1, done: true, records: [{ Id: "00D000000000001AAA", Name: "Sample" }] });
+    try {
+      globalThis.fetch = async (address) => (/FROM(\+|%20)Organization/.test(address) ? { ok: true, status: 200, text: async () => organization } : answers(address));
+      await wholePage(page, "?dev=1&host=example.my.salesforce.com", async ({ $, all }) => {
+        await waitFor(() => $("#results").hidden === false, "for the results");
+        const inRows = tags($("#checks"), "TBODY").flatMap((b) => tags(b, "A")).map((a) => a.textContent);
+        assert.ok(inRows.length && inRows.every((t) => t === "Open this user in Setup"), String(inRows));
+        for (const c of ["role-manager", "no-quota", "territory-manager"]) assert.equal(tags(panelOf(all, c), "A").length, 1, c);
+      });
+    } finally {
+      globalThis.fetch = saved;
+    }
+    await wholePage(page, "?demo=1&case=forecasting-off", async ({ $ }) => {
+      await waitFor(() => $("#results").hidden === false, "for the results");
+      assert.equal($("#searchBar").hidden, true);
+    });
   });
 
   await test("forecast check: registered next to the stage map, its files have the licence, and the page never inserts HTML", () => {

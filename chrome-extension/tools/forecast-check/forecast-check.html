@@ -28,7 +28,7 @@
         <li>Active forecast users with no quota for the current month or quarter, for each forecast type that uses quotas. This needs the View All Forecasts permission: without it Salesforce leaves quotas out without saying so.</li>
         <li>Territories with no forecast manager that have people allowed to forecast in them or below them (when a territory forecast type is active).</li>
       </ul>
-      <p>Salesforce clears a territory’s forecast manager when that person is deactivated, so an inactive one should not appear.</p>
+      <p>Salesforce clears a territory’s forecast manager when that person is deactivated, so an inactive one should not appear. It also clears the forecast manager of a role or territory when that person moves away from it, so it is then listed as having no manager (by the rules above).</p>
       <p>Not checked:</p>
       <ul id="neverList"></ul>
     </details>
@@ -49,8 +49,16 @@
         <button id="csv">Download CSV</button>
         <span id="downloaded" role="status"></span>
       </div>
+      <p class="hint" id="csvNote" hidden></p>
       <p class="hint" id="readAt"></p>
     </section>
+
+    <div class="searchbar" id="searchBar" role="search" hidden>
+      <label for="search">Search the gaps</label>
+      <input type="search" id="search" placeholder="Name, username, role, territory or what to fix" autocomplete="off" spellcheck="false">
+      <button type="button" id="clearSearch" hidden>Clear search</button>
+      <span id="searchCount" role="status"></span>
+    </div>
 
     <div id="checks"></div>
 
