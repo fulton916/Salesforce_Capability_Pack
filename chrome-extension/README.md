@@ -3,7 +3,7 @@
 (Formerly the `sf-psg-compare` folder. Saved group files still use the schema ids `sf-psg-snapshot/1`, `/2` and `/3`.)
 
 A Chrome extension with tools that only read your org by default: **Compare profiles, permission sets or groups**, **User access summary and
-comparison**, **What broke since yesterday?**, **Einstein Activity Capture (email and calendar)**, **Territory & role hierarchy**, **Why is this account in this territory, or not?**, **Why can a user see this record?**, **All fields of this record**, **Edit a related list**, **What happens if I change this account's owner?**, **What happens if I merge these accounts?**, **Where is it used?**, **Field list for Excel**,
+comparison**, **What broke since yesterday?**, **Einstein Activity Capture (email and calendar)**, **Territory & role hierarchy**, **Why is this account in this territory, or not?**, **Why can a user see this record?**, **All fields of this record**, **Edit a related list**, **What happens if I change this account's owner?**, **What happens if I merge these accounts?**, **Where is it used?**, **Field list for Excel**, **Opportunity stage map**,
 **Page details for a ticket**, **Why did this fail?**, **Where does a user get this permission?**, **Why can't this user see this field?**, **Who has this permission?**, **Why can't this user log in?**, **What breaks if this person leaves?**, **Will this email be delivered?** and
 **Search the Setup Audit Trail**, **Why does this case have this owner?** and **Did everything reach production?**. The developer tools, **Run a query (SOQL)**, **Import or update records**, **What changed recently, with package.xml**, **Check a flow for common problems** and **Compare one flow, class or rule between two orgs**, are off until you turn on "Show developer tools in the menu" in Settings.
 
@@ -56,6 +56,10 @@ What happens if I merge these accounts?:
 Field list for Excel:
 - Document Account and Case for a colleague: every field with its type, description, help text, whether it is required, its picklist values and when it last changed, in one Excel file.
 - Which custom fields still have no description?
+
+Opportunity stage map:
+- What opportunity stages does this org have, with what probability and forecast category, and which sales processes and record types use each one?
+- Which stages need a look: in no sales process, inactive but still on open opportunities, or with a probability and forecast category that do not fit?
 
 Where is it used?:
 - I am about to change how Account records work. Which flows run when one is created, updated or deleted, in what order, and which other flows change or read Account records?
@@ -899,6 +903,20 @@ Use it before you change who owns an account. Open the account and press the too
 
 Try it: `python dev/dev_server.py --no-org`, then open <http://127.0.0.1:8780/tools/owner-change/owner-change.html?demo=1>.
 
+## Opportunity stage map
+
+For an admin who inherits an org. One table, one row per opportunity stage, in the order Salesforce keeps them (inactive stages follow): the label (and the API name when it differs), what needs a look (**Needs a look**, next to the name), whether it is open, won or lost, whether it is active, its probability and forecast category, one column per opportunity record type (with its sales process) saying whether the stage is in it, the sales processes that hold the stage (so a process no record type uses still shows), and the open opportunities on it. Tick **Show only stages that need a look** to shorten the table (stages that could not be fully checked stay, and the page says so), and **Download CSV** to get the rows the table shows into Excel. Read-only.
+
+A stage needs a look when it is active but in no sales process (only in an org that has sales processes; not in one with no opportunity record types, but still when the record types could not be read, because there may be some), inactive but still on open opportunities, on open opportunities without being in the stage list at all, or (active stages only) its probability and forecast category are worth a second look: a won stage that is not 100% and Closed, a lost stage that is not 0% and Omitted, or an open stage that is Closed, at 100%, Omitted at 50% or more, or Commit below 50%. "Check this" means just that: it may be on purpose.
+
+What to know:
+- The open opportunity counts include only the opportunities you can see.
+- Salesforce leaves inactive stages out of sales processes, so their record type cells say "Not listed", not "No".
+- A read that fails is named on the page, its cells say "not checked" or "not read", and the page does not say that nothing needs a look.
+- Sales paths are not read.
+
+Try it: `python dev/dev_server.py --no-org`, then open <http://127.0.0.1:8780/tools/stage-map/stage-map.html?demo=1> (made-up data; "Things to try in this demo" also shows an org with no record types, a sales process that cannot be read and many record types).
+
 ## What happens if I merge these accounts?
 
 Use it before you merge duplicate accounts, while you can still stop: a merge cannot be undone. Open one of the accounts and press the tool, then add the Id or address of one or two others (Salesforce merges at most 3 accounts at a time). It only reads: there is no merge button, nothing is changed and nothing is stored.
@@ -968,6 +986,7 @@ push it by policy.
    **What happens if I merge these accounts?** ("Before merging duplicate accounts: see what is lost, moved or refused"),
    **Where is it used?** ("Find the flows, Apex, page layouts, validation rules and other places that use an object, a field or a record Id"),
    **Field list for Excel** ("Pick one or more objects and get every field with its type, description, help text, required setting, picklist values and last change; search, filter and download for Excel"),
+   **Opportunity stage map** ("Every stage, its probability, and which record types use it."),
    **What broke since yesterday?** ("See in plain words what failed in this org and what needs attention now: flows, background jobs, data loads, deployments, failed sign-ins, approvals waiting on inactive people, limits and quiet integrations"),
    **Einstein Activity Capture (email and calendar)** ("See who is in each configuration and who is not connected; prepare adds, moves and removes for Salesforce Inspector"),
    **Page details for a ticket** ("Copy who you are, which org and which page, to paste into a
@@ -1499,7 +1518,7 @@ one again, or press **Show all tools**, to bring it back. Each change saves at o
 one place (the arrow stays under your keyboard focus, so you can press it again), or drag a row to a new place. The default order is three sections, then the developer tools:
 - **Who can see or do what:** Why can a user see this record?, Where does a user get this permission?, Why can't this user see this field?, Who has this permission?, User access summary and comparison, Compare profiles, permission sets or groups, Why can't this user log in?
 - **Problems and tickets:** What broke since yesterday?, Why did this fail?, Why does this case have this owner?, Will this email be delivered?, What breaks if this person leaves?, Did everything reach production?, Page details for a ticket
-- **Records, fields and setup:** All fields of this record, Edit a related list, What happens if I change this account's owner?, What happens if I merge these accounts?, Where is it used?, Field list for Excel, Search the Setup Audit Trail, Territory & role hierarchy, Why is this account in this territory, or not?, Einstein Activity Capture (email and calendar)
+- **Records, fields and setup:** All fields of this record, Edit a related list, What happens if I change this account's owner?, What happens if I merge these accounts?, Where is it used?, Field list for Excel, Opportunity stage map, Search the Setup Audit Trail, Territory & role hierarchy, Why is this account in this territory, or not?, Einstein Activity Capture (email and calendar)
 
 The developer group holds: Run a query (SOQL), Import or update records, What changed recently, with package.xml, Check a flow for common problems and Compare one flow, class or rule between two orgs. **Put tools back in the default order** returns both groups to it and does not change which tools are on
 or off. Tools you have turned off still show in Settings, so you can move them and turn them back on.
@@ -1635,6 +1654,7 @@ Each tool has its own folder under `tools/`: `<tool>.html/.js/.css` is the page,
 | `tools/flow-usage/flow-usage.*` | The Where is it used? page (html, js, and extra css on top of `shared/pack.css`) |
 | `tools/flow-usage/flow-usage-scan.js` | Looks inside one flow version for a field, text or an Id; also lists each record element's object and operation (get, create, update, delete), the trigger and how the flow starts (`startInfo`). Pure, no browser APIs |
 | `tools/flow-usage/flow-usage-object.js` | The object view: groups, run order, entry conditions in words, changes and reads, CSV. Pure, no browser APIs |
+| `tools/stage-map/stage-map.*` and its other parts | The "Opportunity stage map" page (html, js, css), its reads, rules and made-up org; see `docs/tools/stage-map.md` |
 | `tools/field-list/field-list.*` | The Field list for Excel page (html, js, and extra css on top of `shared/pack.css` and `shared/user-picker.css`) |
 | `tools/field-list/field-list-logic.js` | The type in words, the required rule, picklist text, rows with the states of description and last change, search, filters and counts, the CSV and Excel text with the 32,767 rule. Pure |
 | `tools/field-list/field-list-read.js` | Reads the list of objects, each object's describe and its `FieldDefinition` rows (GET only, through `SfApi`, at the org's newest API version) |

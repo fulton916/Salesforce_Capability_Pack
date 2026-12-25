@@ -1,0 +1,74 @@
+<!doctype html>
+<!-- Copyright (c) 2026 Sean R Fulton. All rights reserved. No permission is granted to use, copy, modify,
+     or distribute this software without written permission. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Opportunity stage map</title>
+<link rel="stylesheet" href="../../shared/pack.css">
+<link rel="stylesheet" href="stage-map.css">
+</head>
+<body>
+<header class="top">
+  <h1>Opportunity stage map</h1>
+  <div class="org" id="org">Not connected</div>
+  <div class="feedback-links" id="feedback" aria-label="Feedback"></div>
+</header>
+
+<main>
+  <section class="panel" id="panelIntro">
+    <p class="hint org-only">Every opportunity stage, its probability and forecast category, and the sales processes and record types that use it.</p>
+    <details class="how org-only">
+      <summary>What is checked</summary>
+      <p>A stage is listed under “Needs a look” when:</p>
+      <ul>
+        <li>it is active but in no sales process (only when the org has sales processes; not when it has no opportunity record types, but still when the record types could not be read, because there may be some);</li>
+        <li>it is inactive but still on open opportunities;</li>
+        <li>open opportunities carry a stage that is not in the stage list at all;</li>
+        <li>its probability and forecast category are worth a second look (active stages only; it may well be on purpose):
+          <ul>
+            <li>a won stage whose probability is not 100% or whose category is not Closed;</li>
+            <li>a lost stage whose probability is not 0% or whose category is not Omitted;</li>
+            <li>an open stage in the Closed category, or at 100%;</li>
+            <li>an open stage that is Omitted at 50% or more, or Commit below 50%.</li>
+          </ul>
+        </li>
+      </ul>
+    </details>
+    <details class="demo-try" id="demoHints" hidden><summary id="demoHintTitle">Things to try in this demo</summary><ul class="demo-hints" id="demoHintList"></ul></details>
+    <p id="progress" role="status"></p>
+    <div id="error" class="error" role="alert" hidden></div>
+  </section>
+
+  <div id="results" hidden>
+    <section class="panel hero" id="hero">
+      <p class="headline" id="headline" role="status"></p>
+      <ul class="failed" id="failedList" hidden></ul>
+      <p class="hint" id="summaryLine"></p>
+    </section>
+
+    <section class="panel" id="tablePanel">
+      <h2>Stages</h2>
+      <div class="toolbar">
+        <label class="check"><input type="checkbox" id="onlyFlagged" autocomplete="off"> Show only stages that need a look</label>
+        <button id="csv">Download CSV</button>
+        <span id="downloaded" role="status"></span>
+      </div>
+      <p class="hint" id="uncheckedNote" role="status" hidden></p>
+      <p class="hint">Open opportunity counts include only the opportunities you can see.</p>
+      <p class="hint" id="recordTypeHint" hidden></p>
+      <div class="tablewrap" id="table" tabindex="0" role="region" aria-label="Stage table"></div>
+    </section>
+
+    <details class="panel notes" id="notesPanel" hidden>
+      <summary>Technical details</summary>
+      <div id="tech"></div>
+    </details>
+  </div>
+
+  <p class="footer">Read-only: nothing in Salesforce is changed.</p>
+</main>
+<script type="module" src="stage-map.js"></script>
+</body>
+</html>

@@ -14,6 +14,7 @@ import { MARK_WORDS, RULES_NOTE, accountIdFrom, accountsFrom, analyze, contactRe
 import { readMergeFacts, splitFields, layoutFields, MAX_ENCODED_QUERY } from "../tools/merge-check/merge-check-read.js";
 import { DEMO_SETS, demoFacts, emptyParts } from "../tools/merge-check/merge-check-demo.js";
 import { evaluateRule } from "../tools/merge-check/merge-check-formula.js";
+import { waitFor, wholePage } from "./page_stub.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const text = (...p) => readFileSync(path.join(here, "..", ...p), "utf-8");
@@ -824,5 +825,55 @@ export async function run(test) {
     for (const f of ["merge-check-logic.js", "merge-check-formula.js", "merge-check-demo.js"]) for (const bad of ["document.", "window.", "fetch(", "chrome.", "location.", "navigator"]) assert.ok(!text(dir, f).includes(bad), `${f} contains ${bad}`);
     const html = text(dir, "merge-check.html");
     for (const x of ["<title>What happens if I merge these accounts?</title>", "<legend>Which account will you keep?</legend>", '<p class="footer" id="footer">Read-only: nothing in Salesforce is changed.</p>', 'id="headline" role="status"']) assert.ok(html.includes(x), x);
+  });
+
+  // ---------- the whole page: merge-check.js against a stand-in document, on the demo ----------
+
+  const PAGE = "../tools/merge-check/merge-check.js";
+  const answerFor = (set, keep) => analyze(demoFacts(set.ids), set.ids[keep]).headline.text;
+
+  await test("merge check, the whole page: the demo is answered on load, another kept account redraws, an edit clears the answer", async () => {
+    await wholePage(PAGE, "?demo=1", async ({ $, all, copied }) => {
+      const set = DEMO_SETS[0];
+      await waitFor(() => !$("#results").hidden, "for the answer");
+      assert.deepEqual([1, 2, 3].map((i) => $(`#account${i}`).value), set.ids);
+      assert.equal($("#headline").textContent, answerFor(set, 0));
+      const radios = () => all("#keepList").filter((n) => n.tagName === "INPUT");
+      assert.deepEqual(radios().map((r) => [r.value, r.checked]), set.ids.map((x, i) => [x, i === 0]));
+      assert.ok(all("#relatedList").some((n) => n.tagName === "TABLE"), "related records are listed");
+      assert.ok(all("#fieldTable").some((n) => n.tagName === "TABLE"), "lost values are listed");
+      radios()[1].fire("change");
+      assert.equal($("#headline").textContent, answerFor(set, 1));
+      $("#allDiffer").click();
+      assert.deepEqual([$("#onlyLost").getAttribute("aria-pressed"), $("#allDiffer").getAttribute("aria-pressed")], ["false", "true"]);
+      $("#filter").value = "no such field";
+      $("#filter").fire("input");
+      assert.equal($("#fieldTable").textContent, "No field matches the filter.");
+      $("#copy").click();
+      await waitFor(() => $("#copied").textContent !== "", "for the copy");
+      assert.equal(copied.length, 1);
+      assert.ok(copied[0].includes(answerFor(set, 1)), copied[0]);
+      assert.equal($("#copied").textContent, "Copied. Paste it into your ticket.");
+      $("#account1").fire("input");
+      assert.equal($("#results").hidden, true);
+    });
+  });
+
+  await test("merge check, the whole page: a demo hint shows the refused set; `?record=` fills Account 1 and waits", async () => {
+    await wholePage(PAGE, "?demo=1", async ({ $, all }) => {
+      await waitFor(() => !$("#results").hidden, "for the first answer");
+      const set = DEMO_SETS[1];
+      all("#demoHintList").find((n) => n.tagName === "BUTTON" && n.textContent === set.button).click();
+      await waitFor(() => !$("#results").hidden && $("#headline").textContent === answerFor(set, 0), "for the refused set");
+      assert.equal($("#refusedPanel").hidden, false);
+      assert.ok($("#refusedList").kids.length > 0);
+      assert.equal($("#account3").value, "");
+    });
+    await wholePage(PAGE, `?demo=1&record=${DEMO_SETS[0].ids[0]}`, async ({ $ }) => {
+      await waitFor(() => $("#account1").value === DEMO_SETS[0].ids[0], "for the first field");
+      assert.equal($("#account2").value, "");
+      assert.equal($("#results").hidden, true);
+      assert.equal($("#show").disabled, true);
+    });
   });
 }

@@ -720,7 +720,7 @@ ${x.meta.hay}`;
         onPage: (b) => { held.push(...b); if (held.length - startLen >= 20) control.stop = true; },
       });
       rounds++;
-      assert.ok(held.every((e, i) => e.id === recs[i].Id) || true);
+      assert.ok(held.every((e, i) => e.id === recs[i].Id), "nothing skipped, and in the order Salesforce gave them");
       assert.equal(new Set(held.map((e) => e.id)).size, held.length, "nothing doubled");
       if (last.status !== "stopped") break;
       const start = continuationStart(held);
@@ -1764,7 +1764,7 @@ ${x.meta.hay}`;
     assert.match(statusLine(3, 3, cov, null, "UTC"), /Not everything was checked: 3 of 9, back to 2026-11-25/);
     // the page: a missing coverage is never "complete", and an export finishes the pass first
     const page = read(ext("tools/audit-trail/audit-trail.js"));
-    assert.ok(!/status:\s*"complete"/.test(page.replace(/status: "complete" \|\| /g, "")) || true);
+    assert.ok(!/status:\s*"complete"/.test(page), "the page never makes up a complete coverage itself");
     assert.ok(page.includes('status: "running"') && page.includes("exportReady()") && /pipe\.finish\(\)/.test(page));
   });
 

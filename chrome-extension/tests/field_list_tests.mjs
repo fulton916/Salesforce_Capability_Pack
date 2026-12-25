@@ -534,7 +534,7 @@ export async function run(test) {
     const list = await readObjectList(api);
     const r = await readFields(api, list);
     assert.ok(r.rows.some((x) => x.lastChanged.state === "failed"), "the failed-read object is in the set");
-    assert.ok(r.rows.some((x) => x.definitionOnly) || true);
+    assert.ok(r.rows.some((x) => x.definitionOnly), "a row only the definition list has is in the set");
     const date = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/;
     const name = /^[^\d\s][\p{L}\p{N} .'-]*$/u;
     for (const [text, sep] of [[fieldsCsv(r.rows, { tz: "UTC" }).text, "csv"], [fieldsTsv(r.rows, { tz: "UTC" }).text, "tsv"]]) {

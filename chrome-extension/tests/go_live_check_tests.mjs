@@ -1026,6 +1026,7 @@ export async function run(test) {
     assert.match(vMid.text, /^1 flow is missing or switched off in Bravo so far\./);
     assert.match(vMid.text, /Still being read: custom fields nobody can read/);
     assert.match(vMid.text, /not an all-clear/);
+    assert.ok(run.updates.every((u) => !u.finished), "nothing is finished while the field access list is held back");
     release();
     const done = await p;
     const last = run.updates.at(-1);
@@ -1033,8 +1034,7 @@ export async function run(test) {
     assert.equal(byKind(done.result, "fieldsAccess").state, "compared");
     assert.deepEqual(byKind(done.result, "fieldsAccess").rows.map((x) => x.id), ["fieldsAccess|account.extra__c"]);
     assert.equal(done.result.reading, false);
-    assert.equal(run.updates.filter((u) => u.finished).length >= 1, true);
-    assert.ok(run.updates.slice(0, -1).every((u) => !u.finished || u === last || true));
+    assert.ok(run.updates.filter((u) => u.finished).every((u) => !u.r.reading && u.r.kinds.every((k) => k.state !== "reading")), "an update marked finished has no kind still being read");
   });
 
   await test("go-live: when nothing is found yet and the slow list is still read, the page never says everything arrived", async () => {

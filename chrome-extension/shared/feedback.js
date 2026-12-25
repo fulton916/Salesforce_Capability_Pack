@@ -25,6 +25,7 @@ export const FEEDBACK_TOOLS = {
   mergecheck: "What happens if I merge these accounts? (extension)",
   flows: "Where is it used? (extension)",
   fieldlist: "Field list for Excel (extension)",
+  stagemap: "Opportunity stage map (extension)",
   snapshot: "Page details for a ticket (extension)",
   errors: "Why did this fail? (extension)",
   grants: "Where does a user get this permission? (extension)",
