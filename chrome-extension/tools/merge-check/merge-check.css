@@ -36,6 +36,16 @@ legend { font-weight: 600; font-size: 17px; padding: 0; margin-bottom: 8px; }
 
 table { table-layout: auto; }
 td { overflow-wrap: anywhere; }
+#rulesList { list-style: none; padding: 0; }
+.rule { border: 1px solid var(--line); border-left: 4px solid var(--good); border-radius: var(--radius); padding: 8px 12px; }
+.rule.refuse { border-left-color: var(--risk); }
+.rule.unknown { border-left: 4px dashed var(--warn); }
+.rule-head { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
+.rule .chip { border: 1px solid var(--good); color: var(--good); background: var(--good-bg); }
+.rule.refuse .chip { border-color: var(--risk); color: var(--risk); background: var(--risk-bg); }
+.rule.unknown .chip { border: 1px dashed var(--warn); color: var(--warn); background: var(--warn-bg); }
+.rule summary { cursor: pointer; color: var(--link); }
+.rule .formula { font: 12px var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; background: var(--raised); border: 1px solid var(--line); border-radius: var(--radius); padding: 8px; margin-top: 4px; }
 th { white-space: normal; }
 /* Field tables: a set Field column; the account columns share the rest evenly, however long the names are. */
 #fieldTable table, #fieldExtra table { table-layout: fixed; }

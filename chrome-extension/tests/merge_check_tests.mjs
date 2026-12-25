@@ -10,9 +10,10 @@ import { fileURLToPath } from "node:url";
 import path from "node:path";
 
 import { SfApi } from "../shared/sfconn.js";
-import { accountIdFrom, accountsFrom, analyze, contactRefusals, copyText, csvName, csvRows, csvText, groupNotCounted, reasonWords, recordStart, ruleFor, shareLosses, skipReason, summaries, NOT_CHECKED, OFF_WORDS, ROW_PARTS } from "../tools/merge-check/merge-check-logic.js";
+import { MARK_WORDS, RULES_NOTE, accountIdFrom, accountsFrom, analyze, contactRefusals, copyText, csvName, csvRows, csvText, groupNotCounted, reasonWords, recordStart, ruleFor, shareLosses, skipReason, summaries, NOT_CHECKED, OFF_WORDS, ROW_PARTS } from "../tools/merge-check/merge-check-logic.js";
 import { readMergeFacts, splitFields, layoutFields, MAX_ENCODED_QUERY } from "../tools/merge-check/merge-check-read.js";
 import { DEMO_SETS, demoFacts, emptyParts } from "../tools/merge-check/merge-check-demo.js";
+import { evaluateRule } from "../tools/merge-check/merge-check-formula.js";
 import { waitFor, wholePage } from "./page_stub.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -62,7 +63,7 @@ function tables() {
     Partner: rows({ AccountFromId: A, AccountToId: B }, { AccountFromId: B, AccountToId: A }, { AccountFromId: B, AccountToId: id("001", 8) }),
     ProcessInstance: rows({ TargetObjectId: B, Status: "Pending" }, { TargetObjectId: A, Status: "Approved" }),
     AccountContactRelation: rows({ AccountId: B, ContactId: "c9", Contact: { Name: "Ida Indirect" }, IsDirect: false }),
-    ValidationRule: rows({ ValidationName: "Need_Phone", ErrorMessage: "Phone please", Active: true, EntityDefinition: { QualifiedApiName: "Account" } }),
+    ValidationRule: rows({ Id: "03d000000000001AAA", Metadata: { errorConditionFormula: "ISBLANK(Phone)" }, ValidationName: "Need_Phone", ErrorMessage: "Phone please", Active: true, EntityDefinition: { QualifiedApiName: "Account" } }),
     UserRecordAccess: [A, B, C].map((RecordId) => ({ UserId: ME, RecordId, HasDeleteAccess: true, HasEditAccess: true })),
   };
 }
@@ -252,7 +253,8 @@ export async function run(test) {
   await test("merge check: nothing refused here, the rules and access are listed", () => {
     assert.deepEqual(atA.blockers, []);
     assert.equal(atA.partial, false, atA.gaps.join(" "));
-    assert.ok(atA.checks.some((c) => /Need_Phone \("Phone please"\)/.test(c)));
+    assert.ok(atA.checks.some((c) => /checks 1 active validation rule on the kept account.*"Validation rules on the kept account"/.test(c)));
+    assert.ok(!atA.checks.some((c) => /Need_Phone/.test(c)), "no duplicated list");
     assert.ok(atA.checks[0].startsWith("A merge cannot be undone."));
   });
 
@@ -447,6 +449,9 @@ export async function run(test) {
     assert.ok(csvRows(analyze(facts, C)).some((r) => r[0] === "Refusals"));
     assert.deepEqual(rows.find((r) => r[0] === "Fields" && r[2] === "Phone"), ["Fields", "Phone", "Phone", "1", "2", "1", "yes", ""]);
     assert.ok(csvText(atA).startsWith("﻿"));
+    for (const t of ["Validation rules on the kept account (1):", RULES_NOTE, '- Need_Phone: Passes. Message: "Phone please". Why: Phone is "1".']) assert.ok(copy.includes(t), t);
+    assert.ok(!copy.includes("ISBLANK("), "formulas are only in the CSV");
+    assert.deepEqual(rows.filter((r) => r[0] === "Validation rules"), [["Validation rules", "Rule", "Mark", "Message", "Why", "Formula"], ["Validation rules", "Need_Phone", "Passes", "Phone please", 'Phone is "1"', "ISBLANK(Phone)"], ["Validation rules", "Note", RULES_NOTE]]);
     assert.equal(csvName(atA, new Date(2027, 0, 5)), "merge-check-2027-01-05.csv");
     assert.equal(csvName({ partial: true }, new Date(2027, 0, 5)), "merge-check-2027-01-05-not-complete.csv");
   });
@@ -458,8 +463,14 @@ export async function run(test) {
     assert.ok(m.lost && m.moving && !m.blockers.length && !m.partial);
     for (const g of ["moves", "combined", "removed", "stays", "unsure"]) assert.ok(m.lines.some((l) => l.group === g), g);
     const [first, second] = refused.accounts.map((a) => analyze(refused, a.id));
-    assert.equal(first.blockers.length, 2);
+    assert.equal(first.blockers.length, 3);
     assert.equal(second.blockers.length, 1);
+    const marksOf = (x) => Object.fromEntries(x.rules.map((r) => [r.name, r.mark]));
+    const byAccount = mixed.accounts.map((a) => marksOf(analyze(mixed, a.id)).Big_Revenue_Needs_Staff);
+    assert.deepEqual(byAccount, ["pass", "refuse", "unknown"], "switching the kept account changes a mark");
+    const all = [mixed, refused, partial].flatMap((s) => s.accounts.flatMap((a) => analyze(s, a.id).rules));
+    assert.deepEqual([...new Set(all.map((r) => r.mark))].sort(), ["pass", "refuse", "unknown"]);
+    assert.equal([partial].flatMap((s) => s.parts.rules.rows).filter((r) => r.formulaState === "unreadable").length, 1);
     const p = analyze(partial, partial.accounts[0].id);
     assert.ok(p.partial && p.gaps.length > 3);
     assert.equal(demoFacts([...DEMO_SETS[1].ids].reverse()).accounts[0].id, DEMO_SETS[1].ids[1], "the order given is kept");
@@ -585,24 +596,233 @@ export async function run(test) {
     assert.match(brands.lines[0].what, /brands of duplicates go to the Recycle Bin/);
   });
 
-  await test("merge check: without a refusal the headline says the validation rules are not evaluated", () => {
-    assert.match(atA.headline.text, /Salesforce checks 1 validation rule on the kept account when you merge; this page cannot tell whether it passes it\.$/);
-    assert.ok(!/validation/.test(summaries(facts)[0].line));
-    assert.ok(!/validation/.test(analyze(facts, C).headline.text), "refused");
-    const none = { ...facts, parts: { ...facts.parts, rules: { state: "read", rows: [] } } };
-    assert.ok(!/validation/.test(analyze(none, A).headline.text));
+  const F = (name, type, more = {}) => ({ name, label: name.replace(/__c$/, ""), type, calculated: false, compoundFieldName: null, ...more });
+  const RECORD = {
+    fields: [
+      F("Phone", "phone"), F("Name", "string"), F("Empty__c", "string"), F("Text__c", "string"), F("Email__c", "email"), F("Url__c", "url"), F("Short__c", "textarea", { length: 255 }), F("Long__c", "textarea", { length: 32000 }), F("Rich__c", "textarea", { length: 255, htmlFormatted: true }),
+      F("Flag__c", "boolean"), F("Off__c", "boolean"), F("Count__c", "int"), F("Amount__c", "double"), F("Money__c", "currency"), F("NoNumber__c", "double"), F("Rate__c", "percent"), F("Stage__c", "picklist"), F("NoStage__c", "picklist"), F("Multi__c", "multipicklist"),
+      F("Formula__c", "string", { calculated: true }), F("Secret__c", "encryptedstring"), F("Shield__c", "string", { encrypted: true }), F("BillingAddress", "address"), F("BillingCity", "string", { compoundFieldName: "BillingAddress" }), F("FirstName", "string", { compoundFieldName: "Name" }),
+      F("When__c", "date"), F("At__c", "datetime"), F("ParentId", "reference"), F("OwnerId", "reference"), F("CreatedDate", "datetime"), F("LastModifiedDate", "datetime"), F("IsPartner", "boolean"), F("IsCustomerPortal", "boolean"), F("Gone__c", "string"), F("Missing__c", "string"),
+    ],
+    values: {
+      Phone: "555 0100", Name: "Alpha", Empty__c: null, Text__c: "Hello World", Email__c: "a@b.co", Url__c: "", Short__c: "note", Long__c: "note", Rich__c: "note", Flag__c: true, Off__c: false, Count__c: 0, Amount__c: 12.5, Money__c: 100, NoNumber__c: null, Rate__c: 50,
+      Stage__c: "Open", NoStage__c: null, Multi__c: "a", Formula__c: "x", Secret__c: "****", Shield__c: "x", BillingAddress: {}, BillingCity: "Here", FirstName: "A", When__c: "2025-01-01", At__c: "2025-01-01T00:00:00.000+0000", ParentId: null, OwnerId: ME,
+      CreatedDate: "2025-01-01T00:00:00.000+0000", LastModifiedDate: "2025-01-01T00:00:00.000+0000", IsPartner: false, IsCustomerPortal: false, Gone__c: "x",
+    },
+    notReturned: ["Gone__c"],
+  };
+  const check = (mark, list) => {
+    for (const f of list) {
+      const r = evaluateRule(f, RECORD);
+      assert.equal(r.mark, mark, `${f} -> ${r.mark}: ${r.why}`);
+      assert.ok(r.why, f);
+    }
+  };
+
+  await test("merge check rules: yes and no, AND, OR, NOT and checkboxes", () => {
+    check("refuse", ["TRUE", "Flag__c", "flag__C", "!Off__c", "NOT(Off__c)", "not(off__c)", "Flag__c && !Off__c", "Off__c || Flag__c", "AND(Flag__c, NOT(Off__c))", "OR(Off__c, Flag__c)", "and(Flag__c, Flag__c)",
+      "Flag__c = TRUE", "Flag__c == true", "Flag__c <> FALSE", "Flag__c != FALSE", "FALSE = Off__c", "(((Flag__c)))", "/* a \"note\" ( */ Flag__c /* more\n lines */"]);
+    check("pass", ["FALSE", "Off__c", "!Flag__c", "NOT(Flag__c)", "Flag__c && Off__c", "Off__c || FALSE", "AND(Flag__c, Off__c)", "OR(Off__c, FALSE)", "Flag__c = FALSE", "Flag__c <> TRUE", "Off__c = TRUE"]);
+    // one operator, or both with parentheses or the functions around them
+    check("refuse", ["Flag__c || (Off__c && Off__c)", "Off__c && Off__c || Flag__c && Flag__c".replace(/(\w+ && \w+)/g, "($1)"), "OR(Flag__c && Flag__c, Off__c)", "AND(Flag__c || Off__c, Flag__c)", "OR(Flag__c, Off__c && Off__c) || Off__c"]);
+    check("pass", ["(Flag__c || Off__c) && Off__c", "Flag__c && (Off__c || Off__c)", "AND(Off__c || Off__c, Flag__c && Flag__c)"]);
+  });
+
+  await test("merge check rules: && and || mixed without parentheses is never worked out", () => {
+    const mixed = [
+      "Flag__c || Off__c && Off__c", "Flag__c && Off__c || Flag__c", "Off__c && Off__c || Off__c", "Flag__c || Flag__c && Flag__c",
+      "Off__c || Off__c || Off__c && Off__c && Off__c",
+      // inside a function, parentheses or NOT
+      "AND(Off__c, Flag__c || Off__c && Off__c)", "OR(Flag__c, Flag__c && Off__c || Flag__c)", "NOT(Flag__c || Off__c && Off__c)", "ISBLANK(Flag__c || Off__c && Off__c)",
+      "(Flag__c || Off__c && Off__c)", "((Off__c && Flag__c || Flag__c))", "!(Flag__c || Off__c && Off__c)",
+      // another part would otherwise decide
+      "Off__c && (Flag__c || Off__c && Off__c)", "Flag__c || (Flag__c || Off__c && Off__c)", "(Flag__c || Off__c) && Off__c || Flag__c",
+    ];
+    for (const f of mixed) assert.deepEqual(evaluateRule(f, RECORD), { mark: "unknown", why: "it mixes && and || without parentheses, which this page does not work out" }, f);
+  });
+
+  await test("merge check rules: ISBLANK and ISPICKVAL handle blanks", () => {
+    check("refuse", ["ISBLANK(Empty__c)", "isblank(url__c)", "ISBLANK(NoNumber__c)", "ISBLANK(ParentId)", "ISBLANK(TEXT(NoStage__c))", "ISPICKVAL(Stage__c, \"Open\")", "ISPICKVAL(Stage__c, 'Open')", "ISPICKVAL(NoStage__c, \"\")", "NOT(ISBLANK(Rate__c))", "NOT(ISBLANK(When__c))", "NOT(ISBLANK(At__c))", "NOT(ISBLANK(Long__c))", "NOT(ISBLANK(Name))", "NOT(ISBLANK(BillingCity))"]);
+    check("pass", ["ISBLANK(Phone)", "ISBLANK(Count__c)", "ISBLANK(OwnerId)", "ISBLANK(TEXT(Stage__c))", "ISPICKVAL(Stage__c, \"Closed\")", "ISPICKVAL(NoStage__c, \"Open\")", "ISPICKVAL(Stage__c, \"\")"]);
+    assert.equal(evaluateRule("ISBLANK(Empty__c)", RECORD).why, "Empty is empty");
+    assert.equal(evaluateRule("ISBLANK(Phone)", RECORD).why, 'Phone is "555 0100"');
+    assert.equal(evaluateRule("ISBLANK(OwnerId)", RECORD).why, "OwnerId is filled in", "a lookup never shows its Id");
+    assert.equal(evaluateRule("ISBLANK(ParentId)", RECORD).why, "ParentId is empty");
+    assert.equal(evaluateRule("Flag__c && Count__c = 0", RECORD).why, "Flag is checked; Count is 0");
+    assert.equal(evaluateRule("Off__c && Flag__c", RECORD).why, "Off is not checked", "only what decided it");
+  });
+
+  await test("merge check rules: texts, TEXT(picklist) and numbers compared with a value", () => {
+    check("refuse", ['Text__c = "Hello World"', '"Hello World" == Text__c', 'Text__c <> "Bye"', 'Phone = "555 0100"', 'Email__c != "x@y.co"', 'Short__c = "note"', 'TEXT(Stage__c) = "Open"', 'text(Stage__c) <> "Closed"', 'Name = "Alpha"',
+      "Count__c = 0", "Count__c <> 1", "Count__c < 1", "Count__c <= 0", "Count__c > -1", "Count__c >= 0", "1 > Count__c", "-1 < Count__c", "Amount__c = 12.50", "Money__c >= 100", "Money__c = 100.0"]);
+    check("pass", ['Text__c = "Bye"', 'Text__c <> "Hello World"', 'TEXT(Stage__c) = "Closed"', "Count__c > 0", "0 < Count__c", "Amount__c < 12", "Money__c != 100"]);
+    const quoted = { ...RECORD, values: { ...RECORD.values, Text__c: 'say "hi" \\ it\'s' } };
+    assert.equal(evaluateRule('Text__c = "say \\"hi\\" \\\\ it\\\'s"', quoted).mark, "refuse");
+  });
+
+  await test("merge check rules: everything else could not be worked out, never passes", () => {
+    check("unknown", [
+      // blanks in comparisons
+      'Empty__c = "a"', 'Empty__c <> "a"', 'Url__c = "a"', "NoNumber__c = 0", "NoNumber__c < 5", 'TEXT(NoStage__c) = "Open"', 'TEXT(NoStage__c) <> "Open"', 'Phone = ""', 'Phone <> ""',
+      // letter case and spaces
+      'Text__c = "hello world"', 'Text__c <> "HELLO WORLD"', 'Text__c = " Hello World "', 'Text__c = "HelloWorld"', 'Text__c = "Hello  World"', 'Text__c = "Hello\nWorld"', 'TEXT(Stage__c) = "open"', 'ISPICKVAL(Stage__c, "OPEN")', 'ISPICKVAL(Stage__c, "Open ")',
+      // field kinds
+      "Rate__c = 50", "Rate__c > 0.1", "ISBLANK(Formula__c)", 'Formula__c = "x"', "ISBLANK(CreatedDate)", "ISBLANK(LastModifiedDate)", "ISBLANK(Id)", "ISBLANK(SystemModstamp)", "ISBLANK(LastActivityDate)", "IsPartner", "IsCustomerPortal = FALSE",
+      "ISBLANK(Secret__c)", 'Shield__c = "x"', "ISBLANK(BillingAddress)", "ISBLANK(Nope__c)", 'Nope__c = "a"', "Nope__c", "ISBLANK(Gone__c)", "ISBLANK(Missing__c)",
+      // text order, lookups, functions
+      'Text__c < "b"', 'Text__c >= "b"', 'OwnerId = "005000000000001AAA"', 'ParentId <> "x"', "ISNULL(Phone)", "ISNEW()", "ISCHANGED(Phone)", 'PRIORVALUE(Phone) = "1"', "IF(Flag__c, TRUE, FALSE)", 'CASE(Stage__c, "Open", 1, 0) = 1',
+      // dates, globals, other records, NULL
+      "When__c > DATE(2020, 1, 1)", "When__c = When__c", "When__c > 5", '$User.ProfileId = "x"', '$Profile.Name = "Admin"', "$Permission.Skip_Rules", "$Setup.Thing__c.On__c", "Owner.IsActive", 'Parent.Name = "x"', 'Phone = NULL', "NULL",
+      "LEN(Phone) > 3", 'CONTAINS(Text__c, "Hel")', 'REGEX(Phone, "x")', "TRUE()", "TODAY() > When__c",
+      // types and argument counts
+      "Count__c = \"0\"", "Text__c = 1", 'Flag__c = "TRUE"', "Flag__c = 1", 'Stage__c = "Open"', 'ISPICKVAL(Text__c, "a")', 'TEXT(Count__c) = "0"', "ISBLANK(TEXT(Text__c))", "ISBLANK(Flag__c)", "ISBLANK(Stage__c)", "ISBLANK(Multi__c)",
+      'Long__c = "note"', 'Rich__c = "note"', "Phone", "Text__c = Email__c", '"a" = "a"', "ISBLANK()", "ISBLANK(Phone, Name)", "NOT()", "NOT(Flag__c, Off__c)", "AND()", "OR()", "ISPICKVAL(Stage__c)", "ISPICKVAL(Stage__c, Text__c)",
+      "ISBLANK(Phone) = TRUE", "Flag__c = Off__c = TRUE", "Count__c = 9007199254740993", '"a"', "5", "!Phone",
+      // arithmetic
+      "Count__c + 1 > 0", "Count__c - 1 < 0", "Count__c * 2 = 0", "Amount__c / 0 > 1", "Count__c ^ 2 = 0", 'Text__c & "" = "Hello World"', "- Count__c = 0", "- 1 < Count__c",
+    ]);
+  });
+
+  await test("merge check rules: a formula that cannot be read completely is unknown and nothing throws", () => {
+    check("unknown", ["", "   ", "Flag__c Flag__c", "Flag__c &&", "AND(Flag__c,)", "(Flag__c", "Flag__c)", 'Text__c = "open', "Flag__c /* open", "// Flag__c", 'Text__c = "a\\nb"', "Flag__c; TRUE", "{Flag__c}", "1abc = 1", "Flag__c = = TRUE",
+      `${"(".repeat(5000)}Flag__c${")".repeat(5000)}`, `${"!".repeat(5000)}Flag__c`, `${"NOT(".repeat(500)}Flag__c${")".repeat(500)}`, `Flag__c${" = TRUE".repeat(5000)}`]);
+    assert.equal(evaluateRule("", RECORD).why, "Salesforce does not show this rule's formula");
+    assert.equal(evaluateRule(undefined, RECORD).mark, "unknown");
+    assert.equal(evaluateRule("Flag__c", undefined).mark, "unknown");
+    check("refuse", [Array(3000).fill("Flag__c").join(" && "), `AND(${Array(3000).fill("Flag__c").join(",")})`]);
+    check("unknown", [Array(3000).fill("Count__c").join(" + ")]);
+  });
+
+  await test("merge check rules: AND and OR decide past an unknown part only when that part cannot fail", () => {
+    check("pass", ["AND(Off__c, ISCHANGED(Phone))", "Off__c && ISNULL(Phone)", "AND(PRIORVALUE(Phone) = \"1\", Off__c)", 'AND(Off__c, BEGINS(Text__c, "a"), CONTAINS(Text__c, "a"), INCLUDES(Multi__c, "a"), LEN(Phone) > 1, TODAY() > When__c, NOW() > At__c, ISNEW())', "AND(Off__c, Nope__c = \"a\")"]);
+    check("refuse", ["OR(Flag__c, ISCHANGED(Phone))", "ISNEW() || Flag__c"]);
+    check("unknown", ["AND(Flag__c, ISCHANGED(Phone))", "OR(Off__c, ISNEW())",
+      "AND(Off__c, Amount__c / Count__c > 1)", "OR(Flag__c, VALUE(Text__c) > 1)", 'OR(Flag__c, REGEX(Phone, "("))', "Off__c && Count__c + 1 > 0", "AND(Off__c, NOT(IF(Flag__c, TRUE, FALSE)))", "NOT(AND(Off__c, DATEVALUE(Text__c) > TODAY()))", "OR(Flag__c, AND(Off__c, Count__c + 1 > 0))", "AND(Off__c, ISBLANK(TEXT(VALUE(Text__c))))"]);
+    assert.equal(evaluateRule("AND(Flag__c, ISCHANGED(Phone), ISNEW())", RECORD).why, "it uses ISCHANGED, which this page does not work out", "the first thing that stopped it");
+    assert.equal(evaluateRule("ISBLANK(Nope__c)", RECORD).why, "Nope__c is a field you cannot see or does not exist");
+  });
+
+  const RULE_ROW = (n, formula, more = {}) => ({ id: `03d${String(n).padStart(12, "0")}AAA`, name: `Rule_${n}`, message: `Message ${n}`, formulaState: "read", formula, raw: "", ...more });
+  const withRules = (...rows) => ({ ...facts, parts: { ...facts.parts, rules: { state: "read", rows } } });
+  const PASS = "ISBLANK(Name)", REFUSE = "NOT(ISBLANK(Name))", OPEN = "ISCHANGED(Name)";
+
+  await test("merge check rules: the model sorts refusals, unknown, passes, and a refusal is a blocker", () => {
+    const f = withRules(RULE_ROW(1, PASS), RULE_ROW(2, OPEN), RULE_ROW(3, REFUSE));
+    const m = analyze(f, A);
+    assert.deepEqual(m.rules.map((r) => [r.name, r.mark]), [["Rule_3", "refuse"], ["Rule_2", "unknown"], ["Rule_1", "pass"]]);
+    assert.deepEqual(Object.keys(m.rules[0]).sort(), ["formula", "id", "mark", "message", "name", "why"]);
+    assert.deepEqual(m.blockers, ['Alpha breaks the validation rule Rule_3 ("Message 3"): Account Name is "Alpha". This is about the values it has now: change the value first, or keep another account.']);
+    assert.equal(m.headline.tone, "refused");
+    assert.ok(!/validation/.test(m.headline.text));
+    assert.ok(summaries(f).every((s) => s.refused && s.line.startsWith("Salesforce would refuse this.")));
+    assert.equal(m.partial, false, "a formula that is not simple is not a gap");
+    assert.deepEqual(MARK_WORDS, { refuse: "Would refuse the merge", unknown: "Could not be worked out", pass: "Passes" });
+    const perAccount = withRules(RULE_ROW(1, 'Name = "Beta"'));
+    assert.deepEqual([analyze(perAccount, A).rules[0].mark, analyze(perAccount, B).rules[0].mark], ["pass", "refuse"]);
+    assert.deepEqual(analyze(withRules(), A).rules, []);
+  });
+
+  await test("merge check rules: line breaks in a value or message stay on one line; the comparison does not change", () => {
+    const broken = { fields: [{ name: "Text__c", label: "Text", type: "string" }], values: { Text__c: "one\r\n\n  two\tthree" } };
+    assert.deepEqual(evaluateRule('Text__c <> "x"', broken), { mark: "refuse", why: 'Text is "one two three"' });
+    assert.equal(evaluateRule('Text__c = "one two three"', broken).mark, "unknown", "differs only in spaces and line breaks");
+    const m = analyze(withRules(RULE_ROW(1, REFUSE, { message: "First line\r\n\nSecond line" })), A);
+    assert.ok(m.blockers[0].includes('("First line Second line")'));
+    assert.ok(copyText(m).includes('- Rule_1: Would refuse the merge. Message: "First line Second line". Why:'));
+    assert.equal(m.rules[0].message, "First line\r\n\nSecond line", "the panel and the CSV keep the message as it is");
+  });
+
+  await test("merge check rules: the headline for one rule and many, never an all-clear while one is unknown", () => {
+    const head = (...list) => analyze(withRules(...list.map((x, i) => RULE_ROW(i + 1, x))), A).headline;
+    assert.match(head(PASS).text, /would move\. The kept account passes the only active validation rule with the values it has now\.$/);
+    assert.match(head(PASS, PASS).text, /The kept account passes the 2 active validation rules with the values it has now\.$/);
+    assert.match(head(OPEN).text, /The only active validation rule on the kept account could not be worked out, so Salesforce may still refuse the merge\.$/);
+    assert.match(head(PASS, OPEN).text, /Of the 2 active validation rules on the kept account, 1 passes and 1 could not be worked out, so Salesforce may still refuse the merge\.$/);
+    assert.match(head(PASS, PASS, OPEN).text, /Of the 3 active validation rules on the kept account, 2 pass and 1 could not be worked out/);
+    assert.match(head(OPEN, OPEN).text, /0 pass and 2 could not be worked out/);
+    assert.equal(head(PASS, OPEN).tone, "unsure");
+    assert.notEqual(head(PASS).tone, "unsure");
+    assert.ok(!/validation/.test(summaries(withRules(RULE_ROW(1, PASS)))[0].line));
+    assert.ok(!/validation/.test(analyze(withRules(), A).headline.text));
+  });
+
+  await test("merge check rules: the line by each choice says how many rules could not be worked out", () => {
+    const all = (...list) => summaries(withRules(...list.map((x, i) => RULE_ROW(i + 1, x))));
+    const lines = (...list) => all(...list).map((s) => s.line);
+    // the third account is refused for another reason, so it never gets the sentence
+    const open = (...list) => all(...list).filter((s) => !s.refused).map((s) => s.line);
+    assert.equal(open(PASS).length, 2);
+    assert.ok(all(OPEN).filter((s) => s.refused).every((s) => !/worked out/.test(s.line)));
+    assert.ok(lines(PASS, PASS).every((l) => !/validation|worked out/.test(l)));
+    assert.ok(open(PASS, OPEN).every((l) => /would move\. 1 validation rule could not be worked out\.$/.test(l)));
+    assert.ok(open(OPEN, PASS, OPEN).every((l) => /would move\. 2 validation rules could not be worked out\.$/.test(l)));
+    assert.ok(lines(OPEN, REFUSE).every((l) => l.startsWith("Salesforce would refuse this.") && !/worked out/.test(l)));
+    const stopped = summaries(withRules(RULE_ROW(1, "", { formulaState: "stopped" })))[0].line;
+    assert.match(stopped, /\(not a full answer\)\. 1 validation rule could not be worked out\.$/);
+    // the count follows the choice
+    const perAccount = summaries(withRules(RULE_ROW(1, 'Name = "beta"')));
+    assert.deepEqual(perAccount.slice(0, 2).map((s) => /1 validation rule could not/.test(s.line)), [false, true]);
+  });
+
+  await test("merge check rules: a formula that was not read is unknown and a gap, raw text in the technical details", () => {
+    const f = withRules(RULE_ROW(1, PASS), RULE_ROW(2, "", { formulaState: "unreadable", raw: "UNKNOWN_EXCEPTION: boom" }), RULE_ROW(3, "", { formulaState: "stopped" }), RULE_ROW(4, ""));
+    const m = analyze(f, A);
+    assert.deepEqual(m.rules.map((r) => r.mark), ["unknown", "unknown", "unknown", "pass"]);
+    assert.ok(m.partial && m.headline.text.startsWith("This is not a full answer."));
+    assert.ok(m.gaps.includes("Could not be checked: whether the kept account passes the validation rule Rule_2 (Salesforce did not answer this read)."));
+    assert.ok(m.gaps.includes("Could not be checked: whether the kept account passes the validation rule Rule_3 (you pressed Stop before it was read)."));
+    assert.equal(m.gaps.length, 2, "a hidden formula is not a gap");
+    assert.ok(m.raws.includes("Formula of the validation rule Rule_2: UNKNOWN_EXCEPTION: boom"));
+    assert.equal(m.rules.find((r) => r.name === "Rule_4").why, "Salesforce does not show this rule's formula");
+  });
+
+  await test("merge check rules: the reader lists with Id, then one query per rule, and each fails on its own", async () => {
+    const rule = (n, more = {}) => ({ Id: `03d00000000000${n}AAA`, ValidationName: `R${n}`, ErrorMessage: "m", Active: true, EntityDefinition: { QualifiedApiName: "Account" }, Metadata: { errorConditionFormula: "ISBLANK(Phone)" }, ...more });
+    const change = (db) => { db.ValidationRule = [rule(1), rule(2), rule(3, { Metadata: { errorConditionFormula: null } }), rule(4, { Metadata: null }), ...[5, 6, 7, 8, 9].map((n) => rule(n))]; };
+    const o = fakeOrg({ change, fail: [[/Metadata FROM ValidationRule WHERE Id = '03d000000000002AAA'/, "boom"]] });
+    const said = [];
+    const f = await readMergeFacts(o.api, { ids: [A, B] }, { now: NOW, progress: (t) => said.push(t) });
+    assert.ok(o.queries.includes("SELECT Id, ValidationName, ErrorMessage FROM ValidationRule WHERE Active = true AND EntityDefinition.QualifiedApiName = 'Account'"));
+    assert.equal(o.queries.filter((q) => /^SELECT Id, Metadata FROM ValidationRule WHERE Id = '03d/.test(q)).length, 9, "every rule, no cap");
+    assert.ok(o.requests.filter((u) => /ValidationRule/.test(u)).every((u) => u.includes("/tooling/")));
+    const [one, two, three, four] = f.parts.rules.rows;
+    assert.deepEqual(one, { id: "03d000000000001AAA", name: "R1", message: "m", formulaState: "read", formula: "ISBLANK(Phone)", raw: "" });
+    assert.deepEqual([two.formulaState, two.formula, two.raw], ["unreadable", "", "UNKNOWN_EXCEPTION: boom"]);
+    assert.deepEqual([three.formulaState, three.formula, four.formulaState, four.formula], ["read", "", "read", ""]);
+    assert.ok(said.includes("Reading the validation rule formulas (9 of 9)…"));
+    assert.equal(f.stopped, false);
+    assert.equal(analyze(f, A).rules.filter((r) => r.mark === "unknown").length, 3);
+  });
+
+  await test("merge check rules: Stop leaves the rest of the formulas unread, a 401 stops everything", async () => {
+    const change = (db) => { db.ValidationRule = Array.from({ length: 20 }, (_, i) => ({ ...db.ValidationRule[0], Id: `03d${String(i + 1).padStart(12, "0")}AAA`, ValidationName: `R${i}` })); };
+    let stop = false;
+    const f = await read({ change }, [A, B], { progress: (t) => { if (/formulas \(1 of/.test(t)) stop = true; }, shouldStop: () => stop });
+    const states = f.parts.rules.rows.map((r) => r.formulaState);
+    assert.ok(states.includes("read") && states.includes("stopped") && f.stopped, states.join());
+    assert.ok(analyze(f, A).rules.filter((r) => r.mark === "unknown").every((r) => /you pressed Stop/.test(r.why)));
+    const o = fakeOrg({ change, fail: [[/Metadata FROM ValidationRule/, "gone", "INVALID_SESSION_ID", 401]] });
+    await assert.rejects(() => readMergeFacts(o.api, { ids: [A, B] }, { now: NOW }), (e) => e.status === 401);
+    assert.ok(o.queries.filter((q) => /Metadata FROM/.test(q)).length <= 6, "nothing more is started");
+  });
+
+  await test("merge check rules: the page has its own panel after the checks, the formula folded, org text as text", () => {
+    const html = text("tools", "merge-check", "merge-check.html");
+    assert.ok(html.indexOf('id="checkPanel"') < html.indexOf('id="rulesPanel"') && html.indexOf('id="rulesPanel"') < html.indexOf('id="fieldsPanel"'));
+    const js = text("tools", "merge-check", "merge-check.js");
+    for (const x of ['el("summary", { text: "Formula" })', 'class: "formula", text: r.formula', "text: MARK_WORDS[r.mark]", "RULES_NOTE"]) assert.ok(js.includes(x), x);
   });
 
   await test("merge check: the page is read-only, inserts no HTML, stores nothing and imports no other tool", () => {
     const dir = path.join("tools", "merge-check");
-    const js = ["merge-check.js", "merge-check-read.js", "merge-check-logic.js", "merge-check-demo.js"];
+    const js = ["merge-check.js", "merge-check-read.js", "merge-check-logic.js", "merge-check-formula.js", "merge-check-demo.js"];
     for (const f of [...js, "merge-check.html", "merge-check.css"]) {
       const t = text(dir, f);
       assert.ok(t.includes("Copyright (c) 2026 Sean R Fulton"), f);
       for (const bad of ["innerHTML", "insertAdjacentHTML", "outerHTML", "localStorage", "sessionStorage", "chrome.storage", "document.write", "eval(", "new Function", "org-write", "change-panel", "method:"]) assert.ok(!t.includes(bad), `${f} uses ${bad}`);
       for (const [, target] of t.matchAll(/(?:from|href=|src=)\s*"(\.[^"]+)"/g)) assert.ok(!target.startsWith("..") || target.startsWith("../../shared/"), `${f} imports ${target}`);
     }
-    for (const f of ["merge-check-logic.js", "merge-check-demo.js"]) for (const bad of ["document.", "window.", "fetch(", "chrome.", "location.", "navigator"]) assert.ok(!text(dir, f).includes(bad), `${f} contains ${bad}`);
+    for (const f of ["merge-check-logic.js", "merge-check-formula.js", "merge-check-demo.js"]) for (const bad of ["document.", "window.", "fetch(", "chrome.", "location.", "navigator"]) assert.ok(!text(dir, f).includes(bad), `${f} contains ${bad}`);
     const html = text(dir, "merge-check.html");
     for (const x of ["<title>What happens if I merge these accounts?</title>", "<legend>Which account will you keep?</legend>", '<p class="footer" id="footer">Read-only: nothing in Salesforce is changed.</p>', 'id="headline" role="status"']) assert.ok(html.includes(x), x);
   });

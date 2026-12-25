@@ -247,7 +247,7 @@ export async function readMergeFacts(api, { ids } = {}, opts = {}) {
   progress("Reading the accounts…");
 
   const describe = await api.describe("Account");
-  const fields = (describe.fields || []).filter((f) => NAME_RE.test(f.name || "")).map((f) => ({ name: f.name, label: f.label || f.name, type: f.type, calculated: f.calculated === true, compoundFieldName: f.compoundFieldName || null, referenceTo: f.referenceTo || [] }));
+  const fields = (describe.fields || []).filter((f) => NAME_RE.test(f.name || "")).map((f) => ({ name: f.name, label: f.label || f.name, type: f.type, calculated: f.calculated === true, length: f.length, htmlFormatted: f.htmlFormatted === true, encrypted: f.encrypted === true, compoundFieldName: f.compoundFieldName || null, referenceTo: f.referenceTo || [] }));
   const { records, answered } = await readAccounts(api, given, fields.map((f) => f.name));
   const accounts = given.map((id, i) => {
     const r = records.find((x) => sameId(x.Id, id));
@@ -329,7 +329,8 @@ export async function readMergeFacts(api, { ids } = {}, opts = {}) {
   job("layout", "", () => readLayouts(api, recordTypes));
   job("hierarchy", "", () => readChains(api, all));
   job("rules", "", async () => ({
-    rows: (await allRows(api, "SELECT ValidationName, ErrorMessage FROM ValidationRule WHERE Active = true AND EntityDefinition.QualifiedApiName = 'Account'", { tooling: true })).map((r) => ({ name: r.ValidationName, message: r.ErrorMessage || "" })),
+    rows: (await allRows(api, "SELECT Id, ValidationName, ErrorMessage FROM ValidationRule WHERE Active = true AND EntityDefinition.QualifiedApiName = 'Account'", { tooling: true }))
+      .map((r) => ({ id: r.Id, name: r.ValidationName, message: r.ErrorMessage || "", formulaState: "stopped", formula: "", raw: "" })),
   }));
   job("access", "", async () => {
     const { id } = await currentUserId(api);
@@ -363,11 +364,31 @@ export async function readMergeFacts(api, { ids } = {}, opts = {}) {
   // The field is named only when more than one lookup of an object is counted (Task's other lookup is skipped: just "Task").
   for (const k of kinds) k.multiple = kinds.some((x) => x !== k && x.object === k.object);
 
+  /** One query per rule: Salesforce gives `Metadata` only to a query that returns one record. */
+  async function readFormulas(rules) {
+    let n = 0;
+    await pool(rules.map((rule) => async () => {
+      if (ended || shouldStop()) return;
+      try {
+        const [row] = await allRows(api, `SELECT Id, Metadata FROM ValidationRule WHERE Id = ${soqlString(rule.id)}`, { tooling: true });
+        if (!row) throw new Error("The rule was not returned.");
+        const formula = row.Metadata?.errorConditionFormula;
+        Object.assign(rule, { formulaState: "read", formula: typeof formula === "string" ? formula : "" });
+      } catch (e) {
+        if (e?.status === 401) { ended = true; throw e; }
+        Object.assign(rule, { formulaState: "unreadable", raw: rawOf(e) });
+      }
+      progress(`Reading the validation rule formulas (${++n} of ${rules.length})…`);
+    }));
+  }
+
   let done = 0;
   await pool(jobs.map((j) => async () => {
     await j();
     progress(`Reading what is on these accounts (${++done} of ${jobs.length})…`);
   }));
+
+  await readFormulas(parts.rules?.rows || []);
 
   // Field labels, only where an object has several lookups to Account and there is something to show.
   await pool(kinds.filter((k) => k.multiple && !shouldStop() && (k.state !== "read" || Object.values(k.counts).some(Boolean))).map((k) => async () => {
@@ -380,7 +401,7 @@ export async function readMergeFacts(api, { ids } = {}, opts = {}) {
 
   return {
     schema: FACTS_SCHEMA, readAt: now.toISOString(), apiVersion: api.apiVersion, versionListFailed: api.versionListFailed === true, objectListRaw,
-    stopped: [...Object.values(parts), ...kinds].some((p) => p.state === "stopped"),
+    stopped: [...Object.values(parts), ...kinds].some((p) => p.state === "stopped") || (parts.rules?.rows || []).some((r) => r.formulaState === "stopped"),
     accounts, fields: fields.map(({ referenceTo, ...f }) => f), notReturned, names, nameProblems, parts, kinds, skipped,
   };
 }
