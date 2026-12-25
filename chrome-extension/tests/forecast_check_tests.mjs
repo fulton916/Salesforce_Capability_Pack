@@ -426,8 +426,13 @@ export async function run(test) {
 
     // any other error is not retried
     const other = [];
-    await modelOf(org({ fail: /FROM ForecastingType|FROM ForecastingQuota/, seen: other }));
+    await modelOf(org({ fail: /FROM ForecastingType/, seen: other }));
     assert.ok(!queriesOf(other).includes(TYPES_SOQL_NO_TERRITORY));
+    // the quota query on its own: with a territory type it is never retried, so only a role type is active here
+    const sent = [];
+    const refusedQuotas = await modelOf(org({ types: [rtype("r1")], fail: /FROM ForecastingQuota/, seen: sent }));
+    assert.deepEqual(queriesOf(sent).filter((q) => q.includes("FROM ForecastingQuota")), [quotaSoql("p-month")]);
+    assert.equal(check(refusedQuotas, "no-quota").state, "not-checked");
   });
 
   await test("forecast check: with a territory type, a refused quota field leaves quotas not checked and nobody missing", async () => {
@@ -593,11 +598,18 @@ export async function run(test) {
       assert.equal($("#overview").hidden, true);
       assert.equal(walk($("#checks")).length, 1);
     });
-    await wholePage(script, "?demo=1&case=failed-read", async ({ $ }) => {
+    await wholePage(script, "?demo=1&case=failed-read", async ({ $, all }) => {
       await waitFor(() => $("#results").hidden === false, "for the results");
       assert.equal($("#failedList").hidden, false);
       assert.match($("#failedList").textContent, /The roles could not be read/);
       assert.match($("#checks").textContent, /Roles with no forecast manager \(not checked\)/);
+      // each panel says why it did not run, and never that nothing was found
+      const panel = (id) => all("#checks").find((n) => n.id === `check-${id}`).textContent;
+      assert.match(panel("role-manager"), /Not checked: the roles could not be read\./);
+      assert.ok(!panel("role-manager").includes("Nothing found"), panel("role-manager"));
+      // ran partly: the roles part says why, and only the parts that ran are called clean
+      assert.match(panel("inactive-manager"), /Not checked \(Roles\): the roles could not be read\./);
+      assert.ok(!panel("inactive-manager").includes("Nothing found."), panel("inactive-manager"));
     });
   });
 
