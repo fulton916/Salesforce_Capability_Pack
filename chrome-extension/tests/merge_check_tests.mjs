@@ -645,6 +645,8 @@ export async function run(test) {
     check("pass", ["ISBLANK(Phone)", "ISBLANK(Count__c)", "ISBLANK(OwnerId)", "ISBLANK(TEXT(Stage__c))", "ISPICKVAL(Stage__c, \"Closed\")", "ISPICKVAL(NoStage__c, \"Open\")", "ISPICKVAL(Stage__c, \"\")"]);
     assert.equal(evaluateRule("ISBLANK(Empty__c)", RECORD).why, "Empty is empty");
     assert.equal(evaluateRule("ISBLANK(Phone)", RECORD).why, 'Phone is "555 0100"');
+    assert.equal(evaluateRule("ISBLANK(OwnerId)", RECORD).why, "OwnerId is filled in", "a lookup never shows its Id");
+    assert.equal(evaluateRule("ISBLANK(ParentId)", RECORD).why, "ParentId is empty");
     assert.equal(evaluateRule("Flag__c && Count__c = 0", RECORD).why, "Flag is checked; Count is 0");
     assert.equal(evaluateRule("Off__c && Flag__c", RECORD).why, "Off is not checked", "only what decided it");
   });

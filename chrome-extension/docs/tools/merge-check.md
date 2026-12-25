@@ -57,9 +57,9 @@ A merge saves the kept account, so an active validation rule it breaks refuses t
 
 **Could not be worked out**, on purpose:
 
-- A blank value (or an empty text in the formula) in a comparison. How Salesforce compares blanks was not measured. `ISBLANK` and `ISPICKVAL` do handle blanks.
-- `&&` and `||` mixed at the same level without parentheses (`a || b && c`, `a && b || c`): which of the two Salesforce works out first was not verified. The whole rule is unknown wherever the mix sits (inside a function, parentheses or `NOT`), even when another part would decide. With parentheses (`a || (b && c)`), one of the two operators alone, or `AND()` and `OR()` around them, it is worked out.
-- Two texts that differ only in letter case or in spaces and line breaks.
+- A blank value (or an empty text in the formula) in a comparison. Blanks were measured in one test org (below); the page still leaves them, on purpose. `ISBLANK` and `ISPICKVAL` do handle blanks.
+- `&&` and `||` mixed at the same level without parentheses (`a || b && c`, `a && b || c`): in one test org `&&` was worked out before `||` (below), but the page still leaves a mix, on purpose. The whole rule is unknown wherever the mix sits (inside a function, parentheses or `NOT`), even when another part would decide. With parentheses (`a || (b && c)`), one of the two operators alone, or `AND()` and `OR()` around them, it is worked out.
+- Two texts that differ only in letter case or in spaces and line breaks (letter case was measured in one test org, below; the page still leaves both, on purpose).
 - Percent fields in a comparison (the API gives 50, a formula sees 0.5).
 - Formula and roll-up fields (they are worked out again at the merge).
 - System fields, the created and last modified fields, the activity and viewed dates, `IsPartner`, `IsCustomerPortal`.
@@ -69,7 +69,16 @@ A merge saves the kept account, so an active validation rule it breaks refuses t
 
 `AND` with a FALSE part is FALSE, and `OR` with a TRUE part is TRUE, even when another part is unknown. The exception: when an unknown part could fail while running (it has a calculation, or a function outside `AND OR NOT ISBLANK ISNULL ISPICKVAL TEXT ISCHANGED ISNEW PRIORVALUE BEGINS CONTAINS INCLUDES LEN TODAY NOW`), the whole `AND` or `OR` is unknown.
 
-The evaluator has offline tests only. It was not compared with Salesforce's own answer in an org.
+The evaluator has offline tests, and its marks were compared with Salesforce's answer in one developer org (see "Live checks").
+
+Measured there on 2026-12-25, for forms the page still leaves as "Could not be worked out" (one test org, on purpose):
+
+- `ISPICKVAL` ignores letter case (`ISPICKVAL(Industry, "banking")` is true for Banking). Text `=` does not ("hello world" is not equal to "Hello World").
+- An empty text or picklist: `= "x"` is false and `<> "x"` is true. An empty text `= ""` is true.
+- An empty number: every comparison tried was false (`= 0`, `<> 0`, `< 1`, `> -1`, `>= 100`, `100 <=`, `= 12.5`, `< 12`, `> 12`).
+- `ISCHANGED` and `ISNEW` are false on the kept account when its values do not change.
+- `&&` is worked out before `||` (`TRUE || FALSE && FALSE` is true).
+- A roll-up field is described with `calculated: true`.
 
 ### What was measured (developer org, 2026-12-21)
 
@@ -127,12 +136,14 @@ Sources: Salesforce Help `sales.account_merge_considerations.htm` and `sales.acc
 - Salesforce's merge screen itself (the merges were run with Apex).
 - Campaign members, partner and portal users, person accounts, territories assigned by a rule, and related contacts (Contacts to Multiple Accounts).
 - The real toolbar path and the cookie session.
-- The validation rule marks (issue 343): the formula query and the evaluator have not been run against an org.
+- Validation rule marks (issue 343): Stop, an expired session, encrypted, percent and rich text fields, email fields, managed package rules, and flows or triggers that change a value.
 
 ### Live checks
 
 - The page's own reads were run live through the dev server in the developer org on 2026-12-21 (119 GET requests, about 10 seconds); its forecast was compared with the real merge of three accounts: 88 of 89 kinds of record matched, and the difference (a duplicate below another duplicate counted as a child account) was fixed.
 - Final run, 2026-12-21: a real merge of a third set of three ZZ_ accounts. The predicted staged share record refusal really happened first, and the merge was run after that record was removed. 90 kinds of record were compared and 89 matched in the comparison script. The one it flagged (Account.ParentId) was the script counting the duplicate that sat below another duplicate: the forecast of 1 child account moving was right. One kind (ContactPointOttSvc.ParentId) had no snapshot to compare.
+- Validation rule marks (issue 343), 2026-12-25, developer org: two kept ZZ_ accounts (one filled in, one mostly empty) and 48 temporary rules limited to those two accounts by name. The page's own reader (dev server, GET only) read the formulas of all 49 active rules (one other rule was already there). A real merge was tried for each account with Apex; Salesforce refused both and listed every broken rule (22 for each account). All 67 marks of "Would refuse the merge" or "Passes" matched (41 on the filled account, 26 on the empty one). 29 were "Could not be worked out" (7 and 22). `ISBLANK` on number, currency, date, lookup, text, long text and `TEXT(picklist)` matched.
+- Then the rules that did not pass for the filled account were removed. The page said it passes the 23 active rules (22 test rules and the other one) and the real merge went through. The live page was opened once at 1280 px: 23 rules shown, GET requests only. All test data was removed.
 
 ### Not done
 

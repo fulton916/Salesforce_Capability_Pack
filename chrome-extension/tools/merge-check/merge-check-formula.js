@@ -26,7 +26,7 @@ const NOT_READ = "the formula could not be read completely by this page";
 const notWorkedOut = (what) => `it uses ${what}, which this page does not work out`;
 const CALCULATION = "it does a calculation or joins text, which this page does not work out";
 const OTHER_COMPARISON = "it compares things in a way this page does not work out";
-// Which of && and || Salesforce works out first was not verified, so a mix without parentheses is never worked out.
+// && before || was measured in one test org only, so a mix without parentheses is still not worked out.
 const MIXED_AND_OR = new Error("it mixes && and || without parentheses, which this page does not work out");
 
 // ---------- reading the formula ----------
@@ -170,7 +170,12 @@ const shown = (value) => {
   return `"${v.length > SHOWN_VALUE ? `${v.slice(0, SHOWN_VALUE)}…` : v}"`;
 };
 const labelOf = (f) => (f.type === "reference" ? String(f.label || f.name).replace(/ ID$/, "") : f.label || f.name);
-const valueWords = (f, v) => (isBlank(v) ? `${labelOf(f)} is empty` : `${labelOf(f)} is ${typeof v === "string" ? shown(v) : v}`);
+const valueWords = (f, v) => {
+  if (isBlank(v)) return `${labelOf(f)} is empty`;
+  // A raw Id tells an admin nothing.
+  if (f.type === "reference" || f.type === "id") return `${labelOf(f)} is filled in`;
+  return `${labelOf(f)} is ${typeof v === "string" ? shown(v) : v}`;
+};
 
 /** The field a name stands for, with the kept account's value: {f, value}, or {stop}. */
 function fieldOf(name, record) {
