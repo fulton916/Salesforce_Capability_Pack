@@ -17,6 +17,7 @@
 //   open:        {state: "read", rows: [{stage, n}]} | {state: "unreadable", raw}}
 
 import { toCsv } from "../../shared/csv.js";
+import { matchesWords, searchWords } from "../../shared/pick.js";
 
 export const FACTS_SCHEMA = "sf-stage-map/1";
 export const NOT_CHECKED = "not checked";
@@ -41,29 +42,33 @@ export function decodeValueName(value) {
 }
 
 const pct = (n) => (typeof n === "number" ? `${n}%` : "not set");
+const num = (n) => (typeof n === "number" ? n : null);
 
 /** Why a stage's probability and forecast category are worth a second look (an empty list when they are not). The category
  *  rules use the fixed value (`ForecastCategory`: "Forecast" is Commit); the words use the name the org shows. */
 export function oddities(stage) {
   const p = typeof stage.DefaultProbability === "number" ? stage.DefaultProbability : null;
   const cat = str(stage.ForecastCategory);
-  const shown = str(stage.ForecastCategoryName) || cat || "not set";
+  const shown = str(stage.ForecastCategoryName) || cat;
+  // "probability 90%, not 100%", or "no probability set" when the field is empty
+  const prob = (want) => (p === null ? "no probability set" : `probability ${p}%, not ${want}%`);
+  const category = (want) => (shown ? `forecast category ${shown}, not ${want}` : "no forecast category set");
   const why = [];
   if (stage.IsWon === true) {
-    if (p !== 100) why.push(`probability ${pct(p)}, not 100%`);
-    if (cat !== "Closed") why.push(`forecast category ${shown}, not Closed`);
+    if (p !== 100) why.push(prob(100));
+    if (cat !== "Closed") why.push(category("Closed"));
     return why.length ? `won stage with ${why.join(" and ")}` : "";
   }
   if (stage.IsClosed === true) {
-    if (p !== 0) why.push(`probability ${pct(p)}, not 0%`);
-    if (cat !== "Omitted") why.push(`forecast category ${shown}, not Omitted`);
+    if (p !== 0) why.push(prob(0));
+    if (cat !== "Omitted") why.push(category("Omitted"));
     return why.length ? `lost stage with ${why.join(" and ")}` : "";
   }
   if (cat === "Closed") why.push(`forecast category ${shown}`);
   if (p === 100) why.push("probability 100%");
   // at 100% the probability has just been said
-  if (cat === "Omitted" && p !== null && p >= 50) why.push(`forecast category ${shown}${p === 100 ? "" : ` but probability ${pct(p)}`}`);
-  if (cat === "Forecast" && p !== null && p < 50) why.push(`forecast category ${shown} but probability ${pct(p)}`);
+  if (cat === "Omitted" && p !== null && p >= 50) why.push(`forecast category ${shown}${p === 100 ? "" : ` but probability ${p}%`}`);
+  if (cat === "Forecast" && p !== null && p < 50) why.push(`forecast category ${shown} but probability ${p}%`);
   return why.length ? `open stage with ${why.join(" and ")}` : "";
 }
 
@@ -72,6 +77,10 @@ function inOrder(rows) {
   const order = (s) => (typeof s.SortOrder === "number" ? s.SortOrder : Number.POSITIVE_INFINITY);
   return [...rows].sort((a, b) => (order(a) === order(b) ? str(a.MasterLabel).localeCompare(str(b.MasterLabel)) : order(a) - order(b)));
 }
+
+/** One line of the "Sales processes" column in words. The page draws `inactive` on its own line, from the flag: a name may
+ *  itself end in "(inactive)". */
+const lineText = (line) => `${line.name}${line.inactive ? " (inactive)" : ""}`;
 
 const oppWords = (n) => `${nf(n)} open ${plural(n, "opportunity", "opportunities")}`;
 
@@ -119,7 +128,8 @@ export function analyze(facts) {
   const missing = listRead && facts.recordTypes?.state === "read" && facts.recordTypes.rows.some((rt) => !processes.some((p) => p.id === rt.processId));
   // "In no sales process" is certain only when every process was read and every value in them was understood.
   const certain = listRead && !missing && processes.every((p) => p.read && !p.unmatched);
-  const processName = (p) => `${p.name}${p.isActive ? "" : " (inactive)"}`;
+  const processLine = (p) => ({ name: p.name, inactive: !p.isActive });
+  const processName = (p) => lineText(processLine(p));
 
   // ---- record types: one column each ----
   if (facts.recordTypes?.state !== "read") {
@@ -168,7 +178,7 @@ export function analyze(facts) {
 
     // the "Sales processes" column
     let inProcesses;
-    let processLines; // the same, one name per line, for the page (a name may itself hold a comma)
+    let processLines; // the same, one {name, inactive} per line, for the page (a name may itself hold a comma)
     if (!listRead) inProcesses = NOT_CHECKED;
     else {
       const parts = [];
@@ -176,7 +186,7 @@ export function analyze(facts) {
       if (unreadNames.length) parts.push(`${NOT_CHECKED}: ${unreadNames.join(", ")}`);
       if (!parts.length) parts.push(!processes.length && !missing ? "No sales processes" : !active ? NOT_LISTED : certain ? "None" : NOT_CHECKED);
       inProcesses = parts.join("; ");
-      if (holders.length || unreadNames.length) processLines = [...holders.map(processName), ...unreadNames.map((u) => `${NOT_CHECKED}: ${u}`)];
+      if (holders.length || unreadNames.length) processLines = [...holders.map(processLine), ...unreadNames.map((u) => ({ name: `${NOT_CHECKED}: ${u}`, inactive: false }))];
     }
 
     // one cell per record type. Salesforce leaves inactive stages out of a sales process, so their absence is not a "No".
@@ -192,10 +202,10 @@ export function analyze(facts) {
       label: s.MasterLabel || s.ApiName, apiName: s.ApiName, deleted: false,
       type: s.IsWon === true ? "Closed won" : s.IsClosed === true ? "Closed lost" : "Open",
       active: active ? "Yes" : "No",
-      probability: pct(s.DefaultProbability),
+      probability: pct(s.DefaultProbability), probabilityValue: num(s.DefaultProbability),
       category: s.ForecastCategoryName || s.ForecastCategory || "not set",
-      cells, processes: inProcesses, processLines: processLines || [inProcesses],
-      open: n === null ? NOT_CHECKED : nf(n),
+      cells, processes: inProcesses, processLines: processLines || [{ name: inProcesses, inactive: false }],
+      open: n === null ? NOT_CHECKED : nf(n), openValue: n,
       flags, notChecked,
     });
   }
@@ -205,8 +215,8 @@ export function analyze(facts) {
     if (known.has(k) || !o.n) continue;
     const name = o.stage || "(no stage name)";
     model.rows.push({
-      label: name, apiName: name, deleted: true, type: "–", active: "Not in the stage list", probability: "–", category: "–",
-      cells: model.columns.map(() => ({ state: "none", text: "–" })), processes: "–", processLines: ["–"], open: nf(o.n),
+      label: name, apiName: name, deleted: true, type: "–", active: "Not in the stage list", probability: "–", probabilityValue: null, category: "–",
+      cells: model.columns.map(() => ({ state: "none", text: "–" })), processes: "–", processLines: [{ name: "–", inactive: false }], open: nf(o.n), openValue: o.n,
       flags: [{ code: "deleted-open", text: `Not in the stage list, but on ${oppWords(o.n)}` }], notChecked: [],
     });
   }
@@ -231,21 +241,142 @@ export function analyze(facts) {
 
 export const flaggedRows = (model) => model.rows.filter((r) => r.flags.length);
 
-/** The rows the table shows. With "only stages that need a look" on, a stage that could not be fully checked stays: a
- *  failed read must never look like an all-clear. */
-export const shownRows = (model, onlyFlagged) => (onlyFlagged ? model.rows.filter((r) => r.flags.length || r.notChecked.length) : model.rows);
+// ---------- search ----------
+
+export const isSearching = (search) => searchWords(search).length > 0;
+
+/** What a row is found by. Record types count when the stage is in them, or could not be checked, so an unread part never
+ *  hides a stage; not when the answer is "No" or "Not listed". */
+function searchText(model, row) {
+  const state = row.active === "Yes" ? "Active" : row.active === "No" ? "Inactive" : row.active;
+  return [row.label, row.apiName, row.type, state, row.category, ...lookLines(row), ...row.processLines.map(lineText),
+    ...model.columns.filter((c, i) => ["yes", "unread"].includes(row.cells[i]?.state)).map((c) => c.name)].join(" ");
+}
+
+/** Every word typed must be in the row. One exception to "part of a word is enough": the whole word "active" is not found
+ *  inside "inactive", or typing it would list the inactive stages too. */
+function matchesSearch(model, row, words) {
+  const text = searchText(model, row);
+  const rest = words.filter((w) => w !== "active");
+  return matchesWords(text, rest) && (rest.length === words.length || matchesWords(text.replace(/inactive/gi, " "), ["active"]));
+}
+
+// ---------- sorting ----------
+
+const UNKNOWN = new Set(["", "–", "not set", NOT_CHECKED, NOT_READ]);
+const byWords = (a, b) => a.localeCompare(b, "en", { numeric: true });
+const byRank = (a, b) => a - b;
+const rank = (order, value) => { const i = order.indexOf(value); return i < 0 ? null : i; };
+const known = (text) => (UNKNOWN.has(text) ? null : text);
+
+// How each kind of column sorts: the order of the first click, whether that order is "ascending" to aria-sort, and the
+// words that say what a click does.
+const KINDS = {
+  words: { compare: byWords, aria: "ascending", first: "A to Z", reverse: "Z to A" },
+  number: { compare: (a, b) => b - a, aria: "descending", first: "highest first", reverse: "lowest first" },
+  yes: { compare: byRank, aria: "descending", first: "“Yes” first", reverse: "“Yes” last" },
+  look: { compare: byRank, aria: "descending", first: "stages that need a look first, then those not checked", reverse: "stages with nothing to look at first" },
+  type: { compare: byRank, aria: "ascending", first: "Open, Closed won, Closed lost", reverse: "Closed lost, Closed won, Open" },
+};
+
+/** The kind of a column and the value of a row in it (null: missing or unknown). Column ids: "stage", "look", "type",
+ *  "active", "probability", "category", "rt:<record type id>", "processes", "open". */
+function column(model, id) {
+  if (id.startsWith("rt:")) {
+    const i = model.columns.findIndex((c) => `rt:${c.id}` === id);
+    return i < 0 ? null : { kind: "yes", value: (r) => rank(["yes", "no", "none"], r.deleted ? "" : r.cells[i].state) };
+  }
+  return {
+    stage: { kind: "words", value: (r) => r.label },
+    look: { kind: "look", value: (r) => (r.flags.length ? 0 : r.notChecked.length ? 1 : 2) },
+    type: { kind: "type", value: (r) => rank(["Open", "Closed won", "Closed lost"], r.type) },
+    active: { kind: "yes", value: (r) => rank(["Yes", "No"], r.active) },
+    probability: { kind: "number", value: (r) => r.probabilityValue },
+    category: { kind: "words", value: (r) => known(r.category) },
+    // the names of the processes that hold the stage come first in the text; "not checked: ..." alone is unknown
+    processes: { kind: "words", value: (r) => (r.processes.startsWith(NOT_CHECKED) ? null : known(r.processes)) },
+    open: { kind: "number", value: (r) => r.openValue },
+  }[id] || null;
+}
+
+/** The sort after a click on a column: its first order, then the reverse, and so on. A sort is {col, reverse}; null is
+ *  Salesforce's order. */
+export const nextSort = (sort, col) => ({ col, reverse: sort?.col === col && !sort.reverse });
+
+/** aria-sort of a column's heading: "none", "ascending" or "descending". */
+export function ariaSort(model, col, sort) {
+  if (sort?.col !== col) return "none";
+  const first = KINDS[column(model, col).kind].aria;
+  if (!sort.reverse) return first;
+  return first === "ascending" ? "descending" : "ascending";
+}
+
+/** What a click on a column heading will do, in plain words. */
+export function sortTitle(model, col, sort) {
+  const kind = KINDS[column(model, col).kind];
+  if (sort?.col !== col) return `Click to sort: ${kind.first}`;
+  const [now, next] = sort.reverse ? [kind.reverse, kind.first] : [kind.first, kind.reverse];
+  return `Sorted: ${now}. Click to sort: ${next}`;
+}
+
+/** Rows in the chosen order. Missing and unknown values are last in both directions; ties keep Salesforce's order. */
+function sortRows(model, rows, sort) {
+  const col = sort ? column(model, sort.col) : null;
+  if (!col) return rows;
+  const { compare } = KINDS[col.kind];
+  return [...rows].sort((a, b) => {
+    const x = col.value(a);
+    const y = col.value(b);
+    if (x === null || y === null) return Number(x === null) - Number(y === null);
+    return (sort.reverse ? -1 : 1) * compare(x, y);
+  });
+}
+
+// ---------- the rows on screen ----------
+
+/** The rows the table shows: the switch, then the search, in the chosen order. With "only stages that need a look" on, a
+ *  stage that could not be fully checked stays: a failed read must never look like an all-clear. */
+export function shownRows(model, onlyFlagged = false, search = "", sort = null) {
+  const words = searchWords(search);
+  const rows = model.rows.filter((r) => (!onlyFlagged || r.flags.length || r.notChecked.length) && (!words.length || matchesSearch(model, r, words)));
+  return sortRows(model, rows, sort);
+}
+
+const MAY_BE_MISSING = "Not everything could be read, so a stage may be missing here.";
+
+/** The line above the table. A search after a failed read says so while rows are left; with none left the sentence in
+ *  place of the table says it (emptyWords), so it is not said twice. */
+export function countWords(model, shown, search = "") {
+  const text = `Showing ${shown} of ${model.rows.length} ${plural(model.rows.length, "row", "rows")}`;
+  return shown && model.failed.length && isSearching(search) ? `${text}. ${MAY_BE_MISSING}` : text;
+}
+
+/** The sentence in place of the table when no row is left: it says whether the search, the switch or both emptied it. */
+export function emptyWords(model, onlyFlagged, search = "") {
+  const failed = model.failed.length > 0;
+  if (!isSearching(search)) return failed ? "No problem was found in what could be read, but not everything could be checked." : "No stage needs a look.";
+  const found = shownRows(model, false, search).length;
+  const flagged = shownRows(model, onlyFlagged).length;
+  const only = "“Show only stages that need a look”";
+  let text;
+  if (!onlyFlagged || (!found && flagged)) text = "No stage matches your search.";
+  else if (!found) text = `No stage matches your search, and ${only} leaves no rows either.`;
+  else if (!flagged) text = `${only} leaves no rows. Turn it off to see what your search finds (${found} ${plural(found, "row", "rows")}).`;
+  else text = `No row matches both your search and ${only}. Turn the switch off to see what your search finds (${found} ${plural(found, "row", "rows")}).`;
+  return failed ? `${text} ${MAY_BE_MISSING}` : text;
+}
 
 /** The words by the switch when the shortened table holds stages that could not be fully checked. */
-export function uncheckedWords(model, onlyFlagged) {
-  const n = model.rows.filter((r) => r.notChecked.length).length;
+export function uncheckedWords(model, onlyFlagged, search = "") {
+  const n = shownRows(model, onlyFlagged, search).filter((r) => r.notChecked.length).length;
   if (!onlyFlagged || !n) return "";
   return `Includes ${n} ${plural(n, "stage", "stages")} that could not be fully checked: see “Not checked” under “Needs a look”.`;
 }
 
 /** The words after a download. Rows, not stages: a name found only on open opportunities has a row too. */
-export function downloadedWords(model, onlyFlagged) {
+export function downloadedWords(model, onlyFlagged, search = "") {
   const total = model.rows.length;
-  return `Downloaded ${shownRows(model, onlyFlagged).length} of ${total} ${plural(total, "row", "rows")}${model.failed.length ? "; the file says what could not be checked" : ""}.`;
+  return `Downloaded ${shownRows(model, onlyFlagged, search).length} of ${total} ${plural(total, "row", "rows")}${model.failed.length ? "; the file says what could not be checked" : ""}.`;
 }
 
 /** The sentence above the table: what the record type columns mean, and "Not listed" wherever the table says it. */
@@ -285,10 +416,10 @@ export const headWidth = (column) => Math.round(26 + 0.85 * (column.name.length 
 
 export const OPEN_HEADER = "Open opportunities you can see";
 
-export function csvRows(model, { onlyFlagged = false } = {}) {
+export function csvRows(model, { onlyFlagged = false, search = "", sort = null } = {}) {
   const columns = model.recordTypesUnread ? ["Record types"] : model.columns.map((c) => `${c.name} (process: ${c.processName})${c.inactive ? " (inactive record type)" : ""}`);
-  const out = [["Stage", "API name", "Open / won / lost", "Active", "Probability", "Forecast category", ...columns, "Sales processes", OPEN_HEADER, "Needs a look"]];
-  for (const r of shownRows(model, onlyFlagged)) {
+  const out = [["Stage", "API name", "Type", "Active", "Probability", "Forecast category", ...columns, "Sales processes", OPEN_HEADER, "Needs a look"]];
+  for (const r of shownRows(model, onlyFlagged, search, sort)) {
     out.push([r.label, r.apiName, r.type, r.active, r.probability, r.category, ...(model.recordTypesUnread ? [NOT_CHECKED] : r.cells.map((c) => c.text)), r.processes, r.open, lookLines(r).join("; ")]);
   }
   if (model.failed.length) out.push([], ["Not everything could be read:"], ...model.failed.map((f) => [f]));
@@ -297,7 +428,7 @@ export function csvRows(model, { onlyFlagged = false } = {}) {
 
 export const csvText = (model, options) => toCsv(csvRows(model, options));
 
-export function csvName(model, date, { onlyFlagged = false } = {}) {
+export function csvName(model, date, { onlyFlagged = false, search = "" } = {}) {
   const day = date.toISOString().slice(0, 10);
-  return `opportunity-stage-map_${day}${onlyFlagged ? "_needs-a-look" : ""}${model.failed.length ? "_not-complete" : ""}.csv`;
+  return `opportunity-stage-map_${day}${onlyFlagged ? "_needs-a-look" : ""}${isSearching(search) ? "_search" : ""}${model.failed.length ? "_not-complete" : ""}.csv`;
 }

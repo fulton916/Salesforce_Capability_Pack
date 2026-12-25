@@ -51,10 +51,14 @@
     <section class="panel" id="tablePanel">
       <h2>Stages</h2>
       <div class="toolbar">
+        <label class="find">Search stages <input type="search" id="search" autocomplete="off" placeholder="A stage, record type, process or problem"></label>
+        <button type="button" id="clearSearch" hidden>Clear search</button>
         <label class="check"><input type="checkbox" id="onlyFlagged" autocomplete="off"> Show only stages that need a look</label>
+        <button type="button" id="resetSort" hidden>Back to Salesforce's order</button>
         <button id="csv">Download CSV</button>
         <span id="downloaded" role="status"></span>
       </div>
+      <p class="hint" id="count" role="status"></p>
       <p class="hint" id="uncheckedNote" role="status" hidden></p>
       <p class="hint">Open opportunity counts include only the opportunities you can see.</p>
       <p class="hint" id="recordTypeHint" hidden></p>
