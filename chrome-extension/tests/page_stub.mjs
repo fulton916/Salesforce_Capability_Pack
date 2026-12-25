@@ -12,7 +12,7 @@ class TextNode {
 
 class El {
   constructor(tag) {
-    Object.assign(this, { tagName: tag.toUpperCase(), attrs: new Map(), kids: [], on: {}, value: "", className: "", dataset: {}, checked: false, open: false, parent: null });
+    Object.assign(this, { tagName: tag.toUpperCase(), attrs: new Map(), kids: [], on: {}, value: "", className: "", dataset: {}, checked: false, parent: null });
   }
   setAttribute(k, v) {
     this.attrs.set(k, String(v));
@@ -26,6 +26,14 @@ class El {
   set hidden(v) { if (v) this.attrs.set("hidden", ""); else this.attrs.delete("hidden"); }
   get disabled() { return this.attrs.has("disabled"); }
   set disabled(v) { if (v) this.attrs.set("disabled", ""); else this.attrs.delete("disabled"); }
+  get open() { return this.attrs.has("open"); }
+  set open(v) { if (v) this.attrs.set("open", ""); else this.attrs.delete("open"); }
+  // below this element only, and only the selectors "tag" and "tag[attr]"
+  querySelectorAll(sel) {
+    const m = /^(\w+)(?:\[(\w+)\])?$/.exec(sel);
+    assert.ok(m, `the stub does not know the selector ${sel}`);
+    return walk(this).slice(1).filter((n) => n.tagName === m[1].toUpperCase() && (!m[2] || n[m[2]]));
+  }
   append(...k) { for (const c of k) { const n = c instanceof El || c instanceof TextNode ? c : new TextNode(c); n.parent = this; this.kids.push(n); } }
   replaceChildren(...k) { this.kids = []; this.append(...k); }
   get textContent() { return this.kids.map((k) => k.textContent).join(""); }

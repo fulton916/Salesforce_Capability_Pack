@@ -9,7 +9,7 @@ import { setDisabledReason } from "../../shared/button-reason.js";
 import { showOrg as drawOrg, showDemoOrg } from "../../shared/org-line.js";
 import { startLiveReload } from "../../shared/livereload.js";
 import { issueUrl, FEEDBACK_TOOLS, versionText } from "../../shared/feedback.js";
-import { GROUPS, LAYOUT_EXPLAIN, LAYOUT_WORDS, accountsFrom, analyze, copyText, csvName, csvText, dateTimeText, groupNotCounted, nf, notCountedText, plural, recordStart, sameId, summaries, testedText } from "./merge-check-logic.js";
+import { GROUPS, LAYOUT_EXPLAIN, LAYOUT_WORDS, MARK_WORDS, RULES_NOTE, accountsFrom, analyze, copyText, csvName, csvText, dateTimeText, groupNotCounted, nf, notCountedText, plural, recordStart, sameId, summaries, testedText } from "./merge-check-logic.js";
 import { readMergeFacts } from "./merge-check-read.js";
 import { DEMO_ORG, DEMO_SETS, demoFacts } from "./merge-check-demo.js";
 
@@ -67,6 +67,7 @@ function clearResult() {
   state.busy = false;
   state.facts = null;
   state.model = null;
+  $("#rulesList").replaceChildren(); // a new read starts with every formula closed
   setProgress("");
   $("#results").hidden = true;
 }
@@ -169,6 +170,18 @@ function fieldExtras(m) {
   ].filter(Boolean);
 }
 
+function drawRules(m) {
+  $("#rulesPanel").hidden = !m.rules.length;
+  $("#rulesNote").textContent = m.rules.length ? RULES_NOTE : "";
+  // Formulas the person opened stay open when the list is drawn again for another kept account.
+  const open = new Set([...$("#rulesList").querySelectorAll("details[open]")].map((d) => d.getAttribute("data-rule")));
+  $("#rulesList").replaceChildren(...m.rules.map((r) => el("li", { class: `rule ${r.mark}` },
+    el("div", { class: "rule-head" }, el("strong", { text: r.name }), el("span", { class: "chip", text: MARK_WORDS[r.mark] })),
+    r.message ? el("div", { text: `Message: ${r.message}` }) : null,
+    el("div", { text: `Why: ${r.why}` }),
+    r.formula ? el("details", { "data-rule": r.id, open: open.has(r.id) }, el("summary", { text: "Formula" }), el("div", { class: "formula", text: r.formula })) : null)));
+}
+
 function relatedTable(m, lines) {
   const dups = m.accounts.slice(1);
   return el("div", { class: "tablewrap" }, el("table", {},
@@ -208,6 +221,7 @@ function redraw() {
   $("#refusedPanel").hidden = !m.blockers.length;
   $("#refusedList").replaceChildren(...m.blockers.map((t) => el("li", { text: t })));
   $("#checkList").replaceChildren(...m.checks.map((t) => el("li", { text: t })));
+  drawRules(m);
   drawFields();
   $("#createdLine").textContent = m.createdLine;
   $("#fieldExtra").replaceChildren(...fieldExtras(m));

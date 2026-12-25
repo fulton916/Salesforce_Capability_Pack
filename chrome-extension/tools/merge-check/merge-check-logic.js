@@ -5,6 +5,9 @@
 // (schema "sf-merge-check/1"); `analyze(facts, keepId)` turns them, for one choice of the account to keep, into what the page
 // shows, and `copyText` and `csvText` turn that into text and a file. Switching the kept account only calls `analyze` again.
 //
+// Validation rules are worked out by merge-check-formula.js. A rule in the facts is {id, name, message, formulaState:
+// "read" | "unreadable" | "stopped", formula, raw}.
+//
 // The rules were measured with real merges in a developer org on 2026-12-21 (the table is in docs/tools/merge-check.md).
 //   - a part that could not be read is named and is never a 0 or an all-clear; the answer is then "not a full answer";
 //   - a feature the org does not have, or the user cannot see, is named ("off");
@@ -20,6 +23,7 @@ import { toCsv } from "../../shared/csv.js";
 import { recordIdFromUrl } from "../../shared/recordid.js";
 import { isSalesforceId } from "../../shared/users-logic.js";
 import { compoundParents } from "../../shared/field-edit-logic.js";
+import { CREATED_FIELDS, SYSTEM_FIELDS, evaluateRule } from "./merge-check-formula.js";
 
 export const FACTS_SCHEMA = "sf-merge-check/1";
 export const MEASURED_ON = "2026-12-21";
@@ -30,6 +34,7 @@ export const plural = (n, one, many) => (n === 1 ? one : many);
 export const nf = (n) => Number(n).toLocaleString("en-US");
 const joined = (list) => (list.length < 2 ? list.join("") : `${list.slice(0, -1).join(", ")} and ${list[list.length - 1]}`);
 const sentences = (...list) => list.filter(Boolean).join(" ");
+const oneLine = (x) => str(x).replace(/\s+/g, " "); // org text inside a one-line bullet
 export const sameId = (a, b) => !!a && !!b && str(a).slice(0, 15) === str(b).slice(0, 15);
 
 // ---------- what was typed ----------
@@ -212,8 +217,6 @@ export function shareLosses(rows, keepId) {
 
 // ---------- fields ----------
 
-const SYSTEM_FIELDS = new Set(["Id", "IsDeleted", "MasterRecordId", "SystemModstamp", "LastModifiedDate", "LastModifiedById", "LastActivityDate", "LastViewedDate", "LastReferencedDate", "PhotoUrl"]);
-const CREATED_FIELDS = new Set(["CreatedDate", "CreatedById"]);
 export const isEmpty = (v) => v === null || v === undefined || v === "";
 const same = (a, b) => (isEmpty(a) && isEmpty(b)) || a === b || (typeof a === "object" && typeof b === "object" && JSON.stringify(a) === JSON.stringify(b));
 
@@ -428,8 +431,33 @@ export function reasonWords(part) {
   return "Salesforce did not answer this read";
 }
 
+// ---------- validation rules ----------
+
+export const MARK_WORDS = { refuse: "Would refuse the merge", unknown: "Could not be worked out", pass: "Passes" };
+export const RULES_NOTE = "These marks use the kept account's values as they are now. Picking a duplicate's value on the merge screen, or a flow or trigger that changes a value before the rules run, can change the result.";
+
+/** One rule against the kept account. A formula that was not read is never worked out. */
+function judge(rule, facts, keep) {
+  let result;
+  if (rule.formulaState === "read") result = evaluateRule(rule.formula, { fields: facts.fields, values: keep.values, notReturned: facts.notReturned });
+  else if (rule.formulaState === "stopped") result = { mark: "unknown", why: "you pressed Stop before the formula was read" };
+  else result = { mark: "unknown", why: `the formula could not be read: ${reasonWords(rule)}` };
+  return { id: rule.id, name: rule.name, message: rule.message, formula: rule.formula || "", ...result };
+}
+
+/** The headline's sentence about the rules. It never reads as an all-clear while one could not be worked out. */
+function rulesSentence(rules) {
+  const n = rules.length;
+  if (!n) return "";
+  const open = rules.filter((r) => r.mark === "unknown").length;
+  if (!open) return ` The kept account passes the ${n === 1 ? "only active validation rule" : `${nf(n)} active validation rules`} with the values it has now.`;
+  const may = "so Salesforce may still refuse the merge.";
+  if (n === 1) return ` The only active validation rule on the kept account could not be worked out, ${may}`;
+  return ` Of the ${nf(n)} active validation rules on the kept account, ${nf(n - open)} ${plural(n - open, "passes", "pass")} and ${nf(open)} could not be worked out, ${may}`;
+}
+
 export const NOT_CHECKED = [
-  "Whether the kept account meets the validation rules: this page does not evaluate them.",
+  "Validation rules: a rule marked \"Could not be worked out\" may still refuse the merge. The other marks use the kept account's values as they are now, not values picked on the merge screen or changed by a flow or trigger.",
   "Flows and Apex triggers on Account, and what they do.",
   "Campaign members, partner or portal users, person accounts and territories assigned by a rule: not tested.",
   "A record that points at a duplicate through two fields is counted once for each field.",
@@ -521,6 +549,22 @@ export function analyze(facts, keepId, { timeZone } = {}) {
   if (ordered.some((a) => truthy(a, "IsPersonAccount") && truthy(a, "IsCustomerPortal"))) blockers.push("Salesforce says person accounts with portal users cannot be merged.");
   if (!truthy(keep, "IsPartner") && dups.some((d) => truthy(d, "IsPartner"))) blockers.push("Salesforce says that when a partner account is merged with a non-partner account, the partner account must be the one you keep.");
 
+  // ----- validation rules on the kept account -----
+  const ruleRows = parts.rules?.state === "read" ? parts.rules.rows : [];
+  const marks = Object.keys(MARK_WORDS);
+  const rules = ruleRows.map((r) => judge(r, facts, keep)).sort((a, b) => marks.indexOf(a.mark) - marks.indexOf(b.mark) || str(a.name).localeCompare(str(b.name)));
+  for (const r of rules.filter((x) => x.mark === "refuse")) {
+    blockers.push(`${accountName(keep)} breaks the validation rule ${r.name} ("${oneLine(r.message)}"): ${r.why}. This is about the values it has now: change the value first, or keep another account.`);
+  }
+  const notRead = new Map(); // why -> rule names
+  for (const r of ruleRows.filter((x) => x.formulaState !== "read")) {
+    const why = reasonWords({ state: r.formulaState, raw: r.raw });
+    if (!notRead.has(why)) notRead.set(why, []);
+    notRead.get(why).push(r.name);
+    if (r.raw) raws.push(`Formula of the validation rule ${r.name}: ${r.raw}`);
+  }
+  for (const [why, names] of notRead) gaps.push(`Could not be checked: whether the kept account passes the validation ${plural(names.length, "rule", "rules")} ${joined(names)} (${why}).`);
+
   // ----- check before you merge -----
   const checks = [];
   checks.push("A merge cannot be undone. Restoring a duplicate from the Recycle Bin brings back the account and its Chatter posts, but not its contacts, opportunities, team, followers or custom records.");
@@ -532,9 +576,8 @@ export function analyze(facts, keepId, { timeZone } = {}) {
     for (const a of ordered) if (!rights(a)) checks.push(`Your access to ${accountName(a)} was not returned by Salesforce.`);
   }
   if (unread("rules")) gap("the active validation rules on Account", parts.rules);
-  else if (parts.rules.rows.length) {
-    const n = parts.rules.rows.length;
-    checks.push(`${plural(n, "This validation rule is", `These ${nf(n)} validation rules are`)} checked on the kept account when you merge (a duplicate that breaks one is fine): ${parts.rules.rows.map((r) => `${r.name} ("${r.message}")`).join("; ")}.`);
+  else if (rules.length) {
+    checks.push(`Salesforce checks ${nf(rules.length)} active validation ${plural(rules.length, "rule", "rules")} on the kept account when you merge (a duplicate that breaks one is fine): see "Validation rules on the kept account".`);
   } else checks.push("No active validation rule on Account was found.");
   if (parts.shares?.state === "read") {
     const lose = shareLosses(parts.shares.rows, keep.id);
@@ -590,13 +633,12 @@ export function analyze(facts, keepId, { timeZone } = {}) {
   if (blockers.length) text = `Salesforce will refuse this merge (${nf(blockers.length)} ${plural(blockers.length, "reason", "reasons")} below).`;
   else if (lost) text = `${nf(lost)} ${plural(lost, "value", "values")} would be lost if you keep ${accountName(keep)}. ${movingText}`;
   else text = `${noneLost(partial)} if you keep ${accountName(keep)}. ${movingText}`;
-  // Without a refusal the merge can still fail on a validation rule of the kept account, which this page does not evaluate.
-  const rules = !blockers.length && parts.rules?.state === "read" ? parts.rules.rows.length : 0;
-  const rulesText = rules ? ` Salesforce checks ${nf(rules)} validation ${plural(rules, "rule", "rules")} on the kept account when you merge; this page cannot tell whether it passes ${plural(rules, "it", "them")}.` : "";
-  const headline = { text: `${partial ? "This is not a full answer. So far: " : ""}${text}${rulesText}`, tone: blockers.length ? "refused" : partial ? "unsure" : lost ? "warn" : "" };
+  const rulesText = blockers.length ? "" : rulesSentence(rules);
+  const open = rules.some((r) => r.mark === "unknown");
+  const headline = { text: `${partial ? "This is not a full answer. So far: " : ""}${text}${rulesText}`, tone: blockers.length ? "refused" : partial || open ? "unsure" : lost ? "warn" : "" };
 
   return {
-    keepId: keep.id, accounts, blockers, checks, headline, ...tables, createdLine, lines: rel.lines, zeros: rel.zeros, notCounted: rel.notCounted, off,
+    keepId: keep.id, accounts, blockers, checks, rules, headline, ...tables, createdLine, lines: rel.lines, zeros: rel.zeros, notCounted: rel.notCounted, off,
     skipped: facts.skipped || [], lost, moving, atLeast, partial, gaps, raws, notChecked: NOT_CHECKED, readAt: facts.readAt, apiVersion: facts.apiVersion,
   };
 }
@@ -608,7 +650,10 @@ export function summaries(facts) {
     const [kept] = m.accounts;
     const moves = m.atLeast && !m.moving ? "no related record found to move so far" : `${m.atLeast ? "at least " : ""}${nf(m.moving)} related ${plural(m.moving, "record", "records")} would move`;
     const line = `${m.blockers.length ? "Salesforce would refuse this. " : ""}${m.lost ? `${nf(m.lost)} ${plural(m.lost, "value", "values")} would be lost` : noneLost(m.partial)}, ${moves}${m.partial ? " (not a full answer)" : ""}.`;
-    return { ...kept, lost: m.lost, moving: m.moving, refused: m.blockers.length > 0, line };
+    // Without a refusal, a rule that was not worked out must not look like one that passes.
+    const open = m.blockers.length ? 0 : m.rules.filter((r) => r.mark === "unknown").length;
+    const rulesLine = open ? ` ${nf(open)} validation ${plural(open, "rule", "rules")} could not be worked out.` : "";
+    return { ...kept, lost: m.lost, moving: m.moving, refused: m.blockers.length > 0, line: line + rulesLine };
   });
 }
 
@@ -635,6 +680,10 @@ export function copyText(m, { orgName = "", timeZone } = {}) {
   if (m.blockers.length) out.push("", "Salesforce will refuse this merge:", ...m.blockers.map((t) => `- ${t}`));
   out.push("", "Check before you merge:", ...m.checks.map((t) => `- ${t}`));
   if (m.createdLine) out.push(`- ${m.createdLine}`);
+  if (m.rules.length) {
+    out.push("", `Validation rules on the kept account (${m.rules.length}):`, RULES_NOTE);
+    for (const r of m.rules) out.push(`- ${r.name}: ${MARK_WORDS[r.mark]}. Message: "${oneLine(r.message)}". Why: ${r.why}.`);
+  }
   const lost = m.rows.filter((r) => r.lost);
   out.push("", `Values that would be lost (${lost.length}):`);
   for (const r of lost) out.push(`- ${r.label} (${r.name}): ${fieldWords(r, m)}${r.layout ? ` [${LAYOUT_WORDS[r.layout]}]` : ""}`);
@@ -660,6 +709,11 @@ export function csvRows(m) {
   if (m.createdLine) rows.push(["Summary", "Created Date", m.createdLine]);
   for (const t of m.blockers) rows.push(["Refusals", t]);
   for (const t of m.checks) rows.push(["Checks", t]);
+  if (m.rules.length) {
+    rows.push(["Validation rules", "Rule", "Mark", "Message", "Why", "Formula"]);
+    for (const r of m.rules) rows.push(["Validation rules", r.name, MARK_WORDS[r.mark], r.message, r.why, r.formula]);
+    rows.push(["Validation rules", "Note", RULES_NOTE]);
+  }
   rows.push(["Fields", "Field", "API name", ...names, "Value lost", "Page layout"]);
   for (const r of m.rows) rows.push(["Fields", r.label, r.name, ...r.cells.map((c) => (c.empty ? "" : c.text)), r.lost ? "yes" : "no", r.layout ? LAYOUT_WORDS[r.layout] : ""]);
   for (const r of m.formulas) rows.push(["Fields", r.label, r.name, ...r.cells.map((c) => (c.empty ? "" : c.text)), "formula, worked out again", ""]);
