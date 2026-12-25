@@ -9,6 +9,7 @@
 // "read" | "unreadable" | "stopped", formula, raw}.
 //
 // The rules were measured with real merges in a developer org on 2026-12-21 (the table is in docs/tools/merge-check.md).
+// The related contacts rule was measured the same way in a scratch org on 2026-12-25.
 //   - a part that could not be read is named and is never a 0 or an all-clear; the answer is then "not a full answer";
 //   - a feature the org does not have, or the user cannot see, is named ("off");
 //   - records of the kept account itself are never counted as moving;
@@ -167,7 +168,7 @@ export function ruleFor(object, field) {
   return { group: "moves", what: EXPECTED_WHAT, tested: false };
 }
 
-// ---------- the contact relationship rule (from Salesforce's documentation, not measured) ----------
+// ---------- the contact relationship rule (measured in a scratch org, 2026-12-25) ----------
 
 /** Contacts related (directly or not) to more than one of the merged accounts. `rows`: {accountId, contactId, contactName, direct}.
  *  Returns [{contactId, name, accounts: [ids], remove: [ids whose relationship should be removed], direct: id | ""}]. */
@@ -375,7 +376,7 @@ function rowLines(facts, keep, dups, add) {
   const relations = rowsOf("relations");
   if (relations) {
     const shared = new Set(contactRefusals(relations, [keep, ...dups].map((a) => a.id)).map((c) => c.contactId));
-    put("relations", relations.filter((r) => !r.direct && !shared.has(r.contactId) && !sameId(r.accountId, keep.id)), byAccount, "Related contacts (not direct)", "moves", "Move to the kept account.", false);
+    put("relations", relations.filter((r) => !r.direct && !shared.has(r.contactId) && !sameId(r.accountId, keep.id)), byAccount, "Related contacts (not direct)", "moves", "Move to the kept account, with their roles.", true);
   }
 }
 
@@ -386,7 +387,10 @@ function related(facts, keep, dups) {
   for (const [p, meta] of Object.entries(ROW_PARTS)) {
     const part = facts.parts?.[p] || { state: "unreadable" };
     if (part.state === "unreadable" || part.state === "stopped") notCounted.push({ what: meta.label, why: reasonWords(part), raw: part.raw || "", stopped: part.state === "stopped" });
-    else if (part.state === "read" && !lines.some((l) => l.id.startsWith(`${p}:`))) zeros.push(meta.label);
+    else if (part.state === "read" && !lines.some((l) => l.id.startsWith(`${p}:`))) {
+      // rowLines leaves out direct and refusing relationships, so no line does not mean the duplicates have none.
+      if (p !== "relations" || !(part.rows || []).some((r) => dups.some((d) => sameId(d.id, r.accountId)))) zeros.push(meta.label);
+    }
   }
   const merged = [keep, ...dups];
   for (const k of facts.kinds || []) {
@@ -463,7 +467,7 @@ export const NOT_CHECKED = [
   "A record that points at a duplicate through two fields is counted once for each field.",
   "Fields you cannot see are not compared, and a duplicate's value in one of them would be lost too.",
   "Records you cannot see yourself. They are not counted here, but Salesforce may still move or remove them. Archived activities may be missing from the counts.",
-  `The tests behind these rules merged accounts with Apex, not with Salesforce's merge screen (developer org, ${MEASURED_ON}).`,
+  `The tests behind these rules merged accounts with Apex, not with Salesforce's merge screen (developer org, ${MEASURED_ON}). The related contacts rule was tested in a scratch org on 2026-12-25, also with Apex.`,
 ];
 
 /** The accounts with the kept one first. */
@@ -540,7 +544,7 @@ export function analyze(facts, keepId, { timeZone } = {}) {
       const fix = c.direct
         ? `Remove the contact's relationship with ${joined(c.remove.map(nameOf))} first (${nameOf(c.direct)} is the contact's own account).`
         : `Remove the contact's relationship with all but one of them first (${joined(c.accounts.map(nameOf))}).`;
-      blockers.push(`Salesforce says accounts related to the same contact cannot be merged (not tested). ${c.name} is related to ${joined(c.accounts.map(nameOf))}. ${fix}`);
+      blockers.push(`Salesforce refuses to merge accounts related to the same contact (MERGE_FAILED), even when a relationship is inactive. ${c.name} is related to ${joined(c.accounts.map(nameOf))}. ${fix}`);
     }
   } else if (unread("relations")) cannotCheck("whether a contact related to more than one of these accounts makes Salesforce refuse the merge", parts.relations);
 
