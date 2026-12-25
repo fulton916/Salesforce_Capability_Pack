@@ -25,13 +25,25 @@ details.how ul { margin: 4px 0; padding-left: 20px; }
 .resultactions { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; margin-top: 12px; }
 #downloaded { color: var(--good); font-size: 14px; }
 
-/* the search stays at the top while the results scroll; table headings stay right under it */
-#results { --bar-h: 56px; }
-.searchbar { position: sticky; top: 0; z-index: 3; display: flex; gap: 12px; align-items: center; height: var(--bar-h); margin-bottom: 8px; background: var(--bg); border-bottom: 1px solid var(--rule); }
+/* the search and filter stay at the top while the results scroll; table headings stay right under them. The page sets
+   --bar-h to the bar's real height. The first row never wraps or resizes; the second has the count and, while something
+   is searched or picked, each check's count and Clear. */
+#results { --bar-h: 88px; }
+.searchbar { position: sticky; top: 0; z-index: 3; margin-bottom: 8px; background: var(--bg); border-bottom: 1px solid var(--rule); }
+.bar-row { display: flex; gap: 12px; align-items: center; padding: 6px 0; }
 .searchbar label { font-weight: 600; white-space: nowrap; }
-.searchbar input { flex: 1 1 200px; min-width: 0; }
-.searchbar button { white-space: nowrap; }
-#searchCount { color: var(--muted); font-size: 14px; white-space: nowrap; }
+.searchbar input[type="search"] { flex: 1 1 150px; min-width: 0; }
+.searchbar .combo { flex: 0 0 300px; }
+.searchbar .below { font-weight: 400; font-size: 14px; }
+.searchbar .below.off { visibility: hidden; }
+/* the picker's list floats over the page, so the bar keeps its height */
+.searchbar .psg-list { position: absolute; top: 100%; right: 0; width: max(100%, 360px); max-height: min(360px, 60vh); z-index: 4; }
+.searchbar .psg-list .dev { font-family: inherit; overflow-wrap: anywhere; }
+.bar-status { display: flex; flex-wrap: wrap; gap: 0 16px; align-items: center; min-height: 34px; padding: 0 0 6px; font-size: 14px; color: var(--muted); }
+.bar-status button { padding: 1px 10px; color: var(--text); }
+.bar-counts { display: flex; flex-wrap: wrap; gap: 0 8px; }
+.bar-counts a { white-space: nowrap; }
+#searchCount { white-space: nowrap; }
 #checks, .check-panel { scroll-margin-top: calc(var(--bar-h) + 12px); }
 .check-panel .nomatch { font-size: 14px; margin: 4px 0; }
 .howto { background: var(--raised); border-radius: var(--radius); padding: 8px 12px; margin: 8px 0; font-size: 14px; }

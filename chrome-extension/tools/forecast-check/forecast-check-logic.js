@@ -15,17 +15,18 @@
 //
 // Each finding has two wordings. `what` and `fix` are full sentences that stand on their own (the CSV). `rowWhat`, `short`
 // and `extra` are what the page's row shows; `how` holds the full instructions with "the role in the row" in place of a
-// name, which the page says once per check. `text` is everything, in lower case, for the search.
+// name, which the page says once per check. `text` is everything, in lower case, for the search. `places` are the Ids of the
+// roles and territories the finding belongs to and `noRole` marks a person without a role: the "Role or territory" filter.
 //
 // Facts: {schema, readAt, apiVersion, forecasting: "on" | "off" | "unknown",
 //   types:       {state, rows: [{id, apiName, label, roleType: "R" | "Y", showsQuotas, modelId}]},
 //   settings:    {state, enabled, periodType: "Month" | "Quarter" | "", showQuotas},
 //   users:       {state, rows: [{id, name, username, isActive, roleId}]}   // everyone allowed to forecast
 //   managers:    {state, rows: [users]}                                    // forecast managers not in `users`
-//   roles:       {state, rows: [{id, name, parentId, managerId}]},         // not portal roles
+//   roles:       {state, rows: [{id, name, apiName, parentId, managerId}]},// not portal roles
 //   territories: {state, rows: [{id, name, apiName, parentId, managerId, modelId}]},// active models; only for territory types
 //   members:     {state, rows: [{userId, territoryId}]},
-//   access:      {state, viewAll}, period: {state, row: {id, type, start, end} | null},
+//   access:      {state, viewAll}, period: {state, row: {id, type, start, end, label} | null},
 //   quotas:      {state, rows: [{ownerId, typeId, territoryId}]}}
 // each part is {state: "read", ...} or {state: "unreadable", raw}.
 
@@ -64,13 +65,17 @@ const ymd = (iso) => {
 };
 const dayText = (p) => `${MONTHS[p.m - 1].slice(0, 3)} ${p.d}, ${p.y}`;
 
-/** The period's name and dates. A calendar month is "December 2026"; anything else (a quarter, a custom fiscal month) is
- *  named by its dates. `choose` is the words for picking it in Setup ("the period December 2026", "the quarter ..."). */
+/** The period's name and dates. Salesforce's own label (`Period.FullyQualifiedLabel`, "December FY 2026", "FQ4 FY 2026") is
+ *  used when there is one: it is right for any fiscal year, so it is never built from the dates here. Without it a calendar
+ *  month is "December 2026" and anything else (a quarter, a custom fiscal month) is named by its dates. `choose` is the
+ *  words for picking it in Setup ("the period “December FY 2026”", "the quarter ..."). */
 export function periodWords(row) {
   const a = ymd(row?.start);
   const b = ymd(row?.end);
   if (!a || !b) return null;
   const dates = `${dayText(a)} to ${dayText(b)}`;
+  const label = str(row.label).trim();
+  if (label) return { type: row.type, name: label, dates, text: `${label} (${dates})`, choose: `the period “${label}”${row.type === "Quarter" ? ` (${dates})` : ""}` };
   const calendarMonth = row.type === "Month" && a.y === b.y && a.m === b.m && a.d === 1 && b.d === new Date(Date.UTC(a.y, a.m, 0)).getUTCDate();
   const name = calendarMonth ? `${MONTHS[a.m - 1]} ${a.y}` : `the ${row.type === "Quarter" ? "quarter" : "month"} ${dates}`;
   return { type: row.type, name, dates, text: calendarMonth ? `${name} (${dates})` : name, choose: calendarMonth ? `the period ${name}` : name };
@@ -151,7 +156,8 @@ function noManager(nodes, usersOf, noun, judged = () => true) {
     const under = below(node);
     if (!under.people.length) continue;
     const n = under.people.length;
-    const only = `Nobody in this ${noun} itself forecasts, but ${nf(n)} ${plural(n, "person", "people")} in ${plural(under.places.length, `a ${noun}`, noun === "role" ? "roles" : "territories")} below it ${plural(n, "does", "do")}.`;
+    const m = under.places.length;
+    const only = `Nobody in this ${noun} itself is allowed to forecast, but ${nf(n)} ${plural(n, "person is", "people are")}, in ${nf(m)} ${plural(m, noun, noun === "role" ? "roles" : "territories")} below it.`;
     out.push({
       node,
       what: `${only} With no forecast manager here, the roll-up has a gap.`, rowWhat: only,
@@ -172,6 +178,7 @@ const ROLE_IN_ROW = "the role in the row";
 const TERR_IN_ROW = "the territory in the row";
 const enableFirst = (role) => `Enable Users on ${role} (put an active user in that role first if it has none)`;
 const addFirst = (terr) => `add an active person to ${terr} and turn on Allow Forecasting for them`;
+const MANAGE_QUOTAS = "Setting quotas needs the Manage Quotas permission.";
 const territoryEdit = (spot) => `Setup > Territory Models > your active model > View Hierarchy > ${spot} > Edit: choose a Forecast Manager.`;
 
 const FIX = {
@@ -188,7 +195,14 @@ const FIX = {
   },
   // Enable Users is per role, so it is not offered for a person with no role
   untick: (who, hasRole) => `Setup > Users > ${who}: untick Allow Forecasting${hasRole ? " (or Setup > Forecasts Hierarchy > Enable Users)" : ""}.`,
-  quota: (types, period) => `Setup > Forecasts Quotas: choose ${types}, ${period}, and set the quota. Setting quotas needs the Manage Quotas permission.`,
+  quotaHow: (period) => `Setup > Forecasts Quotas: choose each forecast type listed in the row (and its territory, where one is named), ${period}, and set the quota. ${MANAGE_QUOTAS}`,
+  // `missing`: [{type, territory}], one quota each
+  quota: (missing, period) => {
+    const [one] = missing;
+    if (missing.length === 1) return `Setup > Forecasts Quotas: choose the forecast type ${one.type.label}, ${period}, and set the quota${one.territory ? ` for the territory “${one.territory}”` : ""}. ${MANAGE_QUOTAS}`;
+    const each = missing.map((m, i) => `(${i + 1}) the forecast type ${m.type.label}${m.territory ? `, territory “${m.territory}”` : ""}`);
+    return `Setup > Forecasts Quotas, ${period}: set a separate quota for each of these: ${each.join("; ")}. ${MANAGE_QUOTAS}`;
+  },
 };
 
 /** One line under "How to fix": `label` is what the rows it belongs to say, `rank` keeps the lines in one order. */
@@ -213,9 +227,9 @@ const territoryStep = (someone) => {
 const NEW_ROLE_MANAGER = "in Setup > Forecasts Hierarchy";
 const NEW_TERRITORY_MANAGER = "on the territory’s page (Setup > Territory Models)";
 
-// ---------- territory names ----------
+// ---------- role and territory names ----------
 
-/** The territories, each under a name that is its own. A name that only one of them has stays as it is; a shared one becomes
+/** The roles or territories, each under a name that is its own. A name that only one of them has stays as it is; a shared one becomes
  *  the path from the top ("Parent > Child > Name"), with the API name added where two paths are still the same. */
 function ownNames(territories) {
   const byId = new Map(territories.map((t) => [t.id, t]));
@@ -233,14 +247,14 @@ function ownNames(territories) {
   const labels = territories.map((t) => (counts.get(t.name) > 1 ? path(t) : t.name));
   const uses = new Map();
   for (const label of labels) uses.set(label, (uses.get(label) || 0) + 1);
-  return territories.map((t, i) => ({ ...t, name: uses.get(labels[i]) > 1 && t.apiName ? `${labels[i]} (${t.apiName})` : labels[i] }));
+  return territories.map((t, i) => ({ ...t, rawName: t.name, name: uses.get(labels[i]) > 1 && t.apiName ? `${labels[i]} (${t.apiName})` : labels[i] }));
 }
 
 /** The five checks, in page order. `ctx` is what `analyze` worked out from the facts. */
 function runChecks(facts, ctx) {
   const { types, roleTypes, terrTypes, people, active } = ctx;
   const usersRead = ok(facts.users);
-  const roles = facts.roles?.rows || [];
+  const roles = ownNames(facts.roles?.rows || []);
   const roleName = new Map(roles.map((r) => [r.id, r.name]));
   const territoriesRead = ok(facts.territories);
   const models = new Set(terrTypes.map((t) => t.modelId));
@@ -277,6 +291,7 @@ function runChecks(facts, ctx) {
     const how = new Map();
     for (const f of findings) {
       for (const line of f.how) how.set(line.label, line);
+      f.places = [...new Set((f.places || []).filter(Boolean))];
       f.text = [f.name, f.username, f.kind, f.place, f.what, f.itemsTitle, ...f.items, f.fix, f.short, ...(f.extra || [])].join("\n").toLowerCase();
     }
     checks.push({ id, title, why, nameHeader, contextHeader, whatHeader, parts, findings, notes, how: [...how.values()].sort((a, b) => a.rank - b.rank), state: stateOf(parts, findings.length) });
@@ -286,7 +301,7 @@ function runChecks(facts, ctx) {
   {
     const stop = typesUnread ? notChecked("Role forecasts", WHY.types) : rolePart("Role forecasts") || (usersRead ? null : notChecked("Role forecasts", WHY.users));
     const findings = stop ? [] : noManager(roles, (id) => inRole.get(id) || [], "role", (r) => hasRolesBelow.has(r.id)).map((f) => ({
-      name: f.node.name, username: "", kind: "Role", place: f.node.name, what: f.what, rowWhat: f.rowWhat, items: f.items, itemsTitle: f.itemsTitle,
+      name: f.node.name, username: "", kind: "Role", place: f.node.name, places: [f.node.id], what: f.what, rowWhat: f.rowWhat, items: f.items, itemsTitle: f.itemsTitle,
       fix: FIX.roleAssign(roleNamed(f.node.name), someoneInRole(f.node.id)), ...assignStep(someoneInRole(f.node.id)), link: { page: "Forecasting3Role" },
     }));
     add("role-manager", "Roles with no forecast manager",
@@ -304,7 +319,7 @@ function runChecks(facts, ctx) {
         if (!node.managerId) continue;
         const m = people.get(node.managerId);
         if (!m) unknown.push({ name: node.name, kind });
-        else if (!m.isActive) findings.push({ name: node.name, username: "", kind, place: node.name, what: `Its forecast manager, ${m.name} (${m.username}), is inactive.`, rowWhat: `Inactive manager: ${m.name} (${m.username})`, items: [], itemsTitle: "", ...fixOf(node, m) });
+        else if (!m.isActive) findings.push({ name: node.name, username: "", kind, place: node.name, places: [node.id], what: `Its forecast manager, ${m.name} (${m.username}), is inactive.`, rowWhat: `Inactive manager: ${m.name} (${m.username})`, items: [], itemsTitle: "", ...fixOf(node, m) });
       }
       parts.push(unknown.length ? { ...notChecked(label, unreadManagers(unknown, label.toLowerCase())), affected: unknown } : checked(label));
     };
@@ -330,7 +345,7 @@ function runChecks(facts, ctx) {
     ].filter(Boolean);
     // the roles and territories each person is the forecast manager of, looked up once
     const managedBy = new Map();
-    const manages = (node, place) => node.managerId && addTo(managedBy, node.managerId, place(node));
+    const manages = (node, place) => node.managerId && addTo(managedBy, node.managerId, { id: node.id, ...place(node) });
     // a role with nothing below it takes no new manager
     if (roleTypes.length) for (const r of [...roles].sort(byName)) manages(r, () => ({ kind: "role", words: roleNamed(r.name), needsNew: hasRolesBelow.has(r.id), where: NEW_ROLE_MANAGER, someone: someoneInRole(r.id) }));
     for (const t of [...territories].sort(byName)) manages(t, () => ({ kind: "territory", words: terrNamed(t.name), needsNew: true, where: NEW_TERRITORY_MANAGER, someone: someoneInTerritory(t.id) }));
@@ -348,24 +363,26 @@ function runChecks(facts, ctx) {
         const nobody = needNew.filter((p) => p.someone === false);
         const first = nobody.map((p) => (p.kind === "role" ? enableFirst(p.words) : addFirst(p.words)));
         const all = managed.map((p) => p.words).join(" and ");
-        text = ` Also the forecast manager of ${all}: unticking it removes them as manager there${needNew.length ? `, so choose a new one${where}` : ""}.${first.length ? ` So that there is someone to choose, first ${first.join(", and ")}.` : ""}`;
+        // with nobody to choose, what to do first is said first
+        const next = !needNew.length ? "." : first.length ? `. First, so that there is someone to choose, ${first.join(", and ")}. Then choose a new one${where}.` : `, so choose a new one${where}.`;
+        text = ` Also the forecast manager of ${all}: unticking it removes them as manager there${next}`;
         how.push(howLine(12, "Also the forecast manager", "Unticking Allow Forecasting removes them as manager there."));
-        if (needNew.length) rowExtra.push(`Then choose a new manager for ${needNew.map((p) => p.words).join(" and ")}.`);
-        if (needNew.some((p) => p.kind === "role")) how.push(howLine(13, "Then choose a new manager for the role", `Choose them ${NEW_ROLE_MANAGER}.`));
-        if (needNew.some((p) => p.kind === "territory")) how.push(howLine(14, "Then choose a new manager for the territory", `Choose them ${NEW_TERRITORY_MANAGER}.`));
         if (nobody.length) rowExtra.push(`First, so there is someone to choose: ${nobody.map((p) => (p.kind === "role" ? `Enable Users on ${p.words}` : `add a person to ${p.words}`)).join(", and ")}.`);
-        if (nobody.some((p) => p.kind === "role")) how.push(howLine(15, "First, Enable Users on the role", `So that there is someone to choose: ${enableFirst(ROLE_IN_ROW)}.`));
-        if (nobody.some((p) => p.kind === "territory")) how.push(howLine(16, "First, add a person to the territory", `So that there is someone to choose: ${addFirst(TERR_IN_ROW)}.`));
+        if (nobody.some((p) => p.kind === "role")) how.push(howLine(13, "First, Enable Users on the role", `So that there is someone to choose: ${enableFirst(ROLE_IN_ROW)}.`));
+        if (nobody.some((p) => p.kind === "territory")) how.push(howLine(14, "First, add a person to the territory", `So that there is someone to choose: ${addFirst(TERR_IN_ROW)}.`));
+        if (needNew.length) rowExtra.push(`Then choose a new manager for ${needNew.map((p) => p.words).join(" and ")}.`);
+        if (needNew.some((p) => p.kind === "role")) how.push(howLine(15, "Then choose a new manager for the role", `Choose them ${NEW_ROLE_MANAGER}.`));
+        if (needNew.some((p) => p.kind === "territory")) how.push(howLine(16, "Then choose a new manager for the territory", `Choose them ${NEW_TERRITORY_MANAGER}.`));
       }
       const rowWhat = managed.length ? `Also the forecast manager of ${managed.map((p) => p.words).join(" and ")}.` : "Allow Forecasting is on.";
       if (unseen.length) text += ` Could not check whether they are ${managed.length ? "also " : ""}the forecast manager of ${unseen.join(" or ")}.`;
-      return { text, rowWhat, extra: rowExtra, how };
+      return { text, rowWhat, extra: rowExtra, how, places: managed.map((p) => p.id) };
     };
     const findings = usersRead ? facts.users.rows.filter((u) => !u.isActive).sort(byName).map((u) => {
       const managing = managerWords(u);
       const untick = step(u.roleId ? 10 : 11, `Untick Allow Forecasting${u.roleId ? "" : " (no role)"}`, FIX.untick("the person in the row", !!u.roleId));
       return {
-        name: u.name, username: u.username, kind: "User", place: roleWords(u),
+        name: u.name, username: u.username, kind: "User", place: roleWords(u), places: [u.roleId, ...managing.places], noRole: !u.roleId,
         what: `Inactive, but Allow Forecasting is still on.${managing.text}`, rowWhat: managing.rowWhat,
         items: [], itemsTitle: "", fix: FIX.untick(u.name, !!u.roleId), short: untick.short, extra: managing.extra, how: [...untick.how, ...managing.how], link: { user: u.id },
       };
@@ -380,7 +397,7 @@ function runChecks(facts, ctx) {
   {
     const parts = [];
     const missing = new Map(); // user Id -> [{type, territory}]
-    const need = (u, type, territory = "") => addTo(missing, u.id, { type, territory });
+    const need = (u, type, territory = "", territoryId = "") => addTo(missing, u.id, { type, territory, territoryId });
     const have = new Set((facts.quotas?.rows || []).map((q) => `${q.ownerId}|${q.typeId}|${q.territoryId}`));
     const settings = ok(facts.settings) ? facts.settings : null;
     const whyNot = (type) => {
@@ -414,7 +431,7 @@ function runChecks(facts, ctx) {
           }
           for (const id of territoriesOf.get(u.id) || []) {
             const territory = territoryById.get(id);
-            if (territory.modelId === type.modelId && !have.has(`${u.id}|${type.id}|${id}`)) need(u, type, territory.name);
+            if (territory.modelId === type.modelId && !have.has(`${u.id}|${type.id}|${id}`)) need(u, type, territory.name, id);
           }
         }
       }
@@ -423,14 +440,13 @@ function runChecks(facts, ctx) {
     }
     const period = ctx.period;
     const choose = period?.choose || "the period you are checking";
-    const quotaStep = step(17, "Set the quota", FIX.quota("each forecast type listed in the row (and its territory, where one is named)", choose));
+    const quotaStep = step(17, "Set the quota", FIX.quotaHow(choose));
     const findings = [...missing.keys()].map((id) => activeById.get(id)).sort(byName).map((u) => {
       const list = missing.get(u.id);
       const items = list.map((m) => (m.territory ? `${m.type.label}, territory ${m.territory}` : m.type.label));
-      const fixTypes = [...new Set(list.map((m) => m.type.label))].map((t) => `the forecast type ${t}`);
       return {
-        name: u.name, username: u.username, kind: "User", place: roleWords(u),
-        what: `No quota for: ${items.join("; ")}.`, rowWhat: items.join("; "), items: [], itemsTitle: "", fix: FIX.quota(fixTypes.join(", then "), choose), ...quotaStep, link: { page: "Forecasting3Quota" },
+        name: u.name, username: u.username, kind: "User", place: roleWords(u), places: [u.roleId, ...list.map((m) => m.territoryId)], noRole: !u.roleId,
+        what: `No quota for: ${items.join("; ")}.`, rowWhat: items.join("; "), items: [], itemsTitle: "", fix: FIX.quota(list, choose), ...quotaStep, link: { page: "Forecasting3Quota" },
       };
     });
     add("no-quota", `People with no quota for ${period && parts.some((p) => p.state === "checked") ? period.name : "the current period"}`,
@@ -443,14 +459,119 @@ function runChecks(facts, ctx) {
     const stop = typesUnread ? notChecked("Territory forecasts", WHY.types)
       : terrPart("Territory forecasts") || (!usersRead ? notChecked("Territory forecasts", WHY.users) : !ok(facts.members) ? notChecked("Territory forecasts", WHY.members) : null);
     const findings = stop ? [] : noManager(territories, (id) => membersOf.get(id) || [], "territory").map((f) => ({
-      name: f.node.name, username: "", kind: "Territory", place: f.node.name, what: f.what, rowWhat: f.rowWhat, items: f.items, itemsTitle: f.itemsTitle,
+      name: f.node.name, username: "", kind: "Territory", place: f.node.name, places: [f.node.id], what: f.what, rowWhat: f.rowWhat, items: f.items, itemsTitle: f.itemsTitle,
       fix: FIX.territory(terrNamed(f.node.name), `“${f.node.name}”`, someoneInTerritory(f.node.id)), ...territoryStep(someoneInTerritory(f.node.id)), link: { page: "Territory2Models" },
     }));
     add("territory-manager", "Territories with no forecast manager",
       "A territory forecast rolls up only where a territory has a forecast manager. Territories with no forecast users in or below them are not listed.",
       ["Territory", ""], [stop || checked("Territory forecasts")], findings);
   }
-  return checks;
+  return { checks, roles, territories };
+}
+
+// ---------- the "Role or territory" filter ----------
+
+/** The picker's entry for people without a role. */
+export const NO_ROLE = "no-role";
+/** How many entries the picker draws at once (it says how many there are). */
+export const PICKER_ROWS = 50;
+
+/** Worked out once per model: every role and territory with a gap in it or below it (`gaps` counts a finding once, however
+ *  many places below it touches), the people with no role, and who is directly below whom. A parent loop ends a walk. */
+function placeIndex(roles, territories, findings) {
+  const nodes = new Map([...roles.map((n) => [n.id, { node: n, kind: "Role" }]), ...territories.map((n) => [n.id, { node: n, kind: "Territory" }])]);
+  const children = new Map();
+  for (const [id, { node }] of nodes) if (nodes.has(node.parentId)) addTo(children, node.parentId, id);
+  const gaps = new Map();
+  for (const f of findings) {
+    const seen = new Set(); // this finding's places and everything above them
+    for (const start of f.places) {
+      for (let id = start; nodes.has(id) && !seen.has(id); id = nodes.get(id).node.parentId) {
+        seen.add(id);
+        gaps.set(id, (gaps.get(id) || 0) + 1);
+      }
+    }
+  }
+  const above = (id) => {
+    const names = [];
+    const seen = new Set([id]);
+    for (let p = nodes.get(id).node.parentId; nodes.has(p) && !seen.has(p); p = nodes.get(p).node.parentId) {
+      seen.add(p);
+      names.push(nodes.get(p).node.rawName);
+    }
+    return names.reverse().join(" > ");
+  };
+  // how many roles (or territories) have this own name, and how many have it under a parent of the same name
+  const parentName = (node) => nodes.get(node.parentId)?.node.rawName || "";
+  const sameName = ({ node, kind }) => JSON.stringify([kind, node.rawName]);
+  const sameParent = ({ node, kind }) => JSON.stringify([kind, node.rawName, parentName(node)]);
+  const uses = new Map();
+  for (const entry of nodes.values()) for (const key of [sameName(entry), sameParent(entry)]) uses.set(key, (uses.get(key) || 0) + 1);
+  // `name` is the label the rows and the file use; the picker lists `main` and shows `box` once picked
+  const options = [...gaps].map(([id, count]) => {
+    const entry = nodes.get(id);
+    const { node, kind } = entry;
+    const path = above(id);
+    const main = uses.get(sameParent(entry)) > 1 && node.apiName ? `${node.rawName} (${node.apiName})` : node.rawName;
+    const under = uses.get(sameName(entry)) > 1 && parentName(node) ? `, under ${parentName(node)}` : "";
+    const box = `${main}${under} (${kind.toLowerCase()})`;
+    return { id, name: node.name, own: node.rawName, main, box, kind, path, gaps: count, hasBelow: children.has(id), search: `${node.name}\n${main}\n${box}\n${path}`.toLowerCase() };
+  }).sort((a, b) => a.own.localeCompare(b.own) || a.path.localeCompare(b.path) || a.kind.localeCompare(b.kind) || a.name.localeCompare(b.name));
+  const noRole = findings.filter((f) => f.noRole).length;
+  const nobody = "People with no role";
+  if (noRole) options.unshift({ id: NO_ROLE, name: nobody, own: nobody, main: nobody, box: nobody, kind: "", path: "", gaps: noRole, hasBelow: false, search: nobody.toLowerCase() });
+  return { options, children };
+}
+
+/** How well a place's own name fits what is typed, best first: it is the text, starts with it (or what the box shows once
+ *  picked does, for a picked label typed over), holds every word; else only the path, the API name or the box text matches. */
+function pickRank(option, words) {
+  const own = searchWords(option.own).join(" ");
+  const text = words.join(" ");
+  if (own === text) return 0;
+  if (own.startsWith(text) || searchWords(option.box).join(" ").startsWith(text)) return 1;
+  return words.every((w) => own.includes(w)) ? 2 : 3;
+}
+
+/** What the picker lists for what is typed: every word, any order, against the name and the path. The best fits come
+ *  first, by name within each rank, and only then is the list cut. */
+export function pickerRows(places, typed) {
+  const words = searchWords(typed);
+  let all = places.options.filter((o) => words.every((w) => o.search.includes(w)));
+  if (words.length) {
+    const rank = new Map(all.map((o) => [o, pickRank(o, words)]));
+    all = all.sort((a, b) => rank.get(a) - rank.get(b)); // stable: the order by name stays inside a rank
+  }
+  return { rows: all.slice(0, PICKER_ROWS), total: all.length, empty: "No role or territory with gaps matches. Try a different word." };
+}
+
+/** A test for "does this finding belong to the picked place" (with everything below it when `below`); null for no filter. */
+export function placeFilter(places, id, below = true) {
+  if (!id) return null;
+  if (id === NO_ROLE) return (f) => !!f.noRole;
+  const wanted = new Set([id]); // a set is walked in the order things are added, and nothing is added twice
+  if (below) for (const p of wanted) for (const c of places.children.get(p) || []) wanted.add(c);
+  return (f) => f.places.some((p) => wanted.has(p));
+}
+
+/** A check's findings that pass both the search and the filter. */
+export function narrow(findings, query, filter) {
+  const found = matchFindings(findings, query);
+  return filter ? found.filter(filter) : found;
+}
+
+/** The names in a folded list that a typed word matches, when the rest of the row does not show that word: up to 5 and how
+ *  many more. null when there is nothing to point out. */
+export function foldedMatches(check, f, query) {
+  if (f.items.length <= 5) return null; // not folded
+  const visible = [f.name, f.username, check.contextHeader ? (check.contextHeader === "Kind" ? f.kind : f.place) : "", f.rowWhat, f.itemsTitle, f.short, ...(f.extra || [])].join("\n").toLowerCase();
+  const hidden = searchWords(query).filter((w) => !visible.includes(w));
+  if (!hidden.length) return null;
+  // the names with all of those words (a full name typed); when no one name has them all, the names with any
+  const having = (test) => f.items.filter((n) => test.call(hidden, (w) => n.toLowerCase().includes(w)));
+  const all = having(Array.prototype.every);
+  const names = all.length ? all : having(Array.prototype.some);
+  return names.length ? { names: names.slice(0, 5), more: Math.max(0, names.length - 5) } : null;
 }
 
 // ---------- the model ----------
@@ -476,12 +597,16 @@ function reasonLines(checks, state) {
 
 const NOBODY = "no active user is allowed to forecast, so nobody is in the forecast. Turn it on in Setup > Users (Allow Forecasting on the user) or Setup > Forecasts Hierarchy > Enable Users.";
 
+/** The checks that only ever find something when an active person is allowed to forecast. */
+const NEEDS_PEOPLE = ["role-manager", "no-quota", "territory-manager"];
+export const NOBODY_TO_CHECK = "No active user is allowed to forecast, so there was nobody to check.";
+
 const RAW_LABELS = { types: "Forecast types", settings: "Forecast settings", users: "Users", managers: "Forecast manager users", roles: "Roles", territories: "Territories", members: "Territory members", access: "View All Forecasts", period: "Period", quotas: "Quotas" };
 
 export function analyze(facts) {
   const model = {
     readAt: facts.readAt, apiVersion: facts.apiVersion || "", forecasting: facts.forecasting || "on",
-    checks: [], total: 0, incomplete: false, nobody: false, period: null, types: null, failed: [], skipped: [], raws: [],
+    checks: [], places: { options: [], children: new Map() }, total: 0, incomplete: false, nobody: false, period: null, types: null, failed: [], skipped: [], raws: [],
     headline: { tone: "unsure", text: "" },
   };
   if (model.forecasting === "off") {
@@ -500,7 +625,9 @@ export function analyze(facts) {
   };
   model.period = ctx.period;
   if (ok(facts.types)) model.types = { role: ctx.roleTypes.map((t) => t.label), territory: ctx.terrTypes.map((t) => t.label) };
-  model.checks = runChecks(facts, ctx);
+  const { checks, roles, territories } = runChecks(facts, ctx);
+  model.checks = checks;
+  model.places = placeIndex(roles, territories, checks.flatMap((c) => c.findings));
   model.total = model.checks.reduce((n, c) => n + c.findings.length, 0);
   model.failed = reasonLines(model.checks, "not-checked");
   model.skipped = reasonLines(model.checks, "not-used");
@@ -516,6 +643,8 @@ export function analyze(facts) {
 
   // the user list was read and holds no active person: every check can be empty and still nothing is forecast
   model.nobody = ok(facts.users) && !ctx.active.length;
+  // the checks that look for active people had nobody to look at: they say that, not "nothing found"
+  if (model.nobody) for (const c of checks) c.nobody = NEEDS_PEOPLE.includes(c.id) && (c.state === "checked" || c.state === "partial");
   const unsureOn = model.forecasting === "unknown" ? "Could not tell whether forecasting is turned on. " : "";
   if (model.total) {
     model.headline = { tone: "warn", text: `${unsureOn}${nf(model.total)} forecasting ${plural(model.total, "gap", "gaps")} to fix.${model.nobody ? ` Also, ${NOBODY}` : ""}${model.incomplete ? " Not everything could be checked, so there may be more." : ""}` };
@@ -589,30 +718,62 @@ export const linkWords = (link) => (isSetupPage(link?.page) ? SETUP_PAGES[link.p
 
 // ---------- the file ----------
 
-// one meaning per column: "Name" is the person, role or territory the row is about, "Role or territory" a role or territory name
-export const CSV_HEADER = ["Check", "Name", "Username", "Kind", "Role or territory", "What is wrong", "Where to fix it in Setup"];
+// one meaning per column: "Name" is the person, role or territory the row is about, "Role or territory" a role or territory name.
+// "Row type" lets Excel sort or filter the gaps apart from the rest: "Gap" (one per gap), "Gap, continued", "Not checked" and
+// "About this check".
+export const CSV_HEADER = ["Row type", "Check", "Name", "Username", "Kind", "Role or territory", "What is wrong", "Where to fix it in Setup"];
+
+/** The longest text put in one cell (Excel holds 32,767 characters). */
+export const CELL_LIMIT = 30000;
+
+/** The text in pieces of at most CELL_LIMIT, cut after "; " or a space; joined again they are the text. */
+function splitCell(text) {
+  const pieces = [];
+  let from = 0;
+  while (text.length - from > CELL_LIMIT) {
+    const window = text.slice(from, from + CELL_LIMIT);
+    const list = window.lastIndexOf("; ");
+    const space = window.lastIndexOf(" ");
+    let size = list > 0 ? list + 2 : space > 0 ? space + 1 : CELL_LIMIT;
+    const last = window.charCodeAt(size - 1);
+    if (last >= 0xd800 && last <= 0xdbff) size -= 1; // never between the two halves of one character
+    pieces.push(text.slice(from, from + size));
+    from += size;
+  }
+  pieces.push(text.slice(from));
+  return pieces;
+}
+
+/** A row whose long cells run on into further rows of the same check, name, username, kind and place. */
+function fitted(row) {
+  const what = splitCell(String(row[6]));
+  const fix = splitCell(String(row[7]));
+  return Array.from({ length: Math.max(what.length, fix.length) }, (_, i) => [i && row[0] === "Gap" ? "Gap, continued" : row[0], ...row.slice(1, 6), what[i] || "", fix[i] || ""]);
+}
 
 export function csvRows(model) {
   const rows = [CSV_HEADER];
-  const note = (label, text) => [label, "", "", "", "", text, ""];
+  const add = (row) => { for (const r of fitted(row)) rows.push(r); };
+  const note = (label, text, type = "About this check") => add([type, label, "", "", "", "", text, ""]);
+  // every gap first, then what was not checked and what is said about the check
   for (const c of model.checks) {
-    for (const f of c.findings) rows.push([c.title, f.name, f.username, f.kind, f.place, `${f.what}${f.items.length ? ` ${f.itemsTitle}: ${f.items.join("; ")}.` : ""}`, f.fix]);
+    for (const f of c.findings) add(["Gap", c.title, f.name, f.username, f.kind, f.place, `${f.what}${f.items.length ? ` ${f.itemsTitle}: ${f.items.join("; ")}.` : ""}`, f.fix]);
   }
-  if (model.forecasting === "off") rows.push(note("Forecasting is off", model.headline.text));
-  else if (model.headline.tone === "good") rows.push(note("Nothing to fix", model.headline.text));
-  if (model.nobody) rows.push(note("Nobody is allowed to forecast", capital(NOBODY)));
+  if (model.forecasting === "off") note("Forecasting is off", model.headline.text);
+  else if (model.headline.tone === "good") note("Nothing to fix", model.headline.text);
+  if (model.nobody) note("Nobody is allowed to forecast", capital(NOBODY));
   for (const c of model.checks) {
     // only a check that ran: never one that was not checked, not used, or ran partly
-    if (c.state === "checked" && !c.findings.length) rows.push(note(c.title, "None found."));
+    if (c.state === "checked" && !c.findings.length) note(c.title, c.nobody ? NOBODY_TO_CHECK : "None found.");
     for (const p of c.parts) {
       if (p.state === "checked") continue;
-      rows.push(note(c.title, `Not checked${c.parts.length > 1 ? ` (${p.label})` : ""}: ${p.reason}.`));
+      note(c.title, `Not checked${c.parts.length > 1 ? ` (${p.label})` : ""}: ${p.reason}.`, "Not checked");
       // one row each, since a cell cannot hold a very long list
-      for (const a of p.affected || []) rows.push([c.title, a.name, "", a.kind, "", `Not checked: ${WHY.managers.replace("users", "user")}.`, ""]);
+      for (const a of p.affected || []) add(["Not checked", c.title, a.name, "", a.kind, "", `Not checked: ${WHY.managers.replace("users", "user")}.`, ""]);
     }
   }
-  for (const line of scopeWords(model)) rows.push(note("Checked", line));
-  if (model.checks.length) for (const line of NEVER_CHECKED) rows.push(note("Never checked by this page", line));
+  for (const line of scopeWords(model)) note("Checked", line);
+  if (model.checks.length) for (const line of NEVER_CHECKED) note("Never checked by this page", line);
   return rows;
 }
 
