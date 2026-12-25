@@ -11,7 +11,7 @@ import path from "node:path";
 import { SfApi } from "../shared/sfconn.js";
 import { TOOLS } from "../shared/tool-list.js";
 import { FEEDBACK_TOOLS } from "../shared/feedback.js";
-import { analyze, csvName, csvRows, csvText, decodeValueName, downloadedWords, flaggedRows, headPieces, headWidth, lookLines, oddities, recordTypeWords, shownRows, uncheckedWords, OPEN_HEADER } from "../tools/stage-map/stage-map-logic.js";
+import { analyze, csvName, csvRows, csvText, decodeValueName, downloadedWords, flaggedRows, headPieces, headWidth, lookLines, oddities, recordTypeWords, shownRows, uncheckedWords, OPEN_HEADER, ariaSort, countWords, emptyWords, isSearching, nextSort, sortTitle } from "../tools/stage-map/stage-map-logic.js";
 import { readStageMap, processMetaSoql, STAGE_SOQL, PROCESS_SOQL, RECORD_TYPE_SOQL, OPEN_SOQL } from "../tools/stage-map/stage-map-read.js";
 import { DEMO_CASES, demoFetch } from "../tools/stage-map/stage-map-demo.js";
 
@@ -356,8 +356,31 @@ export async function run(test) {
   await test("stage map: one line per process, commas in a name kept; the comma list is unchanged", async () => {
     const name = "Sales, North and South";
     const model = await modelOf(org(tidy({ processes: [{ id: "bp1", name, values: ["Prospecting"] }, { id: "bp2", name: "Renewal", isActive: false, values: ["Prospecting"] }] })));
-    assert.deepEqual(row(model, "Prospecting").processLines, ["Renewal (inactive)", name]);
+    assert.deepEqual(row(model, "Prospecting").processLines, [{ name: "Renewal", inactive: true }, { name, inactive: false }]);
     assert.equal(row(model, "Prospecting").processes, `Renewal (inactive), ${name}`);
+  });
+
+  await test("stage map: the page is told a process is inactive as a fact; a name that ends in '(inactive)' is left whole", async () => {
+    const processes = [{ id: "bp1", name: "Old deals (inactive)", values: ["Prospecting"] }, { id: "bp2", name: "Renewal", isActive: false, values: ["Negotiation%2FReview"] }];
+    const model = await modelOf(org(tidy({ processes })));
+    assert.deepEqual(row(model, "Prospecting").processLines, [{ name: "Old deals (inactive)", inactive: false }]);
+    assert.deepEqual(row(model, "Negotiation/Review").processLines, [{ name: "Renewal", inactive: true }]);
+    assert.equal(row(model, "Negotiation/Review").processes, "Renewal (inactive)", "CSV and sorting keep one string");
+    for (const search of ["renewal inactive", "renewal (inactive)"]) assert.deepEqual(shownRows(model, false, search).map((r) => r.label), ["Negotiation/Review"], search);
+  });
+
+  await test("stage map search: after a failed read the count line says a stage may be missing, once", async () => {
+    const note = "Not everything could be read, so a stage may be missing here.";
+    const failed = await demo("failed-process");
+    const total = failed.rows.length;
+    const shown = shownRows(failed, false, "renewal").length;
+    assert.ok(shown > 0);
+    assert.equal(countWords(failed, shown, "renewal"), `Showing ${shown} of ${total} rows. ${note}`);
+    for (const search of ["", " - "]) assert.equal(countWords(failed, total, search), `Showing ${total} of ${total} rows`, "no search: unchanged");
+    assert.equal(countWords(failed, 0, "zzz"), `Showing 0 of ${total} rows`, "the sentence in place of the table says it");
+    assert.ok(emptyWords(failed, false, "zzz").endsWith(note));
+    const fine = await demo("");
+    assert.equal(countWords(fine, 2, "renewal"), `Showing 2 of ${fine.rows.length} rows`, "nothing failed: unchanged");
   });
 
   await test("stage map: a record type column widens gradually with its names, never in a jump", async () => {
@@ -443,8 +466,10 @@ export async function run(test) {
     assert.match(rules(".tablewrap .size"), /visibility: hidden; min-width: min-content;/);
     assert.match(rules(".tablewrap .shown"), /width: 0; min-width: 100%;/);
     const page = read("tools", "stage-map", "stage-map.js");
-    assert.ok(page.includes('el("div", { class: "size", "aria-hidden": "true" }, make()), el("div", { class: "shown" }, make())'));
-    assert.ok(page.includes("headText(() => OPEN_HEADER)"));
+    assert.ok(page.includes('el("div", { class: "size", "aria-hidden": "true" }, make()), el("div", { class: "shown" }, show())'));
+    assert.ok(page.includes('sortHead("open", { class: "num count" }, () => OPEN_HEADER, true)'));
+    // the unseen copy gets the arrow's room, never a second button
+    assert.ok(page.includes("headText(() => [content(), sortArrow(col)].flat(), () => sortButton(col, content()))"));
   });
 
   await test("stage map: the browser cannot split a word in a record type or open count header", () => {
@@ -467,7 +492,7 @@ export async function run(test) {
     const model = await demo("");
     const all = csvRows(model);
     assert.equal(all.length, 1 + model.rows.length);
-    assert.deepEqual(all[0].slice(0, 6), ["Stage", "API name", "Open / won / lost", "Active", "Probability", "Forecast category"]);
+    assert.deepEqual(all[0].slice(0, 6), ["Stage", "API name", "Type", "Active", "Probability", "Forecast category"]);
     assert.equal(all[0][9], "Partner Resale (process: Partner Sales) (inactive record type)");
     assert.equal(all[0].at(-2), OPEN_HEADER);
     const pilot = all.find((r) => r[0] === "Pilot");
@@ -481,6 +506,159 @@ export async function run(test) {
     assert.ok(out.some((r) => r.includes("not read")));
     assert.ok(out.some((r) => r[0] === "The sales process “Renewal” could not be read."));
     assert.equal(csvName(partial, NOW), "opportunity-stage-map_2027-01-05_not-complete.csv");
+  });
+
+  const labels = (rows) => rows.map((r) => r.label);
+  const found = (model, search, only = false) => labels(shownRows(model, only, search));
+
+  await test("stage map search: label, API name, type, state, category, problem, process and record type; every word", async () => {
+    const model = await demo("");
+    assert.deepEqual(found(model, "discovery"), ["Discovery"], "label");
+    assert.deepEqual(found(model, "discovery_call"), ["Discovery"], "API name, punctuation ignored");
+    assert.deepEqual(found(model, "won"), ["Closed Won"], "type");
+    assert.deepEqual(found(model, "commit"), ["Verbal Agreement"], "forecast category");
+    assert.deepEqual(found(model, "no sales process"), ["Legal Review"], "the Needs a look text");
+    assert.deepEqual(found(model, "services"), ["Value Proposition", "On Hold", "Closed Won", "Closed Lost"], "a sales process line");
+    assert.deepEqual(found(model, "mid-market proposal"), ["Proposal/Price Quote"], "record type where Yes, words in any order");
+    assert.deepEqual(found(model, "enterprise legal"), [], "not a record type where the answer is No");
+    assert.deepEqual(found(model, "enterprise pilot"), [], "nor where it is Not listed");
+    assert.deepEqual(found(model, "proposal zzz"), [], "every word must match");
+    assert.equal(found(model, "  ").length, model.rows.length);
+    assert.equal(isSearching(" - "), false);
+    assert.equal(countWords(model, 3), "Showing 3 of 12 rows");
+  });
+
+  await test("stage map search: 'active' does not find inactive stages; 'inactive' does", async () => {
+    const model = await demo("");
+    const active = found(model, "active");
+    assert.equal(active.length, 10);
+    assert.ok(!active.includes("Pilot") && !active.includes("Cold Lead"));
+    assert.deepEqual(found(model, "Inactive"), ["Cold Lead", "Pilot"]);
+    assert.deepEqual(found(model, "active pilot"), []);
+  });
+
+  await test("stage map search: a record type whose cell could not be checked still finds the stage", async () => {
+    const model = await demo("failed-process");
+    const all = found(model, "renewal");
+    assert.ok(all.includes("Legal Review"), "not read for the Renewal record type, and in 'not checked: Renewal'");
+    const odd = await modelOf(org(tidy({ recordTypes: [rt("rt1", "Zebra", "bp1")], fail: /SELECT Id, Metadata/ })));
+    assert.equal(found(odd, "zebra").length, 4);
+    assert.equal(found(odd, "not checked").length, 4);
+  });
+
+  await test("stage map search: the sentence says what emptied the table, and a failed read is never an all-clear", async () => {
+    const model = await demo("");
+    const only = "“Show only stages that need a look”";
+    assert.equal(emptyWords(model, false, "zzz"), "No stage matches your search.");
+    assert.equal(emptyWords(model, true, "zzz"), "No stage matches your search.", "the switch alone leaves rows");
+    assert.equal(emptyWords(model, true, "qualification"), `No row matches both your search and ${only}. Turn the switch off to see what your search finds (1 row).`);
+    const clean = await modelOf(org(tidy()));
+    assert.equal(emptyWords(clean, true), "No stage needs a look.");
+    assert.equal(emptyWords(clean, true, "prospecting"), `${only} leaves no rows. Turn it off to see what your search finds (1 row).`);
+    assert.equal(emptyWords(clean, true, "zzz"), `No stage matches your search, and ${only} leaves no rows either.`);
+
+    const failed = await modelOf(org(tidy({ fail: /FROM RecordType/ })));
+    const warning = " Not everything could be read, so a stage may be missing here.";
+    assert.equal(emptyWords(failed, false, "standard"), `No stage matches your search.${warning}`);
+    assert.ok(emptyWords(failed, true, "prospecting").endsWith(warning));
+    assert.ok(emptyWords(failed, true, "zzz").endsWith(warning));
+    assert.equal(emptyWords(failed, true), "No problem was found in what could be read, but not everything could be checked.");
+  });
+
+  await test("stage map search: the 'could not be fully checked' count is of the rows shown", async () => {
+    const model = await demo("failed-process");
+    assert.match(uncheckedWords(model, true, "legal"), /^Includes 1 stage /);
+    assert.equal(uncheckedWords(model, true, "verbal"), "");
+    assert.equal(uncheckedWords(model, false, "legal"), "");
+    assert.equal(downloadedWords(model, true, "legal"), "Downloaded 1 of 12 rows; the file says what could not be checked.");
+  });
+
+  // rows made by hand: every kind of value, the unknown ones and ties
+  const sortModel = () => {
+    const cell = (state) => ({ state, text: state });
+    const make = (label, more) => ({ label, apiName: label, deleted: false, type: "Open", active: "Yes", category: "Pipeline", processes: "A", processLines: [{ name: "A", inactive: false }], probabilityValue: 10, openValue: 1, open: "1", probability: "10%", cells: [cell("yes")], flags: [], notChecked: [], ...more });
+    return {
+      columns: [{ id: "rt1", name: "R" }], rows: [
+        make("10 - b", { type: "Closed lost", active: "No", category: "Omitted", processes: "not checked: Z", probabilityValue: null, openValue: null, cells: [cell("none")] }),
+        make("2 - a", { type: "–", active: "Not in the stage list", category: "not set", processes: "–", probabilityValue: 100, openValue: 1000, cells: [cell("unread")] }),
+        make("c", { type: "Closed won", category: "Best Case", processes: "B", probabilityValue: 9, openValue: 9, cells: [cell("no")], notChecked: ["x"] }),
+        make("d", { processes: "not checked", flags: [{ text: "f" }] }),
+        make("e", {}),
+      ],
+    };
+  };
+  const order = (col, reverse = false) => labels(shownRows(sortModel(), false, "", { col, reverse }));
+
+  await test("stage map sort: each kind of column both ways; unknown values last both ways; ties keep the order", () => {
+    const [b, a, c, d, e] = ["10 - b", "2 - a", "c", "d", "e"];
+    assert.deepEqual(labels(shownRows(sortModel())), [b, a, c, d, e], "no sort: Salesforce's order");
+    const cases = {
+      stage: [[a, b, c, d, e], [e, d, c, b, a]], // numeric: 2 before 10
+      probability: [[a, d, e, c, b], [c, d, e, a, b]], // 100, 10, 10, 9; not set last
+      open: [[a, c, d, e, b], [d, e, c, a, b]],
+      category: [[c, b, d, e, a], [d, e, b, c, a]], // "not set" last
+      type: [[d, e, c, b, a], [b, c, d, e, a]], // Open, won, lost; "–" last
+      active: [[c, d, e, b, a], [b, c, d, e, a]],
+      "rt:rt1": [[d, e, c, b, a], [b, c, d, e, a]], // Yes, No, Not listed; unread last
+      look: [[d, c, b, a, e], [b, a, e, c, d]],
+    };
+    for (const [col, [first, second]] of Object.entries(cases)) {
+      assert.deepEqual(order(col), first, col);
+      assert.deepEqual(order(col, true), second, `${col} reversed`);
+    }
+    // only "B" (c) and "A" (e) are known; "not checked" and "–" stay last, in their own order
+    assert.deepEqual(order("processes"), [e, c, b, a, d]);
+    assert.deepEqual(order("processes", true), [c, e, b, a, d]);
+  });
+
+  await test("stage map sort: a click sorts, the next reverses; aria-sort and titles are true to the data", () => {
+    const model = sortModel();
+    assert.deepEqual(nextSort(null, "open"), { col: "open", reverse: false });
+    assert.deepEqual(nextSort({ col: "open", reverse: false }, "open"), { col: "open", reverse: true });
+    assert.deepEqual(nextSort({ col: "open", reverse: true }, "open"), { col: "open", reverse: false });
+    assert.deepEqual(nextSort({ col: "open", reverse: true }, "stage"), { col: "stage", reverse: false });
+    const aria = (col) => [false, true].map((reverse) => ariaSort(model, col, { col, reverse }));
+    for (const col of ["stage", "category", "processes", "type"]) assert.deepEqual(aria(col), ["ascending", "descending"], col);
+    for (const col of ["probability", "open", "active", "look", "rt:rt1"]) assert.deepEqual(aria(col), ["descending", "ascending"], col);
+    assert.equal(ariaSort(model, "stage", null), "none");
+    assert.equal(sortTitle(model, "open", null), "Click to sort: highest first");
+    assert.equal(sortTitle(model, "stage", { col: "stage", reverse: false }), "Sorted: A to Z. Click to sort: Z to A");
+    assert.equal(sortTitle(model, "rt:rt1", { col: "rt:rt1", reverse: true }), "Sorted: “Yes” last. Click to sort: “Yes” first");
+  });
+
+  await test("stage map sort: the read rows carry numbers, and 'Not listed' comes after 'No'", async () => {
+    const model = await demo("");
+    const sorted = (col, reverse = false) => shownRows(model, false, "", { col, reverse });
+    assert.equal(sorted("open")[0].label, "Qualification");
+    assert.equal(sorted("probability")[0].label, "Closed Won");
+    assert.equal(sorted("probability", true)[0].label, "Closed Lost");
+    const rtId = `rt:${model.columns[0].id}`;
+    assert.deepEqual([...new Set(sorted(rtId).map((r) => r.cells[0].text))], ["Yes", "No", "Not listed"]);
+    const unread = await modelOf(org(tidy({ fail: /FROM Opportunity WHERE/ })));
+    assert.deepEqual(labels(shownRows(unread, false, "", { col: "open", reverse: false })), labels(unread.rows));
+    const gone = await modelOf(org(tidy({ open: [["Old Stage", 4000]] })));
+    assert.equal(shownRows(gone, false, "", { col: "open", reverse: false })[0].label, "Old Stage");
+    assert.equal(shownRows(gone, false, "", { col: "probability", reverse: true }).at(-1).label, "Old Stage");
+  });
+
+  await test("stage map CSV: the rows on screen in their order, with '_search' in the name", async () => {
+    const model = await demo("failed-process");
+    const options = { onlyFlagged: true, search: "review", sort: { col: "stage", reverse: false } };
+    const names = csvRows(model, options).slice(1, 1 + shownRows(model, true, "review", options.sort).length).map((r) => r[0]);
+    assert.deepEqual(names, labels(shownRows(model, true, "review", options.sort)));
+    const plain = csvRows(model, { sort: { col: "stage", reverse: true } }).slice(1, 3).map((r) => r[0]);
+    assert.deepEqual(plain, ["Verbal Agreement", "Value Proposition"]);
+    assert.equal(csvName(model, NOW, options), "opportunity-stage-map_2027-01-05_needs-a-look_search_not-complete.csv");
+    assert.equal(csvName(await demo(""), NOW, { search: "x" }), "opportunity-stage-map_2027-01-05_search.csv");
+    assert.equal(csvName(await demo(""), NOW, { search: "  " }), "opportunity-stage-map_2027-01-05.csv");
+  });
+
+  await test("stage map: a missing probability or forecast category reads naturally", () => {
+    const none = { DefaultProbability: undefined, ForecastCategory: undefined, ForecastCategoryName: undefined };
+    assert.equal(oddities({ ...WON, DefaultProbability: null, ForecastCategory: "Pipeline", ForecastCategoryName: "Pipeline" }), "won stage with no probability set and forecast category Pipeline, not Closed");
+    assert.equal(oddities({ ...LOST, ...none }), "lost stage with no probability set and no forecast category set");
+    assert.equal(oddities({ ...WON, ...none, DefaultProbability: 90 }), "won stage with probability 90%, not 100% and no forecast category set");
+    assert.equal(oddities(st("x", 10, "Pipeline", none)), "", "an open stage is flagged as before");
   });
 
   await test("stage map: registered, its files have the licence, and the page never inserts HTML", () => {

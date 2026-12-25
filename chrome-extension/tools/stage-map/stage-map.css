@@ -13,6 +13,9 @@ details.how ul { margin: 4px 0; padding-left: 20px; }
 .failed { margin: 8px 0 0; padding-left: 20px; color: var(--warn); font-weight: 500; overflow-wrap: anywhere; }
 #summaryLine { margin: 8px 0 0; }
 #downloaded { color: var(--good); font-size: 14px; }
+.find { display: inline-flex; flex: 1 1 320px; max-width: 520px; align-items: center; gap: 8px; font-size: 14px; color: var(--muted); }
+.find input { flex: 1; min-width: 0; color: var(--text); }
+#count { margin-top: -4px; }
 #uncheckedNote { margin-top: -4px; color: var(--warn); font-weight: 500; }
 #recordTypeHint { margin-top: -8px; }
 /* Salesforce's own error text can hold a long run with no spaces. One error per line. */
@@ -20,24 +23,31 @@ details.how ul { margin: 4px 0; padding-left: 20px; }
 
 /* The table scrolls inside its own box: the header row and the stage name stay in view. "Needs a look" is the second
    column, so it is read without scrolling sideways. Columns are kept narrow; long names, long words, capitals or many
-   record types still make the table scroll sideways. */
+   record types can make the table scroll sideways. */
 .tablewrap { overflow: auto; max-height: 80vh; border: 1px solid var(--line); border-radius: var(--radius); }
 .tablewrap:focus-visible { outline-offset: -2px; }
 .tablewrap table { border-collapse: separate; border-spacing: 0; font-size: 13px; }
-.tablewrap th, .tablewrap td { overflow-wrap: break-word; padding: 7px 6px; }
-.tablewrap thead th { white-space: normal; vertical-align: bottom; z-index: 2; }
+.tablewrap th, .tablewrap td { overflow-wrap: break-word; padding: 7px 4px; }
+.tablewrap thead th { white-space: normal; vertical-align: bottom; z-index: 2; font-size: 12px; }
+/* A heading is a button with the sort arrow on its own line under the words, so the arrow adds no width. The unseen
+   copy of a heading (.size) holds the same arrow. */
+button.sorthead { display: block; width: 100%; text-align: left; }
+th.num button.sorthead { text-align: right; }
+th .sortarrow, th .sortarrow.neutral { display: flex; justify-content: center; width: 12px; height: 14px; margin: 2px 0 0; }
+th .sortarrow { align-items: center; }
+th.num .shown .sortarrow, th.num > button .sortarrow { margin-left: auto; }
 .tablewrap tbody th { position: static; white-space: normal; border-bottom: 1px solid var(--line); }
-.tablewrap .stage { position: sticky; left: 0; z-index: 1; background: var(--panel); min-width: 150px; max-width: 240px; padding-left: 10px; border-right: 1px solid var(--line); }
+.tablewrap .stage { position: sticky; left: 0; z-index: 1; background: var(--panel); min-width: 130px; max-width: 240px; padding-left: 10px; border-right: 1px solid var(--line); }
 .tablewrap thead .stage { z-index: 3; }
 .stage-name { display: block; font-weight: 600; font-size: 14px; }
 .api { display: block; font-weight: 400; }
 /* --head is set from the length of the names (stage-map.js). The record type columns have less side padding, to keep
    them narrow. A column is never narrower than the longest word in its names. .long-word is a run that may break
    anywhere (headPieces). */
-.tablewrap th.rt, .tablewrap td.cell { padding-left: 4px; padding-right: 4px; }
+.tablewrap th.rt, .tablewrap td.cell { padding-left: 3px; padding-right: 3px; }
 /* No width cap on a header cell: it would split a word wider than the cap (wide capitals, wider text spacing). So these
    headers hold their words twice. .size is unseen and sets the width the column asks for: at most the cap (172px inside
-   the padding here, 180px with it), never less than the longest word. .shown adds nothing to that width and wraps at
+   the padding here, 178px with it), never less than the longest word. .shown adds nothing to that width and wraps at
    whatever width the column gets. */
 .tablewrap .size { height: 0; overflow: hidden; visibility: hidden; min-width: min-content; }
 .tablewrap .shown { width: 0; min-width: 100%; }
@@ -53,12 +63,14 @@ th.rt .tag { display: block; font-size: 12px; font-weight: 500; color: var(--war
 .num { text-align: right; font-variant-numeric: tabular-nums; }
 th.count { min-width: 84px; }
 th.count .size { max-width: 88px; }
-/* The column is as wide as its longest line (a name of 80 characters fits), so each process takes one line. The width
-   sits on the inner box, which the table cannot squeeze; the table scrolls inside its own box. */
-.processes { min-width: 120px; }
+/* The column is as wide as its longest line, up to 640px, so a process usually takes one line (a very long one, such as
+   80 wide capitals, takes two). The width sits on the inner box, which the table cannot squeeze; the table scrolls
+   inside its own box. */
+.processes { min-width: 100px; }
 .tablewrap td.processes { font-size: 12px; }
 .processes > div { width: max-content; max-width: 640px; overflow-wrap: anywhere; }
-.look { min-width: 144px; max-width: 250px; }
+.process-inactive { color: var(--muted); }
+.look { min-width: 120px; max-width: 250px; }
 td.cell.yes { color: var(--good); font-weight: 600; }
 td.cell.no, td.cell.none, td.quiet { color: var(--muted); }
 .unread { color: var(--warn); font-style: italic; }

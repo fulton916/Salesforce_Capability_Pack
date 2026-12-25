@@ -8,7 +8,7 @@ import { el } from "../../shared/combo.js";
 import { showOrg as drawOrg, showDemoOrg } from "../../shared/org-line.js";
 import { startLiveReload } from "../../shared/livereload.js";
 import { issueUrl, FEEDBACK_TOOLS, versionText } from "../../shared/feedback.js";
-import { NOT_CHECKED, OPEN_HEADER, analyze, csvName, csvText, downloadedWords, headPieces, headWidth, recordTypeWords, shownRows, uncheckedWords } from "./stage-map-logic.js";
+import { NOT_CHECKED, OPEN_HEADER, analyze, ariaSort, countWords, csvName, csvText, downloadedWords, emptyWords, headPieces, headWidth, nextSort, recordTypeWords, shownRows, sortTitle, uncheckedWords } from "./stage-map-logic.js";
 import { readStageMap } from "./stage-map-read.js";
 import { DEMO_CASES, demoFetch } from "./stage-map-demo.js";
 
@@ -22,8 +22,8 @@ const $ = (sel) => document.querySelector(sel);
 let manifestVersion = "";
 try { manifestVersion = chrome.runtime.getManifest().version; } catch { /* dev server */ }
 
-// Kept in memory for this page only.
-const state = { api: null, model: null };
+// Kept in memory for this page only. sort: null is Salesforce's order.
+const state = { api: null, model: null, sort: null };
 
 function showError(msg, raw) {
   const box = $("#error");
@@ -42,13 +42,43 @@ const setProgress = (t) => { $("#progress").textContent = t || ""; };
 const words = (text) => headPieces(text).flatMap((p, i) => [i ? el("wbr") : null, p.long ? el("span", { class: "long-word", text: p.text }) : p.text]).filter(Boolean);
 
 // A header's words twice: an unseen copy that gives the column its width, and the copy that is shown (stage-map.css).
-const headText = (make) => [el("div", { class: "size", "aria-hidden": "true" }, make()), el("div", { class: "shown" }, make())];
+const headText = (make, show = make) => [el("div", { class: "size", "aria-hidden": "true" }, make()), el("div", { class: "shown" }, show())];
+
+// The arrow has its own line under the words, so it adds nothing to a column's width. Not sorted: small up and down
+// triangles, so the heading looks sortable (as on the Compare page).
+function sortArrow(col) {
+  if (state.sort?.col !== col) return el("span", { class: "sortarrow neutral", "aria-hidden": "true" }, el("span", { text: "▲" }), el("span", { text: "▼" }));
+  return el("span", { class: "sortarrow", "aria-hidden": "true", text: ariaSort(state.model, col, state.sort) === "ascending" ? "▲" : "▼" });
+}
+
+const headButton = (col) => $("#table").querySelector(`button.sorthead[data-col="${CSS.escape(col)}"]`);
+
+function sortButton(col, content) {
+  return el("button", {
+    type: "button", class: "sorthead", "data-col": col, title: sortTitle(state.model, col, state.sort),
+    onclick: () => {
+      state.sort = nextSort(state.sort, col);
+      drawTable();
+      headButton(col)?.focus({ preventScroll: true });
+    },
+  }, content, sortArrow(col));
+}
+
+// A sortable column heading. `attrs` as for el(). `twice` is for the headings that hold their words twice: the unseen
+// copy gets the arrow's room but no second button.
+function sortHead(col, attrs, content, twice = false) {
+  const th = el("th", { scope: "col", "aria-sort": ariaSort(state.model, col, state.sort), ...attrs });
+  th.append(...[twice
+    ? headText(() => [content(), sortArrow(col)].flat(), () => sortButton(col, content()))
+    : sortButton(col, content())].flat());
+  return th;
+}
 
 function recordTypeHead(c) {
-  const th = el("th", { scope: "col", class: "rt" }, headText(() => [
+  const th = sortHead(`rt:${c.id}`, { class: "rt" }, () => [
     el("span", { class: "rt-name" }, words(c.name)),
     el("span", { class: "sub" }, words(`Process: ${c.processName}`)),
-    c.inactive ? el("span", { class: "tag", text: "Inactive record type" }) : null]));
+    c.inactive ? el("span", { class: "tag", text: "Inactive record type" }) : null].filter(Boolean), true);
   th.style.setProperty("--head", `${headWidth(c)}px`); // stage-map.css holds it between 76px and 180px
   return th;
 }
@@ -59,8 +89,10 @@ function needsLook(row) {
     row.notChecked.length ? el("div", { class: "unread", text: `Not checked: ${row.notChecked.join("; ")}` }) : null);
 }
 
-// One sales process per line, in a column as wide as the longest of them, so a row stays low.
-const processCell = (row, cls) => el("td", { class: `processes ${cls}` }, el("div", {}, row.processLines.map((t) => el("div", { text: t }))));
+// One sales process per line, "(inactive)" on its own line under the name, in a column as wide as the longest line.
+const processCell = (row, cls) => el("td", { class: `processes ${cls}` }, el("div", {}, row.processLines.map((l) => el("div", {},
+  el("div", { text: l.name }),
+  l.inactive ? el("div", { class: "process-inactive", text: "(inactive)" }) : null))));
 
 function stageRow(model, row) {
   const unread = (text) => (text === NOT_CHECKED ? "unread" : "");
@@ -78,30 +110,41 @@ function stageRow(model, row) {
     el("td", { class: `num ${unread(row.open)}`, text: row.open }));
 }
 
+const searchText = () => $("#search").value;
+
 function drawTable() {
+  clearTimeout(searchTimer);
   const model = state.model;
   const only = $("#onlyFlagged").checked;
-  const rows = shownRows(model, only);
+  const search = searchText();
+  const rows = shownRows(model, only, search, state.sort);
+  const box = $("#table");
+  const { scrollLeft, scrollTop } = box;
   $("#downloaded").textContent = "";
-  const unchecked = uncheckedWords(model, only);
+  $("#count").textContent = countWords(model, rows.length, search);
+  $("#clearSearch").hidden = !search;
+  $("#resetSort").hidden = !state.sort;
+  const unchecked = uncheckedWords(model, only, search);
   $("#uncheckedNote").textContent = unchecked;
   $("#uncheckedNote").hidden = !unchecked;
   if (!rows.length) {
-    const text = model.failed.length ? "No problem was found in what could be read, but not everything could be checked." : "No stage needs a look.";
-    $("#table").replaceChildren(el("p", { class: "empty small", text }));
+    box.replaceChildren(el("p", { class: "empty small", text: emptyWords(model, only, search) }));
     return;
   }
+  const plain = (col, text, cls = "") => sortHead(col, { class: cls }, () => text);
   const head = el("tr", {},
-    el("th", { scope: "col", class: "stage", text: "Stage" }),
-    el("th", { scope: "col", class: "look", text: "Needs a look" }),
-    el("th", { scope: "col", text: "Open / won / lost" }),
-    el("th", { scope: "col", text: "Active" }),
-    el("th", { scope: "col", class: "num", text: "Probability" }),
-    el("th", { scope: "col", text: "Forecast category" }),
+    plain("stage", "Stage", "stage"),
+    plain("look", "Needs a look", "look"),
+    plain("type", "Type"),
+    plain("active", "Active"),
+    plain("probability", "Probability", "num"),
+    plain("category", "Forecast category"),
     model.recordTypesUnread ? el("th", { scope: "col", text: "Record types" }) : model.columns.map(recordTypeHead),
-    el("th", { scope: "col", class: "processes", text: "Sales processes" }),
-    el("th", { scope: "col", class: "num count" }, headText(() => OPEN_HEADER)));
-  $("#table").replaceChildren(el("table", {}, el("thead", {}, head), el("tbody", {}, rows.map((r) => stageRow(model, r)))));
+    plain("processes", "Sales processes", "processes"),
+    sortHead("open", { class: "num count" }, () => OPEN_HEADER, true));
+  box.replaceChildren(el("table", {}, el("thead", {}, head), el("tbody", {}, rows.map((r) => stageRow(model, r)))));
+  box.scrollLeft = scrollLeft;
+  box.scrollTop = scrollTop;
 }
 
 function draw(model) {
@@ -127,16 +170,35 @@ function draw(model) {
 
 $("#onlyFlagged").addEventListener("change", () => { if (state.model) drawTable(); });
 
+let searchTimer = 0;
+$("#search").addEventListener("input", () => {
+  clearTimeout(searchTimer);
+  $("#clearSearch").hidden = !searchText();
+  searchTimer = setTimeout(() => { if (state.model) drawTable(); }, 120);
+});
+$("#clearSearch").addEventListener("click", () => {
+  $("#search").value = "";
+  drawTable();
+  $("#search").focus();
+});
+$("#resetSort").addEventListener("click", () => {
+  const { col } = state.sort;
+  state.sort = null;
+  drawTable(); // hides this button, so the focus goes to the heading that was sorted
+  (headButton(col) || $("#search")).focus({ preventScroll: true });
+});
+
 $("#csv").addEventListener("click", () => {
   if (!state.model) return;
-  const options = { onlyFlagged: $("#onlyFlagged").checked };
+  drawTable(); // a search typed a moment ago is on screen before it is in the file
+  const options = { onlyFlagged: $("#onlyFlagged").checked, search: searchText(), sort: state.sort };
   const url = URL.createObjectURL(new Blob([csvText(state.model, options)], { type: "text/csv;charset=utf-8" }));
   const a = el("a", { href: url, download: csvName(state.model, new Date(), options) });
   document.body.append(a);
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
-  $("#downloaded").textContent = downloadedWords(state.model, options.onlyFlagged);
+  $("#downloaded").textContent = downloadedWords(state.model, options.onlyFlagged, options.search);
 });
 
 // ---------- connecting ----------
