@@ -934,14 +934,18 @@ It lists:
 
 What to know:
 - Quotas are checked only if you have **View All Forecasts**. Without it Salesforce leaves quotas out without saying so (Manage Quotas is not enough), so the page says "not checked" instead of calling them missing.
+- Long lists: the search box filters every check as you type, by name, username, role or territory, what is wrong or what to fix (every word you type has to match). Each check shows its first 100 rows, with buttons to show 100 more or all. The search box and the column headings stay at the top while you scroll. **Download CSV** always has every gap, whatever the search shows.
+- How to fix is said once above each table; each row says in a few words what to do.
+- Territories that share a name are shown with where they sit, as "Parent > Child > Name".
+- If someone moves to another role, or is taken out of a territory, Salesforce clears them as its forecast manager, so it then shows as having no manager (by the rules above).
 - A check that could not run is named on the page and never shown as an all-clear. "Nothing to fix" appears only when every check ran. If your org simply does not use one kind of forecast (role-based or territory), it can still say "Nothing to fix", followed by which kind was not checked.
 - If no active user is allowed to forecast, the page says so and where to turn it on.
 - Each fix can be done as worded: when there is nobody to choose as forecast manager, it says to add or enable someone first.
 - The page links to Forecasts Hierarchy, Forecasts Quotas, Territory Models, the user's Setup page and, when forecasting is off, Forecasts Settings.
 - If forecasting is turned off, the page says so and where to turn it on.
-- Not checked: quota amounts, product family and forecast group quotas, other periods, delegated forecast managers and adjustments, whether each forecast manager is still in that role or territory, and people who own opportunities but are not allowed to forecast. The page lists the rest under **What is checked**.
+- Not checked: quota amounts, product family and forecast group quotas, other periods, delegated forecast managers and adjustments, and people who own opportunities but are not allowed to forecast. The page lists the rest under **What is checked**.
 
-Try it: `python dev/dev_server.py --no-org`, then open <http://127.0.0.1:8780/tools/forecast-check/forecast-check.html?demo=1> (made-up data; "Things to try in this demo" also shows forecasting turned off, no View All Forecasts, a failed read and no territory forecasts).
+Try it: `python dev/dev_server.py --no-org`, then open <http://127.0.0.1:8780/tools/forecast-check/forecast-check.html?demo=1> (made-up data; "Things to try in this demo" also shows forecasting turned off, no View All Forecasts, a failed read, no territory forecasts and a large company with about 3,000 gaps).
 
 ## What happens if I merge these accounts?
 

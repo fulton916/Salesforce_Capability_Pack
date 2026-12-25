@@ -10,6 +10,9 @@
 // below). No territory has an inactive manager: Salesforce clears it. Look-alikes that must not be listed: Sales
 // Southwest (a forecaster and no manager, but nothing below it), Marketing, South and Unassigned (no forecasters in or
 // below them).
+//
+// The "large" case is a separate made-up company, built in code: about 3,000 people with no quota, several dozen roles,
+// territories that share a name under different parents, and some inactive users, so every check has findings.
 
 export const DEMO_CASES = [
   { id: "", text: "Sample company with every kind of gap." },
@@ -17,6 +20,7 @@ export const DEMO_CASES = [
   { id: "no-view-all", text: "You do not have View All Forecasts: quotas are not checked." },
   { id: "failed-read", text: "The roles cannot be read." },
   { id: "no-territory-type", text: "An org with no territory forecasts." },
+  { id: "large", text: "A large company: about 3,000 people with no quota." },
 ];
 
 const id = (prefix, n) => `${prefix}${String(n).padStart(12, "0")}AAA`;
@@ -54,7 +58,7 @@ const USERS = [
   user(10, "Noah Kim", 7),
 ];
 
-const territory = (n, Name, parent, manager) => ({ Id: id("0MI", n), Name, ParentTerritory2Id: parent ? id("0MI", parent) : null, ForecastUserId: manager ? id("005", manager) : null, Territory2ModelId: MODEL });
+const territory = (n, Name, parent, manager) => ({ Id: id("0MI", n), Name, DeveloperName: `${Name.replace(/ /g, "_")}_${n}`, ParentTerritory2Id: parent ? id("0MI", parent) : null, ForecastUserId: manager ? id("005", manager) : null, Territory2ModelId: MODEL });
 const TERRITORIES = [
   territory(1, "Global Accounts", 0, 1),
   territory(2, "Central", 1, 0),
@@ -69,6 +73,62 @@ const MEMBERS = [[1, 1], [2, 2], [3, 2], [5, 4], [4, 4]].map(([u, t]) => ({ User
 const quota = (u, type, t = 0) => ({ QuotaOwnerId: id("005", u), ForecastingTypeId: type, Territory2Id: t ? id("0MI", t) : null });
 // Missing on purpose: Tom (role and Central), Jamie (role), Priya (Central), Ingrid (Benelux).
 const QUOTAS = [quota(1, ROLE_TYPE), quota(2, ROLE_TYPE), quota(4, ROLE_TYPE), quota(5, ROLE_TYPE), quota(10, ROLE_TYPE), quota(1, TERR_TYPE, 1), quota(5, TERR_TYPE, 4)];
+
+const SAMPLE = { users: USERS, roles: ROLES, territories: TERRITORIES, members: MEMBERS, quotas: QUOTAS };
+
+const FIRST = "Ada Ben Cara Dev Elin Femi Gita Hugo Ines Jon Kaia Liam Mira Nils Oona Pavel Quinn Rosa Sami Tova Uma Vik Wren Xavi Yara Zane Anya Bruno Celia Dario Edda Felix Greta Hamid Ilse Juno Kofi Lena Matteo Noor Otto Pia Rafa Signe Teo Ursa Vera Wim Yusuf Zita Asha Boris Cleo Dmitri Elsa Farid Gala Henk Ivy Jarek".split(" ");
+const LAST = "Abara Brandt Castell Dorsey Eklund Faraday Galindo Hollis Ibarra Jansen Keller Lindqvist Moreau Novak Okafor Pereira Quist Romano Sato Tamm Ueda Varga Weiss Xiong Yilmaz Zeller Ahlberg Bellamy Corwin Duarte Ennis Foss Grady Haugen Ionescu Juarez Kovac Lowry Mbeki Nyberg Ortega Pruitt Rahman Soler Thorne Ulrich Vance Whitlock Yates Zapata Amato Boone".split(" ");
+const REGIONS = ["North", "South", "East", "West", "Central", "Pacific", "Atlantic", "Alpine"];
+const TEAMS = ["Enterprise", "Commercial", "Public Sector", "Startups", "Renewals", "Partners"];
+
+/** The large company: a head of sales, 8 regions, 6 teams in each, and about 3,200 people in the teams. */
+function largeCompany() {
+  const users = [];
+  const person = (roleNumber, active = true) => {
+    const n = users.length;
+    users.push(user(n + 1, `${FIRST[n % FIRST.length]} ${LAST[Math.floor(n / FIRST.length) % LAST.length]}`, roleNumber, active));
+    return n + 1;
+  };
+  const head = person(1);
+  const roles = [];
+  const teamRoles = [];
+  let number = 1;
+  REGIONS.forEach((region, r) => {
+    const regionRole = ++number;
+    const leader = person(regionRole, r !== 5); // one region's manager has left
+    // two regions have no forecast manager
+    roles.push(role(regionRole, `${region} Sales`, 1, r === 2 || r === 6 ? 0 : leader));
+    TEAMS.forEach((team, t) => {
+      const teamRole = ++number;
+      teamRoles.push(teamRole);
+      // one team in each of the first three regions has a manager who left, on a role with nothing below it
+      const manager = t === 0 && r < 3 ? person(teamRole, false) : 0;
+      roles.push(role(teamRole, `${region} ${team}`, regionRole, manager));
+    });
+  });
+  roles.unshift(role(1, "Head of Sales", 0, head));
+  for (let n = 0; n < 3100; n++) person(n % 97 === 0 ? 0 : teamRoles[n % teamRoles.length], n % 61 !== 0);
+
+  // territories: the same team names under every region
+  const territories = [territory(1, "Worldwide", 0, head)];
+  const teamTerritories = [];
+  let next = 1;
+  REGIONS.forEach((region, r) => {
+    const regionTerritory = ++next;
+    territories.push(territory(regionTerritory, `${region} Region`, 1, r % 3 === 0 ? 0 : head));
+    for (const team of TEAMS.slice(0, 3)) {
+      territories.push(territory(++next, team, regionTerritory, 0));
+      teamTerritories.push(next);
+    }
+  });
+  const members = [];
+  const quotas = [];
+  users.forEach((u, n) => {
+    if (n % 5 === 0) members.push({ UserId: u.Id, Territory2Id: id("0MI", teamTerritories[n % teamTerritories.length]) });
+    if (n % 40 === 7) quotas.push({ QuotaOwnerId: u.Id, ForecastingTypeId: ROLE_TYPE, Territory2Id: null });
+  });
+  return { users, roles, territories, members, quotas };
+}
 
 const pad = (n) => String(n).padStart(2, "0");
 /** The calendar month `now` is in, so the demo's "current period" is always right. */
@@ -85,6 +145,7 @@ const refused = (errorCode, message) => answer(400, [{ errorCode, message }]);
 /** A stand-in for `fetch` for one of DEMO_CASES. */
 export function demoFetch(caseId = "", now = new Date()) {
   const noTerritory = caseId === "no-territory-type";
+  const { users, roles, territories, members, quotas } = caseId === "large" ? largeCompany() : SAMPLE;
   return async (address) => {
     const url = new URL(address, "https://demo.invalid");
     if (url.pathname.endsWith("/services/data/")) return answer(200, [{ version: "67.0" }]);
@@ -96,12 +157,12 @@ export function demoFetch(caseId = "", now = new Date()) {
     if (/FROM ForecastingSettings/.test(soql)) return rows([{ IsForecastsEnabled: true, Metadata: { globalForecastRangeSettings: { periodType: "Month" }, globalQuotasSettings: { showQuotas: true } } }]);
     if (/FROM UserPermissionAccess/.test(soql)) return rows([{ PermissionsViewAllForecasts: caseId !== "no-view-all" }]);
     if (/FROM Period/.test(soql)) return rows([month(now)]);
-    if (/FROM ForecastingQuota/.test(soql)) return rows(noTerritory ? QUOTAS.filter((q) => !q.Territory2Id) : QUOTAS);
-    if (/FROM UserRole/.test(soql)) return caseId === "failed-read" ? refused("INSUFFICIENT_ACCESS", "Made-up refusal: the demo cannot read the roles.") : rows(ROLES);
-    if (/FROM UserTerritory2Association/.test(soql)) return rows(MEMBERS);
-    if (/FROM Territory2 /.test(soql)) return rows(TERRITORIES);
-    if (/FROM User WHERE ForecastEnabled/.test(soql)) return rows(USERS);
-    if (/FROM User WHERE Id IN/.test(soql)) return rows(USERS.filter((u) => soql.includes(u.Id)));
+    if (/FROM ForecastingQuota/.test(soql)) return rows(noTerritory ? quotas.filter((q) => !q.Territory2Id) : quotas);
+    if (/FROM UserRole/.test(soql)) return caseId === "failed-read" ? refused("INSUFFICIENT_ACCESS", "Made-up refusal: the demo cannot read the roles.") : rows(roles);
+    if (/FROM UserTerritory2Association/.test(soql)) return rows(members);
+    if (/FROM Territory2 /.test(soql)) return rows(territories);
+    if (/FROM User WHERE ForecastEnabled/.test(soql)) return rows(users);
+    if (/FROM User WHERE Id IN/.test(soql)) return rows(users.filter((u) => soql.includes(u.Id)));
     return answer(404, [{ errorCode: "NOT_FOUND", message: "The demo does not have this." }]);
   };
 }
