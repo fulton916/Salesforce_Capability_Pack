@@ -100,9 +100,10 @@ The switch `allowChanges` (Settings, off, read by `readAllowChanges`, watched by
 4. Never insert org data with `innerHTML`; use the `el()` helper.
 5. If you change the snapshot shape, bump `SNAPSHOT_SCHEMA`, keep `validateSnapshot` in step, and
    regenerate the samples: `python tests/make_samples.py`.
-6. While you work, run only the tool's test files: `node tests/run_tests.mjs <word>` runs the files in
-   `TEST_FILES` whose name contains the word (for example `eac`). The full run, `node tests/run_tests.mjs`,
-   must end "All N checks passed." CI runs it on every pull request.
+6. Locally, run only the tool's test files: `node tests/run_tests.mjs <word>` runs the files in
+   `TEST_FILES` whose name contains the word (for example `eac`). CI runs the full suite
+   (`node tests/run_tests.mjs`, which must end "All N checks passed.") on every pull request; do not
+   run it locally.
 7. To see the page: `python dev/dev_server.py --no-org`, open
    `http://127.0.0.1:8780/tools/compare-groups/compare-groups.html?demo=1`. Against a live org (read-only, only the org
    the user names): `python dev/dev_server.py --target-org <alias>`, open `?dev=1`. Pages

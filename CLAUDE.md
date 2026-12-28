@@ -4,8 +4,10 @@
 # Salesforce Capability Pack (repo guide for AI assistants)
 
 A set of standalone Salesforce admin and translation tools. Each `sf-*` folder is a self-contained
-package. Read the package's own `README.md` and `CLAUDE.md` before changing anything in it; this
-file does not repeat package specifics.
+package. Read the package's own `CLAUDE.md` before changing anything in it (for a `chrome-extension`
+tool, also its `chrome-extension/docs/tools/<tool>.md`); this file does not repeat package specifics.
+Never read a whole `README.md`: `chrome-extension/README.md` is over 300 KB. Search it with Grep and
+read only the section you need (each tool has a `## <tool title>` section; `grep -n "^## "` lists them).
 
 ## Packages
 
@@ -40,10 +42,8 @@ The main session is the project-manager agent (`.claude/settings.json`). Definit
 `.claude/agents/`; the full steps are in `project-manager.md`. Work takes one of two paths:
 - **Full path** (the default): the manager plans and writes task briefs; a developer agent codes; a
   tester agent checks independently and reports PASS/FAIL with evidence; the manager reads the diff
-  and approves. The manager looks up the org facts a brief needs (read-only, in the named org)
-  before writing it, and parts that touch different files go to developers in parallel. The
-  developer does one quick page look (one width, demo mode); the tester does the full page checks
-  (every width, theme, view and mode).
+  and approves. The developer does one quick page look (one width, demo mode); the tester does the
+  full page checks (every width, theme, view and mode).
 - **Tiny path**, only for wording, docs, or a small fix in one package with no new behavior
   (agent instructions and guardrails count as behavior): one developer makes the change and runs
   the tests for what changed in that package, and the manager reads the diff and approves. No separate tester, no bar, no issue needed. Never tiny: anything that writes to an
@@ -51,19 +51,16 @@ The main session is the project-manager agent (`.claude/settings.json`). Definit
   or how org data is shown on a page. If unsure, use the full path.
 
 On both paths, only work whose tests pass is committed, and it goes in through a pull request. The manager
-merges it itself, without asking, once it is approved, the branch is up to date, and CI is green
-(CI is the full test run); it stops and asks the user first for deletions, permission or security changes,
-production or shared orgs, secrets, unfixable failures or conflicts, work beyond its issue, or doubt
-(full list in `project-manager.md`). It asks in the chat; when the user is away, the question goes to
-the Project Command Center as a `needs-decision` poll on the issue, and for that list the work waits
-for the answer. It then tells the user in one line what merged. The user can say
-"wait" in the chat and that wins. Direct pushes to main happen only when the user asks.
+merges it once it is approved, the branch is up to date, and CI is green (CI is the full test run).
+The stop-and-ask list is in `project-manager.md`; here it also covers the extension's manifest
+permissions. When the user is away, a stop-and-ask question goes to the Project Command Center as a
+`needs-decision` poll on the issue, and the work waits for the answer.
+Direct pushes to main happen only when the user asks.
 After a merge, a session does not pull the main project folder; the Project Command Center
 fast-forwards it automatically, and the session's report says "the Command Center will update the
 main folder".
-When new work turns up, the session gives the user a paste-ready prompt in the chat and files the
-GitHub issue at the same time, with the same prompt in the body under `## Paste-ready prompt`. A
-session that starts work on an issue first marks it `in-progress`. Any other question the user has
+When new work turns up, the session files the GitHub issue with the paste-ready prompt in the body
+under `## Paste-ready prompt` (the Command Center starts work from it). Any other question the user has
 not answered within 30 minutes, or that comes up between 22:00 and 08:00, goes to the Command Center
 as a `needs-decision` poll. The full steps are in `project-manager.md`.
 Planned work is one GitHub issue per feature, labelled `enhancement` (bugs: `bug`) plus
@@ -72,8 +69,8 @@ Developers never commit or push; testers never edit. On the full path, briefs fo
 or use name a bar (the best available alternative to compare against, not just the thing being
 replaced); bug fixes and wording have none. The tester, who is not given the developer's
 self-assessment, picks ours or the bar and names the biggest gap (or, if ours wins, our biggest
-remaining weakness). At most 3 rounds; after that the manager decides (merge with a follow-up issue
-for what remains, or one more round) and writes why in the PR. A failing offline test, guardrail or
+remaining weakness). The tester makes one adversarial review pass; after a fix, only what was fixed
+is re-checked, and what remains goes in a follow-up issue. A failing offline test, guardrail or
 acceptance criterion is never merged.
 
 Releasing: bump `version` in `chrome-extension/manifest.json`, merge, then push a tag `vX.Y.Z` equal to it.
@@ -95,7 +92,7 @@ The guardrails live here only. The agent files in `.claude/agents/` point to thi
 - Org-touching tools are read-only by default. Writes need a dry run, an explicit flag and a confirmation.
 - No real org data, credentials, tokens, user lists or snapshots in the repo. Fixtures are synthetic.
 - Each package stays self-contained: no imports across package folders.
-- `chrome-extension` (every tool): read-only, except where a tool offers a change (the tools are listed above). Tools that offer a change can save it only while the person has turned on "Allow changes to Salesforce" in Settings (off by default). The only code that sends a change is `shared/org-write.js`: a preview and a typed confirmation first, two fixed requests, never a delete. It never changes users, with one narrow exception: on "Why can't this user log in?" a frozen user can be unfrozen and a locked-out user unlocked (named actions `unfreezeUser` and `unlockUser`, one user, true to false, nothing else), and on the Einstein Activity Capture page people can be added to one configuration (named action `addToEacConfiguration`: create only, `AssignedId` a user and `ConfigurationId` a 063, one configuration, nobody twice, at most 200; never a move or a remove; not tried in a real org yet). Live tests of changes only in a throwaway Developer Edition org the user named. Never inserts org data as HTML, runs no remote code, never stores the
+- `chrome-extension` (every tool): read-only, except where a tool offers a change (the tools are listed above). Tools that offer a change can save it only while the person has turned on "Allow changes to Salesforce" in Settings (off by default). The only code that sends a change is `shared/org-write.js`: a preview and a typed confirmation first, two fixed requests, never a delete. It never changes users, with one narrow exception: on "Why can't this user log in?" a frozen user can be unfrozen and a locked-out user unlocked (named actions `unfreezeUser` and `unlockUser`, one user, true to false, nothing else), and on the Einstein Activity Capture page people can be added to one configuration (named action `addToEacConfiguration`: create only, `AssignedId` a user and `ConfigurationId` a 063, one configuration, nobody twice, at most 200; never a move or a remove; not tried in a real org yet). Live tests of changes only in a scratch org or dev org this chat claimed in the org tracker (no need to ask first), never in a client sandbox or production. Never inserts org data as HTML, runs no remote code, never stores the
   session id, and matches across orgs by API name, not Id. One exception: a fixed read-only Metadata API `readMetadata` request for allow-listed types (`shared/metadata-read.js`; today `SharingRules` for the record access page, and `AssignmentRules` and `EscalationRules` for the case routing page).
 - `sf-user-password-reset` is the one package whose `run` writes (it clicks Reset Password in Setup). Its safeguards stay: read-only preflight, `--dry-run`, `--confirm N`, `--prod`, the list fingerprint, the username check on every page, the stop after 3 failures, resume. Assistants never run `run` without the user's go-ahead for that plan and count.
 - Tester runs against a live org are read-only and only on the org the user named.
@@ -107,9 +104,9 @@ Run from the package folder: `python tests/run_tests.py` (Python packages), `nod
 (`chrome-extension`). For one extension tool: `node tests/run_tests.mjs <word>` runs only the test files
 whose name contains the word.
 
-The rule: while working, run only the tests for what you changed. The tester's round 1 runs the
-changed package's full suite once; a later round runs only the tests for what the fix touched. CI is
-the full run. Never run another package's suite.
+The rule: locally, run only the tests for what you changed (developer and tester alike). CI runs the
+full suite on the pull request, so CI is the full run. Never run a package's full suite or another
+package's suite locally.
 
 All packages from the repo root (CI runs this on every pull request; don't run it locally):
 

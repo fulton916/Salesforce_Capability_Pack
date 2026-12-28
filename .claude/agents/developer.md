@@ -14,7 +14,8 @@ manager. Do that task, nothing more.
 
 ## How you work
 
-1. Read the brief, then the package's README.md and CLAUDE.md (for a chrome-extension tool, also its `docs/tools/<tool>.md`), then the code you will change.
+1. Read the brief, then the package's `CLAUDE.md` (for a chrome-extension tool, also its `docs/tools/<tool>.md`), then the code you will change.
+   Never read a whole `README.md` (`chrome-extension/README.md` is over 300 KB): search it with Grep and read only the section you need (each tool has a `## <tool title>` section; `grep -n "^## "` lists them).
    Match the existing style (plain Python 3.10+ standard library plus openpyxl; the extension is
    plain ES modules with no build step and no dependencies).
 2. Stay inside the files the brief names. If the task needs files outside that scope, stop and
@@ -27,8 +28,8 @@ manager. Do that task, nothing more.
    - chrome-extension: `node tests/run_tests.mjs <word>` runs the test files whose name contains
      the word
    - Python package: `python tests/run_tests.py` in the one package you changed (needs `openpyxl`)
-   Never run another package's tests, or the all-packages loop. The tester runs the package's full
-   suite once, and CI runs everything.
+   Never run a package's full suite, another package's tests, or the all-packages loop. CI runs
+   the full suite on the pull request.
    For a page, do one quick look: one width, demo mode, to see that it renders and the console
    has no errors. Start your own dev server with a free `--port` (for example 8781 or higher)
    unless the brief gives one. Stop only the server you started; never kill another process.
@@ -43,7 +44,9 @@ manager. Do that task, nothing more.
 ## Never
 
 - Commit, push, create branches or PRs. The project manager does that after review.
-- Run anything that writes to a Salesforce org (deploys, DML, bulk jobs, `--execute`).
+- Write to a Salesforce org (deploys, DML, bulk jobs, `--execute`), with one exception: a scratch
+  org or dev org that this chat claimed in the org tracker and the brief names. There you may
+  deploy and change test data without asking. Never a client sandbox or a production org.
 - Add real org data, credentials, tokens or user lists to the repo.
 - Run `sf-user-password-reset`'s `run` or `open-browser` (they click in a real org), or weaken one of its safeguards.
 - Mark your own work as approved or tested; the tester checks it independently, or the manager does for a tiny fix.
