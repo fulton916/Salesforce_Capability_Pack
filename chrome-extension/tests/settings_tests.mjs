@@ -3,7 +3,7 @@
 
 // Offline tests for the Settings page and the tool list. Called from run_tests.mjs with its shared `test` function.
 import assert from "node:assert/strict";
-import { readFileSync, readdirSync, statSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
@@ -945,12 +945,11 @@ export async function run(test) {
   });
 
   // ---- every tool is named where people look for it (issue 130: no number to edit when a tool is added) ----
-  await test("tool list: every tool is named in both READMEs, the root CLAUDE.md, shared/feedback.js and both issue forms", () => {
+  await test("tool list: every tool is named in both READMEs, shared/feedback.js and both issue forms; the root CLAUDE.md points to the one list", () => {
     const repoFile = (...p) => readFileSync(path.join(here, "..", "..", ...p), "utf-8").replace(/\r\n/g, "\n");
     const places = {
       "README.md": repoFile("README.md"),
       "chrome-extension/README.md": read("README.md").replace(/\r\n/g, "\n"),
-      "CLAUDE.md": repoFile("CLAUDE.md"),
       "shared/feedback.js": read("shared/feedback.js"),
       ".github/ISSUE_TEMPLATE/bug.yml": repoFile(".github/ISSUE_TEMPLATE/bug.yml"),
       ".github/ISSUE_TEMPLATE/enhancement.yml": repoFile(".github/ISSUE_TEMPLATE/enhancement.yml"),
@@ -958,6 +957,10 @@ export async function run(test) {
     for (const t of TOOLS) {
       for (const [name, text] of Object.entries(places)) assert.ok(text.includes(t.title), `"${t.title}" is not named in ${name}`);
     }
+    // The rule files do not repeat the names (rules audit 2026-12-28): they point to the one list and to the "when to use" doc.
+    assert.ok(repoFile("CLAUDE.md").includes("chrome-extension/shared/tool-list.js") && repoFile("CLAUDE.md").includes("chrome-extension/docs/tools/when-to-use.md"), "the root CLAUDE.md points to the tool list");
+    assert.ok(read("CLAUDE.md").includes("shared/tool-list.js") && read("CLAUDE.md").includes("docs/tools/when-to-use.md"), "chrome-extension/CLAUDE.md points to the tool list");
+    assert.ok(existsSync(ext("docs", "tools", "when-to-use.md")), "docs/tools/when-to-use.md exists");
   });
 
   await test("docs: no tool count in the prose or package.json, and CLAUDE.md has the Adding a tool checklist", () => {

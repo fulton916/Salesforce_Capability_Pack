@@ -15,7 +15,7 @@ validation messages, layout sections, custom labels, apps, tabs, report types, q
 buttons) loaded into an org where existing translations must survive. Do not use it for object
 names (case forms / gender) or renamed standard field labels: not supported, they come out unplaced.
 
-Read `README.md` for the input format and the full step table before the first run.
+Before the first run, read two sections of `README.md`: "Input format" and "Full procedure" (find them with Grep; no need to read the whole file).
 
 ## Hard rules
 

@@ -95,6 +95,7 @@ The Chrome extension is read-only unless you turn on "Allow changes to Salesforc
 - Test data is made up. No real org data, credentials, tokens or user lists in the repo.
 - Offline tests: `python tests/run_tests.py` in a Python package (needs `openpyxl`), `node tests/run_tests.mjs` in `chrome-extension`. CI runs them all on every pull request.
 - The work is done with AI assistant roles (manager, developer, tester); see [CLAUDE.md](CLAUDE.md). Releases are built by `.github/workflows/release.yml`.
+- The bar-and-pick review loop in `.claude/agents/project-manager.md` is adapted from gauntlet-loop (github.com/robonuggets/gauntlet-loop).
 
 ## License
 

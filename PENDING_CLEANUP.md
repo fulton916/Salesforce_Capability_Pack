@@ -4,7 +4,7 @@
 # Pending cleanup (deferred edits)
 
 The shared list of edits that were put off on purpose, so they do not get forgotten. Every
-session reads this file before planning work (see [CLAUDE.md](CLAUDE.md)).
+session looks at "Open items" below before planning work (see [CLAUDE.md](CLAUDE.md)).
 
 Add an entry when a brief or task scope says to leave a file alone (for example because another
 session is working there) but your work needs a change in that file.

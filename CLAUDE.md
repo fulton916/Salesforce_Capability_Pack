@@ -24,7 +24,7 @@ Org administration:
 - `sf-territory-export`: CLI. Read-only Territory Management export to Excel.
 - `sf-user-access-teardown`: CLI. Query, and only with `--execute` plus confirmation, remove user access.
 - `sf-user-password-reset`: CLI. Send Salesforce's reset-password email to a list of users by clicking Reset Password in Setup (Playwright), with a read-only preflight, a dry run, `--confirm N`, `--prod` for production, and a check against the Setup Audit Trail.
-- `chrome-extension`: the pack's main toolkit (formerly `sf-psg-compare`). A Chrome extension (plain ES modules, no build step) with a "Salesforce Capability Pack" toolbar menu. What each tool does is in `chrome-extension/CLAUDE.md` and `chrome-extension/README.md`; this file only names them. Main tools: "Compare profiles, permission sets or groups", "What broke since yesterday?", "User access summary and comparison", "Einstein Activity Capture (email and calendar)", "Territory & role hierarchy", "Why is this account in this territory, or not?", "Why can a user see this record?", "Record Finder", "All fields of this record", "Edit a related list", "What happens if I change this account's owner?", "What happens if I merge these accounts?", "Where is it used?", "Field list for Excel", "Opportunity stage map", "Forecast setup check", "Page details for a ticket", "Why did this fail?", "Where does a user get this permission?", "Why can't this user see this field?", "Why can't this user log in?", "Who has this permission?", "What breaks if this person leaves?", "Will this email be delivered?", "Search the Setup Audit Trail", "Did everything reach production?" and "Why does this case have this owner?". Developer tools (off until the person turns on "Show developer tools in the menu"): "Run a query (SOQL)", "Import or update records", "What changed recently, with package.xml", "Check a flow for common problems" and "Compare one flow, class or rule between two orgs". All are read-only except "All fields of this record", "Edit a related list", "Import or update records", "Why can't this user log in?" and the Add list of "Einstein Activity Capture (email and calendar)", which can change something only while the switch for changes in Settings is on.
+- `chrome-extension`: the pack's main toolkit (formerly `sf-psg-compare`). A Chrome extension (plain ES modules, no build step) with a "Salesforce Capability Pack" toolbar menu. The one list of its tools (title and a one-line description each) is `chrome-extension/shared/tool-list.js`; which tool answers which question is in `chrome-extension/docs/tools/when-to-use.md`. This file does not repeat the names. Developer tools stay out of the menu until the person turns on "Show developer tools in the menu". All tools are read-only except "All fields of this record", "Edit a related list", "Import or update records", "Why can't this user log in?" and the Add list of "Einstein Activity Capture (email and calendar)", which can change something only while the switch for changes in Settings is on.
 
 CLI tools are Python 3.10+ scripts using the Salesforce CLI (`sf` v2); most need `openpyxl`
 (`pip install -r requirements.txt` in the package). Node is needed only for the extension's tests.
@@ -38,51 +38,23 @@ Every package has `README.md` (for people) and `CLAUDE.md` (for you). Beyond tha
 
 ## Workflow
 
-The main session is the project-manager agent (`.claude/settings.json`). Definitions are in
-`.claude/agents/`; the full steps are in `project-manager.md`. Work takes one of two paths:
-- **Full path** (the default): the manager plans and writes task briefs; a developer agent codes; a
-  tester agent checks independently and reports PASS/FAIL with evidence; the manager reads the diff
-  and approves. The developer does one quick page look (one width, demo mode); the tester does the
-  full page checks (every width, theme, view and mode).
-- **Tiny path**, only for wording, docs, or a small fix in one package with no new behavior
-  (agent instructions and guardrails count as behavior): one developer makes the change and runs
-  the tests for what changed in that package, and the manager reads the diff and approves. No separate tester, no bar, no issue needed. Never tiny: anything that writes to an
-  org, `sf-user-password-reset`, sign-in or session handling, manifest permissions, `shared/` files,
-  or how org data is shown on a page. If unsure, use the full path.
+The main session is the project-manager agent (`.claude/settings.json`). The workflow steps are in
+`.claude/agents/project-manager.md` and only there: the two paths (full and tiny), briefs, the bar,
+commits, pull requests, merging, when to stop and ask, new work and `needs-decision` polls. The
+developer and tester agents follow their own files in `.claude/agents/`.
 
-On both paths, only work whose tests pass is committed, and it goes in through a pull request. The manager
-merges it once it is approved, the branch is up to date, and CI is green (CI is the full test run).
-The stop-and-ask list is in `project-manager.md`; here it also covers the extension's manifest
-permissions. When the user is away, a stop-and-ask question goes to the Project Command Center as a
-`needs-decision` poll on the issue, and the work waits for the answer.
-Direct pushes to main happen only when the user asks.
-After a merge, a session does not pull the main project folder; the Project Command Center
-fast-forwards it automatically, and the session's report says "the Command Center will update the
-main folder".
-When new work turns up, the session files the GitHub issue with the paste-ready prompt in the body
-under `## Paste-ready prompt` (the Command Center starts work from it). Any other question the user has
-not answered within 30 minutes, or that comes up between 22:00 and 08:00, goes to the Command Center
-as a `needs-decision` poll. The full steps are in `project-manager.md`.
-Planned work is one GitHub issue per feature, labelled `enhancement` (bugs: `bug`) plus
-`group: <area>` for the part of the pack it touches, and its pull request closes it.
-Developers never commit or push; testers never edit. On the full path, briefs for anything people see
-or use name a bar (the best available alternative to compare against, not just the thing being
-replaced); bug fixes and wording have none. The tester, who is not given the developer's
-self-assessment, picks ours or the bar and names the biggest gap (or, if ours wins, our biggest
-remaining weakness). The tester makes one adversarial review pass; after a fix, only what was fixed
-is re-checked, and what remains goes in a follow-up issue. A failing offline test, guardrail or
-acceptance criterion is never merged.
+## Releasing
 
-Releasing: bump `version` in `chrome-extension/manifest.json`, merge, then push a tag `vX.Y.Z` equal to it.
+Bump `version` in `chrome-extension/manifest.json`, merge, then push a tag `vX.Y.Z` equal to it.
 `.github/workflows/release.yml` builds `salesforce-capability-pack-extension.zip` (extension files at the zip root,
 plus LICENSE; no `tests/` or `dev/`) and attaches it to that tag's release, and fails if tag and version differ.
-It never deletes old releases; that cleanup stays manual.
+The workflow never deletes old releases; cleaning those up follows the owner's `license-setup` skill.
 
 ## Deferred edits
 
 `PENDING_CLEANUP.md` lists edits that were put off because a session's scope kept it out of a file.
-- Read it before planning any work.
-- If an open item's blocker is gone, propose doing it (or do it, if it touches the same files).
+- Before planning, look at its "Open items" section. It is usually empty, and then there is nothing to do.
+- If an open item's blocker is gone and it touches files you are changing anyway, do it. If it touches other files, say so in your report.
 - If your own scope forbids a file you need to change, add an entry there. Do not just mention it in a chat report.
 
 ## Guardrails
@@ -95,7 +67,7 @@ The guardrails live here only. The agent files in `.claude/agents/` point to thi
 - `chrome-extension` (every tool): read-only, except where a tool offers a change (the tools are listed above). Tools that offer a change can save it only while the person has turned on "Allow changes to Salesforce" in Settings (off by default). The only code that sends a change is `shared/org-write.js`: a preview and a typed confirmation first, two fixed requests, never a delete. It never changes users, with one narrow exception: on "Why can't this user log in?" a frozen user can be unfrozen and a locked-out user unlocked (named actions `unfreezeUser` and `unlockUser`, one user, true to false, nothing else), and on the Einstein Activity Capture page people can be added to one configuration (named action `addToEacConfiguration`: create only, `AssignedId` a user and `ConfigurationId` a 063, one configuration, nobody twice, at most 200; never a move or a remove; not tried in a real org yet). Live tests of changes only in a scratch org or dev org this chat claimed in the org tracker (no need to ask first), never in a client sandbox or production. Never inserts org data as HTML, runs no remote code, never stores the
   session id, and matches across orgs by API name, not Id. One exception: a fixed read-only Metadata API `readMetadata` request for allow-listed types (`shared/metadata-read.js`; today `SharingRules` for the record access page, and `AssignmentRules` and `EscalationRules` for the case routing page).
 - `sf-user-password-reset` is the one package whose `run` writes (it clicks Reset Password in Setup). Its safeguards stay: read-only preflight, `--dry-run`, `--confirm N`, `--prod`, the list fingerprint, the username check on every page, the stop after 3 failures, resume. Assistants never run `run` without the user's go-ahead for that plan and count.
-- Tester runs against a live org are read-only and only on the org the user named.
+- Where an assistant may write to an org while testing: only test data and test setup in a scratch org or dev org this chat claimed in the org tracker (no need to ask first). This holds for the developer and the tester alike. Never a client sandbox or a production org. An assistant reads only from an org named in its brief or by the user. A package's own go-ahead rule for a real deploy or run still applies.
 - The changed package's tests pass before a commit; CI is green before merge.
 
 ## Tests
@@ -108,19 +80,11 @@ The rule: locally, run only the tests for what you changed (developer and tester
 full suite on the pull request, so CI is the full run. Never run a package's full suite or another
 package's suite locally.
 
-All packages from the repo root (CI runs this on every pull request; don't run it locally):
-
-```bash
-for d in sf-country-state-codes sf-safe-translation-push sf-territory-export \
-         sf-translation-defect-repair sf-translation-deploy-triage \
-         sf-translation-reconcile sf-translation-toolkit sf-user-access-teardown sf-user-password-reset; do
-  echo "== $d"; (cd "$d" && python tests/run_tests.py) || echo "FAILED: $d"
-done
-echo "== chrome-extension"; (cd chrome-extension && node tests/run_tests.mjs) || echo "FAILED: chrome-extension"
-```
-
-CI (`.github/workflows/tests.yml`) runs every package's offline tests on each pull request and on pushes to main:
-Python packages on Ubuntu with 3.10 and 3.12, plus Windows with 3.12 (UTF-8 mode off), all packages in each job; `chrome-extension` on Node 20. No org or secrets needed.
+All packages at once: CI (`.github/workflows/tests.yml`) runs every package's offline tests on each pull request and on pushes to main:
+Python packages on Ubuntu with 3.10 and 3.12, plus Windows with 3.12 (UTF-8 mode off), all packages in each job; `chrome-extension` on Node 20. No org or secrets needed. The loop over the packages is in that file; don't run it locally.
 
 Extension dev server: `python chrome-extension/dev/dev_server.py --no-org`, then
 `http://127.0.0.1:8780/tools/compare-groups/compare-groups.html?demo=1` (or `--target-org <alias>` with `?dev=1`).
+
+Extension pages are used in desktop Chrome only. A page check uses two window widths, about 1280px and
+about 1024px, in light and dark mode. Phone widths are not checked.

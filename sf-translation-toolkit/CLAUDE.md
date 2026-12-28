@@ -185,7 +185,7 @@ languages without an entry get no grammar rows. Confirm rules with a sandbox dry
 
 ## Changing the code
 
-- Keep scripts read-only toward the org. Only `sf project deploy start` typed by a person writes.
+- Keep scripts read-only toward the org. The only write is the `sf project deploy start` the user approved (step 18).
 - Keep exit-2 behaviour of the check scripts; callers rely on it.
 - Do not reintroduce the retired `.stf`-absence rule for layout ownership (`combine_translations.py`).
 - Run `python tests/run_tests.py` after any change; it must end with all checks passed. Tests are
