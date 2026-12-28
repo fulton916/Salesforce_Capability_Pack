@@ -17,10 +17,15 @@ Exits non-zero on the first failure.
 from __future__ import annotations
 
 import csv
+import runpy
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
+
+FAST_TEMP = Path(__file__).resolve().parents[2] / "dev" / "fast_temp.py"
+if FAST_TEMP.is_file():
+    runpy.run_path(str(FAST_TEMP))      # temp files on a fast drive
 
 HERE = Path(__file__).resolve().parent
 SCRIPTS = HERE.parent / "scripts"

@@ -6,12 +6,17 @@
     python tests/run_tests.py
 """
 import importlib.util
+import runpy
 import shutil
 import sys
 import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
+
+FAST_TEMP = Path(__file__).resolve().parents[2] / "dev" / "fast_temp.py"
+if FAST_TEMP.is_file():
+    runpy.run_path(str(FAST_TEMP))      # temp files on a fast drive
 
 HERE = Path(__file__).resolve().parent
 SCRIPT = HERE.parent / "scripts" / "export_country_state_codes.py"
