@@ -10,6 +10,7 @@ import { startLiveReload } from "../../shared/livereload.js";
 import { issueUrl, FEEDBACK_TOOLS, versionText } from "../../shared/feedback.js";
 import { NEVER_CHECKED, NOBODY_TO_CHECK, NO_ROLE, PAGE_ROWS, analyze, countWords, csvName, csvText, foldedMatches, linkUrl, linkWords, narrow, pickerRows, placeFilter, plural, scopeWords, searchWords } from "./forecast-check-logic.js";
 import { readForecastCheck } from "./forecast-check-read.js";
+import { makeBrowse } from "./forecast-check-browse.js";
 import { DEMO_CASES, demoFetch } from "./forecast-check-demo.js";
 
 const params = new URLSearchParams(location.search);
@@ -243,6 +244,20 @@ $("#place").addEventListener("input", () => {
   placeBox.set(null);
   pickPlace("");
 });
+// the same places as a tree, for who does not know a name
+const browse = makeBrowse({
+  button: $("#browse"),
+  panel: $("#browsePanel"),
+  note: $("#browseNote"),
+  box: $("#placeTree"),
+  picked: () => state.place,
+  onOpen: () => placeBox.close(),
+  onPick: (o) => {
+    placeBox.set(o);
+    pickPlace(o.id);
+  },
+});
+for (const what of ["click", "input"]) $("#place").addEventListener(what, () => browse.close()); // never the list and the tree together
 $("#below").addEventListener("change", () => {
   state.below = !!$("#below").checked;
   refine();
@@ -258,6 +273,7 @@ $("#clearSearch").addEventListener("click", () => {
   $("#search").value = "";
   placeBox.set(null);
   placeBox.close();
+  browse.close();
   state.query = "";
   state.place = "";
   refine();
@@ -270,6 +286,7 @@ function draw(model) {
   state.query = "";
   state.place = "";
   placeBox.set(null);
+  browse.reset(model.places.tree);
   const off = model.forecasting === "off";
   $("#hero").dataset.tone = model.headline.tone;
   $("#headline").textContent = model.headline.text;

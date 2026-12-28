@@ -58,9 +58,16 @@
         <label for="search">Search the gaps</label>
         <input type="search" id="search" placeholder="Name, username or what to fix" autocomplete="off" spellcheck="false">
         <label for="place">Role or territory</label>
-        <div class="combo">
-          <input type="text" id="place" class="psg-input" role="combobox" aria-expanded="false" aria-autocomplete="list" aria-controls="placeList" autocomplete="off" spellcheck="false" placeholder="All. Type to pick one">
-          <ul class="psg-list" id="placeList" role="listbox" hidden></ul>
+        <div class="place-pick">
+          <div class="combo">
+            <input type="text" id="place" class="psg-input" role="combobox" aria-expanded="false" aria-autocomplete="list" aria-controls="placeList" autocomplete="off" spellcheck="false" placeholder="All. Type or browse">
+            <ul class="psg-list" id="placeList" role="listbox" hidden></ul>
+          </div>
+          <button type="button" id="browse" aria-haspopup="tree" aria-expanded="false" aria-controls="placeTree">Browse</button>
+          <div class="browse" id="browsePanel" tabindex="-1" hidden>
+            <p class="browse-note" id="browseNote"></p>
+            <div class="tree" id="placeTree" role="tree" aria-label="Roles and territories with gaps" aria-describedby="browseNote"></div>
+          </div>
         </div>
         <label class="below off" id="belowLabel"><input type="checkbox" id="below" checked> Include below it</label>
       </div>

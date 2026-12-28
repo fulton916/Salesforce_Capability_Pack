@@ -33,12 +33,42 @@ details.how ul { margin: 4px 0; padding-left: 20px; }
 .bar-row { display: flex; gap: 12px; align-items: center; padding: 6px 0; }
 .searchbar label { font-weight: 600; white-space: nowrap; }
 .searchbar input[type="search"] { flex: 1 1 150px; min-width: 0; }
+.place-pick { position: relative; flex: 0 0 auto; display: flex; gap: 8px; }
 .searchbar .combo { flex: 0 0 300px; }
+@media (max-width: 1150px) { .searchbar .combo { flex-basis: 240px; } }
 .searchbar .below { font-weight: 400; font-size: 14px; }
 .searchbar .below.off { visibility: hidden; }
 /* the picker's list floats over the page, so the bar keeps its height */
 .searchbar .psg-list { position: absolute; top: 100%; right: 0; width: max(100%, 360px); max-height: min(360px, 60vh); z-index: 4; }
 .searchbar .psg-list .dev { font-family: inherit; overflow-wrap: anywhere; }
+/* "Browse": the same places as a tree, floating like the list. The look is the Territory & role hierarchy page's tree */
+.browse { position: absolute; top: calc(100% + 4px); right: 0; z-index: 4; width: 520px; max-height: 460px; display: flex; flex-direction: column; background: var(--panel); border: 1px solid var(--rule); border-radius: var(--radius); --step: 24px; }
+.browse.up { top: auto; bottom: calc(100% + 4px); }
+.browse-note { flex: none; margin: 0; padding: 8px 12px; font-size: 13px; color: var(--muted); border-bottom: 1px solid var(--line); }
+/* the indent of a level shrinks as the tree gets deeper (--deep), so nothing scrolls sideways */
+.browse .tree { flex: 1; min-height: 0; overflow: auto; padding: 4px 8px 8px; --indent: min(var(--step), calc(200px / max(1, var(--deep, 1) - 1))); }
+.browse .tree:empty { display: none; }
+.browse .group-label { padding: 8px 4px 4px; font-size: 13px; font-weight: 600; color: var(--muted); }
+.browse .place { display: flex; align-items: stretch; min-height: 32px; cursor: pointer; }
+.browse .place:hover { background: var(--raised); }
+.browse .place:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.browse .place .indent {
+  flex: none; width: calc((var(--d) - 1) * var(--indent));
+  background-image: repeating-linear-gradient(to right,
+    transparent 0, transparent calc(var(--indent) / 2 - .5px),
+    var(--line) calc(var(--indent) / 2 - .5px), var(--line) calc(var(--indent) / 2 + .5px),
+    transparent calc(var(--indent) / 2 + .5px), transparent var(--indent));
+}
+.browse .tree.flat .indent { background-image: none; }
+.browse .fold, .browse .spacer { flex: none; width: var(--step); }
+.browse .fold { display: flex; align-items: center; justify-content: center; min-height: 32px; color: var(--muted); font-size: 13px; line-height: 1; user-select: none; }
+.browse .fold:hover { color: var(--accent); }
+.browse .place .nm { flex: 1 1 0; min-width: 0; padding: 4px 8px 4px 4px; font-weight: 500; overflow-wrap: anywhere; }
+.browse .place .count { flex: none; padding: 6px 8px 4px; color: var(--muted); font: 13px var(--mono); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.browse .place[aria-selected="true"] { background: var(--raised); box-shadow: inset 4px 0 0 var(--accent); }
+.browse .place[aria-selected="true"] .nm { font-weight: 600; }
+.browse .place[aria-level="1"] .nm { font-weight: 600; }
+.browse .place.more .nm { color: var(--link); }
 .bar-status { display: flex; flex-wrap: wrap; gap: 0 16px; align-items: center; min-height: 34px; padding: 0 0 6px; font-size: 14px; color: var(--muted); }
 .bar-status button { padding: 1px 10px; color: var(--text); }
 .bar-counts { display: flex; flex-wrap: wrap; gap: 0 8px; }

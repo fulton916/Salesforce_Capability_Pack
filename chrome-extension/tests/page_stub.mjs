@@ -36,6 +36,9 @@ class El {
   }
   append(...k) { for (const c of k) { const n = c instanceof El || c instanceof TextNode ? c : new TextNode(c); n.parent = this; this.kids.push(n); } }
   replaceChildren(...k) { this.kids = []; this.append(...k); }
+  insertBefore(n, ref) { n.parent = this; const at = ref ? this.kids.indexOf(ref) : this.kids.length; assert.ok(at >= 0, "insertBefore: not a child"); this.kids.splice(at, 0, n); return n; }
+  removeChild(n) { const at = this.kids.indexOf(n); assert.ok(at >= 0, "removeChild: not a child"); this.kids.splice(at, 1); n.parent = null; return n; }
+  contains(n) { for (let at = n; at; at = at.parent) if (at === this) return true; return false; }
   get textContent() { return this.kids.map((k) => k.textContent).join(""); }
   set textContent(v) { this.kids = [new TextNode(v)]; }
   addEventListener(t, f) { (this.on[t] ||= []).push(f); }
