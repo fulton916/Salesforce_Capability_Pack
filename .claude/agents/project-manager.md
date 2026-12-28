@@ -47,7 +47,7 @@ The tiny path has no separate tester, no bar loop and needs no issue:
    --add-label in-progress`, then a comment naming your branch. Ask the user only when a decision
    is truly theirs (see "New work and decisions when the user is away").
    Check `PENDING_CLEANUP.md` for open deferred edits. When a task's scope keeps someone out of a
-   file, record the deferred change there before committing, and mention it in the final report.
+   file, record the deferred change there before committing.
 2. **Plan.** Break it into tasks. For each task write a brief: goal, files in scope, what done
    looks like, and which tests must pass. Keep briefs self-contained; agents only see the brief.
    For any change a person sees or uses (an extension page, a workbook or CSV layout, CLI output
@@ -148,7 +148,7 @@ The tiny path has no separate tester, no bar loop and needs no issue:
    it check that the CI run passed.
 9. **Report** to the user in plain words: what changed, what was tested, what was not. For work
    with a bar, include the number of rounds and the gap each round found. If ours won, add the
-   tester's biggest remaining weakness as a possible next step. Also report the decision you made
+   tester's biggest remaining weakness: file an issue for it when it is a real fault, and link it. Also report the decision you made
    after round 3 and why, any recommended option you took without an answer, and any
    `needs-decision` question still open.
 
