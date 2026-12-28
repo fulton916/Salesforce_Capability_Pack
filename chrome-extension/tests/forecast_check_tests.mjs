@@ -11,7 +11,7 @@ import path from "node:path";
 import { SfApi } from "../shared/sfconn.js";
 import { TOOLS } from "../shared/tool-list.js";
 import { FEEDBACK_TOOLS } from "../shared/feedback.js";
-import { analyze, countWords, csvName, csvRows, csvText, foldedMatches, linkUrl, linkWords, matchFindings, narrow, periodWords, pickerRows, placeFilter, scopeWords, searchWords, CELL_LIMIT, NO_ROLE, PAGE_ROWS, PICKER_ROWS, CSV_HEADER, NEVER_CHECKED } from "../tools/forecast-check/forecast-check-logic.js";
+import { analyze, countWords, csvName, csvRows, csvText, foldedMatches, linkUrl, linkWords, matchFindings, narrow, openAtFirst, panelRoom, periodWords, pickerRows, placeFilter, placeTree, revealPlace, scopeWords, searchWords, treeRows, CELL_LIMIT, NO_ROLE, PAGE_ROWS, PICKER_ROWS, CSV_HEADER, NEVER_CHECKED, OPEN_ROWS, TREE_ROWS } from "../tools/forecast-check/forecast-check-logic.js";
 import { readForecastCheck, quotaSoql, quotaSoqlNoTerritory, usersByIdSoql, ACCESS_SOQL, MEMBERS_SOQL, PERIOD_SOQL, ROLES_SOQL, SETTINGS_SOQL, TERRITORIES_SOQL, TYPES_SOQL, TYPES_SOQL_NO_TERRITORY, USERS_SOQL } from "../tools/forecast-check/forecast-check-read.js";
 import { DEMO_CASES, demoFetch } from "../tools/forecast-check/forecast-check-demo.js";
 import { wholePage, waitFor, walk } from "./page_stub.mjs";
@@ -1147,6 +1147,232 @@ export async function run(test) {
     for (const id of ["searchCount", "barCounts", "clearSearch"]) assert.ok(!first.includes(`id="${id}"`) && second.includes(`id="${id}"`), id);
     assert.match(first, /> Include below it</);
     assert.match(read("tools", "forecast-check", "forecast-check.css"), /\.below\.off \{ visibility: hidden; \}/);
+  });
+
+  // ---------- issue 361: browse the places as a tree ----------
+
+  /** Every row of the tree with everything open and no paging: [indent + id]. */
+  const allRows = (tree, open = new Set(tree.below.keys()), limits = new Map([...tree.below.keys()].map((k) => [k, Infinity]))) => tree.groups.flatMap((g) => treeRows(tree, g.key, open, limits));
+  const sketch = (rows) => rows.map((r) => `${"-".repeat(r.level - 1)}${r.more ? `more ${r.left}` : r.id}`);
+  /** Made-up listed places, in the order the tree gets them. */
+  const listed = (list) => list.map(([id, parent, gaps = 1, kind = "Role"]) => ({ id, parent, gaps, kind, own: id, main: id })).sort((a, b) => b.gaps - a.gaps);
+
+  await test("forecast check browse: only places with gaps, most gaps first then A to Z, roles and territories apart", async () => {
+    const roles = [role("top"), role("quiet", { ParentRoleId: "top", ForecastUserId: "u0" }), role("b", { ParentRoleId: "top" }), role("a", { ParentRoleId: "top" }), role("big", { ParentRoleId: "top" }), role("under", { ParentRoleId: "big" })];
+    const users = [user("u0", { UserRoleId: "quiet" }), user("u1", { UserRoleId: "a" }), user("u2", { UserRoleId: "b" }), user("u3", { UserRoleId: "under" }), user("u4", { UserRoleId: "under" }), user("alone")];
+    const model = await modelOf(org({ roles, users, quotas: [["u0", "r1", null]], territories: [terr("a1"), terr("sub", { ParentTerritory2Id: "a1" })], members: [["u1", "sub"]] }));
+    const { tree, options } = model.places;
+    assert.deepEqual(tree.groups.map((g) => g.label), ["", "Roles", "Territories"]);
+    assert.deepEqual(sketch(allRows(tree)), [NO_ROLE, "top", "-big", "--under", "-a", "-b", "a1", "-sub"]);
+    assert.deepEqual(allRows(tree).map((r) => r.id).sort(), options.map((o) => o.id).sort());
+    const big = allRows(tree).find((r) => r.id === "big");
+    assert.deepEqual([big.level, big.pos, big.size], [2, 1, 3]);
+    assert.ok(tree.byId.get("big").gaps > tree.byId.get("a").gaps);
+    // opens with the top level and what is directly below it
+    assert.deepEqual(sketch(allRows(tree, openAtFirst(tree))), [NO_ROLE, "top", "-big", "-a", "-b", "a1", "-sub"]);
+    // the box's own list, nothing typed: the same order; typed: as before
+    const flat = pickerRows(model.places, "").rows.map((o) => o.gaps);
+    assert.deepEqual(flat, [...flat].sort((p, q) => q - p));
+    assert.deepEqual(pickerRows(model.places, "role").rows.map((o) => o.id), [...options.filter((o) => o.kind === "Role").map((o) => o.id), NO_ROLE]);
+    assert.deepEqual((await demo("forecasting-off")).places.tree.groups, []);
+  });
+
+  await test("forecast check browse: parent loops, a parent of itself and a very deep chain", async () => {
+    const looped = await modelOf(org({ types: [rtype("r1")], roles: [role("x", { ParentRoleId: "y" }), role("y", { ParentRoleId: "x" }), role("under", { ParentRoleId: "y" }), role("self", { ParentRoleId: "self" })], users: [user("u1", { UserRoleId: "under" }), user("u2", { UserRoleId: "self" })], quotas: [] }));
+    assert.deepEqual(sketch(allRows(looped.places.tree)), ["x", "-y", "--under", "self"]);
+    // a circle of three with a tail, and nothing twice
+    const tree = placeTree(listed([["tail", "p", 1], ["p", "q", 3], ["q", "r", 3], ["r", "p", 3], ["fine", "", 2]]));
+    assert.deepEqual(sketch(allRows(tree)), ["p", "-r", "--q", "-tail", "fine"]);
+    assert.equal(tree.parent.get("p"), "");
+    const deep = placeTree(listed(Array.from({ length: 10000 }, (_, i) => [`n${i}`, i ? `n${i - 1}` : "", 10000 - i])));
+    const rows = allRows(deep);
+    assert.deepEqual([rows.length, rows.at(-1).id, rows.at(-1).level], [10000, "n9999", 10000]);
+    const open = new Set();
+    revealPlace(deep, "n9999", open, new Map());
+    assert.equal(open.size, 9999);
+  });
+
+  await test("forecast check browse: a long list is drawn 100 at a time, a picked place is opened up to, and 10,000 places stay quick", async () => {
+    const started = Date.now();
+    const wide = placeTree(listed([["top", "", 9], ...Array.from({ length: 10000 }, (_, i) => [`k${String(i).padStart(5, "0")}`, "top"])]));
+    const open = openAtFirst(wide);
+    const limits = new Map();
+    let rows = allRows(wide, open, limits);
+    assert.deepEqual([rows.length, rows.at(-1).more, rows.at(-1).left, rows.at(-1).level], [1 + TREE_ROWS + 1, "top", 9900, 2]);
+    revealPlace(wide, "k00250", open, limits);
+    rows = allRows(wide, open, limits);
+    assert.deepEqual([rows.length, rows.at(-1).left], [1 + 300 + 1, 9700]);
+    revealPlace(wide, "k00000", open, limits); // never fewer than were drawn
+    assert.equal(limits.get("top"), 300);
+    const square = placeTree(listed([["top", "", 9], ...Array.from({ length: 100 }, (_, r) => [[`g${r}`, "top", 5], ...Array.from({ length: 100 }, (_, i) => [`g${r}_${i}`, `g${r}`])]).flat()]));
+    assert.equal(allRows(square, openAtFirst(square), new Map()).length, 101);
+    const shut = new Set();
+    revealPlace(square, "g7_42", shut, new Map());
+    assert.deepEqual([...shut].sort(), ["g7", "top"]);
+    assert.equal(allRows(square, new Set(square.below.keys()), new Map()).length, 10101);
+    revealPlace(square, "gone", shut, new Map());
+    assert.ok(Date.now() - started < 3000, `the trees took ${Date.now() - started} ms`);
+  });
+
+  await test("forecast check browse: the top places open at first only while that draws at most OPEN_ROWS rows", () => {
+    const tops = (count, each) => placeTree(listed(Array.from({ length: count }, (_, t) => [[`t${t}`, ""], ...Array.from({ length: each }, (_, i) => [`t${t}_${i}`, `t${t}`])]).flat()));
+    const atFirst = (tree) => allRows(tree, openAtFirst(tree), new Map()).length;
+    assert.equal(OPEN_ROWS, 500);
+    assert.deepEqual([atFirst(tops(5, 99)), openAtFirst(tops(5, 99)).size], [500, 5]);
+    assert.deepEqual([atFirst(tops(5, 100)), openAtFirst(tops(5, 100)).size], [5, 0]);
+    // a long list counts only what is drawn of it: its first TREE_ROWS and the "more" row
+    assert.equal(atFirst(tops(1, 10000)), 1 + TREE_ROWS + 1);
+    assert.equal(atFirst(tops(100, 100)), 100);
+  });
+
+  await test("forecast check browse: the panel goes above the button only when below is tight and above is roomier", () => {
+    assert.deepEqual(panelRoom(100, 134, 800), { up: false, max: 460 });
+    assert.deepEqual(panelRoom(400, 434, 800), { up: false, max: 354 });
+    assert.deepEqual(panelRoom(600, 634, 800), { up: true, max: 460 });
+    assert.deepEqual(panelRoom(300, 334, 600), { up: true, max: 288 });
+    assert.deepEqual(panelRoom(100, 134, 400), { up: false, max: 254 }); // tight below, tighter above
+    assert.deepEqual(panelRoom(20, 54, 150), { up: false, max: 160 });
+  });
+
+  const treeItems = ($) => walk($("#placeTree")).filter((n) => n.getAttribute?.("role") === "treeitem");
+  const itemText = (li) => li.kids[2].textContent;
+  const treeItem = ($, name) => treeItems($).find((li) => itemText(li) === name);
+  const focused = ($) => treeItems($).filter((li) => li.getAttribute("tabindex") === "0").map(itemText);
+  const key = ($, k) => $("#browsePanel").fire("keydown", { key: k });
+
+  await test("forecast check page: browse opens the tree, folds, and picks by mouse", async () => {
+    const model = analyze(await readForecastCheck(api(demoFetch("large"))));
+    const region = model.places.options.find((o) => o.name === "North Sales");
+    await wholePage(page, "?demo=1&case=large", async ({ $ }) => {
+      await waitFor(() => $("#results").hidden === false, "for the results");
+      $("#browsePanel").hidden = true; // as in the HTML
+      $("#browsePanel").append($("#placeTree"));
+      $("#placeList").hidden = true;
+      let back = 0;
+      $("#browse").focus = () => { back++; };
+      // nothing here may move the page: no element is ever scrolled into view
+      const proto = Object.getPrototypeOf($("#browse"));
+      const scroll = proto.scrollIntoView;
+      proto.scrollIntoView = () => assert.fail("scrollIntoView");
+      $("#browse").getBoundingClientRect = () => ({ top: 600, bottom: 634 });
+      globalThis.innerHeight = 800;
+      $("#browse").click();
+      assert.deepEqual([$("#browsePanel").className, $("#browsePanel").getAttribute("style")], ["browse up", "max-height: 460px"]);
+      $("#browse").click();
+      delete $("#browse").getBoundingClientRect;
+      delete globalThis.innerHeight;
+      back = 0;
+      const isOpen = () => !$("#browsePanel").hidden;
+      // the list and the tree are never open together
+      $("#place").fire("input");
+      assert.equal($("#placeList").hidden, false);
+      $("#browse").click();
+      assert.deepEqual([isOpen(), $("#placeList").hidden, $("#browse").getAttribute("aria-expanded")], [true, true, "true"]);
+      $("#place").fire("click");
+      assert.deepEqual([isOpen(), $("#placeList").hidden, $("#browse").getAttribute("aria-expanded")], [false, false, "false"]);
+      $("#browse").click();
+      const expected = model.places.tree.groups.flatMap((g) => treeRows(model.places.tree, g.key, openAtFirst(model.places.tree), new Map()));
+      assert.deepEqual(treeItems($).map(itemText), expected.map((r) => model.places.tree.byId.get(r.id).main));
+      const row = treeItem($, "North Sales");
+      assert.equal(row.kids[3].textContent, `${region.gaps.toLocaleString("en-US")} gaps`);
+      // the fold button only folds; the pressed row stays the same element
+      const before = treeItems($).length;
+      const wasOpen = row.getAttribute("aria-expanded") === "true";
+      row.kids[1].fire("click");
+      assert.equal(row.getAttribute("aria-expanded"), String(!wasOpen));
+      assert.ok(isOpen() && treeItem($, "North Sales") === row);
+      assert.notEqual(treeItems($).length, before);
+      assert.equal($("#place").value, "");
+      // kept while closed
+      $("#browse").click();
+      assert.deepEqual([isOpen(), back], [false, 1]);
+      $("#browse").click();
+      assert.equal(treeItem($, "North Sales").getAttribute("aria-expanded"), String(!wasOpen));
+      treeItem($, "North Sales").fire("click");
+      assert.deepEqual([isOpen(), back, $("#place").value], [false, 2, "North Sales (role)"]);
+      assert.equal($("#searchCount").textContent, `Showing ${region.gaps.toLocaleString("en-US")} of ${model.total.toLocaleString("en-US")} gaps`);
+      // the picked place is marked and has the focus; picking it again only closes
+      $("#below").checked = false;
+      $("#below").fire("change");
+      const count = $("#searchCount").textContent;
+      $("#browse").click();
+      assert.deepEqual(treeItems($).filter((li) => li.getAttribute("aria-selected") === "true").map(itemText), ["North Sales"]);
+      assert.deepEqual(focused($), ["North Sales"]);
+      treeItem($, "North Sales").fire("click");
+      assert.deepEqual([isOpen(), $("#below").checked, $("#searchCount").textContent], [false, false, count]);
+      // Clear closes it and takes the mark away
+      $("#browse").click();
+      $("#clearSearch").click();
+      assert.deepEqual([isOpen(), $("#place").value], [false, ""]);
+      $("#browse").click();
+      assert.equal(treeItems($).some((li) => li.getAttribute("aria-selected") === "true"), false);
+      // the focus going elsewhere closes it; inside it, to the button or out of the window does not
+      for (const [to, stays] of [[treeItems($)[1], true], [$("#browse"), true], [null, true], [$("#search"), false]]) {
+        $("#browsePanel").fire("focusout", { relatedTarget: to });
+        assert.equal(isOpen(), stays);
+      }
+      // a place picked by typing deep in the tree is opened up to
+      $("#place").value = "Key Accounts";
+      $("#place").fire("input");
+      tags($("#placeList"), "LI")[0].fire("mousedown");
+      $("#browse").click();
+      assert.deepEqual(focused($), ["Key Accounts"]);
+      proto.scrollIntoView = scroll;
+    });
+  });
+
+  await test("forecast check page: browse with the keyboard, and a long list goes on from the first new row", async () => {
+    const saved = globalThis.fetch;
+    const organization = JSON.stringify({ totalSize: 1, done: true, records: [{ Id: "00D000000000001AAA", Name: "Sample" }] });
+    const n = (i) => String(i).padStart(3, "0");
+    const roles = [role("top"), role("west", { ParentRoleId: "top" }), ...Array.from({ length: 250 }, (_, i) => role(`k${n(i)}`, { ParentRoleId: "west" })), role("east", { ParentRoleId: "top" })];
+    const fake = org({ types: [rtype("r1")], roles, users: roles.slice(2).map((r) => user(`p${r.Id}`, { UserRoleId: r.Id })), quotas: [] });
+    globalThis.fetch = async (address, init) => (/FROM(\+|%20)Organization/.test(address) ? { ok: true, status: 200, text: async () => organization }
+      : fake(new URL(address, "https://example.invalid").href.replace(/^.*?\/sf\//, "https://example.invalid/"), init));
+    try {
+      await wholePage(page, "?dev=1", async ({ $ }) => {
+        await waitFor(() => $("#results").hidden === false, "for the results");
+        $("#browsePanel").hidden = true;
+        let back = 0;
+        $("#browse").focus = () => { back++; };
+        $("#browse").click();
+        assert.deepEqual(treeItems($).map(itemText), ["Role top", "Role west", "Role east"]);
+        assert.ok(!$("#placeTree").textContent.includes("Territories"));
+        const at = (k, name) => { key($, k); assert.deepEqual(focused($), [name], k); };
+        at("ArrowUp", "Role top");
+        at("ArrowRight", "Role west"); // open already: its first place
+        at("ArrowRight", "Role west"); // opens
+        assert.equal(treeItems($).length, 3 + TREE_ROWS + 1);
+        at("ArrowRight", "Role k000");
+        at("ArrowRight", "Role k000"); // nothing below it
+        at("ArrowLeft", "Role west");
+        at("End", "Role east");
+        at("ArrowDown", "Role east");
+        at("ArrowUp", "Show 100 more");
+        assert.equal(treeItem($, "Show 100 more").kids[3].textContent, "150 not shown");
+        at("ArrowLeft", "Role west");
+        at("End", "Role east");
+        at("ArrowUp", "Show 100 more");
+        at("Enter", "Role k100");
+        assert.equal($("#place").value, "");
+        treeItem($, "Show 50 more").fire("click");
+        assert.deepEqual(focused($), ["Role k200"]);
+        assert.equal(treeItems($).length, 3 + 250);
+        at("ArrowLeft", "Role west");
+        at("ArrowLeft", "Role west"); // folds
+        assert.equal(treeItems($).length, 3);
+        at("ArrowLeft", "Role top");
+        at("Home", "Role top");
+        key($, "Escape");
+        assert.deepEqual([$("#browsePanel").hidden, back, $("#place").value], [true, 1, ""]);
+        $("#browse").click();
+        at("ArrowDown", "Role west");
+        key($, " ");
+        assert.deepEqual([$("#browsePanel").hidden, back, $("#place").value], [true, 2, "Role west (role)"]);
+      });
+    } finally {
+      globalThis.fetch = saved;
+    }
   });
 
   await test("forecast check: registered next to the stage map, its files have the licence, and the page never inserts HTML", () => {

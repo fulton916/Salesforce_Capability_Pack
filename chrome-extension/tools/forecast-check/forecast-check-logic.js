@@ -475,9 +475,15 @@ function runChecks(facts, ctx) {
 export const NO_ROLE = "no-role";
 /** How many entries the picker draws at once (it says how many there are). */
 export const PICKER_ROWS = 50;
+/** How many places the browse tree draws below one parent at a time (then "Show 100 more"). */
+export const TREE_ROWS = 100;
+/** The tree opens its top places at first only when that draws at most this many rows in all. Above it none is opened:
+ *  100 top places with 100 below each would be 10,100 rows. */
+export const OPEN_ROWS = 500;
 
 /** Worked out once per model: every role and territory with a gap in it or below it (`gaps` counts a finding once, however
- *  many places below it touches), the people with no role, and who is directly below whom. A parent loop ends a walk. */
+ *  many places below it touches), the people with no role, who is directly below whom, the same places with the most gaps
+ *  first (`worst`) and the tree to browse them. A parent loop ends a walk. */
 function placeIndex(roles, territories, findings) {
   const nodes = new Map([...roles.map((n) => [n.id, { node: n, kind: "Role" }]), ...territories.map((n) => [n.id, { node: n, kind: "Territory" }])]);
   const children = new Map();
@@ -515,12 +521,107 @@ function placeIndex(roles, territories, findings) {
     const main = uses.get(sameParent(entry)) > 1 && node.apiName ? `${node.rawName} (${node.apiName})` : node.rawName;
     const under = uses.get(sameName(entry)) > 1 && parentName(node) ? `, under ${parentName(node)}` : "";
     const box = `${main}${under} (${kind.toLowerCase()})`;
-    return { id, name: node.name, own: node.rawName, main, box, kind, path, gaps: count, hasBelow: children.has(id), search: `${node.name}\n${main}\n${box}\n${path}`.toLowerCase() };
+    return { id, name: node.name, own: node.rawName, main, box, kind, path, gaps: count, hasBelow: children.has(id), parent: nodes.has(node.parentId) ? node.parentId : "", search: `${node.name}\n${main}\n${box}\n${path}`.toLowerCase() };
   }).sort((a, b) => a.own.localeCompare(b.own) || a.path.localeCompare(b.path) || a.kind.localeCompare(b.kind) || a.name.localeCompare(b.name));
   const noRole = findings.filter((f) => f.noRole).length;
   const nobody = "People with no role";
-  if (noRole) options.unshift({ id: NO_ROLE, name: nobody, own: nobody, main: nobody, box: nobody, kind: "", path: "", gaps: noRole, hasBelow: false, search: nobody.toLowerCase() });
-  return { options, children };
+  if (noRole) options.unshift({ id: NO_ROLE, name: nobody, own: nobody, main: nobody, box: nobody, kind: "", path: "", gaps: noRole, hasBelow: false, parent: "", search: nobody.toLowerCase() });
+  const worst = [...options].sort((a, b) => b.gaps - a.gaps); // stable: A to Z stays inside the same count
+  return { options, children, worst, tree: placeTree(worst) };
+}
+
+/** The listed places as a tree to browse. `worst` is every listed place, most gaps first, so every list in it is too.
+ *  Returns {byId, parent: id -> parent id ("" at the top), below: id -> ids directly below it, groups: [{key, label, kind}]};
+ *  a group's top places are `below.get(key)`. Places whose parents go round in a circle have no top: the first of the
+ *  circle then stands at the top, so each place is in the tree exactly once. */
+export function placeTree(worst) {
+  const byId = new Map(worst.map((o) => [o.id, o]));
+  const parent = new Map(worst.map((o) => [o.id, byId.has(o.parent) ? o.parent : ""]));
+  const below = new Map();
+  for (const o of worst) if (parent.get(o.id)) addTo(below, parent.get(o.id), o.id);
+  const reached = new Set();
+  const reach = (top) => {
+    const from = new Set([top]); // walked in the order things are added
+    for (const id of from) {
+      reached.add(id);
+      for (const c of below.get(id) || []) from.add(c);
+    }
+  };
+  for (const o of worst) if (!parent.get(o.id)) reach(o.id);
+  const order = new Map(worst.map((o, i) => [o.id, i]));
+  for (const o of worst) {
+    if (reached.has(o.id)) continue;
+    const walked = new Set();
+    let id = o.id;
+    for (; !walked.has(id); id = parent.get(id)) walked.add(id);
+    let top = id; // `id` is in the circle: go round it once for its first place
+    for (let p = parent.get(id); p !== id; p = parent.get(p)) if (order.get(p) < order.get(top)) top = p;
+    reach(top);
+    const above = parent.get(top);
+    const rest = below.get(above).filter((c) => c !== top);
+    if (rest.length) below.set(above, rest);
+    else below.delete(above);
+    parent.set(top, "");
+  }
+  const groups = [];
+  for (const [kind, label] of [["", ""], ["Role", "Roles"], ["Territory", "Territories"]]) {
+    const tops = worst.filter((o) => o.kind === kind && !parent.get(o.id)).map((o) => o.id);
+    if (!tops.length) continue;
+    below.set(`top:${kind}`, tops);
+    groups.push({ key: `top:${kind}`, label, kind });
+  }
+  return { byId, parent, below, groups };
+}
+
+/** The key of the list a place is in: its parent's id, or its group's key at the top. */
+const listKey = (tree, id) => tree.parent.get(id) || `top:${tree.byId.get(id).kind}`;
+
+/** What the tree has open at first: the top places, so what is directly below them shows, unless that is more than
+ *  OPEN_ROWS rows. */
+export function openAtFirst(tree) {
+  const open = new Set(tree.groups.flatMap((g) => tree.below.get(g.key)).filter((id) => tree.below.has(id)));
+  const rows = tree.groups.reduce((n, g) => n + treeRows(tree, g.key, open, new Map()).length, 0);
+  return rows > OPEN_ROWS ? new Set() : open;
+}
+
+/** Where the browse panel goes and how tall it may be, from the button's top and bottom and the window's height: below
+ *  the button, or above it when below is tight and above is roomier. Opening it must never move the page. */
+export function panelRoom(top, bottom, height) {
+  const below = height - bottom;
+  const up = below < 320 && top > below;
+  return { up, max: Math.max(160, Math.min(460, Math.floor(up ? top : below) - 12)) };
+}
+
+/** Open everything above `id` (`open`) and draw enough of each long list (`limits`) for it to show. */
+export function revealPlace(tree, id, open, limits) {
+  if (!tree.byId.has(id)) return;
+  for (let at = id; at; at = tree.parent.get(at)) {
+    if (at !== id) open.add(at);
+    const key = listKey(tree, at);
+    const needed = Math.ceil((tree.below.get(key).indexOf(at) + 1) / TREE_ROWS) * TREE_ROWS;
+    if (needed > (limits.get(key) || TREE_ROWS)) limits.set(key, needed);
+  }
+}
+
+/** One group's rows as they show now, top to bottom: places {key, id, level, pos, size}, and after the drawn part of a long
+ *  list a row {key, more: the list's key, left: how many are not drawn, level}. */
+export function treeRows(tree, groupKey, open, limits) {
+  const rows = [];
+  const lists = [{ key: groupKey, ids: tree.below.get(groupKey) || [], at: 0, level: 1 }]; // the lists we are inside of
+  while (lists.length) {
+    const list = lists.at(-1);
+    const { key, ids, level } = list;
+    const drawn = Math.min(limits.get(key) || TREE_ROWS, ids.length);
+    if (list.at >= drawn) {
+      if (drawn < ids.length) rows.push({ key: `more:${key}`, more: key, left: ids.length - drawn, level });
+      lists.pop();
+      continue;
+    }
+    const id = ids[list.at++];
+    rows.push({ key: id, id, level, pos: list.at, size: ids.length });
+    if (open.has(id) && tree.below.has(id)) lists.push({ key: id, ids: tree.below.get(id), at: 0, level: level + 1 });
+  }
+  return rows;
 }
 
 /** How well a place's own name fits what is typed, best first: it is the text, starts with it (or what the box shows once
@@ -534,11 +635,12 @@ function pickRank(option, words) {
 }
 
 /** What the picker lists for what is typed: every word, any order, against the name and the path. The best fits come
- *  first, by name within each rank, and only then is the list cut. */
+ *  first, by name within each rank, and only then is the list cut. With nothing typed: the most gaps first. */
 export function pickerRows(places, typed) {
   const words = searchWords(typed);
-  let all = places.options.filter((o) => words.every((w) => o.search.includes(w)));
+  let all = places.worst;
   if (words.length) {
+    all = places.options.filter((o) => words.every((w) => o.search.includes(w)));
     const rank = new Map(all.map((o) => [o, pickRank(o, words)]));
     all = all.sort((a, b) => rank.get(a) - rank.get(b)); // stable: the order by name stays inside a rank
   }
@@ -606,7 +708,7 @@ const RAW_LABELS = { types: "Forecast types", settings: "Forecast settings", use
 export function analyze(facts) {
   const model = {
     readAt: facts.readAt, apiVersion: facts.apiVersion || "", forecasting: facts.forecasting || "on",
-    checks: [], places: { options: [], children: new Map() }, total: 0, incomplete: false, nobody: false, period: null, types: null, failed: [], skipped: [], raws: [],
+    checks: [], places: placeIndex([], [], []), total: 0, incomplete: false, nobody: false, period: null, types: null, failed: [], skipped: [], raws: [],
     headline: { tone: "unsure", text: "" },
   };
   if (model.forecasting === "off") {
