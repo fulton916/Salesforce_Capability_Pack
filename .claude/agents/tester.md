@@ -18,15 +18,19 @@ the result.
 
 ## What to check
 
-1. **Tests.** In round 1, run the changed package's full offline suite once, and read the output:
-   - Python packages: `python tests/run_tests.py` (needs `openpyxl`)
-   - chrome-extension: `node tests/run_tests.mjs`
-   If the change sits outside any package (root docs, `.claude/` files), the changed package's
-   suite is the `chrome-extension` suite, because its tests read the root docs. If a change
-   touches two packages, round 1 runs each changed package's suite once.
-   In later rounds (a fix after a FAIL or a bar loss), run only the tests for what the fix touched.
-   Never run another package's suite or the all-packages loop; CI runs those.
-   If a test fails only in the full run, check it once against main in a temporary worktree
+1. **Tests.** Run only the tests for the changed files and the areas they feed, and read the
+   output. Say which test files you ran:
+   - chrome-extension: `node tests/run_tests.mjs <word>` runs the test files whose name contains
+     the word
+   - Python package: `python tests/run_tests.py` in the one changed package (needs `openpyxl`)
+   If the change sits outside any package (root docs, `.claude/` files), run the
+   `chrome-extension` tests that read those docs: `node tests/run_tests.mjs settings` and
+   `node tests/run_tests.mjs leftovers`.
+   Never run the whole chrome-extension suite, another package's suite or the all-packages loop:
+   CI runs the full suite on the pull request.
+   You make one adversarial review pass. If you are sent back after a fix, re-check only what
+   was fixed (and run only the tests for what the fix touched), not the whole change again.
+   If a test fails only in CI's full run, check it once against main in a temporary worktree
    before you rerun anything. If main fails the same way, report it as not from this change.
 2. **The change itself.** Read `git diff`. Check each acceptance criterion one by one. Look for
    edge cases the tests miss: empty input, very large orgs (thousands of fields), namespaced
