@@ -72,7 +72,7 @@ Exit code: 0 on success, 1 with `ERROR:` on a user-fixable problem.
 - Index: every query `OK`; Hierarchy row count equals `2_Territories` rows.
 - With `--root-territory`, the first Hierarchy row is that territory at level 0.
 - Reports print one summary line each; open the Summary/Overview tab to check counts.
-- Run `python tests/run_tests.py` after any code change (offline, 17 tests).
+- Run `python tests/run_tests.py` after any code change (offline).
 
 ## Known pitfalls
 

@@ -79,8 +79,8 @@ it. Not for: setting a specific password, SSO-only users, or a single user (use 
 ## Tests
 
 ```
-python tests/run_tests.py          # 25 tests; 8 browser tests need Playwright + Chromium, else skipped
-python tests/run_tests.py --unit   # 17 unit tests, no browser
+python tests/run_tests.py          # all tests; the browser tests need Playwright + Chromium, else skipped
+python tests/run_tests.py --unit   # unit tests only, no browser
 ```
 Run them after any change to the script.
 

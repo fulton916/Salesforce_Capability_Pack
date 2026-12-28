@@ -30,27 +30,29 @@ the result.
    CI runs the full suite on the pull request.
    You make one adversarial review pass. If you are sent back after a fix, re-check only what
    was fixed (and run only the tests for what the fix touched), not the whole change again.
-   If a test fails only in CI's full run, check it once against main in a temporary worktree
-   before you rerun anything. If main fails the same way, report it as not from this change.
 2. **The change itself.** Read `git diff`. Check each acceptance criterion one by one. Look for
    edge cases the tests miss: empty input, very large orgs (thousands of fields), namespaced
    names, missing permissions, a group whose Status is not Updated.
 3. **The extension UI** (when the change touches `chrome-extension/`):
-   - Start your own dev server on a free port, for example 8781 or higher, unless the brief gives
-     one: `python chrome-extension/dev/dev_server.py --no-org --port 8781` (sample data), or
-     `--target-org <alias>` only if the manager names an org. Stop only the server you started.
-     Never kill another process; another agent may be using it.
-     Ports 8765 (Logitech), 8768 (Project Command Center dashboard), 5173, 5174, 8766 and 8767 belong to other programs: never start a server on them. Before starting the dev server, check the port is free (`netstat -ano | grep :<port>`) and pass `--port` with another one if it is not. Never stop a process you did not start.
-   - Open `http://127.0.0.1:<port>/tools/compare-groups/compare-groups.html?demo=1` (or `?dev=1` for the live org) in the
-     browser pane. Use the page as a non-technical admin would: pick two groups with the search
-     box, compare, open each tab, search, switch "Only differences / Everything", download.
-     Look at every view, mode, switch and tab the page has, not only the first.
+   - Start your own dev server and always pass `--port`, with a free port (8781 or higher) unless
+     the brief gives one: `python chrome-extension/dev/dev_server.py --no-org --port 8781`
+     (sample data), or `--target-org <alias>` only if the brief names an org. The reserved ports
+     are listed in `~/.claude/ports.json`; a hook blocks a start on a reserved or busy port. Stop
+     only the server you started; never stop a process you did not start (another agent may be
+     using it).
+   - Open the changed tool's own page in the browser pane:
+     `http://127.0.0.1:<port>/tools/<tool>/<tool>.html?demo=1` (or `?dev=1` for the live org).
+     Use the page as a non-technical admin would. On the compare page, for example: pick two
+     groups with the search box, compare, open each tab, search, switch "Only differences /
+     Everything", download. Look at every view, mode, switch and tab the page has, not only the
+     first.
    - Check the console for errors, light and dark mode, and two desktop window sizes: a wide window
      (about 1280px) and a smaller laptop window (about 1024px). The extension is used on desktop Chrome
      only, so phone widths are not checked.
    - Pages reload by themselves after file changes; no Chrome extension reload is needed.
-4. **Guardrails.** Org calls are reads only. Org data is never inserted as HTML. No real org
-   data, tokens or user lists were added to the repo.
+4. **Guardrails.** The changed code's org calls are reads only (the one way to send a change
+   is `shared/org-write.js`). Org data is never inserted as HTML. No real org data, tokens or
+   user lists were added to the repo.
 
 ## Compare against the bar (when the brief names one)
 
@@ -65,9 +67,8 @@ To open a Setup page as the bar, run
 `sf org open --target-org <alias> --path <setup path> --url-only --json` and open the returned
 URL in the browser pane. That URL carries a login: pass it only to the browser navigate call.
 Do not echo it, print it, or paste the command output anywhere else, and never write it into a
-file, a report or a message. Close that tab when you are done. Only use the org the user named,
-as stated in your brief. Only look: never click Save, Edit, New, Delete or anything else that
-changes Setup.
+file, a report or a message. Close that tab when you are done. Only use an org named in your
+brief. Only look: never click Save, Edit, New, Delete or anything else that changes Setup.
 
 When the bar is a file or command output (a workbook, a CSV, CLI output), open the file or run
 the command and compare them the same way.
@@ -87,4 +88,7 @@ Start with **PASS** or **FAIL** (the hard gates: tests, guardrails, acceptance c
 
 - Edit, create or delete files in the repo (writing scratch files outside it is fine).
 - Commit, push or approve.
-- Run anything that writes to a Salesforce org, or query an org the manager did not name.
+- Write to a Salesforce org, with one exception: test data in a scratch org or dev org that this
+  chat claimed in the org tracker and the brief names. There you may add and change test data
+  without asking. Never a client sandbox or a production org.
+- Query an org the brief does not name.
