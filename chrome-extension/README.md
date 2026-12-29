@@ -1334,8 +1334,15 @@ different record, click "Use a different record" to show the box, then paste its
   "Salesforce: Manager of Territory Member" sits next to the route (and is in the copied text), so the two pages
   can be compared. Our wording stays as it is. Tags are shown only for reasons checked on that page
   ("Manager of Territory Member", "Manager of Group Member", "Manager of User", "Manager of Queue Member"); other routes have no tag.
-- When you explain the same record again on the page, who it is shared with is not read again. The results then say
-  so in one small line ("Who this record is shared with was read at 14:32 ... Read it again"); "Read it again" reads it afresh.
+- When you explain the same record again on the page, who it is shared with, and its sharing and restriction rules, are not
+  read again. The results then say so in one small line ("Not everything here was read just now. Who this record is shared
+  with, and the sharing and restriction rules, may date from 14:32, and the role and territory lists may be older.
+  Read it again"). "Read it again"
+  reads afresh everything the page had kept, roles and territories and the record itself included. Choosing a record reads
+  its facts and rules again.
+- The answer shown is for the record and users on screen. Choosing another record, or another user, or removing one, takes
+  the result away; while a user box holds typed text that is not the chosen user, the result is hidden and **Find out why**
+  says to choose from the list.
 - With two users, "Why the difference" lists, for each route the user with more access has, what the
   other user is missing and what would change it.
 - If the routes we found do not match Salesforce's answer (access but no route, or a route but no
@@ -1398,7 +1405,7 @@ the extension makes that is not a plain GET: it is a fixed SOAP `readMetadata` r
 when the record or its account has a sharing-rule row. It needs a permission an admin usually has ("Modify Metadata Through
 Metadata API Functions" or "Modify All Data", plus API access; not checked for every permission set). Without it the page
 works as before, shows "a sharing rule" and a note "Sharing rules for Account could not be read (...)". Rules are kept in page
-memory only. Seen live in a developer org (2026-12-14) and right: owner rules shared from a role, a role and its subordinates or a public
+memory only, with the record's facts. Seen live in a developer org (2026-12-14) and right: owner rules shared from a role, a role and its subordinates or a public
 group, to a role or group; criteria rules with not equal, less than, greater than and starts with, contains, and filters like
 "1 AND 2", "1 OR 2" and "1 AND (2 OR 3)"; a criteria rule shared to a territory and the territories below it; the role-above
 route for Cases; and a user without Metadata API rights, who gets the note and "a sharing rule". Cannot exist: the `includes`
@@ -1425,7 +1432,8 @@ territories under it), so an empty territory under a populated one still has man
 Hierarchy page); the record's territories against the user's territories, one route for each territory the user is
 in or above (Accounts); child records the
 user owns (Accounts); the org-wide default; the parent record; "View All" / "Modify All" on the
-object; "View All Data" / "Modify All Data".
+object; "View All Data" / "Modify All Data" (also on tasks and events). If the record's sharing table cannot be read (anything
+but Salesforce saying there is no such table), the page says manual shares, sharing rules and teams from it were not checked.
 
 A read that fails for a passing reason (the connection drops, or Salesforce answers 500, 502, 503, 504 or
 "server unavailable") is tried again up to twice, after 0.3 and 1 second. An expired session, a bad request, no
@@ -1545,10 +1553,10 @@ of child records. The groups a user is in are worked out upward, level by level,
 and a depth cap of 10, so loops cannot hang it.
 The reads that do not need each other run together (at most 6 requests at a time; the two users are read at
 the same time), and what does not change between two users is kept in the page's memory while the page is
-open: the roles and territories, and the record's own sharing, account sharing, group names and permission
-count. A second run of Find out why on the same record, with other users, reads only the user-specific parts. Choosing
-another record empties the record's part; reload the page to read everything again. Nothing is stored
-in the browser or on disk.
+open: the roles and territories, and the record's own sharing, account sharing, group names, permission
+count and its sharing, restriction and scoping rules. A second run of Find out why on the same record, with other users, reads
+only the user-specific parts. Choosing another record empties the record's part; "Read it again" reads everything afresh.
+Nothing is stored in the browser or on disk.
 
 User access summary and comparison reads `User`, `UserEmailCalendarSync`, `ActivityUsrConnectionStatus` (Einstein Activity Capture; see below), `PermissionSetAssignment`, `PermissionSetGroup`,
 `PermissionSetGroupComponent`, `PermissionSet`, `MutingPermissionSet`, `UserLicense`,

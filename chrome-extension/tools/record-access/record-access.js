@@ -41,15 +41,17 @@ const state = {
   api: null,
   demo: null, // demo mode: the sample facts
   ctx: null, // the record, its object and org-wide default
-  sides: { a: { user: null }, b: { user: null } },
+  sides: { a: { user: null, touched: false }, b: { user: null, touched: false } }, // touched: the person picked or removed a user
   cache: createReadCache(), // what was read for this page: roles and territories, and the facts of the record being explained (page memory only)
   result: null,
   keptAt: null, // when the record facts used by the shown result were first read, if they were kept from an earlier run
   busy: false,
   loading: false, // a record is being read
+  restoring: false, // the record and users named in the page address are still being put back
   rowOpen: false, // the person asked for the record box while a record is chosen
   noOrg: false,
-  run: 0,
+  run: 0, // the newest run of "Find out why"; an older one draws nothing
+  load: 0, // the newest record load; an older one is ignored
 };
 
 function showError(msg, raw) {
@@ -96,8 +98,7 @@ async function connect() {
   if (DEMO) {
     showDemoOrg($("#org"));
     state.demo = await (await fetch("../../samples/record_access_demo.json")).json();
-    await useRecord(state.demo.record.id);
-    await restoreUsers();
+    await openFromAddress(state.demo.record.id);
     return;
   }
   try {
@@ -120,19 +121,34 @@ async function connect() {
     return;
   }
   const id = recordIdFromUrl(params.get("record") || "");
-  if (id) { await useRecord(id); await restoreUsers(); }
+  if (id) await openFromAddress(id);
   else $("#recordInput").focus();
+}
+
+/** The record, then the users, named in the page address. "Find out why" waits for the users: one put back during a run
+ *  would drop that run with nothing on screen to say so. */
+async function openFromAddress(id) {
+  state.restoring = ["a", "b"].some((side) => params.get(side));
+  try {
+    await useRecord(id);
+    await restoreUsers();
+  } finally {
+    state.restoring = false;
+    updateExplain();
+  }
 }
 
 /** Put back the users named in the page address (a=, b=), read the same way as a normal pick. A user who cannot be found is skipped. */
 async function restoreUsers() {
-  if (!state.ctx) return;
+  if (!state.ctx && !state.loading) return; // the record could not be read (while another one is loading, the users still belong on the page)
   for (const side of ["a", "b"]) {
     const id = params.get(side);
-    if (!id || state.sides[side].user) continue;
+    // Never over what the person has chosen, removed or is typing, also while this user was being read.
+    const taken = () => state.sides[side].user || state.sides[side].touched || combos[side].input.value;
+    if (!id || taken()) continue;
     try {
       const u = DEMO ? state.demo.users.map(summaryOf).find((x) => x.id === id) : await readUserById(state.api, id);
-      if (u) { combos[side].set(u); pick(side, u, { quiet: true }); }
+      if (u && !taken()) { combos[side].set(u); pick(side, u, { quiet: true }); }
     } catch { /* the person can pick the user again */ }
   }
 }
@@ -146,22 +162,25 @@ async function useRecord(input) {
     showError("That does not look like a record link or Id. Paste the address of a record page (it has a long code in it), or the Id itself.");
     return false;
   }
+  const mine = ++state.load; // only the newest load shows its record or its error
   showError("");
-  clearResult();
+  dropAnswer(); // a run under way was for the record shown until now
   clearRecordFacts(state.cache); // a new look at a record reads its facts again
   state.ctx = null;
   state.loading = true;
   updateRecordRow();
   updateExplain();
   $("#recordCard").textContent = "Reading the record…";
+  let ctx;
   try {
     if (DEMO) {
       const f = state.demo;
-      state.ctx = { record: f.record, owd: f.owd, object: f.object, notes: [], warnings: [] };
+      ctx = { record: f.record, owd: f.owd, object: f.object, notes: [], warnings: [] };
     } else {
-      state.ctx = await readRecordContext(state.api, id);
+      ctx = await readRecordContext(state.api, id);
     }
   } catch (e) {
+    if (mine !== state.load) return false;
     $("#recordCard").textContent = "The record could not be read.";
     // A plain Error from the reader already has plain words; a Salesforce error (it has a status) goes under Technical details.
     showError(e?.status === 401 ? e.message : e?.status ? "The record could not be read. Check the link, or reload the Salesforce tab and try again." : e?.message, e?.status ? rawOf(e) : "");
@@ -170,6 +189,8 @@ async function useRecord(input) {
     updateExplain();
     return false;
   }
+  if (mine !== state.load) return false;
+  state.ctx = ctx;
   state.loading = false;
   state.rowOpen = false;
   $("#recordInput").value = "";
@@ -236,6 +257,10 @@ function setupCombo(side) {
     render: renderUser,
     onPick: (u) => pick(side, u),
     onClear: () => removeSide(side),
+    onDirty: () => {
+      if (emptiedChoice(side)) removeSide(side); // an emptied box is "not chosen" at once, not "typed over"
+      syncView();
+    },
     onEnter: () => { if (!$("#explain").disabled) run(); },
     onError: (e) => showError(plainError(e, "The search did not work. If you have been away a while, reload the Salesforce tab and try again."), rawOf(e)),
   });
@@ -243,8 +268,23 @@ function setupCombo(side) {
 
 const summaryOf = (u) => ({ id: u.id, name: u.name, username: u.username, isActive: u.isActive, profile: u.profile || "" });
 
+/** A user was chosen in this box and the box is now empty (or only spaces). */
+const emptiedChoice = (side) => !!combos[side]?.chosen && combos[side].input.value.trim() === "";
+
+/** A box holds typed text that is not its chosen user. Typing into a box with no user chosen does not count. */
+const anyDirty = () => !!combos.a?.isDirty() || !!combos.b?.isDirty();
+
+/** Show the result only while the boxes match it: typed-over text hides it, and putting the name back shows it again. */
+function syncView() {
+  $("#results").hidden = !state.result || anyDirty();
+  updateExplain();
+}
+
 function pick(side, u, opts = {}) {
+  const before = state.sides[side].user;
   state.sides[side].user = u;
+  if (!opts.quiet) state.sides[side].touched = true;
+  if (before?.id !== u.id) dropAnswer(); // the shown result, and a run under way, are not about this user
   showError("");
   renderChosen(side);
   updateExplain();
@@ -253,7 +293,10 @@ function pick(side, u, opts = {}) {
 }
 
 function removeSide(side) {
+  const had = !!state.sides[side].user;
   state.sides[side].user = null;
+  state.sides[side].touched = true;
+  if (had) dropAnswer();
   combos[side].set(null);
   renderChosen(side);
   updateExplain();
@@ -268,9 +311,12 @@ function renderChosen(side) {
 
 function updateExplain() {
   // A record typed in the box counts: the run button loads it first.
-  const reason = !state.ctx && !$("#recordInput").value.trim() ? "Choose a record first." : !state.sides.a.user ? "Choose a user first." : "";
+  const reason = state.restoring ? "" // as when busy: the users from the address are not back yet
+    : !state.ctx && !$("#recordInput").value.trim() ? "Choose a record first."
+    : !state.sides.a.user || combos.a?.isDirty() ? "Choose a user first."
+      : combos.b?.isDirty() ? "Choose the second user from the list, or click Stop comparing." : "";
   setDisabledReason($("#explain"), reason);
-  if (state.busy || state.loading) $("#explain").disabled = true; // busy: disabled with no reason (the progress line says what is happening)
+  if (state.busy || state.loading || state.restoring) $("#explain").disabled = true; // busy: disabled with no reason (the progress line says what is happening)
 }
 
 for (const side of ["a", "b"]) setupCombo(side);
@@ -284,7 +330,17 @@ function clearResult() {
   $("#results").hidden = true;
 }
 
-async function run() {
+/** Take away the result, and drop a run still under way: whatever it brings back is not drawn, and it no longer
+ *  holds the page busy. Used when the record or the users change. */
+function dropAnswer() {
+  state.run++;
+  state.busy = false;
+  setProgress("");
+  clearResult();
+}
+
+/** `again` ("Read it again"): the record itself is read again too, not only what is shared with whom. */
+async function run({ again = false } = {}) {
   if ($("#explain").disabled) return;
   // A record in the box that is not the one shown: load it first, then run.
   const typed = $("#recordInput").value.trim();
@@ -292,7 +348,7 @@ async function run() {
     const typedId = recordIdFromUrl(typed);
     if (!typedId || recordToLoad(typedId, state.ctx?.record?.id)) {
       if (!(await useRecord(typed))) return;
-      if (!state.ctx || !state.sides.a.user) return;
+      if (!state.ctx || $("#explain").disabled) return; // the users may have changed while the record was read
     }
   }
   const picks = [state.sides.a.user, state.sides.b.user].filter(Boolean);
@@ -303,12 +359,21 @@ async function run() {
   try {
     // Progress counts only from this run while it is still busy (a late call after the run ended is ignored).
     const progress = (t) => { if (token === state.run && state.busy) setProgress(t); };
+    if (again && !DEMO) {
+      setProgress("Reading the record…");
+      const ctx = await readRecordContext(state.api, state.ctx.record.id); // owner, org-wide default, parent
+      if (token !== state.run) return;
+      state.ctx = ctx;
+      renderRecord();
+      state.api.cache?.clear(); // the field lists (describe) are read afresh by the access reads below
+    }
     const facts = DEMO ? state.demo : await readRecordAccess(state.api, state.ctx, picks, { progress, cache: state.cache });
     if (token !== state.run) return;
     state.result = explain(facts, picks.map((p) => p.id));
     state.keptAt = facts.kept?.at ?? null;
     renderResult();
   } catch (e) {
+    if (token !== state.run) return; // a dropped run says nothing
     // A run that failed must not leave an older answer on screen: it could be read as the new one. Take it away
     // (this also hides "Copy explanation" and the "read at" line) and say so next to the error.
     const hadResult = state.result !== null;
@@ -324,9 +389,11 @@ async function run() {
     showError(joined, unreached ? e?.message || String(e) : e?.status ? rawOf(e) : "");
     $("#error").scrollIntoView({ behavior: "smooth", block: "nearest" });
   } finally {
-    state.busy = false;
-    setProgress("");
-    updateExplain();
+    if (token === state.run) { // a dropped run leaves the busy state and progress of a newer one alone
+      state.busy = false;
+      setProgress("");
+      updateExplain();
+    }
   }
 }
 
@@ -377,20 +444,20 @@ function renderKept() {
   if (box.hidden) return;
   const time = new Date(state.keptAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
   box.append(
-    `Who this record is shared with was read at ${time}, the first time you explained it on this page. `,
+    `Not everything here was read just now. Who this record is shared with, and the sharing and restriction rules, may date from ${time}, and the role and territory lists may be older. `,
     el("button", { class: "link", text: "Read it again", onclick: readAgain }),
   );
 }
 
-/** Forget the kept facts of the record and explain again with the same users. */
+/** Forget everything kept (the record's facts, the rules, roles and territories) and explain again with the same users. */
 function readAgain() {
-  clearRecordFacts(state.cache);
-  run();
+  state.cache = createReadCache();
+  run({ again: true });
 }
 
 function renderResult() {
   const res = state.result;
-  $("#results").hidden = false;
+  $("#results").hidden = anyDirty(); // a box typed over while this was read: shown when the box matches again
   renderKept();
   $("#verdict").textContent = res.verdict;
   $("#copied").textContent = "";

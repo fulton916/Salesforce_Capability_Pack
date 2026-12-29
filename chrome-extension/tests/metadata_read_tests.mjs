@@ -108,6 +108,7 @@ export async function run(test) {
     assert.equal(calls[0].url, "https://acme.my.salesforce.com/services/Soap/m/67.0");
     assert.equal(calls[0].opts.method, "POST");
     assert.deepEqual(calls[0].opts.headers, { "Content-Type": "text/xml", SOAPAction: '""' });
+    assert.equal(calls[0].opts.redirect, "error", "the body carries the session id: a redirect is never followed");
     assert.equal(
       calls[0].opts.body,
       '<?xml version="1.0" encoding="UTF-8"?><env:Envelope xmlns:env="http://schemas.xmlsoap.org/soap/envelope/" xmlns="http://soap.sforce.com/2006/04/metadata">' +
@@ -192,7 +193,15 @@ export async function run(test) {
   });
 
   await test("guard: across the extension's source, a request method other than GET is set only inside readMetadata", () => {
-    const verbs = /\bmethod\s*:|["'`](POST|PUT|PATCH|DELETE)["'`]|\.method\s*=|\bXMLHttpRequest\b|sendBeacon/;
+    // `method:`, the shorthand `{ method, body }` (on one line or a line of its own), a verb as text, `.method =` and the other ways to send
+    const verbs = /\bmethod\s*:|(?:^|[{,])\s*method\s*(?=[,}]|$)|["'`](POST|PUT|PATCH|DELETE)["'`]|\.method\s*=|\bXMLHttpRequest\b|sendBeacon/;
+    // the guard is shown to see each form, and not to take other words for it
+    for (const sends of ['fetch(u, { method: "POST" })', "send(url, { method, body })", "send(url, { headers, method })", "const o = { method }", "  method,", "  method", "\tmethod }", "  headers, method, body,", "o.method = verb;", 'fetch(u, { ["method"]: "PUT" })']) {
+      assert.ok(verbs.test(sends), `the guard misses: ${sends}`);
+    }
+    for (const fine of ["api.method();", "const methods = [];", "{ methodName }", "// the method used", "method.toUpperCase()", "const methodology = 1,"]) {
+      assert.ok(!verbs.test(fine), `the guard wrongly catches: ${fine}`);
+    }
     const hits = [];
     for (const f of sourceFiles()) {
       const text = readFileSync(f, "utf-8");
