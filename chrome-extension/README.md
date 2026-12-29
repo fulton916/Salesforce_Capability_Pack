@@ -1345,6 +1345,24 @@ different record, click "Use a different record" to show the box, then paste its
   says to choose from the list.
 - With two users, "Why the difference" lists, for each route the user with more access has, what the
   other user is missing and what would change it.
+- If a user's group memberships, territory assignments, profile and permission sets or child records could not be read (or the
+  org's role or territory list), the page says so on that user's card and never says "is not in the group" from it. In "Why the
+  difference" those routes have their own heading, "Routes X has that could not be checked for Y".
+- A permission set or permission set group whose assignment has expired, was revoked or is not active, or that only counts while it is
+  activated in a session, is not counted. If it would have given something on the object, the card says so (and "Why the
+  difference" names it instead of saying the user has no View All or Modify All), for example
+  "Permission set 'X' would give View All on Accounts only while it is activated in a session, so it was not counted." Salesforce normally
+  hides an expired assignment from the page, so it is simply not counted and no line is shown; the "expired on ..." line shows only when
+  Salesforce still returns the assignment. A session-based permission set group is recognised by its own combined permission
+  set, which Salesforce marks as session-based, and it is named as a group (seen live in a developer org, 2026-12-29). An assignment
+  that Salesforce marks as revoked was not seen in a real org.
+- **Shared with** lists who the record is shared with, whoever you picked: the owner, the org-wide default when it gives everyone
+  something, and each share, with the type (user, public group, role, territory, queue), the access (View, Edit, Full access) and
+  why (owner, shared manually, account team, the sharing rule by name when only one fits). For a Case, Opportunity or Contact, what
+  comes through its account is listed apart. Inactive users are marked when Salesforce gave that. The first 50 rows show; "Show all" shows
+  the rest (the copied text has the first 50 and says how many more there are). It is not a list of everyone who can see the record:
+  members of groups, roles and territories are not named, and people above them in the role hierarchy or with View All or
+  Modify All can also get in. When part of it could not be read, the list says it is not complete.
 - If the routes we found do not match Salesforce's answer (access but no route, or a route but no
   access, or a different level), the page says so and lists likely reasons. It never presents a guess
   as the reason.
@@ -1382,7 +1400,8 @@ the top may not include restriction rules (in a test it still said "can view" fo
 headline says so in the same sentence ("Salesforce says M can view this record, but restriction rule 'X' should hide it from them."). With two
 users, a rule that hides the record for one and not the other shows in "Why the difference" (short form), and the headline does not say
 "They have the same access" but that Salesforce gives them the same access and the rule should hide it from one only. A text compared
-with a number in a rule is "could not be checked" (may hide).
+with a number in a rule is "could not be checked" (may hide). When a checked value is the Id of a user or group the page knows, its name
+is shown ("OwnerId is 'Maria Keller'"); the rule's own text stays as written.
 
 **Which sharing rule?** Salesforce's share row says only "Sharing Rule", not which one. The page now finds it. For a
 route through a sharing rule it reads the object's sharing rules, matches the ones that share with that role, group or
@@ -1412,7 +1431,9 @@ route for Cases; and a user without Metadata API rights, who gets the note and "
 operator (Salesforce refuses any sharing rule on a multi-select picklist field) and owner rules from a territory (refused in an
 org with Enterprise Territory Management). Guest user sharing rules (RowCause `GuestRule`) are explained like criteria rules: the site's guest user's route names the rule
 and says whether the record matches its criteria. A rule field you cannot read is named ("You cannot read the field ..."), and a blank
-number does not meet a "less than" or "greater than" rule.
+number does not meet a "less than" or "greater than" rule. Capitals count when a rule compares a text or text area field: "east" does
+not equal "East", and "contains", "does not contain" and "starts with" mind capitals too (seen in a real org for a text field; for a text
+area field Salesforce Help says so). A value in double quotes is one value, also with a comma in it.
 
 Not covered, and the page does not say it cannot exist: Experience Cloud sharing sets.
 

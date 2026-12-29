@@ -14,7 +14,7 @@ import { neededFields } from "./record-access-rules.js";
 import { readMetadata } from "../../shared/metadata-read.js";
 import { describeFacts } from "../../shared/criteria.js";
 import { SHARING_FIELD_TYPES, usableFields, readFieldValues } from "../../shared/criteria-read.js";
-import { parseSharingRules, criteriaFields, fromGroupNames, openRecalcs, RECALC_ACTIONS } from "./record-access-sharing.js";
+import { parseSharingRules, criteriaFields, fromGroupNames, openRecalcs, RECALC_ACTIONS, stamp } from "./record-access-sharing.js";
 
 const ID_CHUNK = 200;
 const MAX_DEPTH = 10; // levels of groups inside groups
@@ -33,14 +33,18 @@ const uniq = (a) => [...new Set(a.filter(Boolean))];
 
 const isOff = (e) => /INVALID_TYPE|not supported|sObject type|INVALID_FIELD/i.test(`${e?.errorCode || ""} ${e?.message || ""}`);
 
-/** Run `fn`; on failure leave `fallback`, put a plain sentence in notes and the raw error in warnings. */
-async function soft(out, what, fn, fallback, { quietIfOff = false } = {}) {
+/** Run `fn`; on failure leave `fallback`, put a plain sentence in notes and the raw error in warnings. With `quietIfOff` a feature
+ *  that is not on in this org gives no sentence. `onUnread()` is told about every other failure, so the facts can say what was not read. */
+async function soft(out, what, fn, fallback, { quietIfOff = false, onUnread } = {}) {
   try {
     return await fn();
   } catch (e) {
     const w = typeof what === "function" ? what() : what;
     out.warnings.push(`${w}: ${e?.message || e}`);
-    if (!(quietIfOff && isOff(e))) out.notes.push(`${w} could not be read, so it was not checked. Your user may not have permission to see it.`);
+    if (!(quietIfOff && isOff(e))) {
+      out.notes.push(`${w} could not be read, so it was not checked. Your user may not have permission to see it.`);
+      onUnread?.();
+    }
     return fallback;
   }
 }
@@ -281,15 +285,38 @@ async function readSf(api, userId, recordId) {
   return { read: r.HasReadAccess === true, edit: r.HasEditAccess === true, delete: r.HasDeleteAccess === true, transfer: r.HasTransferAccess === true, all: r.HasAllAccess === true, max: r.MaxAccessLevel || null };
 }
 
-/** Object permissions of the user over profile, permission sets and permission set groups (aggregate sets). */
-async function readObjectSets(api, userId, objectApi) {
-  const { records: psa } = await api.query(
-    "SELECT PermissionSetId, PermissionSetGroupId, PermissionSet.Label, PermissionSet.Type, PermissionSet.IsOwnedByProfile, PermissionSet.Profile.Name, " +
-    "PermissionSet.PermissionsViewAllData, PermissionSet.PermissionsModifyAllData " +
-    `FROM PermissionSetAssignment WHERE AssigneeId = ${soqlString(userId)}`
-  );
+const assignmentQuery = (userId, withDates) =>
+  `SELECT PermissionSetId, PermissionSetGroupId${withDates ? ", IsActive, IsRevoked, ExpirationDate" : ""}, PermissionSet.Label, PermissionSet.Type, PermissionSet.PermissionSetGroupId, PermissionSet.IsOwnedByProfile, PermissionSet.Profile.Name, ` +
+  "PermissionSet.PermissionsViewAllData, PermissionSet.PermissionsModifyAllData " +
+  `FROM PermissionSetAssignment WHERE AssigneeId = ${soqlString(userId)}`;
+const columnMissing = (e) => /INVALID_FIELD|No such column/i.test(`${e?.errorCode || ""} ${e?.message || ""}`);
+
+/** Why an assignment gives nothing now: "expired", "revoked", "inactive", "session" (counts only while it is activated in a session), or
+ *  null when it counts. A profile's own set always counts. An expired one says "expired" also when Salesforce marks it inactive or revoked. */
+function whyNotCounted(r, now) {
+  if (r.PermissionSet.IsOwnedByProfile) return null;
+  if (r.ExpirationDate && stamp(r.ExpirationDate) <= now.getTime()) return "expired";
+  if (r.IsRevoked === true) return "revoked";
+  if (r.IsActive === false) return "inactive";
+  return r.PermissionSet.Type === "Session" ? "session" : null;
+}
+
+/** Object permissions of the user over profile, permission sets and permission set groups (aggregate sets). `sets` are the ones that count now;
+ *  `notCounted` the ones that would give something on this object but are expired, revoked, not active or only on in a session. */
+async function readObjectSets(api, userId, objectApi, now) {
+  let psa;
+  try {
+    ({ records: psa } = await api.query(assignmentQuery(userId, true)));
+  } catch (e) {
+    if (!columnMissing(e)) throw e;
+    ({ records: psa } = await api.query(assignmentQuery(userId, false)));
+  }
   // The group's own (aggregate) set already has muting applied. A component set of a group is not counted twice.
-  const rows = psa.filter((r) => r.PermissionSet && !(r.PermissionSetGroupId && r.PermissionSet.Type !== "Group"));
+  // A session-based group's own set has Type "Session", not "Group": only its PermissionSet.PermissionSetGroupId tells.
+  const isGroupSet = (r) => !!r.PermissionSet.PermissionSetGroupId || r.PermissionSet.Type === "Group";
+  const isComponent = (r) => r.PermissionSetGroupId && !isGroupSet(r);
+  psa = psa.filter((r) => r.PermissionSet);
+  const rows = psa.filter((r) => !isComponent(r));
   const groupNames = new Map();
   const groupIds = uniq(rows.map((r) => r.PermissionSetGroupId));
   for (const part of chunk(groupIds, ID_CHUNK)) {
@@ -298,15 +325,19 @@ async function readObjectSets(api, userId, objectApi) {
       for (const g of records) groupNames.set(g.Id, g.MasterLabel);
     } catch { /* the permission set label is used instead */ }
   }
+  const why = new Map(psa.map((r) => [r, whyNotCounted(r, now)]));
+  const counts = new Set(psa.filter((r) => !why.get(r)).map((r) => r.PermissionSetId)); // also a set the user has through a group that counts
   const sets = new Map();
   for (const r of rows) {
+    if (why.get(r) && (counts.has(r.PermissionSetId) || sets.has(r.PermissionSetId))) continue; // the assignment that counts wins
     const ps = r.PermissionSet;
-    const kind = ps.IsOwnedByProfile ? "profile" : ps.Type === "Group" ? "group" : "permissionSet";
+    const kind = ps.IsOwnedByProfile ? "profile" : isGroupSet(r) ? "group" : "permissionSet";
     const name = kind === "profile" ? ps.Profile?.Name || ps.Label : kind === "group" ? groupNames.get(r.PermissionSetGroupId) || ps.Label : ps.Label;
     sets.set(r.PermissionSetId, {
       id: r.PermissionSetId, kind, name: name || "A permission set",
       read: false, create: false, edit: false, delete: false, viewAll: false, modifyAll: false,
       viewAllData: ps.PermissionsViewAllData === true, modifyAllData: ps.PermissionsModifyAllData === true,
+      ...(why.get(r) ? { why: why.get(r), expired: why.get(r) === "expired" ? r.ExpirationDate : null } : {}),
     });
   }
   const ids = [...sets.keys()];
@@ -321,7 +352,9 @@ async function readObjectSets(api, userId, objectApi) {
       Object.assign(s, { read: p.PermissionsRead === true, create: p.PermissionsCreate === true, edit: p.PermissionsEdit === true, delete: p.PermissionsDelete === true, viewAll: p.PermissionsViewAllRecords === true, modifyAll: p.PermissionsModifyAllRecords === true });
     }
   }
-  return { sets: [...sets.values()].map(({ id, ...s }) => s) };
+  const all = [...sets.values()].map(({ id, ...s }) => s);
+  const gives = (s) => s.read || s.edit || s.delete || s.viewAll || s.modifyAll || s.viewAllData || s.modifyAllData;
+  return { sets: all.filter((s) => !s.why), notCounted: all.filter((s) => s.why && gives(s)) };
 }
 
 const GROUP_FIELDS = "Id, Name, DeveloperName, Type, RelatedId, DoesIncludeBosses";
@@ -543,25 +576,26 @@ async function readTeamRole(api, objectApi, recordId, userId) {
   return null;
 }
 
-async function readChildCounts(api, recordId, userId) {
+/** `softly(what, fn, fallback, options)` runs one count; an object that is not on in this org is left out without a word. */
+async function readChildCounts(api, recordId, userId, softly) {
   const out = {};
   for (const o of ["Opportunity", "Case", "Contact"]) {
-    try {
+    await softly(`Child records (${o})`, async () => {
       out[o] = await api.count(`SELECT COUNT() FROM ${o} WHERE AccountId = ${soqlString(recordId)} AND OwnerId = ${soqlString(userId)}`);
-    } catch { /* the object may not be on in this org */ }
+    }, null, { quietIfOff: true });
   }
   return out;
 }
 
 /** The account behind a Case or Opportunity: its sharing rows with the level they give to the account's cases (or
  *  opportunities), and its owner with the level their role gives account owners. null when the record has no
- *  account or the object is neither. Rows that give "None" are left out (they give nothing). One share query,
+ *  account or the object is neither. Rows that give "None" are left out (they give nothing). `unread` lists what failed ("rows", "owner"). One share query,
  *  one account query, one role query; the share query and the owner query run together. `memo(key, load)` runs a
  *  read once per record (the page keeps what it read). */
 async function readAccountAccess(api, rec, objectApi, out, memo) {
   const lv = ACCOUNT_CHILD_LEVEL[objectApi];
   if (!lv || !rec.accountId) return null;
-  const acc = { id: rec.accountId, name: rec.accountName || "", rows: [], truncated: false, owner: null };
+  const acc = { id: rec.accountId, name: rec.accountName || "", rows: [], truncated: false, owner: null, unread: [] };
   const outRows = blank();
   const outOwner = blank();
   let ownerRowLevel = null;
@@ -576,21 +610,22 @@ async function readAccountAccess(api, rec, objectApi, out, memo) {
       acc.truncated = r.truncated;
       ownerRowLevel = r.rows.find((x) => x.cause === "Owner")?.level || null;
       acc.rows = r.rows.filter((x) => x.cause !== "Owner" && x.level && x.level !== "None");
-    }, null),
+    }, null, { onUnread: () => acc.unread.push("rows") }),
     soft(outOwner, "The account owner", async () => {
       const a = await memo("acctOwner", async () => {
-        const { records } = await api.query(`SELECT OwnerId, Owner.Name, Owner.UserRoleId FROM Account WHERE Id = ${soqlString(rec.accountId)}`);
+        const { records } = await api.query(`SELECT OwnerId, Owner.Name, Owner.UserRoleId, Owner.IsActive FROM Account WHERE Id = ${soqlString(rec.accountId)}`);
         return records[0] || null;
       });
       if (!a?.OwnerId) return;
       acc.owner = { id: a.OwnerId, name: a.Owner?.Name || "", roleId: a.Owner?.UserRoleId || null, level: null };
+      if (typeof a.Owner?.IsActive === "boolean") acc.owner.isActive = a.Owner.IsActive;
       if (acc.owner.roleId) {
         acc.owner.level = await memo(`acctOwnerRole:${acc.owner.roleId}`, async () => {
           const { records: r } = await api.query(`SELECT ${lv.role} FROM UserRole WHERE Id = ${soqlString(acc.owner.roleId)}`);
           return r[0]?.[lv.role] || null;
         });
       }
-    }, null, { quietIfOff: true }),
+    }, null, { quietIfOff: true, onUnread: () => { if (!acc.owner) acc.unread.push("owner"); } }),
   ]);
   // The account's Owner sharing row, when it was read, is what Salesforce worked out from the role setting.
   if (acc.owner && ownerRowLevel) acc.owner.level = ownerRowLevel;
@@ -610,8 +645,12 @@ async function readAccountAccess(api, rec, objectApi, out, memo) {
  *  put together in a fixed order, so the answer does not depend on which read finished first.
  *
  *  `cache` (from createReadCache) keeps the org-wide lists and the record's own facts between two Explains; with none given,
- *  nothing is kept. `progress(text)` is told "Reading… (n of m)" each time one of the m parts is done. */
-export async function readRecordAccess(rawApi, ctx, users, { progress = () => {}, cache = createReadCache() } = {}) {
+ *  nothing is kept. `progress(text)` is told "Reading… (n of m)" each time one of the m parts is done. `now` is the time an
+ *  assignment's expiry is held against.
+ *
+ *  What could not be read is in the facts, so that it is never taken for "none": `unread` on the facts ("roles", "territories") and on
+ *  each user ("groups", "territories", "object", "childCounts"). */
+export async function readRecordAccess(rawApi, ctx, users, { progress = () => {}, cache = createReadCache(), now = new Date() } = {}) {
   const api = withLimit(rawApi);
   const rec = ctx.record;
   const objectApi = ctx.object.api;
@@ -638,13 +677,15 @@ export async function readRecordAccess(rawApi, ctx, users, { progress = () => {}
   // Org-wide lists.
   const rolesU = tick((async () => {
     const o = blank();
-    const res = await soft(o, "Roles", () => orgWide("roles", () => readRoles(api)), { roles: [] });
+    let unread = false;
+    const res = await soft(o, "Roles", () => orgWide("roles", () => readRoles(api)), { roles: [] }, { onUnread: () => { unread = true; } });
     const roles = res.roles.map((r) => ({ id: r.id, parentId: r.parentId, name: r.name, apiName: r.apiName || "" }));
-    return { o, roles, roleParent: new Map(roles.map((r) => [r.id, r.parentId])) };
+    return { o, unread, roles, roleParent: new Map(roles.map((r) => [r.id, r.parentId])) };
   })());
   const terrU = tick((async () => {
     const o = blank();
     let territories = { on: false, items: [], record: [] };
+    let unread = false; // the list itself; an org without territories has nothing to read
     await soft(o, "Territories", async () => {
       const items = await orgWide("territories", async () => {
         const { records } = await api.query("SELECT Id, Name, DeveloperName, ParentTerritory2Id, Territory2Model.DeveloperName FROM Territory2 WHERE Territory2Model.State = 'Active'");
@@ -657,8 +698,8 @@ export async function readRecordAccess(rawApi, ctx, users, { progress = () => {}
           return ot.map((t) => ({ id: t.Territory2Id, cause: t.AssociationCause || "" }));
         });
       }
-    }, null, { quietIfOff: true });
-    return { o, territories, terrParent: new Map(territories.items.map((t) => [t.id, t.parentId])), activeTerr: new Set(territories.items.map((t) => t.id)) };
+    }, null, { quietIfOff: true, onUnread: () => { unread = !territories.on; } });
+    return { o, unread, territories, terrParent: new Map(territories.items.map((t) => [t.id, t.parentId])), activeTerr: new Set(territories.items.map((t) => t.id)) };
   })());
 
   // Restriction rules and scoping rules on the record's object (Tooling API RestrictionRule), kept with the record's facts (read again for
@@ -700,9 +741,10 @@ export async function readRecordAccess(rawApi, ctx, users, { progress = () => {}
   // The record's own sharing rows.
   const sharesU = tick((async () => {
     const o = blank();
-    const shares = { available: false, rows: [], truncated: false };
+    const shares = { available: false, state: "unread", rows: [], truncated: false }; // state: "read", "noTable" (the object has none) or "unread"
     const sm = await soft(o, "The record's sharing table (manual shares, sharing rules and team shares)", () => shareMeta(api, objectApi), undefined);
     if (sm === null) {
+      shares.state = "noTable";
       o.notes.push(`${ctx.object.plural} have no sharing table (this is normal when everyone already has access, or when the parent record decides), so there are no manual shares, sharing rules or teams to show.`);
     } else if (sm) {
       await soft(o, "The record's sharing rows", async () => {
@@ -713,6 +755,7 @@ export async function readRecordAccess(rawApi, ctx, users, { progress = () => {}
           return { truncated: records.length >= MAX_SHARE_ROWS, rows: records.map((x) => ({ who: x.UserOrGroupId, level: x[sm.accessField], cause: x.RowCause })) };
         });
         shares.available = true;
+        shares.state = "read";
         shares.truncated = r.truncated;
         shares.rows = r.rows;
       }, null);
@@ -842,8 +885,8 @@ export async function readRecordAccess(rawApi, ctx, users, { progress = () => {}
         const found = await ofRecord(`shareUsers:${userIds.join(",")}`, async () => {
           const all = [];
           for (const part of chunk(userIds, ID_CHUNK)) {
-            const { records } = await api.query(`SELECT Id, Name, UserRoleId FROM User WHERE Id IN (${list(part)})`);
-            for (const u of records) all.push({ id: u.Id, name: u.Name, roleId: u.UserRoleId || null });
+            const { records } = await api.query(`SELECT Id, Name, UserRoleId, IsActive FROM User WHERE Id IN (${list(part)})`);
+            for (const u of records) all.push({ id: u.Id, name: u.Name, roleId: u.UserRoleId || null, ...(typeof u.IsActive === "boolean" ? { isActive: u.IsActive } : {}) });
           }
           return all;
         });
@@ -884,7 +927,9 @@ export async function readRecordAccess(rawApi, ctx, users, { progress = () => {}
       id: pick.id, name: pick.name, username: "", isActive: false, userType: "Standard",
       profile: "", roleId: null, roleName: "",
       sf: null, parentSf: null, whoSf: null, object: null, memberOf: [], territoryIds: [], teamRole: null, accountTeamRole: null, childCounts: null,
+      unread: [],
     };
+    const unread = (what) => ({ onUnread: () => { if (!user.unread.includes(what)) user.unread.push(what); } });
     const upGroups = new Map();
     // The assignments are asked for while the territory list is still coming in (the answer is only used when territories are on).
     const assignedQ = api.query(`SELECT Territory2Id FROM UserTerritory2Association WHERE UserId = ${soqlString(pick.id)}`);
@@ -894,7 +939,7 @@ export async function readRecordAccess(rawApi, ctx, users, { progress = () => {}
       if (!territories.on) return [];
       const { records: a } = await assignedQ;
       return a.map((x) => x.Territory2Id).filter((id) => activeTerr.has(id));
-    }, [], { quietIfOff: true });
+    }, [], unread("territories")); // asked only when territories are on, so any failure means "not read"
     const ruleValuesP = soft2("Values for restriction and scoping rules", async () => {
       const { rules } = await rulesU;
       if (!rules.userFields?.length) return null;
@@ -909,7 +954,9 @@ export async function readRecordAccess(rawApi, ctx, users, { progress = () => {}
       rec.whoId && ctx.owd.internal === "ControlledByParent"
         ? soft2("Access on the person the record is about", async () => { user.whoSf = await readSf(api, pick.id, rec.whoId); }, null)
         : null,
-      soft2("Object access (profile and permission sets)", async () => { user.object = await readObjectSets(api, pick.id, objectApi); }, null),
+      soft2("Object access (profile and permission sets)", async () => {
+        user.object = await readObjectSets(api, pick.id, objectApi, now);
+      }, null, unread("object")),
       soft2("Groups and queues", async () => {
         const [u, { roleParent }, ids, { terrParent }] = await Promise.all([userP, rolesU, terrAssignP, terrU]);
         if (!u) return; // reported as "not found" below
@@ -918,10 +965,10 @@ export async function readRecordAccess(rawApi, ctx, users, { progress = () => {}
         const up = await readGroupsAbove(api, pick.id, roleChain, terrChain);
         user.memberOf = up.edges;
         for (const [id, g] of up.groups) upGroups.set(id, g);
-      }, null),
+      }, null, unread("groups")),
       soft2("Team membership", async () => { user.teamRole = await readTeamRole(api, objectApi, rec.id, pick.id); }, null, { quietIfOff: true }),
       hasAccount ? soft2("Account team membership", async () => { user.accountTeamRole = await readTeamRole(api, "Account", rec.accountId, pick.id); }, null, { quietIfOff: true }) : null,
-      isAccount ? soft2("Child records", async () => { user.childCounts = await readChildCounts(api, rec.id, pick.id); }, null) : null,
+      isAccount ? readChildCounts(api, rec.id, pick.id, (what, fn, fb, o) => soft2(what, fn, fb, { ...o, ...unread("childCounts") })).then((c) => { user.childCounts = c; }) : null,
     ].filter(Boolean);
     const [u, terrIds] = await Promise.all([userP, terrAssignP]);
     await Promise.all(parts);
@@ -962,6 +1009,7 @@ export async function readRecordAccess(rawApi, ctx, users, { progress = () => {}
   return {
     schema: ACCESS_SCHEMA,
     record: rec, owd: ctx.owd, object,
+    unread: [R.unread ? "roles" : null, T.unread ? "territories" : null].filter(Boolean), // org-wide lists that could not be read
     roles: R.roles, territories: T.territories, shares: S.shares, account: A.account, groups: [...groups.values()], shareUsers: N.shareUsers, memberRoles: M.memberRoles,
     rules: { read: RU.rules.read, error: RU.rules.error, items: RU.rules.items, recordValues: RU.rules.recordValues },
     ...(SH.sharing ? { sharing: SH.sharing } : {}),

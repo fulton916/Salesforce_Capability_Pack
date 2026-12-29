@@ -6,7 +6,7 @@ import { readOrg } from "../../shared/sfread.js";
 import { searchUsers } from "../../shared/users-read.js";
 import { matchUsers } from "../../shared/users-logic.js";
 import { recordIdFromUrl } from "../../shared/recordid.js";
-import { explain, toPlainText, owdText, exactFirst, givesText, recordToLoad, LEVEL_PHRASE } from "./record-access-logic.js";
+import { explain, toPlainText, owdText, exactFirst, givesText, recordToLoad, LEVEL_PHRASE, SHARED_FIRST } from "./record-access-logic.js";
 import { readRecordContext, readRecordAccess, searchUsersExactFirst, readUserById, withRetry, createReadCache, clearRecordFacts } from "./record-access-read.js";
 import { makeCombo, renderUser, USER_NOT_FOUND } from "../../shared/combo.js";
 import { setDisabledReason } from "../../shared/button-reason.js";
@@ -423,8 +423,10 @@ function personNode(u) {
   nodes.push(el("p", { class: `answer ${u.sfLevel === "none" ? "none" : ""}`, text: u.inactive ? "Salesforce gives no answer for an inactive user." : u.sfLevel === null ? "Salesforce's answer could not be read" : `Salesforce says: ${u.name} ${LEVEL_PHRASE[u.sfLevel]}.` }));
   if (u.limitText) nodes.push(el("p", { class: "hint", text: u.limitText }));
   if (u.gateText) nodes.push(el("div", { class: "gate", text: u.gateText }));
-  else if (!u.routes.length) nodes.push(el("div", { class: "noroute", text: "We found no route that gives this user access." }));
+  else if (!u.routes.length) nodes.push(el("div", { class: "noroute", text: `We found no route that gives this user access${u.unreadText ? " in what could be read" : ""}.` }));
   else nodes.push(el("ol", { class: "routes" }, u.routes.map((r) => routeNode(r, u.inactive))));
+  if (u.unreadText) nodes.push(el("div", { class: "noroute", text: u.unreadText }));
+  for (const t of u.notCounted) nodes.push(el("p", { class: "hint", text: t }));
   if (u.parentLine) nodes.push(el("p", { class: "hint", text: u.parentLine }));
   if (u.rules && u.rules.state !== "unread") {
     nodes.push(el("h3", { text: "Restriction and scoping rules" }));
@@ -434,6 +436,38 @@ function personNode(u) {
   }
   if (u.ruleSfNote) nodes.push(el("p", { class: "gate", text: u.ruleSfNote }));
   return el("div", { class: `panel person ${u.key}` }, nodes);
+}
+
+/** The "Shared with" list. The first rows show; the button (it stays in place, so the keyboard focus does too) shows the rest. */
+function sharedNodes(sw) {
+  const nodes = [...sw.intro.map((t) => el("p", { class: "hint", text: t })), ...sw.states.map((t) => el("p", { class: "noroute", text: t }))];
+  if (!sw.total) return nodes;
+  const table = el("table", { class: "shared" });
+  const draw = (limit) => {
+    let left = limit;
+    const bodies = sw.groups.filter(() => left > 0).map((g) => {
+      const rows = g.rows.slice(0, left);
+      left -= rows.length;
+      return rows.length ? el("tbody", {},
+        g.title ? el("tr", {}, el("th", { scope: "rowgroup", colspan: "4", text: g.title })) : null,
+        rows.map((r) => el("tr", {},
+          el("td", { class: "item" }, r.who, r.inactive ? el("span", { class: "sub", text: " (inactive)" }) : null),
+          el("td", { text: r.type }), el("td", { class: "access", text: r.accessText }), el("td", { text: r.why })))) : null;
+    }).filter(Boolean);
+    table.replaceChildren(el("thead", {}, el("tr", {}, ["Who", "Type", "Access", "Why"].map((t) => el("th", { scope: "col", text: t })))), ...bodies);
+  };
+  draw(SHARED_FIRST);
+  nodes.push(table);
+  if (sw.total > SHARED_FIRST) {
+    let all = false;
+    const btn = el("button", { type: "button", id: "sharedAll", text: `Show all ${sw.total}`, onclick: () => {
+      all = !all;
+      draw(all ? Infinity : SHARED_FIRST);
+      btn.textContent = all ? `Show the first ${SHARED_FIRST}` : `Show all ${sw.total}`;
+    } });
+    nodes.push(btn);
+  }
+  return nodes;
 }
 
 /** The quiet line shown when the record's sharing facts were kept from an earlier run (not read just now). */
@@ -473,8 +507,11 @@ function renderResult() {
     const parts = [el("p", { text: d.text })];
     if (d.gate) parts.push(el("div", { class: "gate", text: d.gate }));
     if (d.levelNote) parts.push(el("p", { class: "hint", text: d.levelNote }));
-    if (d.items.length) parts.push(el("p", { class: "hint", text: `The routes ${d.more} has that ${d.less} is missing:` }));
-    for (const it of d.items) {
+    let heading = null;
+    for (const it of d.items) { // the ones that could not be checked come last
+      const h = it.unread ? `Routes ${d.more} has that could not be checked for ${d.less}:` : `The routes ${d.more} has that ${d.less} is missing:`;
+      if (h !== heading) parts.push(el("p", { class: "hint", text: h }));
+      heading = h;
       parts.push(el("div", { class: "diffitem" },
         el("div", { class: "route-head" }, it.gives ? el("span", { class: it.limited ? "gives limited" : "gives", text: givesText(it) }) : null, sfLabelNode(it.sfLabel), el("span", { text: it.route })),
         ...it.missing.map((m) => el("p", { class: "miss", text: m })),
@@ -485,6 +522,8 @@ function renderResult() {
     if (d.unexplained) parts.push(el("p", { class: "hint", text: d.unexplained }));
     $("#diff").replaceChildren(...parts);
   }
+
+  $("#shared").replaceChildren(...sharedNodes(res.sharedWith));
 
   $("#notesTitle").textContent = `Notes (${res.notes.length})`;
   $("#notes").replaceChildren(...res.notes.map((t) => el("li", { text: t })));

@@ -120,8 +120,9 @@ export function checkFromSide(rule, env) {
 // ---------- which rules fit a share row ----------
 
 const lcs = (x) => String(x || "").toLowerCase();
-/** Sharing and guest rules do not share a record whose number is blank, for "less than" and "greater than" (seen live). */
-const CRIT_OPTS = { blankNumberIsNo: true };
+/** Sharing and guest rules do not share a record whose number is blank, for "less than" and "greater than" (seen live). Capitals count in the
+ *  criteria on text fields (seen live for a Text field; Salesforce Help, "Sharing Rule Types"), and a value in double quotes is one value. */
+const CRIT_OPTS = { blankNumberIsNo: true, textCase: true, quotedValues: true };
 
 /** A territory named in a rule is written "<model DeveloperName>.<territory DeveloperName>"; the share row's group knows only the territory. */
 export const terrBare = (name) => { const s = String(name || ""); const i = s.lastIndexOf("."); return i < 0 ? s : s.slice(i + 1); };
@@ -189,7 +190,7 @@ export function fromText(rule, noun, env) {
   if (rule.kind === "owner") return `${noun} owned by ${rule.from.map((s) => sideText(s, env)).join(" or ") || "someone"}`;
   if (rule.kind === "territory") return `${noun} in ${rule.from.map((s) => sideText(s, env)).join(" or ") || "a territory"}`;
   if (rule.kind === "criteria" || rule.kind === "guest") {
-    const c = checkCriteria(rule, {}, env.describe);
+    const c = checkCriteria(rule, {}, env.describe, CRIT_OPTS);
     return `${noun} where ${c.words}`;
   }
   return noun;
@@ -205,7 +206,8 @@ const RECALC_KINDS = {
   recalcSingleSharingRuleStart: { family: "rule", start: true }, recalcSingleSharingRuleComplete: { family: "rule", start: false },
 };
 export const RECALC_ACTIONS = Object.keys(RECALC_KINDS);
-const stamp = (iso) => Date.parse(String(iso || "").replace(/([+-]\d\d)(\d\d)$/, "$1:$2"));
+/** A Salesforce date-time as milliseconds (NaN when it is not one). */
+export const stamp = (iso) => Date.parse(String(iso || "").replace(/([+-]\d\d)(\d\d)$/, "$1:$2"));
 
 /** From Setup Audit Trail rows ({action, display, created}): the recalculations that started and have no completion yet.
  *  Key = all-rules or single-rule + the text after the first ": " in the display (the object label, or the rule's name).
@@ -267,6 +269,12 @@ export function recalcsForRoute(open, { objectNames = [], ruleNames = [] } = {})
 
 const pad = (n) => String(n).padStart(2, "0");
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+/** "12 Dec 2026", in the person's local time; "" when the date is not known. */
+export function dayText(iso) {
+  const d = new Date(stamp(iso));
+  return Number.isNaN(d.getTime()) ? "" : `${d.getDate()} ${MONTHS[d.getMonth()]} ${d.getFullYear()}`;
+}
+
 /** "14:05 today", "14:05 yesterday" or "14:05 on 12 Dec", in the person's local time. */
 export function recalcWhen(iso, now = new Date()) {
   const d = new Date(stamp(iso));

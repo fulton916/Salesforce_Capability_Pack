@@ -11,7 +11,7 @@
 
 import { looksLikeId } from "../../shared/recordid.js";
 import { ruleSentences } from "./record-access-rules.js";
-import { matchRuleRow, ruleWords, terrBare } from "./record-access-sharing.js";
+import { matchRuleRow, ruleWords, terrBare, dayText } from "./record-access-sharing.js";
 
 export { looksLikeId };
 
@@ -136,8 +136,8 @@ export function causeInfo(code, objectApi) {
     case "Rule": return { kind: "rule", phrase: "Shared by a sharing rule" };
     case "GuestRule": return { kind: "rule", phrase: "Shared by a guest user sharing rule" };
     case "Team": return { kind: "team", phrase: `Shared through the ${TEAM_WORD[objectApi] || "record team"}` };
-    case "ImplicitChild": return { kind: "implicit", phrase: "Shared implicitly", why: "through access to a child record of this record" };
-    case "ImplicitParent": return { kind: "implicit", phrase: "Shared implicitly", why: "through access to a related record (the parent of this record)" };
+    case "ImplicitChild": return { kind: "implicit", phrase: "Shared implicitly", why: "through access to its parent account" };
+    case "ImplicitParent": return { kind: "implicit", phrase: "Shared implicitly", why: "because of access to a child record of this record (such as a case, contact or opportunity)" };
     default:
       // Two territory causes can sit on one record (for example Territory and Territory2AssociationManual): word them apart.
       if (/territor/i.test(c)) return { kind: "territory", phrase: /manual/i.test(c) ? "Shared through manual territory assignment (added to the territory by hand)" : "Shared through territory assignment" };
@@ -206,6 +206,48 @@ function buildCtx(facts) {
   };
 }
 
+/** Names of the Ids in the facts (the owner or owner queue, the users and groups the record is shared with, the chosen users): Map of the
+ *  Id's first 15 characters -> name. For a rule's values and for the "Shared with" list. */
+function idNames(ctx) {
+  const out = new Map();
+  const add = (id, name) => { if (id && name) out.set(k(id), name); };
+  for (const g of ctx.groups.values()) add(g.id, g.name || g.developerName);
+  add(ctx.facts.account?.owner?.id, ctx.facts.account?.owner?.name);
+  for (const u of ctx.shareUsers.values()) add(u.id, u.name);
+  for (const u of ctx.facts.users || []) add(u.id, u.name);
+  add(ctx.rec.ownerId, ctx.rec.ownerName);
+  return out;
+}
+
+// ---------- what could not be read ----------
+
+/** What could not be read and matters for this user: "groups", "territories" (their assignments), "object" (profile and permission sets),
+ *  "childCounts", and the org's lists "roles" (only for a user who has a role) and "territoryList". Facts without `unread` were read in full. */
+function unreadFor(u, ctx) {
+  const mine = new Set(u.unread || []);
+  const org = ctx.facts.unread || [];
+  if (org.includes("roles") && u.roleId) mine.add("roles");
+  if (org.includes("territories")) mine.add("territoryList");
+  return mine;
+}
+
+const UNREAD_WORDS = {
+  groups: (n) => `${n}'s group memberships`,
+  territories: (n) => `${n}'s territory assignments`,
+  object: (n) => `${n}'s profile and permission sets`,
+  childCounts: (n) => `the child records ${n} owns`,
+  roles: () => "the list of roles",
+  territoryList: () => "the list of territories",
+};
+const andList = (xs) => (xs.length <= 1 ? xs[0] || "" : `${xs.slice(0, -1).join(", ")} and ${xs.at(-1)}`);
+const unreadWords = (keys, name) => cap(andList(keys.map((x) => UNREAD_WORDS[x](name))));
+
+/** One line for the person's card: what was not read, so a route through it may be missing. null when everything was read. */
+function unreadLine(u, name, ctx) {
+  const keys = Object.keys(UNREAD_WORDS).filter((x) => unreadFor(u, ctx).has(x));
+  return keys.length ? `${unreadWords(keys, name)} could not be read, so a route may be missing.` : null;
+}
+
 /** Ids strictly above `id` (parent, grandparent, ...), cycle-safe. */
 function above(map, id) {
   const out = [];
@@ -258,9 +300,9 @@ function ruleTarget(g, ctx) {
   return null;
 }
 
-/** For a "Rule" share row to a group: {lead, extra} words naming the rule (or the rules that fit), or null to keep the plain wording
+/** For a "Rule" share row to a group: which of the object's rules fit it, {res (from matchRuleRow), env}, or null when that cannot be told
  *  (rules not read, or the group's API name not known). `sc` = the account scope for an account row. */
-function ruleMatch(row, target, sc, ctx, toLabel) {
+function rulesOfRow(row, target, sc, ctx) {
   const sh = ctx.facts.sharing;
   const objApi = sc ? "Account" : ctx.api;
   const entry = sh?.rules?.[objApi];
@@ -283,7 +325,15 @@ function ruleMatch(row, target, sc, ctx, toLabel) {
   };
   const child = sc ? { Case: "case", Opportunity: "opportunity", Contact: "contact" }[ctx.api] : null;
   if (sc && !child) return null;
-  const res = matchRuleRow(entry.items || [], { target: tgt, level: row.level, child, env, ownerNoun: sc ? "account owner" : "record's owner" });
+  return { res: matchRuleRow(entry.items || [], { target: tgt, level: row.level, child, env, ownerNoun: sc ? "account owner" : "record's owner" }), env };
+}
+
+/** The same as words for a route: {lead, extra}, naming the rule (or the rules that fit), or null to keep the plain wording. */
+function ruleMatch(row, target, sc, ctx, toLabel) {
+  const found = rulesOfRow(row, target, sc, ctx);
+  if (!found) return null;
+  const { res, env } = found;
+  const sh = ctx.facts.sharing;
   const words = ruleWords(res, {
     prefix: sc ? "The account is shared" : "Shared", toLabel, noun: sc ? "accounts" : ctx.plural.toLowerCase(), env,
     objectLabel: sc ? "Account" : ctx.label, objectNames: sc ? ["Account"] : [ctx.label, ctx.api], onAccount: !!sc, level: row.level, recalc: sh.recalc,
@@ -377,10 +427,42 @@ function objectFlags(u, ctx) {
 }
 
 const setLabel = (s) => `${s.kind === "profile" ? "profile" : s.kind === "group" ? "permission set group" : "permission set"} '${s.name}'`;
-const listLabel = (sets) => {
-  const uniq = [...new Set(sets.map(setLabel))];
-  return uniq.length <= 1 ? uniq[0] || "" : `${uniq.slice(0, -1).join(", ")} and ${uniq.at(-1)}`;
-};
+const listLabel = (sets) => andList([...new Set(sets.map(setLabel))]);
+
+/** One line for a permission set (or group) the user has but that does not count now, and what it would give on this object. */
+function notCountedText(s, ctx) {
+  const obj = s.modifyAllData ? [] : s.modifyAll ? ["Modify All"] : [s.viewAll ? "View All" : s.read ? "Read" : null, s.edit ? "Edit" : null, s.delete ? "Delete" : null].filter(Boolean);
+  const sys = s.modifyAllData ? "Modify All Data" : s.viewAllData ? "View All Data" : null;
+  const what = [sys, obj.length ? `${andList(obj)} on ${ctx.plural}` : null].filter(Boolean).join(", and ");
+  const start = `${cap(setLabel(s))} would give ${what}`;
+  return `${start}${s.why === "session" ? " " : ", but "}${whyText(s)}, so it was not counted.`;
+}
+
+/** Why an assignment does not count now, as words. */
+function whyText(s) {
+  if (s.why === "session") return "only while it is activated in a session";
+  const day = s.why === "expired" ? dayText(s.expired) : "";
+  return `its assignment ${s.why === "expired" ? `expired${day ? ` on ${day}` : ""}` : s.why === "revoked" ? "was revoked" : "is not active"}`;
+}
+
+/** "`name` has `perm` only through ..." and what would change it, for a permission the user has only through assignments that do not
+ *  count now (`sets`, not empty). */
+function onlyNotCounted(sets, name, perm) {
+  const because = (s) => (s.why === "session" ? `it counts ${whyText(s)}` : whyText(s));
+  const labels = sets.map(setLabel);
+  const which = sets.length === 1 ? `${labels[0]}, which does not count now (${because(sets[0])})`
+    : sets.every((s) => s.why === "session") ? `${andList(labels)}, which do not count now (they count only while activated in a session)`
+      : `${andList(sets.map((s, i) => `${labels[i]} (${because(s)})`))}, which do not count now`;
+  const session = sets.filter((s) => s.why === "session");
+  const other = sets.filter((s) => s.why !== "session");
+  const pick = (list, verb) => (sets.length === 1 ? `${verb} that ${list[0].kind === "group" ? "permission set group" : "permission set"}`
+    : list.length === sets.length ? `${verb} one of them` : `${verb} ${andList(list.map(setLabel))}`);
+  const change = [
+    session.length ? `${pick(session, "Activating")} in a session would change it for that session.` : null,
+    other.length ? `${pick(other, "Assigning")} again would change it.` : null,
+  ].filter(Boolean).join(" ");
+  return { missing: `${name} has ${perm} only through ${which}.`, change };
+}
 
 /** The most the user's object permissions allow: none (no Read at all), view, edit or full. null when not read.
  *  Like Salesforce, full access to a record needs Edit and Delete on the object (or Modify All). Edit without
@@ -565,11 +647,12 @@ function routesFor(u, name, ctx, sf) {
       if (sc && info.kind === "implicit" && !level) continue; // implicit rows on the account count only when they give Read or Edit to this kind of record
       const who = k(row.who);
       const phrase = sc ? `The account is ${info.phrase[0].toLowerCase()}${info.phrase.slice(1)}` : info.phrase;
-      const withWho = (target) => `${phrase} with ${target}${info.why ? `, ${info.why}` : ""}${levelNote(level)}`;
+      const why = info.why ? `, ${sc ? info.why.replace("this record", "the account") : info.why}` : "";
+      const withWho = (target, after = "") => `${phrase} with ${target}${after}${why}${levelNote(level)}`;
       if (who === uk) {
         let steps = [withWho(name)];
         if (info.kind === "team") steps = [teamRole ? `${name} is on the ${sc ? "account team" : TEAM_WORD[ctx.api] || "record team"} as '${teamRole}'${levelNote(level)}` : withWho(name)];
-        if (!sc && info.kind === "implicit" && u.childCounts) {
+        if (!sc && row.cause === "ImplicitParent" && u.childCounts) {
           const parts = childParts(u.childCounts);
           if (parts.length) steps = [`${name} owns ${parts.join(", ")} on this ${ctx.label.toLowerCase()}, so Salesforce gives ${name} implicit access to it`];
         }
@@ -581,7 +664,7 @@ function routesFor(u, name, ctx, sf) {
         const other = ctx.shareUsers.get(who);
         if (other && ctx.hierarchy && other.roleId && u.roleId && above(ctx.roles, other.roleId).includes(k(u.roleId))) {
           add({
-            key: `${P}shareBoss:${who}:${row.cause}`, kind: "hierarchy", access: level, summary: `${withWho(other.name)}, who is below ${name} in the role hierarchy`,
+            key: `${P}shareBoss:${who}:${row.cause}`, kind: "hierarchy", access: level, summary: withWho(other.name, `, who is below ${name} in the role hierarchy`),
             steps: lead([withWho(other.name), `${other.name}'s role is '${ctx.roleName(other.roleId)}'`, `${name}'s role '${u.roleName || ctx.roleName(u.roleId)}' is above '${ctx.roleName(other.roleId)}' in the role hierarchy`]),
             detail: { type: "shareBoss", who: other.name, whoId: other.id, whoRole: ctx.roleName(other.roleId), ...extra },
           });
@@ -795,7 +878,7 @@ function ruleView(u, name, ctx, noAccess = false) {
   if (!rules) return { state: "unread", header: "Restriction and scoping rules were not read.", lines: [] };
   if (!rules.read) return { state: "failed", error: rules.error || "", header: `Restriction and scoping rules on ${plural} could not be read${rules.error ? ` (${rules.error})` : ""}, so they were not checked.`, lines: [] };
   if (!rules.items?.length) return { state: "none", header: `No restriction or scoping rules on ${plural}.`, lines: [] };
-  const lines = ruleSentences(rules, name, u.ruleValues ?? null, rules.recordValues ?? null, { noAccess });
+  const lines = ruleSentences(rules, name, u.ruleValues ?? null, rules.recordValues ?? null, { noAccess, names: idNames(ctx) });
   const nR = lines.filter((l) => l.type === "restrict").length;
   const nS = lines.length - nR;
   const parts = [nR ? `${nR} restriction rule${nR === 1 ? "" : "s"}` : null, nS ? `${nS} scoping rule${nS === 1 ? "" : "s"}` : null].filter(Boolean).join(" and ");
@@ -824,7 +907,8 @@ const MAIN_CAUSES = {
     n.inactive ? `${n.name} is inactive or frozen` : "The user is frozen or limited in a way this page does not read",
     "Their object access is limited by something we did not read (for example a muting permission set)",
   ],
-  noRouteFound: (ctx) => [
+  noRouteFound: (ctx, unread) => [
+    ...(unread ? [unread.replace(/\.$/, "")] : []),
     "Access through a related record (a parent or child record, a lookup field or an Experience Cloud sharing set)",
     "A kind of sharing this page does not read (manager groups, portal groups)",
     ...(ctx?.facts?.object?.custom ? ["People above in the role hierarchy may not get access on this custom object"] : []),
@@ -839,6 +923,7 @@ function analyse(u, name, ctx, side) {
   const { routes, gate, cap: capLevel, notes } = routesFor(u, name, ctx, sf);
   const noAccess = sf === "none" || gate || (sf === null && !routes.length);
   const rv = ruleView(u, name, ctx, noAccess);
+  const unreadText = gate ? null : unreadLine(u, name, ctx); // no Read on the object: no route would count anyway
   const known = routes.filter((r) => r.access !== null);
   const unknown = routes.some((r) => r.access === null);
   const best = routes.reduce((m, r) => higher(m, r.effective), "none");
@@ -857,13 +942,13 @@ function analyse(u, name, ctx, side) {
         text: gate
           ? `Salesforce says ${name} ${LEVEL_PHRASE[sf]}, but we found no Read access to ${ctx.plural} for ${name}, so we cannot explain it.`
           : `Salesforce says ${name} ${LEVEL_PHRASE[sf]}, but we found no route that explains it.`,
-        causes: MAIN_CAUSES.noRouteFound(ctx),
+        causes: MAIN_CAUSES.noRouteFound(ctx, unreadText),
       };
     } else if (sf !== "none" && !unknown && tier(sf) > tier(bestKnown)) {
       mismatch = {
         kind: "routesLower",
         text: `The routes we found explain only ${GIVES[bestKnown] || "view access"}, but Salesforce says ${name} ${LEVEL_PHRASE[sf]}.`,
-        causes: MAIN_CAUSES.noRouteFound(ctx),
+        causes: MAIN_CAUSES.noRouteFound(ctx, unreadText),
       };
     } else if (sf !== "none" && tier(sf) < tier(best) && !routes.every((r) => r.access === null)) {
       mismatch = {
@@ -873,7 +958,10 @@ function analyse(u, name, ctx, side) {
       };
     }
   }
-  const gateText = gate ? `${name} has no Read access to ${ctx.plural} at all (checked the profile, permission sets and permission set groups), so nothing else can give access.` : null;
+  // a set that does not count now may give Read (the card says which), so "at all" would be wrong then
+  const readOff = (u.object?.notCounted || []).filter((s) => s.read || s.viewAll || s.modifyAll || s.viewAllData || s.modifyAllData);
+  const readWaits = readOff.length > 0;
+  const gateText = gate ? `${name} has no Read access to ${ctx.plural} ${readWaits ? "that counts now" : "at all"} (checked the profile, permission sets and permission set groups), so nothing else can give access.` : null;
   let parentLine = ctx.rec.parentId && (ctx.facts.owd?.internal === "ControlledByParent") && u.parentSf
     ? `On the parent ${ctx.rec.parentObjectLabel || "record"} '${ctx.rec.parentName || ""}', Salesforce says ${name} ${sfLevel(u.parentSf) === "none" ? "can't see it" : LEVEL_SHORT[sfLevel(u.parentSf)]}.` : null;
   if (parentLine && sf === "none" && sfLevel(u.parentSf) !== "none") {
@@ -911,13 +999,56 @@ function analyse(u, name, ctx, side) {
     sfLevel: sf, sfShare, inactive, inactiveText, limitText, rules: rv, ruleSfNote, ruleHideNames,
     sfText: inactive ? "Salesforce gives no answer for an inactive user" : sf === null ? "Salesforce's answer could not be read" : LEVEL_PHRASE[sf],
     routes, gate, gateText, cap: capLevel, mismatch, parentLine, notes, raw: u,
+    unreadText, notCounted: (u.object?.notCounted || []).map((s) => notCountedText(s, ctx)),
+    gateWhy: gate ? [gateText, ...readOff.map((s) => notCountedText(s, ctx))].join(" ") : null, // "Why the difference" has no card beside it
   };
 }
 
 // ---------- the difference ----------
 
-/** What `y` is missing on a route that `x` has. {missing, change}. */
+/** When "`y` is not in ...", "has no ..." cannot be said because a read it depends on failed: the sentence that says so, else null.
+ *  A group can contain a role or a territory, so being in one depends on those reads too. */
+function notReadFor(route, y, yName, ctx) {
+  const d = route.detail || {};
+  const u = y.raw;
+  const unread = unreadFor(u, ctx);
+  const need = (question, ...reads) => {
+    const failed = reads.filter((x) => unread.has(x));
+    return failed.length ? `${unreadWords(failed, yName)} could not be read, so the page cannot say whether ${yName} ${question}.` : null;
+  };
+  const inGroup = (question) => need(question, "groups") || need(`${question} (a group can include a role or a territory)`, "territories", "roles", "territoryList");
+  const TERR = ["territories", "territoryList"];
+  switch (d.type) {
+    case "ownerQueue": return inGroup(`is in queue '${d.name}'`);
+    case "ownerQueueBoss": return inGroup(`is in queue '${d.name}' or above one of its members`);
+    case "shareBossGroup": return inGroup(`is in ${groupLabel(d.group, ctx)} or above one of its members`);
+    case "ownerRole": return need(`has a role above '${d.ownerRole}'`, "roles");
+    case "acctOwnerRole": return need(`has a role above the account owner's role '${d.ownerRole}'`, "roles");
+    case "shareBoss": return need(`has a role above '${d.whoRole}'`, "roles");
+    case "shareGroup": {
+      const rel = groupName(d.group, ctx);
+      switch (d.group.type) {
+        case "Role": case "Organization": case "GuestUserGroup": return null; // the user's own role and kind are known
+        case "RoleAndSubordinates": case "RoleAndSubordinatesInternal": return need(`has the role '${rel}' or a role below it`, "roles");
+        case "Territory": return need(`is assigned to territory '${rel}' or one above it`, ...TERR);
+        case "TerritoryAndSubordinates": return need(`is assigned to territory '${rel}', one below it or one above it`, ...TERR);
+        default: return inGroup(`is in ${groupLabel(d.group, ctx)}`);
+      }
+    }
+    case "shareBossTerritory": return need(`is assigned to ${groupLabel(d.group, ctx)} or to a territory above it, or has a role above one of its members`, ...TERR, "roles");
+    case "territory": return need(`is assigned to territory '${d.name}' or one above it`, ...TERR);
+    case "objectAll": return need(`has '${d.all ? "Modify All" : "View All"}' on ${ctx.plural}`, "object");
+    case "systemAll": return need(`has '${d.all ? "Modify All Data" : "View All Data"}'`, "object");
+    case "implicitChild": return need("owns an opportunity, case or contact on this record", "childCounts");
+    case "parent": return u.parentSf ? null : `We could not read whether ${yName} can see the parent ${ctx.rec.parentObjectLabel || "record"}.`;
+    default: return null;
+  }
+}
+
+/** What `y` is missing on a route that `x` has. {missing, change}, with `unread: true` when that could not be checked. */
 function missingFor(route, y, yName, ctx) {
+  const notRead = notReadFor(route, y, yName, ctx);
+  if (notRead) return { missing: notRead, change: "", unread: true };
   const d = route.detail || {};
   const u = y.raw;
   const yRole = u.roleName || (u.roleId ? ctx.roleName(u.roleId) : "");
@@ -977,16 +1108,27 @@ function missingFor(route, y, yName, ctx) {
     case "owd":
       return { missing: `The org-wide default does not give ${yName} this access.`, change: "The org-wide default would have to change." };
     case "parent":
-      if (!u.parentSf) return { missing: `We could not read whether ${yName} can see the parent ${ctx.rec.parentObjectLabel || "record"}.`, change: "" };
       return { missing: `${yName} cannot see the parent ${ctx.rec.parentObjectLabel || "record"} ${d.parentWhat ? `(${d.parentWhat})` : ""}, and this record follows it.`.replace(/\s+\./, "."), change: `${yName} would need access to the parent record.` };
-    case "objectAll":
+    case "objectAll": {
+      const off = (u.object?.notCounted || []).filter((s) => s.modifyAll || (!d.all && s.viewAll));
+      if (off.length) return onlyNotCounted(off, yName, `'${d.all ? "Modify All" : "View All"}' on ${ctx.plural}`);
       return { missing: `${yName} has no '${d.all ? "Modify All" : "View All"}' on ${ctx.plural} in a profile or permission set.`, change: `A permission set with '${d.all ? "Modify All" : "View All"}' on ${ctx.plural} would change it.` };
-    case "systemAll":
+    }
+    case "systemAll": {
+      const off = (u.object?.notCounted || []).filter((s) => s.modifyAllData || (!d.all && s.viewAllData));
+      if (off.length) return onlyNotCounted(off, yName, `'${d.all ? "Modify All Data" : "View All Data"}'`);
       return { missing: `${yName} does not have '${d.all ? "Modify All Data" : "View All Data"}'.`, change: `A permission set with '${d.all ? "Modify All Data" : "View All Data"}' would change it.` };
+    }
     case "territory":
       return { missing: `${yName} is not assigned to territory '${d.name}' or one above it.`, change: `Assigning ${yName} to territory '${d.name}' (or one above it) would change it.` };
-    case "implicitChild":
-      return { missing: `${yName} owns no child records (opportunities, cases or contacts) on this record.`, change: "Owning a child record on it would give read access." };
+    case "implicitChild": {
+      // only the kinds that were counted: an object that is off in the org is left out of childCounts
+      const counted = Object.keys(CHILD_WORDS).filter((o) => u.childCounts && o in u.childCounts).map((o) => CHILD_WORDS[o][1]);
+      const kinds = counted.length ? counted : Object.values(CHILD_WORDS).map((w) => w[1]);
+      const last = kinds.at(-1);
+      const words = counted.length && kinds.length < 3 ? `no ${kinds.length > 1 ? `${kinds[0]} or ${last}` : last}` : "no child records (opportunities, cases or contacts)";
+      return { missing: `${yName} owns ${words} on this record.`, change: "Owning a child record on it would give read access." };
+    }
     default:
       return { missing: `${yName} does not have this route.`, change: "" };
   }
@@ -1055,9 +1197,9 @@ function difference(x, y, ctx, via) {
     }
     if (hasInFacts(r, y, ctx)) { const v = viaOther(r, x, y, ctx); if (v && via) via.push(v); continue; } // y has it after all (for example it was left out of y's routes): never say they lack it
     const m = missingFor(r, y, y.name, ctx);
-    items.push({ route: r.summary, sfLabel: r.sfLabel || null, gives: r.access ? GIVES[r.access] : null, ...levelFields(r, x), missing: [m.missing], change: m.change ? [m.change] : [] });
+    items.push({ route: r.summary, sfLabel: r.sfLabel || null, gives: r.access ? GIVES[r.access] : null, ...levelFields(r, x), missing: [m.missing], change: m.change ? [m.change] : [], ...(m.unread ? { unread: true } : {}) });
   }
-  return items;
+  return [...items.filter((i) => !i.unread), ...items.filter((i) => i.unread)]; // what could not be checked has its own heading, after what is missing
 }
 
 // ---------- explain ----------
@@ -1138,12 +1280,14 @@ export function explain(facts, userIds) {
       const items = y.gate ? [] : difference(x, y, ctx, via);
       const sameDo = x.sfLevel === y.sfLevel;
       const limitedY = y.routes.filter((r) => r.limited);
+      const unreadNames = andList([x, y].filter((p) => p.unreadText).map((p) => p.name));
       const levelNote = !y.gate && (x.routes.length || y.routes.length)
         ? `${x.name}'s routes give up to ${GIVES[best(x)] || "no access"}; ${y.name}'s give ${y.routes.length ? `only ${GIVES[best(y)] || "no access"}` : "nothing we could find"}.` +
-          (limitedY.length ? ` ${y.name} has a route that would give ${GIVES[limitedY.reduce((m, r) => higher(m, r.access), "view")]}, but ${y.name}'s object permissions on ${ctx.plural} hold ${y.name} to ${GIVES[best(y)] || "no access"}.` : "")
+          (limitedY.length ? ` ${y.name} has a route that would give ${GIVES[limitedY.reduce((m, r) => higher(m, r.access), "view")]}, but ${y.name}'s object permissions on ${ctx.plural} hold ${y.name} to ${GIVES[best(y)] || "no access"}.` : "") +
+          (unreadNames ? ` Not everything could be read for ${unreadNames}, so routes may be missing.` : "")
         : null;
       diff = {
-        same: false, more: x.name, less: y.name, gate: y.gate ? y.gateText : null, levelNote,
+        same: false, more: x.name, less: y.name, gate: y.gateWhy, levelNote,
         text: sameDo
           ? `${x.name} and ${y.name} can both ${x.sfLevel === "view" ? "view" : x.sfLevel === "none" ? "do nothing with" : "edit"} this record, but sharing gives ${x.name} more (${GIVES[x.sfShare] || "no access"} against ${GIVES[y.sfShare] || "no access"} for ${y.name}).${x.limitText ? ` ${x.limitText}` : ""}`
           : `${x.name} ${LEVEL_SHORT[x.sfLevel]}; ${y.name} ${LEVEL_SHORT[y.sfLevel]}.`,
@@ -1189,7 +1333,7 @@ export function explain(facts, userIds) {
       parentId: model === "ControlledByParent" ? rec.parentId || null : null,
       parentLabel: rec.parentObjectLabel || "", parentName: rec.parentName || "",
     },
-    users, verdict, difference: diff, notes: uniqNotes, warnings: facts.warnings || [],
+    users, verdict, difference: diff, sharedWith: sharedWith(ctx), notes: uniqNotes, warnings: facts.warnings || [],
   };
 }
 
@@ -1208,6 +1352,120 @@ function sharingNotes(facts, ctx) {
   return out;
 }
 
+// ---------- who the record is shared with ----------
+
+/** Rows of the "Shared with" list shown (and copied) before "Show all". */
+export const SHARED_FIRST = 50;
+const ACCESS_WORDS = { view: "View", edit: "Edit", full: "Full access" };
+const GROUP_TYPES = {
+  Regular: "Public group", Queue: "Queue", Role: "Role", RoleAndSubordinates: "Role and the roles below it",
+  RoleAndSubordinatesInternal: "Role and the roles below it (internal users)", Territory: "Territory",
+  TerritoryAndSubordinates: "Territory and the territories below it", Organization: "All internal users", GuestUserGroup: "Guest user of a site",
+};
+
+/** Why a share row is there, in a few words. `sc` = the account scope for a row of the account. Adds nothing to the notes. */
+function sharedWhy(row, target, sc, ctx) {
+  const info = causeInfo(row.cause, sc ? "Account" : ctx.api);
+  if (info.kind === "team") return cap(TEAM_WORD[sc ? "Account" : ctx.api] || "record team");
+  if (info.kind !== "rule") return `${info.phrase}${info.why ? `, ${sc ? info.why.replace("this record", "the account") : info.why}` : ""}`;
+  const noun = row.cause === "GuestRule" ? "guest user sharing rule" : "sharing rule";
+  const fits = (target && rulesOfRow(row, target, sc, ctx)?.res.candidates.filter((c) => c.state !== "no")) || [];
+  const labels = fits.map((c) => c.rule.label || c.rule.devName);
+  const names = fits.map((c, i) => `'${labels[i]}'${labels.filter((l) => l === labels[i]).length > 1 ? ` (API name ${c.rule.devName})` : ""}`);
+  if (!fits.length) return `A ${noun} (which one is not known)`;
+  if (fits.length > 1) return `One of ${fits.length} ${noun}s: ${names.join(", ")}`;
+  return fits[0].state === "yes" ? `${cap(noun)} ${names[0]}` : `Probably ${noun} ${names[0]}`;
+}
+
+/** Who the record is shared with, from the facts alone: {intro, states, groups: [{title, rows}], total}. A row is {who, type, access (view,
+ *  edit, full or null), accessText, why, inactive}. The first group is the record itself (owner, org-wide default, share rows), the
+ *  second what comes through its account. `states` are plain sentences on what is missing from the list and why. */
+function sharedWith(ctx) {
+  const { facts, rec } = ctx;
+  const names = idNames(ctx);
+  let unnamed = false;
+  const noName = (what, id) => { unnamed = true; return `${what} whose name could not be read (${id})`; };
+  const accOwner = facts.account?.owner;
+  const activeOf = (id) => ctx.shareUsers.get(k(id))?.isActive ?? (facts.users || []).find((u) => k(u.id) === k(id))?.isActive
+    ?? (accOwner?.id && k(accOwner.id) === k(id) ? accOwner.isActive : undefined);
+  /** {who, type, inactive, apart} for a user or group Id; `apart` tells two of the same name from each other. */
+  const whoIs = (id) => {
+    const s = String(id || "");
+    const g = ctx.groups.get(k(s));
+    if (g) {
+      const type = GROUP_TYPES[g.type] || (/^Manager/.test(g.type) ? "Manager group" : `Group (type ${g.type})`);
+      if (g.type === "Organization") return { who: "All internal users", type };
+      const known = /^Role/.test(g.type) ? ctx.roles.get(k(g.relatedId))?.name : /^Territory/.test(g.type) && ctx.terrs.has(k(g.relatedId)) ? ctx.terrName(g.relatedId) : null;
+      return { who: known || g.name || g.developerName || noName("A group", s), type, apart: g.developerName ? `API name ${g.developerName}` : "" };
+    }
+    const name = names.get(k(s));
+    if (s.startsWith("00G")) return { who: name || noName("A group", s), type: rec.ownerKind === "queue" && k(rec.ownerId) === k(s) ? "Queue" : "Group" };
+    if (!s.startsWith("005")) return { who: name || noName("Someone", s), type: "Not known" };
+    const roleId = ctx.shareUsers.get(k(s))?.roleId;
+    return { who: name || noName("A user", s), type: "User", inactive: activeOf(s) === false, apart: roleId && ctx.roles.has(k(roleId)) ? `role ${ctx.roleName(roleId)}` : "" };
+  };
+  const make = (id, access, why) => ({ id: k(id), ...whoIs(id), access, accessText: ACCESS_WORDS[access] || "Not known", why });
+  const isNone = (level) => /^none$/i.test(String(level || ""));
+  /** The share rows, highest access first, then by name; identical ones once; two of the same name told apart. */
+  const list = (rows, sc) => {
+    const made = rows.filter((r) => r.cause !== "Owner" && !isNone(r.level)).map((r) => make(r.who, shareLevel(r.level), sharedWhy(r, ctx.groups.get(k(r.who)), sc, ctx)));
+    const seen = new Set();
+    const once = made.filter((r) => { const key = [r.id, r.access, r.why].join("|"); return seen.has(key) ? false : seen.add(key); });
+    return once.sort((a, b) => rank(b.access) - rank(a.access) || a.who.localeCompare(b.who) || a.why.localeCompare(b.why));
+  };
+
+  const shares = facts.shares || {};
+  const shareState = shares.state || (shares.available ? "read" : "unread");
+  const rows = shares.rows || [];
+  const model = facts.owd?.internal;
+  const byParent = model === "ControlledByParent";
+  const own = [];
+  const ownerRow = rows.find((r) => r.cause === "Owner");
+  const ownerId = rec.ownerId || ownerRow?.who;
+  // Without an Owner row: an owner has full access, except where the record follows its parent (then the level is not known).
+  if (ownerId) own.push(make(ownerId, ownerRow ? shareLevel(ownerRow.level) : ctx.permsApply && !byParent ? "full" : null, "Owner"));
+  if (owdLevel(model)) own.push({ id: "owd", who: "Everyone in the org", type: "All internal users", access: owdLevel(model), accessText: ACCESS_WORDS[owdLevel(model)], why: "Org-wide default" });
+  own.push(...list(rows, null));
+  const groups = [{ title: null, rows: own }];
+
+  const acct = acctScope(ctx);
+  const through = [];
+  if (acct) {
+    const ow = facts.account.owner;
+    if (ow?.id && !isNone(ow.level)) through.push(make(ow.id, shareLevel(ow.level), "Owner of the account"));
+    through.push(...list(acct.rows, acct));
+    if (through.length) groups.push({ title: `Through account '${acct.name}' (access to its ${acct.many})`, rows: through });
+  }
+  for (const g of groups) {
+    for (const r of g.rows) if (r.apart && g.rows.some((o) => o.id !== r.id && o.who === r.who && o.type === r.type)) r.label = `${r.who} (${r.apart})`;
+    g.rows = g.rows.map(({ id, apart, label, inactive, ...r }) => ({ ...r, who: label || r.who, inactive: !!inactive }));
+  }
+
+  const P = ctx.plural;
+  const many = "Only the first 2000 were read, so this list is not complete.";
+  const states = [
+    byParent ? `${P} are Controlled by Parent: who can see this record follows ${rec.parentId ? `${rec.parentObjectLabel || "its parent record"} '${rec.parentName || rec.parentId}'. Explain the parent record to see who that is shared with` : "its parent record, which is not known here"}.` : null,
+    !model ? "The org-wide default could not be read, so everyone in the org may have access too." : null,
+    shareState === "unread" ? "The record's sharing rows could not be read, so this list is not complete. It shows only what is known." : null,
+    shareState === "noTable" && !byParent ? `Salesforce has no sharing table for ${P}, so there are no sharing rows to list.` : null,
+    shares.truncated ? `The record has more than 2000 sharing rows. ${many}` : null,
+    acct && facts.account.unread?.includes("rows") ? `The sharing rows of account '${acct.name}' could not be read, so access through the account is not complete here.` : null,
+    acct && facts.account.unread?.includes("owner") ? `The owner of account '${acct.name}' could not be read, so they are not listed.` : null,
+    acct && facts.account.truncated ? `The account has more than 2000 sharing rows. ${many}` : null,
+    unnamed ? "Some names could not be read, so those rows show the Id." : null,
+  ].filter(Boolean);
+  const total = groups.reduce((n, g) => n + g.rows.length, 0);
+  if (!total && !states.length) states.push("The page found nobody this record is shared with.");
+  return {
+    intro: [
+      "This is who the record is shared with, not everyone who can see it: the members of groups, roles and territories are not listed by name.",
+      "People above them in the role hierarchy, and people with View All or Modify All, can also get in, and what a person can do also depends on their object permissions.",
+      "To see people by name, open the record in Salesforce and use Sharing, then View Sharing Hierarchy.",
+    ],
+    states, groups, total,
+  };
+}
+
 // ---------- plain text for a ticket ----------
 
 export function toPlainText(res) {
@@ -1224,11 +1482,13 @@ export function toPlainText(res) {
     if (u.inactiveText) L.push(`  ${u.inactiveText}`);
     if (u.limitText) L.push(`  ${u.limitText}`);
     if (u.gateText) L.push(`  ${u.gateText}`);
-    else if (!u.routes.length) L.push("  No route found that gives access.");
+    else if (!u.routes.length) L.push(`  No route found that gives access${u.unreadText ? " in what could be read" : ""}.`);
     u.routes.forEach((rt, i) => {
       L.push(`  Route ${i + 1} (${rt.access ? `${u.inactive ? "would give" : "gives"} ${GIVES[rt.access]}${rt.limited ? `, limited to ${GIVES[rt.effective] || "no access"} by object permissions` : ""}` : "how much access it gives is not known"}${rt.sfLabel ? `; Salesforce: ${rt.sfLabel}` : ""}):`);
       L.push(`    ${rt.steps.join(" -> ")}`);
     });
+    if (u.unreadText) L.push(`  ${u.unreadText}`);
+    for (const t of u.notCounted) L.push(`  ${t}`);
     if (u.parentLine) L.push(`  ${u.parentLine}`);
     if (u.rules && u.rules.state !== "unread") {
       L.push(`  ${u.rules.header}`);
@@ -1250,13 +1510,24 @@ export function toPlainText(res) {
     if (d.levelNote) L.push(`  ${d.levelNote}`);
     for (const it of d.items) {
       L.push(`  - ${it.route}${it.gives ? ` (${givesText(it).replace(/^(\w)/, (c) => c.toLowerCase())})` : ""}${it.sfLabel ? ` (Salesforce: ${it.sfLabel})` : ""}`);
-      for (const m of it.missing) L.push(`      Missing: ${m}`);
+      for (const m of it.missing) L.push(`      ${it.unread ? "Could not be checked" : "Missing"}: ${m}`);
       for (const c of it.change) L.push(`      What would change it: ${c}`);
     }
     for (const v of d.via || []) L.push(`  ${v}`);
     for (const t of d.rules || []) L.push(`  ${t}`);
     if (d.unexplained) L.push(`  ${d.unexplained}`);
   }
+  const sw = res.sharedWith;
+  L.push("");
+  L.push("Shared with");
+  for (const t of [...sw.intro, ...sw.states]) L.push(`  ${t}`);
+  let left = SHARED_FIRST;
+  for (const g of sw.groups) {
+    if (g.title && left > 0) L.push(`  ${g.title}:`);
+    for (const s of g.rows.slice(0, left)) L.push(`  - ${s.who}${s.inactive ? " (inactive)" : ""} (${s.type}): ${s.accessText}. ${s.why}`);
+    left -= Math.min(left, g.rows.length);
+  }
+  if (sw.total > SHARED_FIRST) L.push(`  And ${sw.total - SHARED_FIRST} more, not listed here. The page can show all ${sw.total}.`);
   L.push("");
   L.push("Notes");
   for (const n of res.notes) L.push(`  - ${n}`);

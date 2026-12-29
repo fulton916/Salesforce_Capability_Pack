@@ -89,7 +89,7 @@ takes a pasted link or Id, which is also how the dev server is used).
 - Confirmed live (sandbox, read-only queries): `AccountShare.CaseAccessLevel`, `OpportunityAccessLevel`,
   `ContactAccessLevel`; `UserRole.*AccessForAccountOwner`; the Owner row equals the role setting; Team,
   Manual, Rule, Territory and Territory2AssociationManual rows carry their own levels; ImplicitParent
-  rows are None. Consistent with the data but not proven: people above an account holder or the account
+  rows are None. `ImplicitParent` means access to this record (an account) through a child record of it, and `ImplicitChild` means access to a child (contact, case or opportunity) through its parent account (Salesforce's AccountShare object reference; live check 2026-12-29: a user who only owned a case on an account got an `ImplicitParent` row, Read). Consistent with the data but not proven: people above an account holder or the account
   owner in the role hierarchy get the same level. Seen live (developer org, 2026-12-14): a user whose role is above the account owner's role
   gets the case at the owner-case level ("Manager of User").
 - Which sharing rule (issue #26): `shared/metadata-read.js` + `tools/record-access/record-access-sharing.js` (pure). A share row with RowCause `Rule` does not name the rule, so the object's rules are read and matched. **The one exception to GET-only:** `readMetadata(api, type, fullNames)` (shared; the case routing page uses it too, for `AssignmentRules` and `EscalationRules`) sends a SOAP `readMetadata` POST to `${base}/services/Soap/m/${apiVersion}` (`Content-Type: text/xml`, `SOAPAction: ""`, `redirect: "error"` because the body carries the session id). Fence: `METADATA_TYPES` allow-list (`SharingRules`, `AssignmentRules` and `EscalationRules`; add a type here AND in `dev/dev_server.py` `META_TYPES`, with a test), names `^[A-Za-z][A-Za-z0-9_]*$` max 10 per call and 80 characters, type and names checked BEFORE any request, the body built only by `metadataEnvelope` from a fixed template with every value XML-escaped, no other path, method or body. It is the only place a request method is set apart from the fixed saves in `shared/org-write.js`, which sit behind the "Allow changes to Salesforce" switch (a test scans every non-test source file for `method:`, a verb string, XMLHttpRequest and sendBeacon and requires the single hit inside `readMetadata`; `sfconn.js` must still contain no `method`). The session id stays in memory. Answers are parsed by a small tolerant XML reader in the same file (`parseXml`, no DOMParser, namespace prefixes dropped, entities decoded); a SOAP fault or other failure throws `MetadataReadError` with a short plain `reason` (the record access page words it "Sharing rules for X could not be read (<reason>)" and keeps the plain route wording). Dev mode: `SfApi` has `metaBase` (`${origin}/sfmeta`), and `readMetadata` then does a plain GET to the dev server's `/sfmeta/read?type=&names=` (and `/sf2meta/`), which holds the same allow-list and name pattern, builds the envelope itself with its token and POSTs it (a body, no `method=` literal, so the existing dev-server read-only test still holds). Demo: `facts.sharing` in `samples/record_access_demo.json`. Facts: `facts.sharing = {rules: {<Object>: {read, error, items}}, values: {<Object>: {Field: value}}, fromGroups: {<DeveloperName>: {name, members: [{id, isGroup}], capped}}}`, present only when the record or its account has a `Rule` share row; roles carry `apiName`, territories `apiName` (DeveloperName), groups `developerName`. The reader (`sharingU`) reads rules per object with `ofRecord("sharingRules:<Object>")` (with the record's facts, memory only; a failure is never kept), the record's values for criteria fields with one SELECT (`ofRecord`, only fields describe lists, types in `SHARING_FIELD_TYPES`), and the direct members of public groups an owner rule shares from (one `GroupMember` SELECT, `Group.Type = 'Regular'`). `withLimit` also wraps `fetch`, so the rules read takes one of the 6 places.
@@ -169,6 +169,50 @@ takes a pasted link or Id, which is also how the dev server is used).
   it could not tell. Do not state "whoever can see the parent can see them" as a general rule.
 - The two-user difference compares by what sharing gives first, lists every route the other user
   lacks (even when both have routes) and a `levelNote`.
+- What could not be read (issue #364): `user.unread` lists the per-user reads that failed ("groups", "territories" = their assignments,
+  "object", "childCounts") and `facts.unread` the org-wide lists ("roles", "territories"; territories that are off are not unread).
+  Facts without these fields mean everything was read. `unreadFor` says which of them matter for a user (the role list only for a user with a
+  role); `notReadFor` holds which "is not in" sentence depends on which reads (a group can contain a role or a territory, so
+  membership depends on those too) and gives the "could not be read, so the page cannot say whether ..." sentence. Such a difference item has
+  `unread: true`, no `change`, comes after the missing ones and has its own heading (copied text: "Could not be checked:"). The person
+  carries `unreadText` (card, copied text, first cause of `noRouteFound` and `routesLower`). `hasInFacts` runs first, so a user known
+  to be in is never "could not be checked". `UserTerritory2Association` is looked at only when the Territory2 list was read, so any
+  failure there, INVALID_TYPE too, is a note and unread. To add a sentence of the "X is not / has no" kind, add its reads to `notReadFor`.
+- Assignments that do not count (issue #364): `readObjectSets` leaves out a permission set assignment with `ExpirationDate` at or before `now`
+  (option of `readRecordAccess`), `IsRevoked`, `IsActive` false, or `PermissionSet.Type` "Session". A profile's own set always counts.
+  A row is a group's own set when `PermissionSet.PermissionSetGroupId` is set or its `Type` is "Group" (kind "group", named by the group's
+  `MasterLabel`); any other row with `PermissionSetGroupId` is a component of a group and is skipped. A session-based group's own set has
+  `Type` "Session", not "Group", so it is left out as "session" under the group's name. Seen live (developer org, 2026-12-29): that row has
+  `IsActive` true and both `PermissionSetGroupId` fields set to the group, and UserRecordAccess gives no access from it.
+  An org without the three assignment columns is asked again without them. The ones that would give something on the object are in
+  `user.object.notCounted` (`{kind, name, why: "expired"|"revoked"|"inactive"|"session", expired, ...flags}`), worded by `notCountedText`;
+  when one of them would give Read, the no-Read line says "that counts now" instead of "at all", and a View All or Modify All (object or
+  Data) that the other user lacks only because of them is named in "Why the difference" (`onlyNotCounted`), never "has no";
+  a set that also counts through another assignment is not listed. Seen live (developer org, 2026-12-29): a session-based set's assignment
+  (View All on Account) has `PermissionSet.Type` "Session" and `IsActive` true and UserRecordAccess gives no access, so `IsActive` does not
+  tell. An assignment whose `ExpirationDate` has passed gives no access (UserRecordAccess went from Read to None) and a normal query no
+  longer returns the row; only "query all rows" does, with `IsActive` false. So the date and `IsActive` filter is a safety net, and the
+  "expired on ..." line shows only if a query still returns such a row. Not seen live: an assignment with `IsRevoked` true (a deleted
+  assignment is simply gone, also from "query all rows").
+- "Shared with" (issue #364): `explain().sharedWith` = `{intro, states, groups: [{title, rows: [{who, type, access, accessText, why,
+  inactive}]}], total}`, built by `sharedWith(ctx)` from the facts alone: no query, no notes. The first group is the record (owner,
+  org-wide default, share rows by access then name; identical rows once, one row per cause, rows giving None left out), the second the
+  account's rows and owner within `acctScope`. A rule row uses the rule matching of the routes (`rulesOfRow`, which has no side effect; `ruleMatch` adds
+  `ctx.recalcUnread`): one certain rule "Sharing rule 'X'", one that may match "Probably sharing rule 'X'", several "One of N", none "which one is not known".
+  `states` say what is missing from the list. Facts for it: `shares.state` ("read", "noTable", "unread"; `available` is unchanged),
+  `account.unread` ("rows", "owner"), `shareUsers[].isActive` and `account.owner.isActive` (read with the
+  owner; absent = not known, then nothing is said).
+  The owner's access is "Not known" without an Owner row when the record is Controlled by Parent or has no object permissions. `SHARED_FIRST`
+  (50) is the number of rows shown and copied first.
+- An Id in a restriction or scoping rule's checked values is shown by name when the facts have it (`idNames`, passed as `opts.names` to
+  `ruleSentences`). `UserCriteria` and `RecordFilter` are never changed.
+- Capitals and quotes in sharing rule criteria (issue #364): `CRIT_OPTS` turns on `textCase` and `quotedValues` of `shared/criteria.js` (see its
+  header; case routing and the territory check pass neither). Documented by Salesforce (Help, "Sharing Rule Types"): criteria on Text and Text
+  Area fields are case-sensitive in criteria-based sharing rules. Seen live (developer org, 2026-12-29, criteria sharing rules on a Text field
+  of Account, by the `AccountShare` rows with RowCause `Rule`): capitals count for equals, does not equal, contains, does not contain and
+  starts with; `"ZZ Smith, John",ZZJones` shares the records "ZZ Smith, John" (no quotes in the record) and ZZJones, not "ZZ Smith", "John",
+  "zz smith, john" or a record whose value holds the quotes; `"ZZQuoted"` shares ZZQuoted only; the Metadata API returns the value with its
+  quotes, as typed. Text Area is documented and not seen live. The other text types are "may match".
 - Not covered (also in the page's Notes and the README): Experience
   Cloud sharing sets, field-level access, which sharing rule when the rules could not be read (the share row does not name it), shares to
   manager groups, the custom-object "Grant Access Using Hierarchies" setting (assumed on), members
