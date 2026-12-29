@@ -5,9 +5,10 @@
 // Synthetic data only.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import path from "node:path";
 
+import { wholePage, waitFor, walk } from "./page_stub.mjs";
 import { SfApi, SalesforceError } from "../shared/sfconn.js";
 import { recordIdFromUrl } from "../shared/recordid.js";
 import { looksLikeId, to18, explain, toPlainText, sfLabelFor, causeInfo, owdText, sfLevel, shareLevel, exactFirst, givesText, recordToLoad } from "../tools/record-access/record-access-logic.js";
@@ -2410,8 +2411,8 @@ export async function run(test) {
     const page = readFileSync(ext("tools/record-access/record-access.js"), "utf-8");
     assert.match(page, /facts\.kept\?\.at/);
     assert.match(page, /el\("button", \{ class: "link", text: "Read it again", onclick: readAgain \}\)/);
-    assert.match(page, /function readAgain\(\) \{\s*clearRecordFacts\(state\.cache\);\s*run\(\);/);
-    assert.match(page, /was read at \$\{time\}, the first time you explained it on this page/);
+    assert.match(page, /function readAgain\(\) \{\s*state\.cache = createReadCache\(\);\s*run\(\{ again: true \}\);/);
+    assert.match(page, /Not everything here was read just now\. Who this record is shared with, and the sharing and restriction rules, may date from \$\{time\}, and the role and territory lists may be older\./);
     assert.match(page, /toLocaleTimeString\(\[\], \{ hour: "2-digit", minute: "2-digit" \}\)/);
     assert.match(readFileSync(ext("tools/record-access/record-access.html"), "utf-8"), /<p class="hint kept" id="kept" hidden><\/p>/);
   });
@@ -2586,6 +2587,620 @@ export async function run(test) {
     } finally {
       for (const [k, d] of Object.entries(saved)) { if (d) Object.defineProperty(globalThis, k, d); else delete globalThis[k]; }
     }
+  });
+
+  // ---------- an answer belongs to the record and the users on screen (issue 363) ----------
+
+  const REC_B = "001000000000009AAA";
+  const PEOPLE = [{ id: ID.alice, name: "Alice Smith" }, { id: ID.bob, name: "Bob Jones" }];
+  const userRow = (p) => ({ Id: p.id, Name: p.name, Username: `${p.name.split(" ")[0].toLowerCase()}@example.invalid`, IsActive: true, UserType: "Standard", Profile: { Name: "Standard User" }, UserRoleId: ID.mid, UserRole: { Name: "UK Manager" } });
+  const RULES_XML = '<?xml version="1.0"?><soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns="http://soap.sforce.com/2006/04/metadata"><soapenv:Body><readMetadataResponse><result><records><fullName>Account</fullName></records></result></readMetadataResponse></soapenv:Body></soapenv:Envelope>';
+
+  /** The real page (dev-server mode) against the fake org, with two records and two users. `hold(re)` keeps every read whose
+   *  query or address matches waiting until `release()` (or `release("fail")`); `sent(re)` counts the reads made. */
+  async function realPage(body, { search = `?dev=1&record=${ID.rec}`, before } = {}) {
+    const org = fakeOrg();
+    const sent = [];
+    const holds = [];
+    const org2 = { owner: "Maria Keller" }; // what a test changes in the "org" between two reads
+    let flying = 0;
+    const hold = (re) => {
+      let open;
+      const h = { re, waiting: new Promise((r) => { open = r; }), reached: 0 };
+      h.release = (how) => { h.fail = how === "fail"; holds.splice(holds.indexOf(h), 1); open(); };
+      holds.push(h);
+      return h;
+    };
+    const answer = (records) => ({ ok: true, status: 200, text: async () => JSON.stringify({ done: true, totalSize: records.length, records }) });
+    const own = (q) => {
+      if (/FROM Organization/.test(q)) return [{ Id: "00D000000000001AAA", Name: "Test Org", IsSandbox: true }];
+      if (q.includes(`FROM Account WHERE Id = '${REC_B}'`)) return [{ Id: REC_B, Name: "Fabrikam (sample)", OwnerId: ID.maria }];
+      if (/FROM User WHERE Id = '005000000000003AAA'/.test(q)) return [{ Name: org2.owner, UserRoleId: ID.low }];
+      if (/FROM User WHERE Id = '005000000000002AAA'/.test(q)) return [userRow(PEOPLE[1])];
+      if (/FROM User WHERE \(Name LIKE/.test(q)) return PEOPLE.filter((p) => p.name.includes(q.match(/LIKE '%(\w+)%'/)[1])).map(userRow);
+      if (/FROM User WHERE Name = /.test(q)) return [];
+      return null;
+    };
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = async (url, opts) => {
+      const u = new URL(url);
+      const q = u.searchParams.get("q") || u.pathname + u.search;
+      sent.push(q);
+      let failed = false;
+      for (const h of holds.filter((x) => x.re.test(q))) { h.reached++; await h.waiting; failed ||= h.fail; }
+      flying++;
+      try {
+        if (failed) return { ok: false, status: 400, text: async () => JSON.stringify([{ message: "RAW_HELD_FAILURE", errorCode: "TEST" }]) };
+        if (u.pathname.startsWith("/sfmeta/")) return { ok: true, status: 200, text: async () => RULES_XML };
+        const mine = own(q);
+        if (mine) return answer(mine);
+        return await org.api.fetch(url.replace("http://127.0.0.1:1/sf", "https://test.example.com"), opts);
+      } finally { flying--; }
+    };
+    try {
+      before?.(hold);
+      await wholePage(pathToFileURL(ext("tools", "record-access", "record-access.js")).href, search, async ({ $ }) => {
+        const tick = () => new Promise((r) => setTimeout(r, 5));
+        /** Every read that is not held has been answered, and what followed from it has run. */
+        const settle = async () => { for (let calm = 0; calm < 6; await tick()) calm = flying ? 0 : calm + 1; };
+        const textOf = (sel) => $(sel).textContent;
+        const reached = (h) => waitFor(() => h.reached > 0, `for the held read ${h.re}`);
+        const options = (side) => walk($(`#list-${side}`)).filter((n) => n.tagName === "LI" && n.getAttribute?.("role") === "option");
+        const type = (side, text) => { $(`#input-${side}`).value = text; $(`#input-${side}`).fire("input"); };
+        const leave = (side) => $(`#input-${side}`).fire("blur");
+        const choose = async (side, name) => {
+          type(side, name.split(" ")[0]);
+          await waitFor(() => options(side).some((li) => li.textContent.startsWith(name)), `for ${name} in the list`);
+          options(side).find((li) => li.textContent.startsWith(name)).fire("mousedown");
+        };
+        const chosenButton = (side) => $(`.picker[data-side="${side}"] .chosen`).kids[0];
+        const load = (id) => { $("#recordInput").value = id; $("#recordUse").click(); };
+        const loaded = (name) => waitFor(() => textOf("#recordCard").includes(name), `for the record ${name}`);
+        const shown = () => !$("#results").hidden;
+        const disabled = () => $("#explain").disabled;
+        const reason = () => $("#explain").nextElementSibling?.textContent || "";
+        const explainNow = async () => { $("#explain").click(); await waitFor(() => !disabled() && shown(), "for the result"); };
+        const count = (re) => sent.filter((q) => re.test(q)).length;
+        await body({ $, hold, reached, settle, textOf, type, leave, choose, chosenButton, load, loaded, shown, disabled, reason, explainNow, count, org: org2 });
+        await settle();
+      });
+    } finally { globalThis.fetch = realFetch; }
+  }
+  const ANSWER_FOR_A = /FROM UserRecordAccess .*RecordId = '001000000000001AAA'/;
+  const ANSWER_FOR_B = /FROM UserRecordAccess .*RecordId = '001000000000009AAA'/;
+  const RECORD_A = /FROM Account WHERE Id = '001000000000001AAA'/;
+  const RECORD_B = /FROM Account WHERE Id = '001000000000009AAA'/;
+
+  await test("record access (363): a run for one record draws nothing, says nothing and writes no progress under another", async () => {
+    for (const how of ["answers", "fail"]) {
+      await realPage(async (p) => {
+        await p.loaded("Contoso");
+        await p.choose("a", "Alice Smith");
+        // a failed access answer is only a note; a failed read of the user fails the whole run
+        const a = p.hold(how === "fail" ? /UserRole\.Name FROM User WHERE Id = '005000000000001AAA'/ : ANSWER_FOR_A);
+        p.$("#explain").click();
+        await p.reached(a);
+        p.load(REC_B);
+        await p.loaded("Fabrikam");
+        assert.equal(p.disabled(), false, "the dropped run does not keep the page busy");
+        assert.equal(p.textOf("#progress"), "");
+        a.release(how);
+        await p.settle();
+        assert.equal(p.shown(), false, "record A's answer is not drawn under record B");
+        assert.equal(p.$("#error").hidden, true, `record A's error is not shown under record B: ${p.textOf("#error")}`);
+        assert.equal(p.textOf("#progress"), "");
+        assert.equal(p.disabled(), false);
+      });
+    }
+  });
+
+  await test("record access (363): a dropped run does not end the busy state or the progress of the newer run", async () => {
+    await realPage(async (p) => {
+      await p.loaded("Contoso");
+      await p.choose("a", "Alice Smith");
+      const a = p.hold(ANSWER_FOR_A);
+      const b = p.hold(ANSWER_FOR_B);
+      p.$("#explain").click();
+      await p.reached(a);
+      p.load(REC_B);
+      await p.loaded("Fabrikam");
+      p.$("#explain").click();
+      await p.reached(b);
+      await p.settle();
+      const progress = p.textOf("#progress");
+      assert.match(progress, /^Reading… \(\d+ of 9\)$/);
+      a.release();
+      await p.settle();
+      assert.equal(p.disabled(), true, "the run for record B is still under way");
+      assert.equal(p.textOf("#progress"), progress);
+      assert.equal(p.shown(), false);
+      b.release();
+      await waitFor(() => p.shown() && !p.disabled(), "for record B's result");
+      assert.equal(p.textOf("#progress"), "");
+    });
+  });
+
+  await test("record access (363): a record loaded while Read it again is reading the old one stays on screen", async () => {
+    await realPage(async (p) => {
+      await p.loaded("Contoso");
+      await p.choose("a", "Alice Smith");
+      await p.explainNow();
+      await p.explainNow();
+      const a = p.hold(RECORD_A);
+      p.$("#kept").kids.find((n) => n.tagName === "BUTTON").click();
+      await p.reached(a);
+      p.load(REC_B);
+      await p.loaded("Fabrikam");
+      a.release();
+      await p.settle();
+      assert.match(p.textOf("#recordCard"), /Fabrikam/);
+      assert.doesNotMatch(p.textOf("#recordCard"), /Contoso/);
+      assert.equal(p.shown(), false);
+      assert.equal(p.disabled(), false);
+    });
+  });
+
+  await test("record access (363): no run starts when a user box is typed over while the typed record is being loaded", async () => {
+    await realPage(async (p) => {
+      await p.loaded("Contoso");
+      await p.choose("a", "Alice Smith");
+      const b = p.hold(RECORD_B);
+      p.$("#recordInput").value = REC_B;
+      p.$("#explain").click();
+      await p.reached(b);
+      p.type("a", "Ali");
+      b.release();
+      await p.loaded("Fabrikam");
+      await p.settle();
+      assert.equal(p.count(/FROM UserRecordAccess/), 0);
+      assert.equal(p.reason(), "Choose a user first.");
+    });
+  });
+
+  await test("record access (363): of two quick record loads only the latest applies, whether the earlier one is slower to answer or to fail", async () => {
+    for (const how of ["answers", "fail"]) {
+      await realPage(async (p) => {
+        const a = p.hold(RECORD_A);
+        p.load(ID.rec);
+        await p.reached(a);
+        p.load(REC_B);
+        await p.loaded("Fabrikam");
+        a.release(how);
+        await p.settle();
+        assert.match(p.textOf("#recordCard"), /Fabrikam/);
+        assert.doesNotMatch(p.textOf("#recordCard"), /Contoso|could not be read/);
+        assert.equal(p.$("#error").hidden, true, p.textOf("#error"));
+      }, { search: "?dev=1" });
+    }
+    // and the other way round: the latest one fails, the earlier one answers after it
+    await realPage(async (p) => {
+      const a = p.hold(RECORD_A);
+      const b = p.hold(RECORD_B);
+      p.load(ID.rec);
+      await p.reached(a);
+      p.load(REC_B);
+      await p.reached(b);
+      b.release("fail");
+      await p.loaded("could not be read");
+      a.release();
+      await p.settle();
+      assert.equal(p.textOf("#recordCard"), "The record could not be read.");
+      assert.equal(p.$("#error").hidden, false);
+    }, { search: "?dev=1" });
+  });
+
+  await test("record access (363): text that is not a link or Id, typed while a record loads, shows its error and the load still finishes", async () => {
+    await realPage(async (p) => {
+      const a = p.hold(RECORD_A);
+      p.load(ID.rec);
+      await p.reached(a);
+      p.load("not a link");
+      assert.match(p.textOf("#error"), /does not look like a record link or Id/);
+      a.release();
+      await p.loaded("Contoso");
+      await p.settle();
+      assert.doesNotMatch(p.textOf("#recordCard"), /Reading the record/);
+    }, { search: "?dev=1" });
+  });
+
+  await test("record access (363): a user read back from the page address never replaces what the person has chosen or removed meanwhile", async () => {
+    const restoreRead = /Profile\.Name FROM User WHERE Id = '005000000000001AAA' LIMIT 1/;
+    for (const meanwhile of ["picked", "cleared"]) {
+      let slow;
+      await realPage(async (p) => {
+        await p.loaded("Contoso");
+        await p.reached(slow);
+        await p.choose("a", "Bob Jones");
+        if (meanwhile === "cleared") p.chosenButton("a").click();
+        slow.release();
+        await p.settle();
+        assert.equal(p.$("#input-a").value, meanwhile === "cleared" ? "" : "Bob Jones");
+      }, { search: `?dev=1&record=${ID.rec}&a=${ID.alice}`, before: (hold) => { slow = hold(restoreRead); } });
+    }
+    // untouched, the user from the address is put back as before
+    await realPage(async (p) => {
+      await waitFor(() => p.$("#input-a").value === "Alice Smith", "for the user from the address");
+    }, { search: `?dev=1&record=${ID.rec}&a=${ID.alice}` });
+  });
+
+  const RESTORE_A = /Profile\.Name FROM User WHERE Id = '005000000000001AAA' LIMIT 1/;
+  const RESTORE_B = /Profile\.Name FROM User WHERE Id = '005000000000002AAA' LIMIT 1/;
+  const WITH_A = `?dev=1&record=${ID.rec}&a=${ID.alice}`;
+  const WITH_BOTH = `${WITH_A}&b=${ID.bob}`;
+  /** Enter in a user box whose list is closed (the pages' HTML starts it closed). */
+  const pressEnter = (p, side) => { p.$(`#list-${side}`).hidden = true; p.$(`#input-${side}`).fire("keydown", { key: "Enter" }); };
+
+  await test("record access (363): no run starts, by click or Enter, until the users from the page address are back", async () => {
+    for (const how of ["answers", "fail"]) {
+      let slow;
+      await realPage(async (p) => {
+        await p.loaded("Contoso");
+        await p.reached(slow);
+        await waitFor(() => p.$("#input-a").value === "Alice Smith", "for the first user from the address");
+        assert.equal(p.disabled(), true, "the second user is still being read");
+        assert.equal(p.reason(), "");
+        p.$("#explain").click();
+        pressEnter(p, "a");
+        await p.settle();
+        assert.equal(p.count(/FROM UserRecordAccess/), 0);
+        slow.release(how);
+        await waitFor(() => !p.disabled(), `for the button after the read ${how}`);
+        assert.equal(p.$("#input-b").value, how === "fail" ? "" : "Bob Jones");
+        pressEnter(p, "a");
+        await waitFor(() => p.shown() && !p.disabled(), "for the result");
+      }, { search: WITH_BOTH, before: (hold) => { slow = hold(RESTORE_B); } });
+    }
+  });
+
+  await test("record access (363): the wait for the users from the page address ends, whatever the person did or could not be read", async () => {
+    // the person picks, or removes, a user while one is still being read
+    for (const meanwhile of ["picked", "removed"]) {
+      let slow;
+      await realPage(async (p) => {
+        await p.reached(slow);
+        await waitFor(() => p.$("#input-a").value === "Alice Smith", "for the first user from the address");
+        if (meanwhile === "picked") await p.choose("b", "Bob Jones"); else p.chosenButton("a").click();
+        assert.equal(p.disabled(), true, meanwhile);
+        assert.equal(p.reason(), "", `${meanwhile}: no reason text while waiting`);
+        slow.release();
+        await p.settle();
+        assert.equal(p.disabled(), meanwhile === "removed", meanwhile);
+        assert.equal(p.reason(), meanwhile === "removed" ? "Choose a user first." : "");
+      }, { search: WITH_BOTH, before: (hold) => { slow = hold(RESTORE_B); } });
+    }
+    // no read is needed: the person chose the user while the record was being read
+    let record;
+    await realPage(async (p) => {
+      await p.reached(record);
+      await p.choose("a", "Bob Jones");
+      record.release();
+      await waitFor(() => !p.disabled(), "for the button");
+      assert.equal(p.count(RESTORE_A), 0);
+    }, { search: WITH_A, before: (hold) => { record = hold(RECORD_A); } });
+    // the record cannot be read, so no user is read either
+    await realPage(async (p) => {
+      await p.reached(record);
+      record.release("fail");
+      await p.loaded("could not be read");
+      await p.settle();
+      assert.equal(p.reason(), "Choose a record first.");
+    }, { search: WITH_A, before: (hold) => { record = hold(RECORD_A); } });
+  });
+
+  await test("record access (363): another record loaded first also waits for the users from the page address", async () => {
+    let record;
+    await realPage(async (p) => {
+      await p.reached(record);
+      p.load(REC_B);
+      await p.loaded("Fabrikam");
+      await p.choose("a", "Bob Jones");
+      assert.equal(p.disabled(), true, "the second user from the address is not back yet");
+      record.release();
+      await waitFor(() => p.$("#input-b").value === "Bob Jones" && !p.disabled(), "for the second user and the button");
+    }, { search: WITH_BOTH, before: (hold) => { record = hold(RECORD_A); } });
+  });
+
+  await test("record access (363): a user read back from the page address is not put over text being typed", async () => {
+    let slow;
+    await realPage(async (p) => {
+      await p.loaded("Contoso");
+      await p.reached(slow);
+      p.type("a", "Bo");
+      slow.release();
+      await p.settle();
+      assert.equal(p.$("#input-a").value, "Bo");
+      assert.equal(p.chosenButton("a"), undefined, "no user was chosen");
+      assert.equal(p.reason(), "Choose a user first.");
+      p.leave("a");
+    }, { search: WITH_A, before: (hold) => { slow = hold(RESTORE_A); } });
+  });
+
+  await test("record access (363): the users from the page address are put back while a second record is still loading", async () => {
+    let first, second;
+    await realPage(async (p) => {
+      await p.reached(first);
+      p.load(REC_B);
+      await p.reached(second);
+      first.release();
+      await waitFor(() => p.$("#input-a").value === "Alice Smith", "for the user from the address");
+      assert.equal(p.disabled(), true, "the second record is still being read");
+      second.release();
+      await p.loaded("Fabrikam");
+      await waitFor(() => !p.disabled(), "for the button");
+    }, { search: WITH_A, before: (hold) => { first = hold(RECORD_A); second = hold(RECORD_B); } });
+  });
+
+  await test("record access (363): a run still reading for one record cannot put its facts where the next record's run finds them", async () => {
+    // Both runs wait on the share table's field list; record A's is let go first, after record B's run has started.
+    const gated = () => {
+      const org = fakeOrg();
+      let open;
+      const gate = new Promise((r) => { open = r; });
+      const orig = org.api.fetch;
+      org.api.fetch = async (u, o) => { if (/AccountShare\/describe/.test(u)) await gate; return orig(u, o); };
+      return { ...org, open };
+    };
+    const a = gated();
+    const b = gated();
+    const origB = b.api.fetch;
+    b.api.fetch = async (u, o) => (/FROM AccountShare/.test(decodeURIComponent(u))
+      ? { ok: true, status: 200, text: async () => JSON.stringify({ done: true, totalSize: 1, records: [{ UserOrGroupId: ID.bob, AccountAccessLevel: "Edit", RowCause: "Manual" }] }) }
+      : origB(u, o));
+    const ctxA = await readRecordContext(a.api, ID.rec);
+    const ctxB = { ...(await readRecordContext(b.api, ID.rec)) };
+    ctxB.record = { ...ctxB.record, id: REC_B };
+    const cache = createReadCache();
+    const pick = [{ id: ID.alice, name: "Alice Smith" }];
+    const runA = readRecordAccess(a.api, ctxA, pick, { cache });
+    clearRecordFacts(cache); // the page loads record B
+    const runB = readRecordAccess(b.api, ctxB, pick, { cache });
+    a.open();
+    const factsA = await runA;
+    b.open();
+    const factsB = await runB;
+    assert.equal(factsA.shares.rows.length, 2);
+    assert.deepEqual(factsB.shares.rows, [{ who: ID.bob, level: "Edit", cause: "Manual" }], "record B shows record B's sharing");
+    assert.equal(factsB.kept, undefined, "nothing of record B's was read earlier");
+  });
+
+  await test("record access (363): typed-over text in a user box hides the result and Find out why says why; the name coming back brings it back", async () => {
+    await realPage(async (p) => {
+      await p.loaded("Contoso");
+      await p.choose("a", "Alice Smith");
+      await p.explainNow();
+      p.type("a", "Ali");
+      assert.equal(p.shown(), false);
+      assert.equal(p.disabled(), true);
+      assert.equal(p.reason(), "Choose a user first.");
+      p.leave("a");
+      assert.equal(p.$("#input-a").value, "Alice Smith");
+      assert.equal(p.shown(), true, "the same answer is back");
+      assert.equal(p.disabled(), false);
+      assert.equal(p.reason(), "");
+      // typing into a second box nobody was chosen in is not "typed over"
+      p.type("b", "Bo");
+      assert.equal(p.shown(), true);
+      assert.equal(p.disabled(), false);
+      p.leave("b");
+      // the second user
+      await p.choose("b", "Bob Jones");
+      assert.equal(p.shown(), false);
+      await p.explainNow();
+      p.type("b", "Bo");
+      assert.equal(p.shown(), false);
+      assert.equal(p.disabled(), true);
+      assert.equal(p.reason(), "Choose the second user from the list, or click Stop comparing.");
+      p.leave("b");
+      assert.equal(p.shown(), true);
+      assert.equal(p.disabled(), false);
+    });
+  });
+
+  await test("record access (363): an emptied box removes its user at once, and another user or a removal drops the result; the same user keeps it", async () => {
+    await realPage(async (p) => {
+      await p.loaded("Contoso");
+      await p.choose("a", "Alice Smith");
+      await p.explainNow();
+      await p.choose("a", "Alice Smith");
+      assert.equal(p.shown(), true, "picking the same user again keeps the result");
+      p.type("a", "");
+      assert.equal(p.chosenButton("a"), undefined, "removed at once, before the box is left");
+      assert.equal(p.shown(), false);
+      assert.equal(p.reason(), "Choose a user first.");
+      p.leave("a");
+      assert.equal(p.$("#input-a").value, "");
+      assert.equal(p.shown(), false);
+
+      await p.choose("a", "Alice Smith");
+      await p.explainNow();
+      await p.choose("a", "Bob Jones");
+      assert.equal(p.shown(), false, "another user");
+      p.leave("a");
+      assert.equal(p.shown(), false, "it stays away");
+
+      await p.explainNow();
+      p.chosenButton("a").click();
+      assert.equal(p.shown(), false, "Clear");
+
+      await p.choose("a", "Alice Smith");
+      await p.choose("b", "Bob Jones");
+      await p.explainNow();
+      p.chosenButton("b").click();
+      assert.equal(p.shown(), false, "Stop comparing");
+      p.leave("b");
+      assert.equal(p.shown(), false);
+      assert.equal(p.disabled(), false);
+    });
+  });
+
+  await test("record access (363): changing the users drops a run still under way; a run that ends while a box is typed over stays hidden", async () => {
+    for (const change of ["another user", "Stop comparing", "emptied"]) {
+      await realPage(async (p) => {
+        await p.loaded("Contoso");
+        await p.choose("a", "Alice Smith");
+        if (change === "Stop comparing") await p.choose("b", "Bob Jones");
+        const a = p.hold(ANSWER_FOR_A);
+        p.$("#explain").click();
+        await p.reached(a);
+        if (change === "another user") await p.choose("a", "Bob Jones");
+        else if (change === "emptied") p.type("a", "");
+        else p.chosenButton("b").click();
+        assert.equal(p.textOf("#progress"), "", change);
+        assert.equal(p.disabled(), change === "emptied", `${change}: not held busy by the dropped run`);
+        a.release();
+        await p.settle();
+        assert.equal(p.shown(), false, `${change}: the old picks' answer is not drawn`);
+        assert.equal(p.textOf("#progress"), "");
+      });
+    }
+    await realPage(async (p) => {
+      await p.loaded("Contoso");
+      await p.choose("a", "Alice Smith");
+      const a = p.hold(ANSWER_FOR_A);
+      p.$("#explain").click();
+      await p.reached(a);
+      p.type("a", "Ali");
+      a.release();
+      await p.settle();
+      assert.equal(p.shown(), false, "not revealed while the box says something else");
+      p.leave("a");
+      assert.equal(p.shown(), true, "shown once the box matches again");
+      assert.match(p.textOf("#verdict"), /Alice Smith/);
+    });
+  });
+
+  await test("record access (363): Read it again reads everything the page had kept, and the line about kept facts says what it covers", async () => {
+    await realPage(async (p) => {
+      await p.loaded("Contoso");
+      await p.choose("a", "Alice Smith");
+      await p.explainNow();
+      assert.equal(p.$("#kept").hidden, true);
+      const reads = {
+        rules: /FROM RestrictionRule/, sharingRules: /^\/sfmeta\/read\?type=SharingRules/, roles: /FROM UserRole WHERE PortalType/,
+        territories: /FROM Territory2 /, shares: /FROM AccountShare/, record: RECORD_A, shareFields: /AccountShare\/describe/,
+      };
+      const counts = () => Object.fromEntries(Object.entries(reads).map(([k, re]) => [k, p.count(re)]));
+      const first = counts();
+      for (const [k, n] of Object.entries(first)) assert.ok(n >= 1, `${k} was read`);
+      await p.explainNow();
+      await p.settle();
+      assert.equal(p.count(reads.rules), first.rules, "kept for the same record");
+      assert.equal(p.count(reads.sharingRules), first.sharingRules);
+      assert.equal(p.$("#kept").hidden, false);
+      assert.match(p.textOf("#kept"), /^Not everything here was read just now\. Who this record is shared with, and the sharing and restriction rules, may date from .+, and the role and territory lists may be older\. Read it again$/);
+
+      p.org.owner = "Nina New"; // the record's facts change in the org
+      const before = counts();
+      p.$("#kept").kids.find((n) => n.tagName === "BUTTON").click();
+      await waitFor(() => p.$("#kept").hidden && !p.disabled(), "for the fresh answer");
+      const after = counts();
+      for (const k of Object.keys(reads)) assert.ok(after[k] > before[k], `${k} is read again (${before[k]} then ${after[k]})`);
+      assert.match(p.textOf("#recordCard"), /Owner: Nina New/);
+      assert.equal(p.shown(), true);
+
+      // another record and back: the rules are read again for a newly loaded record
+      p.load(REC_B);
+      await p.loaded("Fabrikam");
+      await p.explainNow();
+      assert.equal(p.count(reads.rules), after.rules + 1);
+      assert.equal(p.count(reads.sharingRules), after.sharingRules + 1);
+      assert.equal(p.count(reads.roles), after.roles, "the org-wide lists are still kept between records");
+    });
+  });
+
+  await test("record access (363): restriction, scoping and sharing rules are kept with the record, not for the whole page session", async () => {
+    const { api, log, meta } = fakeOrg({ meta: newMeta(RULES_XML) });
+    const cache = createReadCache();
+    const ctx = await readRecordContext(api, ID.rec);
+    const pick = [{ id: ID.alice, name: "Alice Smith" }];
+    const rules = () => log.filter((l) => /FROM RestrictionRule/.test(l.q || "")).length;
+    await readRecordAccess(api, ctx, pick, { cache });
+    await readRecordAccess(api, ctx, pick, { cache });
+    assert.deepEqual([rules(), meta.calls.length], [1, 1], "once for the record");
+    clearRecordFacts(cache); // the page loads a record
+    await readRecordAccess(api, ctx, pick, { cache });
+    assert.deepEqual([rules(), meta.calls.length], [2, 2], "read again for a newly loaded record");
+    await readRecordAccess(api, { ...ctx, record: { ...ctx.record, id: REC_B } }, pick, { cache });
+    assert.deepEqual([rules(), meta.calls.length], [3, 3], "and for another record");
+  });
+
+  // ---------- Tasks and events with View All Data or Modify All Data (issue 363) ----------
+
+  await test("record access (363): on a task or event, View All Data and Modify All Data are a route; object permissions still limit nothing", () => {
+    for (const [object, plural] of [["Task", "Tasks"], ["Event", "Events"]]) {
+      // the object rows say View All and nothing else: they do not exist for these objects, so they count for nothing
+      const sets = (over) => ({ sets: [PROFILE({ read: false, create: false, edit: false, viewAll: true, modifyAll: true, ...over })] });
+      const f = facts({
+        record: { ...facts().record, object, name: "Call" },
+        object: { api: object, label: object, plural, custom: false, grantByHierarchy: null, permissionsApply: false },
+        shares: { available: false, rows: [] },
+        users: [
+          user(ID.alice, "Alice Smith", { sf: SF_VIEW, object: sets({ viewAllData: true }) }),
+          user(ID.bob, "Bob Jones", { sf: SF_NONE, object: sets({}) }),
+        ],
+      });
+      const res = explain(f);
+      const [alice, bob] = res.users;
+      assert.deepEqual(kinds(alice), ["systemAll"], object);
+      assert.equal(alice.routes[0].access, "view");
+      assert.equal(alice.routes[0].effective, "view");
+      assert.equal(alice.routes[0].limited, false);
+      assert.match(alice.routes[0].steps[0], /'View All Data' is turned on in profile 'Standard User'/);
+      assert.equal(alice.mismatch, null, "explained, so no 'we found no route'");
+      assert.equal(alice.gate, false);
+      assert.deepEqual(kinds(bob), [], "no View All / Modify All route from object rows");
+      assert.equal(bob.gate, false, "no 'no Read on the object' gate either");
+      assert.ok(res.difference.items.some((i) => i.missing.includes("Bob Jones does not have 'View All Data'.")), JSON.stringify(res.difference.items));
+      assert.doesNotMatch(toPlainText(res), /object permissions (hold|allow|limit)|limited to/);
+      assert.ok(res.notes.some((n) => n === `Salesforce keeps no object permissions for ${plural.toLowerCase()}, so Read and Edit on the object were not used. Access follows the owner and the related record, or 'View All Data' or 'Modify All Data'.`), res.notes.join("\n"));
+
+      const modify = explain({ ...f, users: [user(ID.alice, "Alice Smith", { sf: SF_ALL, object: sets({ modifyAllData: true, viewAllData: true }) })] });
+      assert.deepEqual(kinds(modify.users[0]), ["systemAll"]);
+      assert.equal(modify.users[0].routes[0].effective, "full");
+      assert.equal(modify.users[0].routes[0].summary, "'Modify All Data'");
+      assert.equal(modify.users[0].mismatch, null);
+    }
+  });
+
+  // ---------- a share table whose field list cannot be read (issue 363) ----------
+
+  await test("record access (363): only 'no such object' means there is no sharing table; any other failure says it was not checked", async () => {
+    const run = async (fail) => {
+      const org = fakeOrg();
+      const orig = org.api.fetch;
+      let on = true;
+      org.api.fetch = async (u, o) => {
+        if (on && /AccountShare\/describe/.test(u)) return fail();
+        return orig(u, o);
+      };
+      const cache = createReadCache();
+      const ctx = await readRecordContext(org.api, ID.rec);
+      const facts2 = await readRecordAccess(org.api, ctx, [{ id: ID.alice, name: "Alice Smith" }], { cache });
+      on = false;
+      const next = await readRecordAccess(org.api, ctx, [{ id: ID.alice, name: "Alice Smith" }], { cache });
+      return { facts2, next, log: org.log };
+    };
+    const http = (status, errorCode) => () => ({ ok: false, status, text: async () => JSON.stringify([{ message: `RAW_${status}`, errorCode }]) });
+    const note = "The record's sharing table (manual shares, sharing rules and team shares) could not be read, so it was not checked. Your user may not have permission to see it.";
+    for (const [fail, raw] of [
+      [http(403, "INSUFFICIENT_ACCESS"), /RAW_403/], [http(500, "UNKNOWN_EXCEPTION"), /RAW_500/], [http(401, "INVALID_SESSION_ID"), /session has expired/],
+      [() => { throw new TypeError("Failed to fetch"); }, /Failed to fetch/],
+    ]) {
+      const { facts2, next } = await run(fail);
+      assert.equal(facts2.shares.available, false);
+      assert.ok(facts2.notes.includes(note), facts2.notes.join("\n"));
+      assert.ok(facts2.warnings.some((w) => /sharing table/.test(w) && raw.test(w)), facts2.warnings.join("\n"));
+      const res = explain(facts2);
+      assert.equal(res.verdict, "Alice Smith can edit this record.", "the rest of the run still finishes");
+      assert.ok(res.notes.includes(note));
+      assert.doesNotMatch(toPlainText(res), /no sharing table/);
+      assert.equal(next.shares.rows.length, 2, "a failure is not kept: the next run reads the table");
+    }
+    const none = await run(http(404, "NOT_FOUND"));
+    assert.equal(none.facts2.shares.available, false);
+    assert.ok(none.facts2.notes.some((n) => n.startsWith("Accounts have no sharing table (this is normal")), none.facts2.notes.join("\n"));
+    assert.ok(!none.facts2.notes.includes(note));
+    assert.ok(!none.facts2.warnings.some((w) => /sharing table/.test(w)));
   });
 
   // ---------- the record box, the run button and the page wording (issue 250) ----------

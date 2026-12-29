@@ -71,6 +71,7 @@ export async function readMetadata(api, type, fullNames) {
     } else {
       res = await api.fetch(`${api.base}/services/Soap/m/${api.apiVersion}`, {
         method: "POST",
+        redirect: "error", // the body carries the session id: never send it on to another address
         headers: { "Content-Type": "text/xml", SOAPAction: '""' },
         body: metadataEnvelope(api.sessionId, type, fullNames),
       });

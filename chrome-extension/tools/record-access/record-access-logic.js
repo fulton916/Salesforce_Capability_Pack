@@ -365,12 +365,13 @@ const cap = (s) => (s ? s[0].toUpperCase() + s.slice(1) : s);
 // ---------- object access ----------
 
 function objectFlags(u, ctx) {
-  // Some objects (Task, Event, ...) have no object permissions at all: a missing row there means "unknown", not "none".
-  if (ctx && !ctx.permsApply) return null;
   if (!u.object || !Array.isArray(u.object.sets)) return null;
   const f = { read: [], edit: [], delete: [], viewAll: [], modifyAll: [], viewAllData: [], modifyAllData: [] };
+  // Some objects (Task, Event, ...) have no object permissions at all: a missing row there means "unknown", not "none".
+  // For those only the system permissions count (View All Data, Modify All Data give access to every record).
+  const counted = ctx.permsApply ? Object.keys(f) : ["viewAllData", "modifyAllData"];
   for (const s of u.object.sets) {
-    for (const key of Object.keys(f)) if (s[key]) f[key].push(s);
+    for (const key of counted) if (s[key]) f[key].push(s);
   }
   return f;
 }
@@ -485,7 +486,7 @@ function routesFor(u, name, ctx, sf) {
   const routes = [];
   const notes = [];
   const flags = objectFlags(u, ctx);
-  let capLevel = flags ? objectCap(flags) : "full";
+  let capLevel = flags && ctx.permsApply ? objectCap(flags) : "full"; // nothing is capped where there are no object permissions
   // Safety net: Salesforce says the user can see the record, so "no Read on the object" cannot be the reason.
   if (capLevel === "none" && sf && sf !== "none") {
     notes.push(`We found no Read access to ${ctx.plural} for ${name} in the profile or permission sets, yet Salesforce says ${name} can see this record. Object permissions were not used to limit the routes below.`);
@@ -1166,7 +1167,7 @@ export function explain(facts, userIds) {
     ...(facts.notes || []),
     ...users.flatMap((u) => u.notes),
     ...(ctx.hierarchy && facts.object?.custom ? ["We could not read whether people above in the role hierarchy get access on this custom object (the 'Grant Access Using Hierarchies' setting). We assumed they do."] : []),
-    ...(!ctx.permsApply ? [`Salesforce keeps no object permissions for ${ctx.plural.toLowerCase()} (access follows the owner and the related record), so Read and Edit on the object were not used.`] : []),
+    ...(!ctx.permsApply ? [`Salesforce keeps no object permissions for ${ctx.plural.toLowerCase()}, so Read and Edit on the object were not used. Access follows the owner and the related record, or 'View All Data' or 'Modify All Data'.`] : []),
     ...(users.some((u) => u.mismatch) ? ["Salesforce's answer is the one shown at the top. Routes are our explanation, and they did not match it for everyone (see the lists above)."] : []),
     ...ruleNotes(facts, ctx),
     ...sharingNotes(facts, ctx),

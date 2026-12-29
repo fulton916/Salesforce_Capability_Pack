@@ -2,7 +2,7 @@
 
 // A stand-in document for loading a whole page script in a test (no browser). Not a test file.
 // `wholePage(script, search, body)`: imports the page script against it (`search` is the page's address query), runs
-// `body(page)`, then puts every global back. Elements asked for by "#id" are made on first use, as if the HTML had them.
+// `body(page)`, then puts every global back. Elements asked for by "#id" (or as `.class[data-x="y"] .class`) are made on first use, as if the HTML had them.
 import assert from "node:assert/strict";
 
 class TextNode {
@@ -44,7 +44,8 @@ class El {
   addEventListener(t, f) { (this.on[t] ||= []).push(f); }
   fire(t, more = {}) { for (const f of this.on[t] || []) f({ key: "", preventDefault() {}, target: this, ...more }); }
   click() { if (!this.disabled) this.fire("click"); }
-  after() {}
+  after(n) { this.next = n; }
+  get nextElementSibling() { return this.next || null; }
   focus() {}
   select() {}
   remove() {}
@@ -72,7 +73,7 @@ export async function wholePage(script, search, body) {
     return m ? walk($(m[1])).filter((n) => n.tagName === m[2].toUpperCase() && (!m[3] || n[m[3]])) : [];
   };
   put("location", { origin: "http://127.0.0.1:1", search, protocol: "test:", hostname: "" });
-  put("document", { title: "", body: new El("body"), querySelector: (s) => (/^#[\w-]+$/.test(s) ? $(s) : null), querySelectorAll, getElementById: (id) => [...ids.values()].flatMap((n) => walk(n)).find((n) => n.id === id) || null, createElement: (t) => new El(t), createTextNode: (t) => new TextNode(t) });
+  put("document", { title: "", body: new El("body"), querySelector: (s) => (/^#[\w-]+$|^\.[\w-]+\[data-[\w-]+="\w+"\] \.[\w-]+$/.test(s) ? $(s) : null), querySelectorAll, getElementById: (id) => [...ids.values()].flatMap((n) => walk(n)).find((n) => n.id === id) || null, createElement: (t) => new El(t), createTextNode: (t) => new TextNode(t) });
   put("addEventListener", () => {});
   put("chrome", undefined);
   put("navigator", { userAgent: "test", language: "en-US", clipboard: { writeText: async (t) => { copied.push(t); } } });

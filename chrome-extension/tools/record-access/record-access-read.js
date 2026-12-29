@@ -108,25 +108,27 @@ export function withLimit(api, max = MAX_IN_FLIGHT) {
   return wrapped;
 }
 
+/** The store for one record's facts, and when the first of them was read. */
+const recordStore = () => ({ facts: new Map(), at: null });
+
 /** What the page keeps between two Explains (in page memory only; nothing is stored anywhere). `org` holds the org-wide
- *  lists (roles, territories); `rec` holds the facts of one record and is emptied when another record is explained.
+ *  lists (roles, territories); `rec` holds the facts of one record (with its sharing and restriction rules) and is replaced
+ *  by an empty one when another record is explained. It is replaced, never emptied: a run that is still reading keeps its
+ *  own record's store, so it cannot put its facts where the next record's run would find them.
  *  Only reads that worked are kept: a failed read is forgotten at once, so the next Explain tries it again. */
 export function createReadCache() {
-  return { org: new Map(), rec: new Map(), recId: null, recAt: null, hits: 0 };
+  return { org: new Map(), rec: recordStore(), recId: null, hits: 0 };
 }
 
-/** Clear the facts of the record (the org-wide lists stay). */
+/** Forget the facts of the record (the org-wide lists stay). */
 export function clearRecordFacts(cache) {
-  cache.rec.clear();
+  cache.rec = recordStore();
   cache.recId = null;
-  cache.recAt = null;
 }
 
 /** Run `load` once per key; later asks get the same answer (a copy, so a caller cannot change what is kept). */
-async function remembered(cache, scope, key, load) {
-  const store = cache[scope];
+async function remembered(cache, store, key, load) {
   if (!store.has(key)) {
-    if (scope === "rec" && cache.recAt === null) cache.recAt = Date.now(); // when this record's facts were first read
     const p = (async () => load())(); // starts at once, so it takes its place in the queue in the order the caller started it
     p.catch(() => { if (store.get(key) === p) store.delete(key); }); // never keep a failure
     store.set(key, p);
@@ -136,7 +138,8 @@ async function remembered(cache, scope, key, load) {
 
 // ---------- the record ----------
 
-/** Name of the share object and its two field names, from describe. null when the object has no share table. */
+/** Name of the share object and its two field names, from describe. null when the object has no share table (Salesforce
+ *  answers "no such object", HTTP 404). Any other failure throws: the table may well be there, so it was not checked. */
 async function shareMeta(api, objectApi) {
   const shareName = /__c$/.test(objectApi) ? objectApi.replace(/__c$/, "__Share") : `${objectApi}Share`;
   try {
@@ -146,8 +149,9 @@ async function shareMeta(api, objectApi) {
     const accessField = ["AccessLevel", `${objectApi}AccessLevel`].find((n) => names.has(n));
     if (!parentField || !accessField) return null;
     return { name: shareName, parentField, accessField };
-  } catch {
-    return null;
+  } catch (e) {
+    if (e?.status === 404) return null;
+    throw e;
   }
 }
 
@@ -612,10 +616,15 @@ export async function readRecordAccess(rawApi, ctx, users, { progress = () => {}
   const rec = ctx.record;
   const objectApi = ctx.object.api;
   const isAccount = objectApi === "Account";
-  if (cache.recId !== rec.id) { cache.rec.clear(); cache.recId = rec.id; cache.recAt = null; }
+  if (cache.recId !== rec.id) { clearRecordFacts(cache); cache.recId = rec.id; }
+  const record = cache.rec; // this run's own store for the whole run, whatever the page clears meanwhile
   let keptUsed = false; // true when any of the record's facts came from an earlier Explain
-  const orgWide = (key, load) => remembered(cache, "org", key, load);
-  const ofRecord = (key, load) => { if (cache.rec.has(key)) keptUsed = true; return remembered(cache, "rec", key, load); };
+  const orgWide = (key, load) => remembered(cache, cache.org, key, load);
+  const ofRecord = (key, load) => {
+    if (record.facts.has(key)) keptUsed = true;
+    else record.at ??= Date.now(); // when this record's facts were first read
+    return remembered(cache, record.facts, key, load);
+  };
 
   const total = 8 + users.length;
   let done = 0;
@@ -652,13 +661,13 @@ export async function readRecordAccess(rawApi, ctx, users, { progress = () => {}
     return { o, territories, terrParent: new Map(territories.items.map((t) => [t.id, t.parentId])), activeTerr: new Set(territories.items.map((t) => t.id)) };
   })());
 
-  // Restriction rules and scoping rules on the record's object (Tooling API RestrictionRule), read once per Explain, and the record's own
-  // values for the fields the rule filters use. `read: false` (with the cause) is told apart from "no rules".
+  // Restriction rules and scoping rules on the record's object (Tooling API RestrictionRule), kept with the record's facts (read again for
+  // a newly loaded record and by "Read it again"), and the record's own values for the fields the rule filters use. `read: false` (with the cause) is told apart from "no rules".
   const rulesU = tick((async () => {
     const o = blank();
     const rules = { read: false, error: "", items: [], recordValues: null };
     try {
-      rules.items = await orgWide(`rules:${objectApi}`, async () => {
+      rules.items = await ofRecord(`rules:${objectApi}`, async () => {
         const { records } = await api.query(
           `SELECT Id, DeveloperName, MasterLabel, IsActive, TargetEntity, EnforcementType, UserCriteria, RecordFilter, Description FROM RestrictionRule WHERE TargetEntity = ${soqlString(objectApi)} AND IsActive = true`,
           { tooling: true }
@@ -692,10 +701,10 @@ export async function readRecordAccess(rawApi, ctx, users, { progress = () => {}
   const sharesU = tick((async () => {
     const o = blank();
     const shares = { available: false, rows: [], truncated: false };
-    const sm = await shareMeta(api, objectApi);
-    if (!sm) {
+    const sm = await soft(o, "The record's sharing table (manual shares, sharing rules and team shares)", () => shareMeta(api, objectApi), undefined);
+    if (sm === null) {
       o.notes.push(`${ctx.object.plural} have no sharing table (this is normal when everyone already has access, or when the parent record decides), so there are no manual shares, sharing rules or teams to show.`);
-    } else {
+    } else if (sm) {
       await soft(o, "The record's sharing rows", async () => {
         const r = await ofRecord("shareRows", async () => {
           const { records } = await api.query(
@@ -733,7 +742,7 @@ export async function readRecordAccess(rawApi, ctx, users, { progress = () => {}
     const sharing = { rules: {}, values: {}, describes: {}, fromGroups: {}, unreadable: {} };
     await Promise.all(objects.map(async (obj) => {
       try {
-        const items = await orgWide(`sharingRules:${obj}`, async () => parseSharingRules(await readMetadata(api, "SharingRules", [obj])));
+        const items = await ofRecord(`sharingRules:${obj}`, async () => parseSharingRules(await readMetadata(api, "SharingRules", [obj])));
         sharing.rules[obj] = { read: true, error: "", items };
       } catch (e) {
         sharing.rules[obj] = { read: false, error: e?.reason || e?.message || String(e), items: [] };
@@ -957,6 +966,6 @@ export async function readRecordAccess(rawApi, ctx, users, { progress = () => {}
     rules: { read: RU.rules.read, error: RU.rules.error, items: RU.rules.items, recordValues: RU.rules.recordValues },
     ...(SH.sharing ? { sharing: SH.sharing } : {}),
     users: U.map((x) => x.user), notes: out.notes, warnings: out.warnings,
-    ...(keptUsed && cache.recAt !== null ? { kept: { at: cache.recAt } } : {}), // record facts served from an earlier Explain, and when they were first read
+    ...(keptUsed && record.at !== null ? { kept: { at: record.at } } : {}), // record facts served from an earlier Explain, and when the first of them was read
   };
 }
