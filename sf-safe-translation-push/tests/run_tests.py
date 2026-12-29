@@ -6,12 +6,17 @@ import copy
 import glob
 import json
 import os
+import runpy
 import shutil
 import sys
 import tempfile
 import time
 import unittest
 from pathlib import Path
+
+FAST_TEMP = Path(__file__).resolve().parents[2] / "dev" / "fast_temp.py"
+if FAST_TEMP.is_file():
+    runpy.run_path(str(FAST_TEMP))      # temp files on a fast drive
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import helpers as H  # noqa: E402

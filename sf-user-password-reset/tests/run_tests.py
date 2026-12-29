@@ -6,9 +6,14 @@
     python tests/run_tests.py            unit tests + browser tests (browser tests skip without Playwright)
     python tests/run_tests.py --unit     unit tests only (fast, no browser)
 """
+import runpy
 import sys
 import unittest
 from pathlib import Path
+
+FAST_TEMP = Path(__file__).resolve().parents[2] / "dev" / "fast_temp.py"
+if FAST_TEMP.is_file():
+    runpy.run_path(str(FAST_TEMP))      # temp files on a fast drive
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))

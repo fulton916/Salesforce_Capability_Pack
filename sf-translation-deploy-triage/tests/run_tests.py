@@ -6,9 +6,14 @@
 
 No org is contacted. Every `sf` call is replaced by a stub or a saved snapshot.
 """
+import runpy
 import sys
 import unittest
 from pathlib import Path
+
+FAST_TEMP = Path(__file__).resolve().parents[2] / "dev" / "fast_temp.py"
+if FAST_TEMP.is_file():
+    runpy.run_path(str(FAST_TEMP))      # temp files on a fast drive
 
 HERE = Path(__file__).resolve().parent
 
