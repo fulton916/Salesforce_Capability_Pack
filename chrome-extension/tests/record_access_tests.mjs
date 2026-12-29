@@ -281,7 +281,7 @@ export async function run(test) {
 
   await test("record access: a team share names the team role; implicit child access counts the records", () => {
     const f = facts({
-      shares: { available: true, rows: [{ who: ID.alice, level: "Edit", cause: "Team" }, { who: ID.bob, level: "Read", cause: "ImplicitChild" }] },
+      shares: { available: true, rows: [{ who: ID.alice, level: "Edit", cause: "Team" }, { who: ID.bob, level: "Read", cause: "ImplicitParent" }] },
       users: [
         user(ID.alice, "Alice Smith", { sf: SF_EDIT, teamRole: "Sales Rep" }),
         user(ID.bob, "Bob Jones", { sf: SF_VIEW, childCounts: { Opportunity: 2, Case: 0, Contact: 1 } }),
@@ -302,6 +302,9 @@ export async function run(test) {
     assert.match(causeInfo("Team", "Case").phrase, /case team/);
     assert.equal(causeInfo("Territory2AssociationManual", "Account").kind, "territory");
     assert.equal(causeInfo("ImplicitParent", "Contact").kind, "implicit");
+    // direction: Parent = access comes up from a child record; Child = access comes down from the parent account
+    assert.match(causeInfo("ImplicitParent", "Account").why, /access to a child record of this record/);
+    assert.match(causeInfo("ImplicitChild", "Contact").why, /access to its parent account/);
     assert.equal(causeInfo("Partner_Access__c", "Thing__c").phrase, "Shared by the Apex sharing reason 'Partner Access'");
     assert.equal(causeInfo("Weird", "Account").phrase, "Shared (reason code 'Weird')");
   });
@@ -462,8 +465,8 @@ export async function run(test) {
       users: [user(ID.bob, "Dana Fields", { sf: SF_VIEW }), user(ID.alice, "Alice Smith", { sf: SF_VIEW })],
     });
     const res = explain(f);
-    assert.equal(res.users[0].routes[0].steps[0], "Shared implicitly with Dana Fields, through access to a related record (the parent of this record)");
-    assert.equal(res.users[1].routes[0].steps[0], "Shared implicitly with Alice Smith, through access to a child record of this record");
+    assert.equal(res.users[0].routes[0].steps[0], "Shared implicitly with Dana Fields, because of access to a child record of this record (such as a case, contact or opportunity)");
+    assert.equal(res.users[1].routes[0].steps[0], "Shared implicitly with Alice Smith, through access to its parent account");
     assert.doesNotMatch(toPlainText(res), /the user has access/);
     const g = facts({
       shares: { available: true, rows: [{ who: ID.bob, level: "Read", cause: "ImplicitParent" }] },
@@ -1529,7 +1532,7 @@ export async function run(test) {
       if (/FROM EntityDefinition/.test(q)) return [{ InternalSharingModel: "Private", ExternalSharingModel: "Private" }];
       if (/FROM Case WHERE Id/.test(q)) return [{ Id: "500000000000001AAA", CaseNumber: "0001", OwnerId: ID.carl, AccountId: ID.rec }];
       if (/SELECT Name FROM Account/.test(q)) return [{ Name: "Contoso (sample)" }];
-      if (/SELECT OwnerId, Owner.Name, Owner.UserRoleId FROM Account/.test(q)) return [{ OwnerId: ID.maria, Owner: { Name: "Maria Keller", UserRoleId: ID.low } }];
+      if (/SELECT OwnerId, Owner.Name, Owner.UserRoleId, Owner.IsActive FROM Account/.test(q)) return [{ OwnerId: ID.maria, Owner: { Name: "Maria Keller", UserRoleId: ID.low, IsActive: false } }];
       if (/SELECT CaseAccessForAccountOwner FROM UserRole/.test(q)) return [{ CaseAccessForAccountOwner: "None" }];
       if (/FROM User WHERE Id = '005000000000004AAA'/.test(q)) return [{ Name: "Carl Brown", UserRoleId: ID.other }];
       if (/FROM User WHERE Id = '005000000000001AAA'/.test(q)) return [{ Id: ID.alice, Name: "Alice Smith", Username: "alice@example.invalid", IsActive: true, UserType: "Standard", Profile: { Name: "Standard User" }, UserRoleId: ID.mid, UserRole: { Name: "UK Manager" } }];
@@ -1578,13 +1581,18 @@ export async function run(test) {
     const f = await readRecordAccess(api, ctx, [{ id: ID.alice, name: "Alice Smith" }]);
     assert.equal(f.account.id, ID.rec);
     assert.deepEqual(f.account.rows, [{ who: ID.gEmea, level: "Read", cause: "Rule" }], "Owner and None rows are left out");
-    assert.deepEqual(f.account.owner, { id: ID.maria, name: "Maria Keller", roleId: ID.low, level: "None" });
+    assert.deepEqual(f.account.owner, { id: ID.maria, name: "Maria Keller", roleId: ID.low, level: "None", isActive: false });
     assert.equal(log.filter((l) => /FROM AccountShare/.test(l.q || "")).length, 1, "one share query for the account");
     assert.match(log.find((l) => /FROM AccountShare/.test(l.q || "")).q, /SELECT UserOrGroupId, RowCause, CaseAccessLevel FROM AccountShare WHERE AccountId = '001000000000001AAA'/);
     assert.ok(log.some((l) => /FROM AccountTeamMember WHERE AccountId = '001000000000001AAA' AND UserId = '005000000000001AAA'/.test(l.q || "")));
     const res = explain(f);
     assert.equal(res.users[0].mismatch, null);
     assert.equal(res.users[0].routes[0].steps[1], "The account is shared by a sharing rule with public group 'EMEA Sales', which gives view access to the account's cases");
+    // the account's owner comes with IsActive from the one owner query, and "Shared with" marks them
+    f.account.owner.level = "Edit";
+    assert.equal(log.filter((l) => /Owner\.IsActive FROM Account/.test(l.q || "")).length, 1);
+    const [first] = explain(f).sharedWith.groups[1].rows;
+    assert.deepEqual([first.who, first.why, first.inactive], ["Maria Keller", "Owner of the account", true]);
     assert.ok(log.every((l) => l.method === "GET"));
     for (const l of log.filter((x) => x.q)) assert.match(l.q, /^SELECT /);
   });
@@ -1680,7 +1688,7 @@ export async function run(test) {
       if (/FROM EntityDefinition/.test(q)) return [{ InternalSharingModel: "Private", ExternalSharingModel: "Private" }];
       if (/FROM Contact WHERE Id/.test(q)) return [{ Id: "003000000000001AAA", Name: "Pat Sample", OwnerId: ID.carl, AccountId: ID.rec }];
       if (/SELECT Name FROM Account/.test(q)) return [{ Name: "Contoso (sample)" }];
-      if (/SELECT OwnerId, Owner.Name, Owner.UserRoleId FROM Account/.test(q)) return [{ OwnerId: ID.maria, Owner: { Name: "Maria Keller", UserRoleId: ID.low } }];
+      if (/SELECT OwnerId, Owner.Name, Owner.UserRoleId, Owner.IsActive FROM Account/.test(q)) return [{ OwnerId: ID.maria, Owner: { Name: "Maria Keller", UserRoleId: ID.low } }];
       if (/SELECT ContactAccessForAccountOwner FROM UserRole/.test(q)) return [{ ContactAccessForAccountOwner: "Edit" }];
       if (/FROM User WHERE Id = '005000000000004AAA'/.test(q)) return [{ Name: "Carl Brown", UserRoleId: ID.other }];
       if (/FROM User WHERE Id = '005000000000001AAA'/.test(q)) return [{ Id: ID.alice, Name: "Alice Smith", Username: "alice@example.invalid", IsActive: true, UserType: "Standard", Profile: { Name: "Standard User" }, UserRoleId: ID.mid, UserRole: { Name: "UK Manager" } }];
@@ -1747,7 +1755,7 @@ export async function run(test) {
       assert.ok(!/https?:\/\/(?!127\.0\.0\.1)/.test(text.replace(/https:\/\/\$\{/g, "")), `${f.join("/")} mentions a remote URL`);
     }
     // the one import allowed is the shared (also pure) record Id helper
-    const pure = readFileSync(ext("tools/record-access/record-access-logic.js"), "utf-8").replace('import { looksLikeId } from "../../shared/recordid.js";', "").replace('import { ruleSentences } from "./record-access-rules.js";', "").replace('import { matchRuleRow, ruleWords, terrBare } from "./record-access-sharing.js";', "");
+    const pure = readFileSync(ext("tools/record-access/record-access-logic.js"), "utf-8").replace('import { looksLikeId } from "../../shared/recordid.js";', "").replace('import { ruleSentences } from "./record-access-rules.js";', "").replace('import { matchRuleRow, ruleWords, terrBare, dayText } from "./record-access-sharing.js";', "");
     for (const bad of ["document.", "window.", "fetch(", "chrome.", "location.", "import "]) assert.ok(!pure.includes(bad), `record-access-logic.js contains ${bad}`);
     const read = readFileSync(ext("tools/record-access/record-access-read.js"), "utf-8");
     assert.ok(!/\b(INSERT|UPDATE|DELETE|UPSERT|POST|PATCH|PUT)\b/.test(read.replace(/Delete|Update/g, "")), "record-access-read.js has a write verb");
@@ -2613,6 +2621,7 @@ export async function run(test) {
     };
     const answer = (records) => ({ ok: true, status: 200, text: async () => JSON.stringify({ done: true, totalSize: records.length, records }) });
     const own = (q) => {
+      if (org2.noAccess?.test(q)) return [{ RecordId: ID.rec, HasReadAccess: false, HasEditAccess: false, HasDeleteAccess: false, HasTransferAccess: false, HasAllAccess: false, MaxAccessLevel: "None" }];
       if (/FROM Organization/.test(q)) return [{ Id: "00D000000000001AAA", Name: "Test Org", IsSandbox: true }];
       if (q.includes(`FROM Account WHERE Id = '${REC_B}'`)) return [{ Id: REC_B, Name: "Fabrikam (sample)", OwnerId: ID.maria }];
       if (/FROM User WHERE Id = '005000000000003AAA'/.test(q)) return [{ Name: org2.owner, UserRoleId: ID.low }];
@@ -3340,7 +3349,7 @@ export async function run(test) {
     const run = (criteria, values, bf, d = desc) => stepsOf(ruleFacts({ ...rulesFor("Account", [rule(criteria, bf)]), values: { Account: values }, describes: { Account: d } }));
     const typed = (type) => ({ fields: { f: { name: "F", label: "F", type, picklist: [] } }, recordTypes: [] });
     const eq = [{ field: "Region__c", op: "equals", value: "East" }];
-    const yes = run(eq, { Region__c: "east" });
+    const yes = run(eq, { Region__c: "East" });
     assert.equal(yes[0], "Shared by sharing rule 'Criteria C': accounts where Region equals East are shared with public group 'EMEA Sales' (Read only)");
     assert.equal(yes[1], "The record matches the rule's criteria (Region equals East)");
     const no = run(eq, { Region__c: "West" });
@@ -3354,8 +3363,8 @@ export async function run(test) {
     assert.match(unknownType[1], /may match$/);
     // operators
     const ok = (op, value, rec, want, type = "string") => assert.equal(/^Shared by sharing rule/.test(run([{ field: "F", op, value }], { F: rec }, "", typed(type))[0]), want, `${op} ${value} vs ${rec}`);
-    ok("equals", "A,B", "b", true); ok("equals", "A,B", "C", false); ok("equals", "5", 5, true, "double"); ok("equals", "5", 6, false, "double");
-    ok("notEqual", "A", "B", true); ok("notEqual", "A", "a", false);
+    ok("equals", "A,B", "B", true); ok("equals", "A,B", "C", false); ok("equals", "5", 5, true, "double"); ok("equals", "5", 6, false, "double");
+    ok("notEqual", "A", "B", true); ok("notEqual", "A", "A", false);
     ok("contains", "ell", "Hello", true); ok("contains", "xyz", "Hello", false); ok("notContain", "xyz", "Hello", true); ok("notContain", "ell", "Hello", false);
     ok("startsWith", "He", "Hello", true); ok("startsWith", "lo", "Hello", false);
     ok("lessThan", "10", 5, true, "double"); ok("lessThan", "10", 10, false, "double"); ok("lessOrEqual", "10", 10, true, "double");
@@ -4016,6 +4025,560 @@ export async function run(test) {
     assert.ok(!/@(?!example\.invalid)/.test(JSON.stringify(demo.sharing)));
     const page = readFileSync(ext("tools/record-access/record-access.js"), "utf-8");
     assert.match(page, /metaBase: `\$\{location\.origin\}\/sfmeta`/);
+  });
+
+  // ---------- unread memberships, assignments that do not count, "Shared with", names, capitals and quotes (issue 364) ----------
+
+  /** The fake org with some queries answered otherwise: `answers` = [[regexp, records or {fail, code}]]. */
+  function orgWith(answers, opts) {
+    const org = fakeOrg(opts);
+    const orig = org.api.fetch;
+    const mine = [];
+    org.api.fetch = async (url, o) => {
+      const q = new URL(url).searchParams.get("q") || "";
+      const hit = answers.find(([re]) => re.test(q));
+      if (!hit) return orig(url, o);
+      mine.push(q);
+      const a = typeof hit[1] === "function" ? hit[1](q) : hit[1];
+      const body = a.fail ? [{ message: a.fail, errorCode: a.code || "TEST" }] : { done: true, totalSize: a.length, records: a };
+      return { ok: !a.fail, status: a.fail ? 400 : 200, text: async () => JSON.stringify(body) };
+    };
+    return { ...org, queries: () => [...org.log.map((l) => l.q).filter(Boolean), ...mine] };
+  }
+  const READ_ALICE = [{ id: ID.alice, name: "Alice Smith" }];
+  const readAlice = async (org, opts) => readRecordAccess(org.api, await readRecordContext(org.api, ID.rec), READ_ALICE, opts);
+  const NO_ACCESS = { fail: "RAW no access", code: "INSUFFICIENT_ACCESS" };
+  const TERRITORIES_ON = [/FROM Territory2 /, [{ Id: ID.t1, Name: "EMEA", DeveloperName: "EMEA", ParentTerritory2Id: null, Territory2Model: { DeveloperName: "M" } }]];
+  const NO_RECORD_TERRITORIES = [/FROM ObjectTerritory2Association/, []];
+
+  /** Alice reaches the record through one share row to `group`; Bob has no access. */
+  const twoUsers = (group, bob = {}, over = {}, alice = {}) => facts({
+    shares: { available: true, rows: [{ who: group.id, level: "Read", cause: "Manual" }] }, groups: [group],
+    users: [user(ID.alice, "Alice Smith", { sf: SF_VIEW, memberOf: [{ groupId: group.id, memberId: ID.alice }], ...alice }), user(ID.bob, "Bob Jones", bob)], ...over,
+  });
+
+  await test("record access (364): group memberships that could not be read are never stated as 'is not in'", () => {
+    const f = twoUsers(grp(ID.gEmea, "Regular", "EMEA"), { unread: ["groups"] });
+    f.shares.rows.push({ who: ID.alice, level: "Read", cause: "Manual" });
+    const res = explain(f);
+    const [plain, unread] = res.difference.items;
+    assert.equal(plain.missing[0], "The record is not shared directly with Bob Jones.");
+    assert.ok(!plain.unread, "what is known to be missing stays a missing item, and comes first");
+    assert.deepEqual(unread.missing, ["Bob Jones's group memberships could not be read, so the page cannot say whether Bob Jones is in public group 'EMEA'."]);
+    assert.deepEqual(unread.change, []);
+    assert.equal(unread.unread, true);
+    const line = "Bob Jones's group memberships could not be read, so a route may be missing.";
+    assert.equal(res.users[1].unreadText, line);
+    assert.equal(res.users[0].unreadText, null);
+    assert.match(res.difference.levelNote, /nothing we could find\. Not everything could be read for Bob Jones, so routes may be missing\.$/);
+    const text = toPlainText(res);
+    assert.doesNotMatch(text, /Bob Jones is not in/);
+    assert.match(text, /\n {6}Missing: The record is not shared directly with Bob Jones\./);
+    assert.match(text, /\n {6}Could not be checked: Bob Jones's group memberships could not be read/);
+    assert.match(text, /No route found that gives access in what could be read\.\n {2}Bob Jones's group memberships could not be read, so a route may be missing\./);
+    // read in full (also facts without `unread`): the plain sentence, as before
+    for (const bob of [{}, { unread: [] }]) {
+      const r = explain(twoUsers(grp(ID.gEmea, "Regular", "EMEA"), bob));
+      assert.equal(r.difference.items[0].missing[0], "Bob Jones is not in public group 'EMEA', directly or through another group.");
+      assert.equal(r.users[1].unreadText, null);
+      assert.match(toPlainText(r), /No route found that gives access\.\n/);
+    }
+    // positively known to be in the group: no line about it at all
+    const known = twoUsers(grp(ID.gEmea, "Regular", "EMEA"), { unread: ["groups"], memberOf: [{ groupId: ID.gEmea, memberId: ID.bob }] });
+    assert.deepEqual(explain(known).difference.items, []);
+  });
+
+  await test("record access (364): each 'is not' sentence waits for every read it depends on", () => {
+    const sentence = (f) => { const [it] = explain(f).difference.items; return [it.unread === true, it.missing[0], it.change.length]; };
+    const group = grp(ID.gEmea, "Regular", "EMEA");
+    const bobRole = { roleId: ID.other, roleName: "France Rep" };
+    // a group can hold a role or a territory
+    assert.deepEqual(sentence(twoUsers(group, { unread: ["territories"] })), [true, "Bob Jones's territory assignments could not be read, so the page cannot say whether Bob Jones is in public group 'EMEA' (a group can include a role or a territory).", 0]);
+    assert.match(sentence(twoUsers(group, bobRole, { unread: ["roles"] }))[1], /^The list of roles could not be read, so the page cannot say whether Bob Jones is in public group 'EMEA'/);
+    assert.match(sentence(twoUsers(group, {}, { unread: ["territories"] }))[1], /^The list of territories could not be read/);
+    assert.equal(sentence(twoUsers(group, {}, { unread: ["roles"] }))[0], false, "a user without a role does not need the role list");
+    assert.equal(explain(twoUsers(group, {}, { unread: ["roles"] })).users[1].unreadText, null);
+    // role and subordinates: the list of roles; the exact role is known from the user
+    const sub = grp(ID.gRole, "RoleAndSubordinates", "UKM", ID.mid);
+    const aliceMid = { roleId: ID.mid, roleName: "UK Manager" };
+    const noRoles = { unread: ["roles"], roles: [] };
+    assert.deepEqual(sentence(twoUsers(sub, bobRole, noRoles, aliceMid)), [true, "The list of roles could not be read, so the page cannot say whether Bob Jones has the role 'UKM' or a role below it.", 0]);
+    assert.deepEqual(sentence(twoUsers(sub, {}, noRoles, aliceMid)).slice(0, 2), [false, "Bob Jones has no role."]);
+    assert.deepEqual(sentence(twoUsers(grp(ID.gRole, "Role", "UKM", ID.mid), bobRole, noRoles, aliceMid)).slice(0, 2), [false, "Bob Jones's role 'France Rep' is not 'UKM'."]);
+    // territories
+    const terr = { territories: { on: true, items: [{ id: ID.t1, parentId: null, name: "EMEA" }], record: [] } };
+    for (const type of ["Territory", "TerritoryAndSubordinates"]) {
+      const f = twoUsers(grp(ID.gTerr, type, "EMEA", ID.t1), { unread: ["territories"] }, terr, { territoryIds: [ID.t1] });
+      assert.match(sentence(f)[1], /^Bob Jones's territory assignments could not be read, so the page cannot say whether Bob Jones is assigned to territory 'EMEA'/, type);
+    }
+    // object permissions, and child records
+    const all = facts({ users: [user(ID.alice, "Alice Smith", { sf: SF_VIEW, object: { sets: [PROFILE({ viewAll: true })] } }), user(ID.bob, "Bob Jones", { object: null, unread: ["object"] })] });
+    assert.deepEqual(sentence(all), [true, "Bob Jones's profile and permission sets could not be read, so the page cannot say whether Bob Jones has 'View All' on Accounts.", 0]);
+    const kids = facts({ users: [user(ID.alice, "Alice Smith", { sf: SF_VIEW, childCounts: { Case: 1 } }), user(ID.bob, "Bob Jones", { childCounts: { Case: 0 }, unread: ["childCounts"] })] });
+    assert.match(sentence(kids)[1], /^The child records Bob Jones owns could not be read, so the page cannot say whether Bob Jones owns an opportunity/);
+    // queues
+    const queue = facts({
+      groups: [grp(ID.gQueue, "Queue", "Support")], users: [user(ID.alice, "Alice Smith", { sf: SF_ALL, memberOf: [{ groupId: ID.gQueue, memberId: ID.alice }] }), user(ID.bob, "Bob Jones", { unread: ["groups"] })],
+    });
+    Object.assign(queue.record, { ownerId: ID.gQueue, ownerKind: "queue", ownerName: "Support", ownerRoleId: null });
+    assert.match(sentence(queue)[1], /cannot say whether Bob Jones is in queue 'Support'\.$/);
+  });
+
+  await test("record access (364): what could not be read is the first cause when the routes explain too little", () => {
+    const f = facts({ users: [user(ID.alice, "Alice Smith", { sf: SF_EDIT, unread: ["groups", "territories"] })] });
+    const none = explain(f).users[0].mismatch;
+    assert.equal(none.kind, "noRouteFound");
+    assert.equal(none.causes[0], "Alice Smith's group memberships and Alice Smith's territory assignments could not be read, so a route may be missing");
+    f.owd = { internal: "Read", external: "Read" };
+    const lower = explain(f).users[0].mismatch;
+    assert.equal(lower.kind, "routesLower");
+    assert.match(lower.causes[0], /could not be read, so a route may be missing$/);
+    f.users[0].unread = [];
+    assert.match(explain(f).users[0].mismatch.causes[0], /^Access through a related record/);
+  });
+
+  await test("record access (364): the page puts what could not be checked under its own heading, and says it on the person's card", async () => {
+    await realPage(async (p) => {
+      await p.loaded("Contoso");
+      await p.choose("a", "Alice Smith");
+      await p.choose("b", "Bob Jones");
+      const h = p.hold(/FROM GroupMember WHERE UserOrGroupId IN \('005000000000002AAA'/);
+      p.org.noAccess = /FROM UserRecordAccess WHERE UserId = '005000000000002AAA'/;
+      p.$("#explain").click();
+      await p.reached(h);
+      h.release("fail");
+      await waitFor(() => p.shown(), "for the result");
+      const people = p.textOf("#people");
+      assert.match(people, /Bob Jones's group memberships could not be read, so a route may be missing\./);
+      assert.doesNotMatch(people, /Alice Smith's group memberships/);
+      assert.doesNotMatch(p.textOf("#diff"), /Bob Jones is not in/);
+      assert.match(p.textOf("#diff"), /Routes Alice Smith has that could not be checked for Bob Jones:/);
+      assert.doesNotMatch(p.textOf("#diff"), /that Bob Jones is missing:/);
+    });
+  });
+
+  await test("record access (364): the reader says what it could not read, and a feature that is off is not 'unread'", async () => {
+    const full = await readAlice(fakeOrg());
+    assert.deepEqual(full.unread, [], "territories are off in this org: not unread");
+    assert.deepEqual(full.users[0].unread, []);
+    const cases = [
+      [[/FROM GroupMember/, NO_ACCESS], ["groups"], []],
+      [[/FROM PermissionSetAssignment/, NO_ACCESS], ["object"], []],
+      [[/FROM ObjectPermissions WHERE .*ParentId/, NO_ACCESS], ["object"], []],
+      [[/FROM Case WHERE AccountId/, NO_ACCESS], ["childCounts"], []],
+      [[/FROM Case WHERE AccountId/, { fail: "sObject type 'Case' is not supported.", code: "INVALID_TYPE" }], [], []],
+      [[/FROM UserRole WHERE PortalType = /, NO_ACCESS], [], ["roles"]],
+      [[/FROM Territory2 /, NO_ACCESS], [], ["territories"]],
+    ];
+    for (const [answer, mine, org] of cases) {
+      const f = await readAlice(orgWith([answer]));
+      assert.deepEqual([f.users[0].unread, f.unread], [mine, org], String(answer[0]));
+      assert.equal(f.notes.filter((n) => /could not be read/.test(n)).length, mine.length + org.length, `${answer[0]}: one note each: ${f.notes.join("\n")}`);
+    }
+    // territory assignments: looked at only when the territory list was read, so also "no such object" means not read, with a note
+    for (const how of [NO_ACCESS, { fail: "sObject type 'UserTerritory2Association' is not supported.", code: "INVALID_TYPE" }]) {
+      const f = await readAlice(orgWith([TERRITORIES_ON, NO_RECORD_TERRITORIES, [/FROM UserTerritory2Association WHERE UserId/, how]]));
+      assert.deepEqual([f.users[0].unread, f.unread], [["territories"], []]);
+      assert.ok(f.notes.includes("Alice Smith: Territory assignments could not be read, so it was not checked. Your user may not have permission to see it."), f.notes.join("\n"));
+    }
+  });
+
+  const psaRow = (id, label, over = {}, ps = {}) => ({
+    PermissionSetId: id, PermissionSetGroupId: null, IsActive: true, IsRevoked: false, ExpirationDate: null, ...over,
+    PermissionSet: { Label: label, Type: "Regular", IsOwnedByProfile: false, Profile: null, PermissionsViewAllData: false, PermissionsModifyAllData: false, ...ps },
+  });
+  const opRow = (id, over = {}) => ({ ParentId: id, PermissionsRead: true, PermissionsCreate: false, PermissionsEdit: false, PermissionsDelete: false, PermissionsViewAllRecords: false, PermissionsModifyAllRecords: false, ...over });
+  const TODAY = new Date("2026-12-20T12:00:00Z");
+
+  await test("record access (364): expired, revoked, inactive and session-only assignments do not count, and are kept apart", async () => {
+    const psa = [
+      psaRow("P0", "X", { IsActive: false, ExpirationDate: "2020-01-01T00:00:00.000+0000" }, { IsOwnedByProfile: true, Type: "Profile", Profile: { Name: "Standard User" } }),
+      psaRow("P1", "Counts", { ExpirationDate: "2026-12-20T12:00:01.000+0000" }),
+      psaRow("P2", "Expired", { ExpirationDate: "2026-12-12T12:00:00.000+0000", IsActive: false }),
+      psaRow("P2b", "Expires this second", { ExpirationDate: "2026-12-20T12:00:00.000+0000" }),
+      psaRow("P3", "Revoked", { IsRevoked: true }),
+      psaRow("P4", "Inactive", { IsActive: false }),
+      psaRow("P5", "Session", {}, { Type: "Session" }),
+      psaRow("P6", "Expired, nothing here", { ExpirationDate: "2026-12-12T12:00:00.000+0000" }),
+      // a session-based group's own set has Type "Session", not "Group" (the live row shape)
+      psaRow("P7", "Session group (set)", { PermissionSetGroupId: "G1" }, { Type: "Session", PermissionSetGroupId: "G1", PermissionsViewAllData: true }),
+      psaRow("P8", "Plain group (set)", { PermissionSetGroupId: "G2" }, { Type: "Group", PermissionSetGroupId: "G2" }),
+      psaRow("P9", "Direct expired, in the group too", { ExpirationDate: "2026-12-12T12:00:00.000+0000" }),
+      psaRow("P9", "Direct expired, in the group too", { PermissionSetGroupId: "G2" }),
+      psaRow("P10", "Twice", { ExpirationDate: "2026-12-12T12:00:00.000+0000" }), psaRow("P10", "Twice"),
+    ];
+    const groupsQ = [];
+    const org = orgWith([
+      [/FROM PermissionSetAssignment/, psa],
+      [/FROM PermissionSetGroup/, (q) => { groupsQ.push(q); return [{ Id: "G1", MasterLabel: "Session group" }, { Id: "G2", MasterLabel: "Plain group" }]; }],
+      [/FROM ObjectPermissions WHERE .*ParentId/, ["P0", "P1", "P3", "P4", "P5", "P8", "P9", "P10"].map((id) => opRow(id)).concat(opRow("P2", { PermissionsViewAllRecords: true }), opRow("P2b", { PermissionsEdit: true }))],
+    ]);
+    const f = await readAlice(org, { now: TODAY });
+    const o = f.users[0].object;
+    assert.deepEqual(o.sets.map((s) => s.name), ["Standard User", "Counts", "Plain group", "Twice"]);
+    assert.ok(o.sets.every((s) => !("why" in s)));
+    assert.deepEqual(o.notCounted.map((s) => [s.name, s.why, s.expired]), [
+      ["Expired", "expired", "2026-12-12T12:00:00.000+0000"], ["Expires this second", "expired", "2026-12-20T12:00:00.000+0000"], ["Revoked", "revoked", null], ["Inactive", "inactive", null],
+      ["Session", "session", null], ["Session group", "session", null],
+    ]);
+    assert.equal(o.notCounted[0].viewAll, true);
+    assert.equal(groupsQ.length, 1);
+    assert.match(org.queries().find((q) => /FROM PermissionSetAssignment/.test(q)), /PermissionSet\.PermissionSetGroupId/);
+    assert.ok(!o.sets.concat(o.notCounted).some((s) => s.name === "Direct expired, in the group too"), "a component row of a group is skipped");
+    const u = explain(f).users[0];
+    assert.ok(!u.routes.some((r) => r.kind === "viewall"), "no View All or View All Data route from them");
+    assert.deepEqual(u.notCounted, [
+      "Permission set 'Expired' would give View All on Accounts, but its assignment expired on 12 Dec 2026, so it was not counted.",
+      "Permission set 'Expires this second' would give Read and Edit on Accounts, but its assignment expired on 20 Dec 2026, so it was not counted.",
+      "Permission set 'Revoked' would give Read on Accounts, but its assignment was revoked, so it was not counted.",
+      "Permission set 'Inactive' would give Read on Accounts, but its assignment is not active, so it was not counted.",
+      "Permission set 'Session' would give Read on Accounts only while it is activated in a session, so it was not counted.",
+      "Permission set group 'Session group' would give View All Data only while it is activated in a session, so it was not counted.",
+    ]);
+    const text = toPlainText(explain(f));
+    for (const line of u.notCounted) assert.ok(text.includes(`  ${line}`), line);
+  });
+
+  await test("record access (364): an org without the assignment date fields still answers, and a failed group name read is quiet", async () => {
+    let asked = 0;
+    const org = orgWith([
+      [/FROM PermissionSetAssignment/, (q) => { asked++; return /IsRevoked/.test(q) ? { fail: "No such column 'IsRevoked' on entity 'PermissionSetAssignment'", code: "INVALID_FIELD" } : [{ ...psaRow("P1", "Old org set"), IsActive: undefined }, psaRow("P2", "Group set", { PermissionSetGroupId: "G1" }, { Type: "Group", PermissionSetGroupId: "G1" })]; }],
+      [/FROM PermissionSetGroup/, NO_ACCESS],
+      [/FROM ObjectPermissions WHERE .*ParentId/, [opRow("P1"), opRow("P2")]],
+    ]);
+    const f = await readAlice(org, { now: TODAY });
+    assert.equal(asked, 2);
+    assert.deepEqual(f.users[0].object.sets.map((s) => s.name), ["Old org set", "Group set"]);
+    assert.deepEqual(f.users[0].object.notCounted, []);
+    assert.deepEqual(f.users[0].unread, []);
+  });
+
+  await test("record access (364): an expired set that gave the only Read shows on the card of a user with no Read at all", () => {
+    const f = facts({ users: [user(ID.bob, "Bob Jones", { object: { sets: [PROFILE({ read: false, create: false, edit: false })], notCounted: [{ ...PROFILE({ kind: "permissionSet", name: "EMEA Deal Desk", delete: true }), why: "expired", expired: null }] } })] });
+    const u = explain(f).users[0];
+    assert.match(u.gateText, /has no Read access/);
+    assert.deepEqual(u.notCounted, ["Permission set 'EMEA Deal Desk' would give Read, Edit and Delete on Accounts, but its assignment expired, so it was not counted."]);
+  });
+
+  await test("record access (364): a run makes no more queries than before", async () => {
+    const org = orgWith([]);
+    await readAlice(org);
+    assert.equal(org.queries().length, 26, org.queries().join("\n"));
+    const users = org.queries().filter((q) => /FROM User WHERE Id IN/.test(q));
+    assert.deepEqual(users, ["SELECT Id, Name, UserRoleId, IsActive FROM User WHERE Id IN ('005000000000003AAA')"]);
+  });
+
+  // the "Shared with" list
+  const lines = (sw) => sw.groups.map((g) => g.rows.map((r) => `${r.who}${r.inactive ? " (inactive)" : ""} | ${r.type} | ${r.accessText} | ${r.why}`));
+  const sharedOf = (f) => explain(f).sharedWith;
+
+  await test("shared with: an account lists its owner first, then the default, then the share rows by access and name, each with why", () => {
+    const f = ruleFacts(rulesFor("Account", [ownerRule("UK_to_EMEA", "UK to EMEA", side("role", "UK_Rep"), TO_EMEA)]), {
+      owd: { internal: "Read", external: "Private" },
+      shares: { available: true, rows: [
+        { who: ID.gEmea, level: "Read", cause: "Rule" }, { who: ID.carl, level: "Read", cause: "Manual" }, { who: ID.carl, level: "Read", cause: "Manual" }, { who: ID.carl, level: "Edit", cause: "Team" },
+        { who: ID.gRole, level: "Edit", cause: "Manual" }, { who: ID.gTerr, level: "Weird", cause: "Territory" }, { who: ID.gOrg, level: "Read", cause: "Manual" }, { who: ID.maria, level: "All", cause: "Owner" },
+      ] },
+      territories: { on: true, items: [{ id: ID.t1, parentId: null, name: "EMEA North" }], record: [] },
+      groups: [grpDev(ID.gEmea, "Regular", "EMEA Sales", "EMEA_Sales"), grp(ID.gRole, "RoleAndSubordinates", "UKM", ID.mid), grp(ID.gTerr, "Territory", "", ID.t1), grp(ID.gOrg, "Organization", "")],
+      shareUsers: [{ id: ID.maria, name: "Maria Keller", roleId: ID.low, isActive: true }, { id: ID.carl, name: "Carl Brown", roleId: null, isActive: false }],
+    });
+    const sw = sharedOf(f);
+    assert.deepEqual(lines(sw), [[
+      "Maria Keller | User | Full access | Owner",
+      "Everyone in the org | All internal users | View | Org-wide default",
+      "Carl Brown (inactive) | User | Edit | Account team",
+      "UK Manager | Role and the roles below it | Edit | Shared manually",
+      "All internal users | All internal users | View | Shared manually",
+      "Carl Brown (inactive) | User | View | Shared manually",
+      "EMEA Sales | Public group | View | Sharing rule 'UK to EMEA'",
+      "EMEA North | Territory | Not known | Shared through territory assignment",
+    ]]);
+    assert.equal(sw.total, 8);
+    assert.deepEqual(sw.states, []);
+    assert.equal(sw.intro.length, 3);
+    assert.equal(sw.intro[2], "To see people by name, open the record in Salesforce and use Sharing, then View Sharing Hierarchy.");
+    const text = toPlainText(explain(f));
+    assert.match(text, /\nShared with\n {2}This is who the record is shared with, not everyone who can see it: .*\n {2}People above them .*\n {2}To see people by name, .*\n {2}- Maria Keller \(User\): Full access\. Owner\n/);
+    assert.match(text, /\n {2}- Carl Brown \(inactive\) \(User\): Edit\. Account team\n/);
+  });
+
+  await test("shared with: one certain rule is named, a 'may match' one is 'probably', several are all named, none is said so; no note is added", () => {
+    const why = (items, more = {}) => lines(sharedOf(ruleFacts({ ...rulesFor("Account", items), ...more })))[0][1].split(" | ")[3];
+    const yes = ownerRule("A", "Rule A", side("role", "UK_Rep"), TO_EMEA);
+    const no = ownerRule("B", "Rule B", side("role", "France_Rep"), TO_EMEA);
+    const maybe = critRule("C", "Rule C", TO_EMEA, [{ field: "Region__c", op: "equals", value: "East" }]);
+    assert.equal(why([yes, no]), "Sharing rule 'Rule A'");
+    assert.equal(why([no, maybe]), "Probably sharing rule 'Rule C'");
+    assert.equal(why([yes, maybe]), "One of 2 sharing rules: 'Rule A', 'Rule C'");
+    assert.equal(why([yes, { ...yes, devName: "A2" }]), "One of 2 sharing rules: 'Rule A' (API name A), 'Rule A' (API name A2)");
+    assert.equal(why([no]), "A sharing rule (which one is not known)");
+    assert.equal(why([yes], { rules: { Account: { read: false, error: "x", items: [] } } }), "A sharing rule (which one is not known)");
+    // the list alone (no user, so no routes) does not bring the Setup Audit Trail note
+    assert.ok(!explain(ruleFacts(rulesFor("Account", [no]), { users: [] })).notes.some((n) => /Setup Audit Trail/.test(n)));
+  });
+
+  await test("shared with: a case also lists what comes through its account, apart, with the access to cases", () => {
+    const f = acctFacts("Case", {
+      rows: [{ who: ID.gEmea, level: "Read", cause: "Rule" }, { who: ID.bob, level: "Edit", cause: "Team" }, { who: ID.gUk, level: "None", cause: "Manual" }],
+      owner: { id: ID.maria, name: "Maria Keller", roleId: ID.low, level: "Edit" },
+      groups: [grp(ID.gEmea, "Regular", "EMEA Sales"), grp(ID.gUk, "Regular", "UK Sales")], shareUsers: [{ id: ID.bob, name: "Bob Jones", roleId: null }],
+      users: [user(ID.alice, "Alice Smith", { sf: SF_NONE })],
+    });
+    const sw = sharedOf(f);
+    assert.deepEqual(sw.groups.map((g) => g.title), [null, "Through account 'Contoso (sample)' (access to its cases)"]);
+    assert.deepEqual(lines(sw), [["Carl Brown | User | Full access | Owner"], [
+      "Maria Keller | User | Edit | Owner of the account", "Bob Jones | User | Edit | Account team", "EMEA Sales | Public group | View | A sharing rule (which one is not known)",
+    ]]);
+    assert.match(toPlainText(explain(f)), /\n {2}- Carl Brown \(User\): Full access\. Owner\n {2}Through account 'Contoso \(sample\)' \(access to its cases\):\n {2}- Maria Keller/);
+    f.account.owner.level = "None";
+    f.account.rows = [];
+    assert.equal(sharedOf(f).groups.length, 1, "an account that gives nothing has no part in the list");
+    f.account.unread = ["rows", "owner"];
+    f.account.truncated = true;
+    assert.deepEqual(sharedOf(f).states.map((s) => s.slice(0, 46)), ["The sharing rows of account 'Contoso (sample)' ", "The owner of account 'Contoso (sample)' could n", "The account has more than 2000 sharing rows. On"].map((s) => s.slice(0, 46)));
+  });
+
+  await test("shared with: a contact that is Controlled by Parent names its parent, a queue owner is a queue, and each thing not read is said", () => {
+    const f = acctFacts("Contact", { rows: [{ who: ID.gEmea, level: "Read", cause: "Rule" }], owner: { id: ID.maria, name: "Maria Keller", roleId: null, level: "Edit" }, users: [user(ID.alice, "Alice Smith")] });
+    f.owd = { internal: "ControlledByParent", external: "ControlledByParent" };
+    Object.assign(f.record, { parentId: ID.rec, parentObjectLabel: "Account", parentName: "Contoso (sample)" });
+    f.shares = { available: false, state: "noTable", rows: [] };
+    const sw = sharedOf(f);
+    assert.deepEqual(sw.states, ["Contacts are Controlled by Parent: who can see this record follows Account 'Contoso (sample)'. Explain the parent record to see who that is shared with."]);
+    assert.deepEqual(lines(sw), [["Carl Brown | User | Not known | Owner"]], "nothing through the account: the parent decides");
+    // no sharing table, and rows that could not be read, are told apart; the owner is there both times
+    const g = facts({ shares: { available: false, state: "noTable", rows: [] }, owd: { internal: "ReadWrite", external: "Private" } });
+    assert.deepEqual(sharedOf(g).states, ["Salesforce has no sharing table for Accounts, so there are no sharing rows to list."]);
+    assert.deepEqual(lines(sharedOf(g)), [["Maria Keller | User | Full access | Owner", "Everyone in the org | All internal users | Edit | Org-wide default"]]);
+    g.shares = { available: false, state: "unread", rows: [] };
+    assert.deepEqual(sharedOf(g).states, ["The record's sharing rows could not be read, so this list is not complete. It shows only what is known."]);
+    assert.equal(sharedOf(g).total, 2);
+    // names that could not be read, a long list, a queue owner
+    Object.assign(g.record, { ownerId: ID.gQueue, ownerKind: "queue", ownerName: "Support" });
+    g.owd.internal = "Private";
+    g.shares = { available: true, state: "read", truncated: true, rows: [{ who: ID.gUk, level: "Read", cause: "Manual" }, { who: ID.bob, level: "Read", cause: "Manual" }] };
+    assert.deepEqual(lines(sharedOf(g)), [["Support | Queue | Full access | Owner", `A group whose name could not be read (${ID.gUk}) | Group | View | Shared manually`, `A user whose name could not be read (${ID.bob}) | User | View | Shared manually`]]);
+    assert.deepEqual(sharedOf(g).states, ["The record has more than 2000 sharing rows. Only the first 2000 were read, so this list is not complete.", "Some names could not be read, so those rows show the Id."]);
+    // two people of the same name are two rows, told apart by role
+    const twins = facts({ shares: { available: true, rows: [{ who: ID.bob, level: "Read", cause: "Manual" }, { who: ID.carl, level: "Read", cause: "Manual" }] }, shareUsers: [{ id: ID.bob, name: "Sam Lee", roleId: ID.mid }, { id: ID.carl, name: "Sam Lee", roleId: ID.other }] });
+    assert.deepEqual(sharedOf(twins).groups[0].rows.slice(1).map((r) => r.who), ["Sam Lee (role UK Manager)", "Sam Lee (role France Rep)"]);
+  });
+
+  await test("shared with: the reader tells 'no sharing table' from 'could not be read', and brings who is inactive", async () => {
+    assert.equal((await readAlice(orgWith([[/FROM AccountShare/, NO_ACCESS]]))).shares.state, "unread");
+    const org = fakeOrg();
+    const orig = org.api.fetch;
+    org.api.fetch = async (u, o) => (/AccountShare\/describe/.test(u) ? { ok: false, status: 404, text: async () => JSON.stringify([{ message: "no", errorCode: "NOT_FOUND" }]) } : orig(u, o));
+    assert.equal((await readAlice(org)).shares.state, "noTable");
+    const f = await readAlice(orgWith([[/FROM User WHERE Id IN/, [{ Id: ID.maria, Name: "Maria Keller", UserRoleId: ID.low, IsActive: false }]]]));
+    assert.equal(f.shares.state, "read");
+    assert.equal(lines(explain(f).sharedWith)[0][0], "Maria Keller (inactive) | User | Full access | Owner");
+  });
+
+  const manyRows = (n) => Array.from({ length: n }, (_, i) => ({ id: `0050000001${String(i).padStart(5, "0")}AAA`, name: `Person ${String(i).padStart(3, "0")}` }));
+
+  await test("shared with: the page shows 50 rows and a button for all; the copied text lists 50 and counts the rest; the demo list is useful", async () => {
+    const people = manyRows(60);
+    const f = facts({ shares: { available: true, rows: people.map((p) => ({ who: p.id, level: "Read", cause: "Manual" })) }, shareUsers: people.map((p) => ({ ...p, roleId: null })), users: [user(ID.alice, "Alice Smith")] });
+    const text = toPlainText(explain(f));
+    assert.equal(text.match(/\n {2}- (Person|Maria)/g).length, 50);
+    assert.match(text, /\n {2}And 11 more, not listed here\. The page can show all 61\.\n\nNotes/);
+
+    const demo = JSON.parse(readFileSync(ext("samples", "record_access_demo.json"), "utf-8"));
+    assert.deepEqual(lines(explain(demo).sharedWith), [[
+      "Maria Keller | User | Full access | Owner", "EMEA Sales Director | Role | Edit | Sharing rule 'UK Sales to the EMEA director'", "Priya Nair (inactive) | User | Edit | Account team",
+      "EMEA Sales | Public group | View | Sharing rule 'UK Sales to EMEA Sales'", "Tom Becker | User | View | Shared manually",
+    ]]);
+    const showDemo = (d, body) => {
+      const real = globalThis.fetch;
+      globalThis.fetch = async () => ({ json: async () => d });
+      return wholePage(pathToFileURL(ext("tools", "record-access", "record-access.js")).href, `?demo=1&a=${ID.alice}`, async (p) => {
+        await waitFor(() => !p.$("#explain").disabled, "for the demo");
+        p.$("#explain").click();
+        await waitFor(() => !p.$("#results").hidden, "for the result");
+        await body(p, () => p.all("#shared").filter((n) => n.tagName === "TR").length - 1);
+      }).finally(() => { globalThis.fetch = real; });
+    };
+    await showDemo(demo, async (p, count) => { // with one user the list is there too
+      assert.equal(count(), 5);
+      assert.deepEqual(p.all("#shared").filter((n) => n.tagName === "TH").map((n) => [n.textContent, n.getAttribute("scope")]), [["Who", "col"], ["Type", "col"], ["Access", "col"], ["Why", "col"]]);
+      assert.match(p.textOf?.("#shared") ?? p.$("#shared").textContent, /Priya Nair \(inactive\)UserEditAccount team/);
+      assert.ok(!p.all("#shared").some((n) => n.tagName === "BUTTON"));
+    });
+    demo.shares.rows.push(...f.shares.rows);
+    demo.shareUsers.push(...f.shareUsers);
+    await showDemo(demo, async (p, count) => {
+      assert.equal(count(), 50);
+      const btn = p.all("#shared").find((n) => n.tagName === "BUTTON");
+      assert.equal(btn.textContent, "Show all 65");
+      btn.click();
+      assert.equal(count(), 65);
+      assert.equal(btn.textContent, "Show the first 50");
+      btn.click();
+      assert.equal(count(), 50);
+    });
+  });
+
+  // ---------- a set that does not count now, and other words that must stay true ----------
+
+  const set = (name, why, over = {}) => ({ ...PROFILE({ kind: "permissionSet", name, create: false, edit: false }), why, expired: why === "expired" ? "2026-12-12T12:00:00.000+0000" : null, ...over });
+  /** Alice has the permissions in `has` from her profile; Bob has no more than `off`, which do not count now. */
+  const offFacts = (has, off, bobProfile = {}) => facts({ users: [
+    user(ID.alice, "Alice Smith", { sf: SF_ALL, object: { sets: [PROFILE(has)] } }),
+    user(ID.bob, "Bob Jones", { object: { sets: [PROFILE(bobProfile)], notCounted: off } }),
+  ] });
+  const lackOf = (f, key) => { const it = explain(f).difference.items.find((i) => i.missing[0].includes(key)); return [it.missing[0], it.change[0]]; };
+
+  await test("record access (364): a View All or Modify All held only through a set that does not count now is named, never 'has no'", () => {
+    const view = (off) => lackOf(offFacts({ viewAll: true }, off), "'View All' on Accounts");
+    assert.deepEqual(view([set("X", "session", { viewAll: true })]), [
+      "Bob Jones has 'View All' on Accounts only through permission set 'X', which does not count now (it counts only while it is activated in a session).",
+      "Activating that permission set in a session would change it for that session."]);
+    assert.deepEqual(view([set("X", "expired", { viewAll: true })]), [
+      "Bob Jones has 'View All' on Accounts only through permission set 'X', which does not count now (its assignment expired on 12 Dec 2026).", "Assigning that permission set again would change it."]);
+    for (const [why, words] of [["revoked", "was revoked"], ["inactive", "is not active"]]) {
+      assert.deepEqual(view([set("X", why, { modifyAll: true, kind: "group" })]), [
+        `Bob Jones has 'View All' on Accounts only through permission set group 'X', which does not count now (its assignment ${words}).`, "Assigning that permission set group again would change it."]);
+    }
+    assert.deepEqual(view([set("X", "session", { viewAll: true }), set("Y", "session", { viewAll: true })]), [
+      "Bob Jones has 'View All' on Accounts only through permission set 'X' and permission set 'Y', which do not count now (they count only while activated in a session).",
+      "Activating one of them in a session would change it for that session."]);
+    assert.deepEqual(view([set("X", "session", { viewAll: true }), set("Y", "expired", { viewAll: true }), set("Z", "expired")]), [
+      "Bob Jones has 'View All' on Accounts only through permission set 'X' (it counts only while it is activated in a session) and permission set 'Y' (its assignment expired on 12 Dec 2026), which do not count now.",
+      "Activating permission set 'X' in a session would change it for that session. Assigning permission set 'Y' again would change it."]);
+    // the route gives Modify All: a set that only gives View All is not named
+    assert.equal(lackOf(offFacts({ modifyAll: true }, [set("X", "session", { viewAll: true })]), "'Modify All' on")[0], "Bob Jones has no 'Modify All' on Accounts in a profile or permission set.");
+    // the two system permissions
+    assert.equal(lackOf(offFacts({ viewAllData: true }, [set("X", "revoked", { modifyAllData: true })]), "'View All Data'")[0],
+      "Bob Jones has 'View All Data' only through permission set 'X', which does not count now (its assignment was revoked).");
+    assert.equal(lackOf(offFacts({ modifyAllData: true }, [set("X", "session", { viewAllData: true })]), "'Modify All Data'")[0], "Bob Jones does not have 'Modify All Data'.");
+  });
+
+  await test("record access (364): no Read 'at all' is not said when a set that does not count now would give Read", () => {
+    const gate = (off) => explain(offFacts({}, off, { read: false, create: false, edit: false })).users[1].gateText;
+    const tail = "(checked the profile, permission sets and permission set groups), so nothing else can give access.";
+    for (const flag of ["read", "viewAll", "modifyAll", "viewAllData", "modifyAllData"]) {
+      assert.equal(gate([set("X", "session", { read: false, [flag]: true })]), `Bob Jones has no Read access to Accounts that counts now ${tail}`, flag);
+    }
+    for (const off of [[], [set("X", "session", { read: false, edit: true })]]) assert.equal(gate(off), `Bob Jones has no Read access to Accounts at all ${tail}`);
+  });
+
+  await test("record access (364): \"Why the difference\" names the set that would give Read but does not count now", () => {
+    const tail = "(checked the profile, permission sets and permission set groups), so nothing else can give access.";
+    const run = (off) => explain(offFacts({}, off, { read: false, create: false, edit: false }));
+    const res = run([set("X", "session", { viewAll: true }), set("E", "session", { read: false, edit: true })]);
+    const line = `Bob Jones has no Read access to Accounts that counts now ${tail} Permission set 'X' would give View All on Accounts only while it is activated in a session, so it was not counted.`;
+    assert.equal(res.difference.gate, line);
+    assert.ok(toPlainText(res).split("\n").includes(`  ${line}`), "the copied text names it too");
+    assert.equal(res.users[1].gateText, `Bob Jones has no Read access to Accounts that counts now ${tail}`, "the card's own line is not doubled");
+    for (const off of [[], [set("E", "session", { read: false, edit: true })]]) assert.equal(run(off).difference.gate, `Bob Jones has no Read access to Accounts at all ${tail}`);
+  });
+
+  await test("record access (364): the child records line names only the kinds that were counted", () => {
+    const line = (bob) => explain(facts({ users: [user(ID.alice, "Alice Smith", { sf: SF_VIEW, childCounts: { Contact: 1 } }), user(ID.bob, "Bob Jones", { childCounts: bob })] })).difference.items[0].missing[0];
+    assert.equal(line({ Opportunity: 0, Contact: 0 }), "Bob Jones owns no opportunities or contacts on this record.");
+    assert.equal(line({ Contact: 0 }), "Bob Jones owns no contacts on this record.");
+    const all = "Bob Jones owns no child records (opportunities, cases or contacts) on this record.";
+    assert.equal(line({ Opportunity: 0, Case: 0, Contact: 0 }), all);
+    assert.equal(line(null), all);
+  });
+
+  await test("record access (364): the person's card shows the sets that were not counted", async () => {
+    const demo = JSON.parse(readFileSync(ext("samples", "record_access_demo.json"), "utf-8"));
+    demo.users.find((u) => u.id === ID.alice).object.notCounted = [set("Deal Desk Sample", "session", { viewAll: true })];
+    const real = globalThis.fetch;
+    globalThis.fetch = async () => ({ json: async () => demo });
+    await wholePage(pathToFileURL(ext("tools", "record-access", "record-access.js")).href, `?demo=1&a=${ID.alice}`, async (p) => {
+      await waitFor(() => !p.$("#explain").disabled, "for the demo");
+      p.$("#explain").click();
+      await waitFor(() => !p.$("#results").hidden, "for the result");
+      assert.match(p.$("#people").textContent, /Permission set 'Deal Desk Sample' would give View All on Accounts only while it is activated in a session, so it was not counted\./);
+    }).finally(() => { globalThis.fetch = real; });
+  });
+
+  await test("shared with: an org-wide default that could not be read is said; an account's implicit share says 'the account'", () => {
+    assert.deepEqual(sharedOf(facts({ owd: {} })).states, ["The org-wide default could not be read, so everyone in the org may have access too."]);
+    const f = acctFacts("Case", { rows: [{ who: ID.alice, level: "Read", cause: "ImplicitParent" }], users: [user(ID.alice, "Alice Smith", { sf: SF_VIEW })] });
+    const step = explain(f).users[0].routes[0].steps.join(" -> ");
+    assert.match(step, /because of access to a child record of the account/);
+    assert.doesNotMatch(step, /child record of this record/);
+  });
+
+  await test("rules (364): an Id in a rule's values is shown by name when the facts have it; the rule's own text stays as written", () => {
+    const rule = (filter) => ({ id: "0eY1", devName: "R", label: "Own only", type: "Restrict", userCriteria: "$User.Department = 'Sales'", recordFilter: filter, description: "" });
+    const text = (value, over = {}) => {
+      const f = facts({ rules: { read: true, error: "", items: [rule("OwnerId = '005000000000009AAA'")], recordValues: { OwnerId: value } }, users: [user(ID.alice, "Alice Smith", { sf: SF_VIEW, ruleValues: { Department: "Sales" } })], ...over });
+      return explain(f).users[0].rules.lines[0].text;
+    };
+    assert.match(text(ID.maria), /sees? only records where OwnerId = '005000000000009AAA'; this record does not match \(OwnerId is 'Maria Keller'\)\.$/);
+    assert.match(text(ID.maria.slice(0, 15)), /OwnerId is 'Maria Keller'/, "a 15-character Id too");
+    assert.match(text(ID.carl, { shareUsers: [{ id: ID.carl, name: "Carl Brown", roleId: null }] }), /OwnerId is 'Carl Brown'/);
+    assert.match(text(ID.gQueue, { groups: [grp(ID.gQueue, "Queue", "Support")] }), /OwnerId is 'Support'/);
+    assert.match(text("005000000000008AAA"), /OwnerId is '005000000000008AAA'/, "an unknown Id stays");
+    assert.equal(checkRule(rule("OwnerId = '005000000000009AAA'"), { Department: "Sales" }, { OwnerId: ID.maria }).recText, `OwnerId is '${ID.maria}'`, "no names given");
+  });
+
+  const oneField = (type, picklist = []) => ({ fields: { f: { name: "F", label: "F", type, picklist } }, recordTypes: [] });
+  const crit = (op, value, rec, type, opts, picklist) => checkCriteria({ criteria: [{ field: "F", op, value }], booleanFilter: "" }, { F: rec }, type === null ? undefined : oneField(type, picklist), opts).state;
+
+  await test("criteria (364): with textCase, capitals count on text and text area fields only; without it nothing changes", () => {
+    const on = { textCase: true };
+    for (const type of ["string", "textarea"]) {
+      assert.deepEqual(["equals", "notEqual", "contains", "notContain", "startsWith"].map((op) => crit(op, "EAST", "East", type, on)), ["no", "yes", "no", "yes", "no"], type);
+      assert.deepEqual(["equals", "notEqual", "contains", "notContain", "startsWith"].map((op) => crit(op, "East", "East", type, on)), ["yes", "no", "yes", "no", "yes"], type);
+      assert.equal(crit("equals", "EAST,East", "East", type, on), "yes", "one of the values has the same capitals");
+      assert.equal(crit("contains", "west", "East", type, on), "no");
+      // as Salesforce shared them (seen live 2026-12-29): operator, rule value, record value, shared
+      for (const [op, value, rec, state] of [
+        ["equals", "ZZCaseEq", "ZZCaseEq", "yes"], ["equals", "ZZCaseEq", "zzcaseeq", "no"], ["notEqual", "ZZNEQ-Aa", "ZZNEQ-aA", "yes"],
+        ["contains", "mid", "pre-MID-post", "no"], ["notContain", "-mid", "ZZNCT-MID", "yes"], ["startsWith", "ZZSW", "zzsw-lower", "no"],
+      ]) assert.equal(crit(op, value, rec, type, on), state, `${type} ${op} ${value} against ${rec}`);
+    }
+    for (const type of ["email", "phone", "url", "combobox", null]) assert.equal(crit("startsWith", "EAS", "East", type, on), "maybe", String(type));
+    for (const type of ["email", "phone", "url", "combobox", null]) assert.equal(crit("equals", "EAST", "East", type, on), "maybe", String(type));
+    assert.equal(crit("equals", "EAST", "East", "picklist", on, [{ value: "East", label: "East" }]), "yes");
+    assert.equal(crit("contains", "EAS", "East", "picklist", on, [{ value: "East", label: "East" }]), "yes");
+    assert.equal(crit("equals", "TRUE", true, "boolean", on), "yes");
+    // the case routing and territory pages do not ask for it
+    for (const opts of [undefined, {}, { textOrder: true, numberList: true }]) {
+      assert.deepEqual(["equals", "notEqual", "contains", "notContain", "startsWith"].map((op) => crit(op, "EAST", "East", "string", opts)), ["yes", "no", "yes", "no", "yes"]);
+    }
+  });
+
+  await test("criteria (364): with quotedValues, a value in double quotes is one value; a lone quote is may match; without it nothing changes", () => {
+    const on = { quotedValues: true };
+    const eq = (value, rec, opts = on, type = "string") => crit("equals", value, rec, type, opts);
+    assert.equal(eq('"Smith, John",Jones', "Smith, John"), "yes");
+    assert.equal(eq('"Smith, John",Jones', "Jones"), "yes");
+    assert.equal(eq('"Smith, John",Jones', "Smith"), "no");
+    assert.equal(eq('"Smith, John", Jones', "John"), "no");
+    assert.equal(eq('"Smith"', "Smith"), "yes");
+    assert.equal(crit("lessThan", '"10"', 5, "double", on), "yes");
+    assert.equal(crit("startsWith", '"Smith, J"', "Smith, John", "string", on), "yes");
+    // as Salesforce shared them (seen live 2026-12-29)
+    const live = { quotedValues: true, textCase: true };
+    for (const [value, rec, state] of [
+      ['"ZZ Smith, John",ZZJones', "ZZ Smith, John", "yes"], ['"ZZ Smith, John",ZZJones', "ZZJones", "yes"], ['"ZZ Smith, John",ZZJones', "ZZ Smith", "no"],
+      ['"ZZ Smith, John",ZZJones', "John", "no"], ['"ZZ Smith, John",ZZJones', "zz smith, john", "no"], ['"ZZ Smith, John",ZZJones', '"ZZ Smith, John"', "no"],
+      ['"ZZQuoted"', "ZZQuoted", "yes"], ['"ZZQuoted"', '"ZZQuoted"', "no"],
+    ]) assert.equal(eq(value, rec, live), state, `${value} against ${rec}`);
+    for (const bad of ['5" pipe', '"Smith, John', 'a"b"c', 'Jones,"']) for (const rec of [bad, "Jones", "x"]) assert.equal(eq(bad, rec), "maybe", `${bad} against ${rec}`);
+    assert.equal(eq("A, B", "B"), "yes", "no quotes: split as before");
+    for (const opts of [{}, { textCase: true }]) {
+      assert.equal(eq('"Smith, John",Jones', "Smith, John", opts), "no");
+      assert.equal(eq('"Smith"', "Smith", opts), "no");
+      assert.equal(eq('5" pipe', '5" pipe', opts), "yes");
+    }
+  });
+
+  await test("sharing rules (364): capitals and quotes count in the criteria of a sharing rule", () => {
+    const text = { Account: { fields: { region__c: { name: "Region__c", label: "Region", type: "string", picklist: [] } }, recordTypes: [] } };
+    const state = (value, rec) => one("Region__c", "equals", value, rec, text);
+    assert.equal(state("East", "east"), "no");
+    assert.equal(state("East", "East"), "yes");
+    assert.equal(state('"North, East",West', "North, East"), "yes");
+    assert.equal(state('"North, East",West', "North"), "no");
   });
 }
 

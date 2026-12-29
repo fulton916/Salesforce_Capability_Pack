@@ -149,10 +149,11 @@ export function valueMap(obj) {
   return Object.fromEntries(Object.entries(obj).map(([k, v]) => [k.toLowerCase(), v]));
 }
 
-const show = (v) => (v === null || v === undefined || v === "" ? "empty" : typeof v === "string" ? `'${v}'` : String(v));
+/** A value in words. An Id whose name is in `names` (Map: the Id's first 15 characters -> name) shows the name; an unknown Id stays as it is. */
+const show = (v, names) => (v === null || v === undefined || v === "" ? "empty" : typeof v === "string" ? `'${(looksId(v) && names?.get(v.slice(0, 15))) || v}'` : String(v));
 
 /** What the checked fields hold, in a few words: "Department is 'Sales'". Only fields whose value is known. */
-function valuesText(p, vals, only) {
+function valuesText(p, vals, only, names) {
   if (!p.ok || !vals) return "";
   const get = lookup(vals);
   const seen = new Set();
@@ -161,7 +162,7 @@ function valuesText(p, vals, only) {
     if (seen.has(label.toLowerCase())) return;
     seen.add(label.toLowerCase());
     const v = get(f);
-    if (v !== UNKNOWN) out.push(`${label} is ${show(v)}`);
+    if (v !== UNKNOWN) out.push(`${label} is ${show(v, names)}`);
   };
   for (const t of p.terms) if (only === "left" || only === undefined) add(t.field, t.field);
   return out.join(", ");
@@ -169,10 +170,11 @@ function valuesText(p, vals, only) {
 
 /** Check one rule for one user and one record.
  *  `userVals` and `recVals` are objects of field values (any key case) or null when they could not be read.
+ *  `names` (optional) turns an Id in the values into a name for the texts.
  *  Returns {kind: "restrict"|"scoping", outcome, applies, passes, userText, recText, why}. outcome is one of
  *  "hides" (restriction rule that applies and the record is outside its filter), "passes" (does not hide this record),
  *  "notApplies", "maybe" (could not be checked), and for scoping rules "scopes" (applies) | "notApplies" | "maybe". */
-export function checkRule(rule, userVals, recVals) {
+export function checkRule(rule, userVals, recVals, names) {
   const kind = /^scop/i.test(rule.type) ? "scoping" : "restrict";
   const uc = parseCriteria(rule.userCriteria, true);
   const rf = parseCriteria(rule.recordFilter, false);
@@ -195,8 +197,8 @@ export function checkRule(rule, userVals, recVals) {
   }
   return {
     kind, outcome, applies, passes, why,
-    userText: valuesText(uc, uv, "left"),
-    recText: valuesText(rf, rv, "left"),
+    userText: valuesText(uc, uv, "left", names),
+    recText: valuesText(rf, rv, "left", names),
   };
 }
 
@@ -205,12 +207,12 @@ export const ruleName = (r) => r.label || r.devName || "(unnamed rule)";
 
 function userTarget(r) { return `users where ${r.userCriteria}`; }
 
-/** Plain sentences for one user, one per rule, plus counts. `plural` is the object's plural label. */
+/** Plain sentences for one user, one per rule. `opts.names`: the names of Ids the values may hold (see `show`). */
 export function ruleSentences(rules, name, userVals, recVals, opts = {}) {
   const noAccess = !!opts.noAccess; // Salesforce already says no access: a hiding rule is not the reason, it "would also hide"
   const lines = [];
   for (const r of rules.items || []) {
-    const c = checkRule(r, userVals, recVals);
+    const c = checkRule(r, userVals, recVals, opts.names);
     const n = ruleName(r);
     const crit = `applies to ${userTarget(r)}`;
     const filt = `records where ${r.recordFilter}`;

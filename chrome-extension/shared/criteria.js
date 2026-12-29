@@ -22,6 +22,17 @@
 //   `numberList`: a comma list in a number ordering means any of its numbers ("1,000" is more than 1 or more than 000).
 //   `textOrder`: text and picklist values are ordered as text, ignoring case (see `orderText`); uncertain where punctuation or spaces matter.
 //   `dateTimes`: date-times are compared as moments ("2026-01-01 08:00:00" is UTC).
+//
+// Two more options, off unless the caller turns them on. Only the record access page does, for sharing and guest rules:
+//   `textCase`: capitals count on text fields. Salesforce Help ("Sharing Rule Types") says criteria on Text and Text Area fields are
+//      case-sensitive in criteria-based sharing rules. So for those two types a value that fits only when capitals are ignored does not fit:
+//      equals, contains and startsWith give "no", notEqual and notContain "yes". Seen live for a Text field on 2026-12-29 (all five operators
+//      with criteria sharing rules on Account, by the share rows); Text Area is documented by Salesforce Help and not seen live. The other
+//      text types (email, phone, url, combobox) and a field whose type is not known give "maybe". Picklists, record types, Ids and booleans
+//      are compared as without it.
+//   `quotedValues`: a value in double quotes is one value, compared without its quotes, and a comma inside the quotes does not split it
+//      ("Smith, John",Jones is two values). Seen live on 2026-12-29 (equals on a Text field). With a lone or unbalanced quote the answer is
+//      "maybe".
 
 export const OP_WORDS = {
   equals: "equals", notEqual: "does not equal", lessThan: "is less than", greaterThan: "is greater than", lessOrEqual: "is at most", greaterOrEqual: "is at least",
@@ -38,6 +49,29 @@ const DATEY = new Set(["date", "datetime"]);
 const MOMENT = /^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}:\d{2})(\.\d+)?(Z|\+00:?00)?$/;
 const moment = (s) => { const m = MOMENT.exec(s); return m ? Date.parse(`${m[1]}T${m[2]}${m[3] || ""}Z`) : NaN; };
 const PLAIN = /^[a-z0-9]*$/;
+const CASE_TYPES = new Set(["string", "textarea"]); // with `textCase`: the types Salesforce documents as case-sensitive in sharing rules
+/** With `textCase`: what a match means that is only there when capitals are ignored. */
+function caseOnly(meta) {
+  const type = meta.field?.type;
+  if (meta.isRT || (type && !STRINGY.has(type))) return "yes"; // picklists, record types, Ids, booleans: capitals do not count
+  return CASE_TYPES.has(type) ? "no" : "maybe";
+}
+
+/** The values written in a rule: split at commas, trimmed. With `quoted`, a value in double quotes is one value (without its quotes);
+ *  null when a quote is lone or unbalanced. */
+function writtenValues(text, quoted) {
+  const s = String(text);
+  if (!quoted || !s.includes('"')) return s.split(",").map((v) => v.trim());
+  const parts = [""];
+  let inside = false;
+  for (const c of s) {
+    if (c === '"') inside = !inside;
+    if (c === "," && !inside) parts.push(""); else parts[parts.length - 1] += c;
+  }
+  if (inside) return null;
+  const out = parts.map((p) => { const t = p.trim(); const m = /^"([^"]*)"$/.exec(t); return m ? m[1] : t.includes('"') ? null : t; });
+  return out.includes(null) ? null : out;
+}
 
 /** Order of two texts, ignoring case: -1, 0, 1, or null when it is not certain. A blank sorts first, digits before letters, and a shorter text
  *  before a longer one that starts with it. Punctuation and spaces are not compared plainly by Salesforce, so null when the first difference is
@@ -71,9 +105,9 @@ export function fieldLabelOf(name, desc) {
 
 /** Is the record's value `rv` (text, "" when empty) the same as ONE written value `w`? "yes", "no" (only when certain) or "maybe".
  *  Salesforce writes a picklist by its LABEL and a record type by its NAME in a rule, while the record holds the API value and the Id. */
-function eq1(rv, w, meta) {
+function eq1(rv, w, meta, opts = {}) {
   if (rv === "" || w === "") return rv === w ? "yes" : "no"; // an empty field is certain whatever its type
-  if (norm(rv) === norm(w)) return "yes";
+  if (norm(rv) === norm(w)) return opts.textCase && String(rv).trim() !== String(w).trim() ? caseOnly(meta) : "yes";
   if (meta.isRT) {
     const rts = meta.recordTypes;
     if (!rts) return sameId(rv, w) ? "yes" : "maybe";
@@ -111,7 +145,8 @@ const anyOf = (xs) => (xs.includes("yes") ? "yes" : xs.every((x) => x === "no") 
 function evalTerm(op, recordValue, ruleValue, meta, opts = {}) {
   if (recordValue === undefined) return "maybe"; // the field could not be read
   const rv = recordValue === null ? "" : String(recordValue).trim();
-  const wanted = String(ruleValue).split(",").map((v) => v.trim());
+  const wanted = writtenValues(ruleValue, opts.quotedValues);
+  if (!wanted) return "maybe"; // a lone or unbalanced quote
   const lc = (s) => s.toLowerCase();
   const type = meta.field?.type;
   if (opts.blankDateIsNo && rv === "" && DATEY.has(type) && String(ruleValue).trim() !== "") return "no";
@@ -130,19 +165,20 @@ function evalTerm(op, recordValue, ruleValue, meta, opts = {}) {
   const equalsAny = () => {
     if (multi && rv !== "") {
       const w = wanted.filter(Boolean);
-      const grid = have.map((h) => w.map((x) => eq1(h, x, meta)));
+      const grid = have.map((h) => w.map((x) => eq1(h, x, meta, opts)));
       const haveCovered = grid.map((r) => anyOf(r));
       const wantCovered = w.map((_, j) => anyOf(grid.map((r) => r[j])));
       if (have.length === w.length && haveCovered.every((x) => x === "yes") && wantCovered.every((x) => x === "yes")) return "yes";
       return haveCovered.includes("maybe") || wantCovered.includes("maybe") ? "maybe" : "no";
     }
-    return anyOf(wanted.map((w) => eq1(rv, w, meta)));
+    return anyOf(wanted.map((w) => eq1(rv, w, meta, opts)));
   };
   const textHit = (test) => {
     const words = [rv];
     const type = meta.field?.type;
     if (type === "picklist") { const hit = (meta.field.picklist || []).find((p) => norm(p.value) === norm(rv)); if (hit?.label) words.push(hit.label); }
     const hit = wanted.some((v) => words.some((x) => test(lc(x), lc(v))));
+    if (hit && opts.textCase && !wanted.some((v) => words.some((x) => test(x, v)))) return caseOnly(meta);
     if (hit) return "yes";
     return type && (STRINGY.has(type) || type === "picklist") ? "no" : "maybe";
   };
@@ -153,11 +189,11 @@ function evalTerm(op, recordValue, ruleValue, meta, opts = {}) {
     case "notContain": return flip(textHit((x, v) => x.includes(v)));
     case "startsWith": return textHit((x, v) => x.startsWith(v));
     case "includes": case "excludes": {
-      const r = anyOf(wanted.flatMap((w) => (have.length ? have : [""]).map((h) => eq1(h, w, meta))));
+      const r = anyOf(wanted.flatMap((w) => (have.length ? have : [""]).map((h) => eq1(h, w, meta, opts))));
       return op === "includes" ? r : flip(r);
     }
     case "lessThan": case "greaterThan": case "lessOrEqual": case "greaterOrEqual": {
-      const w = String(ruleValue).trim();
+      const w = opts.quotedValues && wanted.length === 1 ? wanted[0].trim() : String(ruleValue).trim();
       if (opts.blankNumberIsNo && rv === "" && (op === "lessThan" || op === "greaterThan") && meta.field && NUMERIC.has(meta.field.type)) return "no";
       if (opts.blankOrderIsNo && rv === "" && (NUMERIC.has(type) || DATEY.has(type))) return "no";
       if (opts.emptyLimitIsNo && op === "lessThan" && w === "" && NUMERIC.has(type)) return "no";

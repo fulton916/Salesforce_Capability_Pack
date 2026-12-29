@@ -22,6 +22,7 @@
 
 .peopleGrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 16px; align-items: start; margin-bottom: 16px; }
 .peopleGrid .panel { margin-bottom: 0; }
+.person { overflow-wrap: anywhere; } /* long unbroken names of permission sets, groups and roles stay in the card */
 .person h2 { font-size: 17px; margin: 0 0 4px; }
 .person.a { border-top: 2px solid var(--a); }
 .person.b { border-top: 2px solid var(--b); }
@@ -44,6 +45,16 @@
 .diffitem { border: 1px solid var(--line); border-radius: var(--radius); padding: 8px 12px; margin-bottom: 12px; }
 .diffitem .miss { margin: 8px 0 0; }
 .diffitem .change { margin: 4px 0 0; color: var(--muted); font-size: 14px; }
+#diff { overflow-wrap: anywhere; } /* long unbroken names stay in "Why the difference" */
+.diffitem .route-head > * { min-width: 0; }
+/* the "Shared with" list: table styles come from pack.css; long names wrap, the access words do not */
+table.shared { margin-top: 12px; }
+table.shared td { min-width: 0; overflow-wrap: anywhere; }
+table.shared td.access { white-space: nowrap; overflow-wrap: normal; }
+table.shared th[scope="rowgroup"] { position: static; padding-top: 16px; white-space: normal; overflow-wrap: anywhere; }
+#sharedPanel .noroute { margin: 8px 0 0; }
+#sharedPanel .hint { margin: 0 0 4px; }
+#sharedAll { margin-top: 12px; }
 details.notes details.tech { margin-top: 12px; font-size: 12px; }
 details.notes details.tech div { font-family: var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; margin-top: 4px; }
 @media (max-width: 720px) { .inputrow { flex-direction: column; } }
@@ -51,4 +62,4 @@ details.notes details.tech div { font-family: var(--mono); white-space: pre-wrap
 .person ul.rules { margin: 8px 0 0; padding-left: 20px; font-size: 14px; }
 .person ul.rules li { padding: 4px 0; }
 .person ul.rules li.rule-hides { font-weight: 600; color: var(--risk); }
-.person .gate { margin-top: 8px; }
+.person .gate, .person .noroute { margin-top: 8px; }

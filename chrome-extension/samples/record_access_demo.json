@@ -80,6 +80,21 @@
     "who": "00G000000000001AAA",
     "level": "Read",
     "cause": "Rule"
+   },
+   {
+    "who": "00G000000000006AAA",
+    "level": "Edit",
+    "cause": "Rule"
+   },
+   {
+    "who": "005000000000004AAA",
+    "level": "Read",
+    "cause": "Manual"
+   },
+   {
+    "who": "005000000000005AAA",
+    "level": "Edit",
+    "cause": "Team"
    }
   ]
  },
@@ -121,13 +136,33 @@
    "type": "RoleAndSubordinates",
    "relatedId": "00E000000000005AAA",
    "includeBosses": false
+  },
+  {
+   "id": "00G000000000006AAA",
+   "name": "",
+   "type": "Role",
+   "relatedId": "00E000000000002AAA",
+   "includeBosses": false
   }
  ],
  "shareUsers": [
   {
    "id": "005000000000003AAA",
    "name": "Maria Keller",
-   "roleId": "00E000000000004AAA"
+   "roleId": "00E000000000004AAA",
+   "isActive": true
+  },
+  {
+   "id": "005000000000004AAA",
+   "name": "Tom Becker",
+   "roleId": "00E000000000006AAA",
+   "isActive": true
+  },
+  {
+   "id": "005000000000005AAA",
+   "name": "Priya Nair",
+   "roleId": null,
+   "isActive": false
   }
  ],
  "rules": {
@@ -364,6 +399,34 @@
         "tag": "group",
         "type": "Regular",
         "name": "UK_Sales"
+       }
+      ],
+      "criteria": [],
+      "booleanFilter": ""
+     },
+     {
+      "kind": "owner",
+      "devName": "UK_Sales_to_EMEA_Director",
+      "label": "UK Sales to the EMEA director",
+      "description": "",
+      "level": "Edit",
+      "account": {
+       "case": "None",
+       "contact": "Read",
+       "opportunity": "Read"
+      },
+      "from": [
+       {
+        "tag": "roleAndSubordinates",
+        "type": "RoleAndSubordinates",
+        "name": "UK_Sales_Rep"
+       }
+      ],
+      "to": [
+       {
+        "tag": "role",
+        "type": "Role",
+        "name": "EMEA_Sales_Director"
        }
       ],
       "criteria": [],
