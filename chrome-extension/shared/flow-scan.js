@@ -140,10 +140,22 @@ export function refSegments(ref) {
 
 const SPECIAL_HEADS = { $user: "User", $profile: "Profile", $organization: "Organization" };
 
-/** What each name in the flow stands for: {names: Map(lower-case name -> object API name), plain: Set of names that are not records}. */
+/** The outputs of a standard data table that hold its rows. */
+const TABLE_ROWS = new Set(["firstselectedrow", "selectedrows"]);
+
+/** The object of a standard data table screen field, or null for any other screen component. */
+function dataTableObject(f) {
+  if (lc(f.extensionName) !== "flowruntime:datatable") return null;
+  return (f.dataTypeMappings || []).find((m) => m?.typeName === "T")?.typeValue || null;
+}
+
+/** What each name in the flow stands for: {names: Map(lower-case name -> object API name), plain: Set of names that are not records,
+ *  outputs: Map(lower-case name of a screen component, action or subflow -> object of its rows for a data table, else null)}.
+ *  An output of those can be a record, so `outputs` wins over `plain` for "Name.output.Field". */
 function buildNames(meta) {
   const names = new Map();
   const plain = new Set();
+  const outputs = new Map();
   const start = isObj(meta?.start) ? meta.start : {};
   if (start.object) {
     names.set("$record", start.object);
@@ -163,12 +175,16 @@ function buildNames(meta) {
       if (n.objectType) names.set(lc(e.name), n.objectType);
     } else if (!["loops", "collectionProcessors"].includes(e.key)) {
       plain.add(lc(e.name));
+      if (e.key === "actionCalls" || e.key === "subflows") outputs.set(lc(e.name), null);
     }
   }
-  // Fields on screens are plain names too.
+  // Fields on screens are plain names too; a screen component also has outputs.
   const walkFields = (list) => {
     for (const f of list || []) {
-      if (f?.name) plain.add(lc(f.name));
+      if (f?.name) {
+        plain.add(lc(f.name));
+        if (f.fieldType === "ComponentInstance" || f.extensionName) outputs.set(lc(f.name), dataTableObject(f));
+      }
       walkFields(f?.fields);
     }
   };
@@ -184,7 +200,7 @@ function buildNames(meta) {
       if (e.node.assignNextValueToReference) names.set(lc(e.node.assignNextValueToReference), obj);
     }
   }
-  return { names, plain, start };
+  return { names, plain, outputs, start };
 }
 
 /** What the flow runs on: {object, triggerType, recordTriggerType}. */
@@ -285,7 +301,7 @@ function walkStrings(node, visit, path = [], part = "") {
 
 /** Collect, for one flow, every place that could be the target field. Returns candidates still to be checked against describes. */
 function collectCandidates(meta, target, info) {
-  const { names, plain } = info;
+  const { names, plain, outputs } = info;
   const want = lc(target.field);
   const cands = [];
   const trigger = info.start.object || null;
@@ -306,6 +322,11 @@ function collectCandidates(meta, target, info) {
     else if (head.startsWith("$")) {
       if (head !== "$record" && head !== "$record__prior") return; // $Flow, $Label, $Api ... are not records
       start = null;
+    } else if (outputs.has(head)) {
+      if (segs.length < 3) return; // "Sub1.Industry" names an output, not a field of a record
+      const table = outputs.get(head);
+      if (table && TABLE_ROWS.has(lc(segs[1]))) { start = [table]; rest = segs.slice(2); }
+      else start = null; // the flow does not say what type the output is
     } else if (plain.has(head)) return;
     else start = null;
     cands.push({ elem, action, rest, start, ref: segs.join("."), part });
