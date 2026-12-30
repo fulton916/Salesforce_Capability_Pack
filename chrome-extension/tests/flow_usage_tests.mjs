@@ -69,10 +69,11 @@ function fakeApi(routes, log = []) {
     if (/\/sobjects\/$/.test(u.pathname)) return { ok: true, status: 200, text: async () => JSON.stringify({ sobjects: (routes.objects || []).map((name) => ({ name })) }) };
     const m = u.pathname.match(/\/sobjects\/(\w+)\/describe\/$/);
     if (m) return { ok: true, status: 200, text: async () => JSON.stringify(DESCRIBES[m[1]] || { fields: [] }) };
+    if (/\/limits$/.test(u.pathname) && routes.limits) return { ok: true, status: 200, text: async () => JSON.stringify(routes.limits()) };
     const route = routes.find?.(([re]) => re.test(q));
     if (!route) return { ok: false, status: 400, text: async () => JSON.stringify([{ message: `no route for ${q}`, errorCode: "TEST" }]) };
-    const r = route[1](q);
-    if (r && r.fail) return { ok: false, status: 400, text: async () => JSON.stringify([{ message: r.fail, errorCode: r.code || "TEST" }]) };
+    const r = await route[1](q); // a route may hold its answer back
+    if (r && r.fail) return { ok: false, status: r.status || 400, text: async () => JSON.stringify([{ message: r.fail, errorCode: r.code || "TEST" }]) };
     return { ok: true, status: 200, text: async () => JSON.stringify({ done: true, totalSize: r.length, records: r }) };
   };
   return new SfApi({ apiHost: "test.example.com", sessionId: "sid", fetchImpl });
@@ -1683,34 +1684,59 @@ export async function run(test) {
     assert.equal(placesModel({ status: "ok", rows, flowDefOf }, FIELD, [{ label: "z", apiName: "The_Flow" }, { label: "Other" }]).missed.length, 0);
   });
 
+  /** The ids of the real flow-usage.html: does each start hidden, and which element with an id is it inside? */
+  const PAGE = (() => {
+    const out = new Map();
+    const stack = [];
+    for (const m of text("tools/flow-usage/flow-usage.html").replace(/<!--[^]*?-->/g, "").matchAll(/<(\/?)([a-z][a-z0-9]*)([^>]*)>/gi)) {
+      const [, close, tag, attrs] = m;
+      if (close) { assert.equal(stack.pop()?.tag, tag, "flow-usage.html: tags do not nest"); continue; }
+      const id = attrs.match(/\sid="([^"]*)"/)?.[1];
+      const hidden = /\shidden(\s|=|$)/.test(attrs.replace(/"[^"]*"/g, '""'));
+      assert.ok(id || !hidden, `a hidden <${tag}> has no id, so the stand-in cannot follow it`);
+      if (id) out.set(`#${id}`, { hidden, parent: [...stack].reverse().find((e) => e.id)?.id || null });
+      if (!/^(meta|link|input|br|img|hr)$/i.test(tag)) stack.push({ tag, id: id && `#${id}` });
+    }
+    return out;
+  })();
+  /** Would the person see it: neither it nor anything around it is hidden. */
+  const visible = (nodes, sel) => {
+    for (let s = sel; s; s = PAGE.get(s).parent) {
+      assert.ok(PAGE.has(s), `${s} is not in flow-usage.html`);
+      if (nodes[s] ? nodes[s].hidden : PAGE.get(s).hidden) return false;
+    }
+    return true;
+  };
+
   /** Load the real page (flow-usage.js) against a fake document and a fake org, wait for `waitFor` to be drawn, run `check(nodes)`. */
   async function withPage({ search, routes, describes = {}, tag, waitFor, check }) {
     const nodes = {};
-    const mk = () => {
-      const n = { hidden: false, disabled: false, textContent: "", value: "", children: [], handlers: {}, attrs: {}, className: "" };
+    const mk = (sel) => {
+      const n = { hidden: PAGE.get(sel)?.hidden ?? false, disabled: false, textContent: "", value: "", children: [], handlers: {}, attrs: {}, className: "" };
       n.addEventListener = (t, f) => { (n.handlers[t] ||= []).push(f); };
       n.append = (...c) => { n.children.push(...c); };
       n.replaceChildren = (...c) => { n.children = c; n.textContent = ""; };
-      n.setAttribute = (k, v) => { n.attrs[k] = v; };
-      n.removeAttribute = () => {};
+      n.setAttribute = (k, v) => { n.attrs[k] = v; if (k === "id") n.id = v; };
+      n.removeAttribute = (k) => { delete n.attrs[k]; };
       n.focus = n.select = n.scrollIntoView = () => {};
       n.querySelector = () => mk();
-      n.querySelectorAll = () => [];
+      n.querySelectorAll = (q) => (q === "li[role=option]" ? n.children.filter((c) => c.attrs?.role === "option") : []);
       return n;
     };
     const saved = {};
     const set = (k, v) => { saved[k] = Object.getOwnPropertyDescriptor(globalThis, k); Object.defineProperty(globalThis, k, { value: v, configurable: true, writable: true }); };
     class FakeNode {}
     const api = fakeApi(routes);
+    const before = Object.keys(describes).map((k) => [k, k in DESCRIBES, DESCRIBES[k]]);
     for (const [k, v] of Object.entries(describes)) DESCRIBES[k] = v;
     set("Node", FakeNode);
     set("location", { search, host: "127.0.0.1:8766", origin: "http://127.0.0.1:8766", protocol: "http:", port: "8766" });
     set("navigator", { userAgent: "test", clipboard: { writeText: async () => {} } });
     set("document", {
       title: "", activeElement: null,
-      querySelector: (sel) => (nodes[sel] ||= mk()),
+      querySelector: (sel) => (nodes[sel] ||= mk(sel)),
       querySelectorAll: () => [],
-      getElementById: () => null,
+      getElementById: (id) => nodes["#findList"]?.children.find((c) => c.id === id) || null,
       createTextNode: (data) => ({ data }),
       createElement: () => { const n = mk(); Object.setPrototypeOf(n, FakeNode.prototype); return n; },
     });
@@ -1726,7 +1752,7 @@ export async function run(test) {
       await check(nodes);
     } finally {
       for (const [k, d] of Object.entries(saved)) { if (d) Object.defineProperty(globalThis, k, d); else delete globalThis[k]; }
-      for (const k of Object.keys(describes)) delete DESCRIBES[k];
+      for (const [k, had, v] of before) { if (had) DESCRIBES[k] = v; else delete DESCRIBES[k]; }
     }
   }
   const flatNode = (n) => (typeof n === "string" ? n : n?.data !== undefined ? n.data : `${n?.textContent || ""}${n?.attrs?.text ? "" : ""}${(n?.children || []).map(flatNode).join("")}`);
@@ -1744,7 +1770,8 @@ export async function run(test) {
         const shown = nodes["#coverageList"].children.map(flatNode).join("\n");
         assert.match(nodes["#coverageSummary"].textContent, /^Checked \d+ of 22 places/);
         assert.match(shown, /Flows[\s\S]*?Not checked: the read failed/);
-        assert.match(shown, /Salesforce's list names that the flow search did not find \(1\)/);
+        assert.match(shown, /Flows Salesforce's list names \(1\)Salesforce's list says these use it; the flows could not be read, so open each one and check\./);
+        assert.ok(!/flow search (above )?did not find/.test(shown), "no flow search ran, so nothing was 'not found'");
         assert.match(shown, /Opportunity/, "the object a lookup filter is on is shown");
         assert.match(shown, /Validation rules[\s\S]*?Checked: 1 found/);
         assert.match(shown, /Approval processes[\s\S]*?Not checked: needs a kind of read the pack does not do yet/);
@@ -1779,6 +1806,570 @@ export async function run(test) {
         assert.equal(nodes["#download"].disabled, true, "nothing found: no download");
       },
     });
+  });
+
+  // ---------- the page: the flows cannot be read, what is kept, and the search box (issue #365) ----------
+
+  const ORG_ROUTE = [/FROM Organization/, () => [{ Id: "00D000000000001AAA", Name: "Test Org", IsSandbox: true }]];
+  const REC_DESCRIBE = { Rec__c: { fields: [{ name: "Amount__c", label: "Amount" }, { name: "Name", label: "Name" }] } };
+  const NO_ACCESS = { fail: "INSUFFICIENT_ACCESS: you cannot read flows", code: "INSUFFICIENT_ACCESS" };
+  const until = async (f, what) => {
+    const end = Date.now() + 10000;
+    while (!f()) { if (Date.now() > end) assert.fail(`timed out: ${what}`); await new Promise((r) => setTimeout(r, 5)); }
+  };
+  /** The search on screen is over (the cost line is written and "Read again" works again). */
+  const finished = (nodes) => until(() => /This search used/.test(nodes["#cost"]?.textContent) && nodes["#readAgain"].disabled === false, "the search finishes");
+  const press = (nodes, key) => nodes["#find"].handlers.keydown[0]({ key, preventDefault() {} });
+  const typeIn = async (nodes, value) => { nodes["#find"].value = value; await nodes["#find"].handlers.input[0](); };
+  // A new search starts only after an await, so the last search's cost line is wiped first: otherwise finished() would see it.
+  const forgetCost = (nodes) => { if (nodes["#cost"]) nodes["#cost"].textContent = ""; };
+  const searchFor = async (nodes, value) => { await typeIn(nodes, value); forgetCost(nodes); press(nodes, "Enter"); };
+  const readAgain = (nodes) => { forgetCost(nodes); return nodes["#readAgain"].handlers.click[0](); };
+  const shownText = (nodes, sel) => (nodes[sel]?.children || []).map(flatNode).join("\n");
+
+  /** A field or text search whose flows could not be read: the view says so, and holds nothing from a flow search. */
+  const assertFieldFlowsNotRead = (nodes, ending = /whether any flow uses it\.$/) => {
+    for (const sel of ["#summary", "#searched", "#download"]) assert.ok(visible(nodes, sel), `${sel} can be seen`);
+    assert.ok(!visible(nodes, "#objSummary"), "the object view is not on screen");
+    assert.match(nodes["#summary"].textContent, /^The flows could not be read, so this page cannot say /);
+    assert.match(nodes["#summary"].textContent, ending);
+    for (const sel of ["#flows", "#possible", "#unreadable"]) assert.equal(nodes[sel]?.children.length ?? 0, 0, `${sel} is empty`);
+    for (const sel of ["#empty", "#possiblePanel", "#unreadablePanel"]) assert.ok(!visible(nodes, sel), `${sel} is hidden`);
+    const notes = nodes["#notes"].children.map(flatNode);
+    assert.equal(notes.length, 1, "only the technical note");
+    assert.match(notes[0], /^Flows: INSUFFICIENT_ACCESS/);
+  };
+  const assertObjectFlowsNotRead = (nodes) => {
+    for (const sel of ["#objSummary", "#objSearched", "#objDownload"]) assert.ok(visible(nodes, sel), `${sel} can be seen`);
+    assert.ok(!visible(nodes, "#summary"), "the field view is not on screen");
+    assert.equal(nodes["#objSummary"].textContent, "The flows could not be read, so this page cannot say which flows run on or use Rec__c.");
+    assert.match(nodes["#objSearched"].textContent, /^Flows for Rec__c/);
+    assert.equal(nodes["#objSections"].children.length, 0, "no flow sections");
+    assert.equal(nodes["#objDownload"].disabled, true);
+    assert.ok(!/Read \d+ flow/.test(shownText(nodes, "#notes")), "the notes do not claim flows were read");
+    assert.match(shownText(nodes, "#notes"), /^Flows: INSUFFICIENT_ACCESS/);
+  };
+
+  await test("page: a first field search whose flow read fails shows the answer and the places, whichever arrives first", async () => {
+    for (const late of ["flows", "places"]) {
+      let release;
+      const gate = new Promise((r) => { release = r; });
+      const log = [];
+      const base = placesRoutes();
+      const routes = [
+        ORG_ROUTE,
+        [/FROM FlowDefinitionView/, async () => { if (late === "flows") await gate; return NO_ACCESS; }],
+        [/FROM MetadataComponentDependency/, async () => { if (late === "places") await gate; return base.find(([re]) => re.test("FROM MetadataComponentDependency"))[1](); }],
+        ...base.map(([re, f]) => [re, (q) => { log.push(q); return f(q); }]),
+      ];
+      routes.objects = ["Rec__c"];
+      await withPage({
+        search: "?dev=1&object=Rec__c&field=Amount__c", routes, describes: REC_DESCRIBE, tag: `first-field-fails-${late}-late`, waitFor: "#find",
+        check: async (nodes) => {
+          let copied = "";
+          globalThis.navigator.clipboard.writeText = async (t) => { copied = t; };
+          if (late === "flows") await until(() => log.some((q) => /FROM Flow WHERE Id IN/.test(q)), "the places are read");
+          else await until(() => nodes["#error"]?.hidden === false, "the flow read fails");
+          await new Promise((r) => setTimeout(r, 30));
+          if (late === "places") assert.ok(visible(nodes, "#summary"), "the answer is there before the places are");
+          release();
+          await finished(nodes);
+          assert.ok(visible(nodes, "#coverageSummary"), `the list can be seen (${late} late)`);
+          assert.ok(visible(nodes, "#error"), "the failure is said");
+          assertFieldFlowsNotRead(nodes);
+          assert.equal(nodes["#download"].disabled, false, `the other places can be downloaded (${late} late)`);
+          await nodes["#coverageCopy"].handlers.click[0]();
+          assert.match(copied, /\n\nThe flows could not be read, so this page cannot say whether any flow uses it\.\n/);
+        },
+      });
+    }
+  });
+
+  await test("page: a text search whose flow read fails says so, both as a first search and after an answer", async () => {
+    let broken = true;
+    const flowDef = { ManageableState: "unmanaged", Id: "300000000000001AAA", DurableId: "300000000000001AAA", ApiName: "Hello_Flow", Label: "Hello Flow", ActiveVersionId: "301000000000001AAA", LatestVersionId: "301000000000001AAA", IsActive: true, ProcessType: "AutoLaunchedFlow", NamespacePrefix: null };
+    const routes = [
+      ORG_ROUTE,
+      [/FROM FlowDefinitionView/, () => (broken ? NO_ACCESS : [flowDef])],
+      [/FROM Flow WHERE Id = '301/, () => [{ Id: "301000000000001AAA", Metadata: { processType: "AutoLaunchedFlow", textTemplates: [{ name: "t", text: "hello there" }] } }]],
+    ];
+    routes.objects = ["Rec__c"];
+    await withPage({
+      search: "?dev=1", routes, tag: "text-fails", waitFor: "#find",
+      check: async (nodes) => {
+        await until(() => /\S/.test(nodes["#org"]?.textContent || "") || nodes["#org"]?.children.length, "connected");
+        assert.ok(!visible(nodes, "#summary"), "nothing shows before a search");
+        await searchFor(nodes, "hello");
+        await finished(nodes);
+        assertFieldFlowsNotRead(nodes, /whether any flow contains that text\.$/);
+        assert.match(nodes["#searched"].textContent, /hello/);
+        assert.equal(nodes["#download"].disabled, true, "a text search has only flows: nothing to download");
+        broken = false;
+        await searchFor(nodes, "hello");
+        await finished(nodes);
+        assert.equal(nodes["#flows"].children.length, 1);
+        assert.equal(nodes["#download"].disabled, false);
+        broken = true;
+        await readAgain(nodes);
+        await finished(nodes);
+        assertFieldFlowsNotRead(nodes, /whether any flow contains that text\.$/);
+        assert.equal(nodes["#download"].disabled, true);
+      },
+    });
+  });
+
+  await test("page: a later field search whose flow read fails takes the earlier flows off the screen", async () => {
+    let broken = false;
+    const def = (i) => ({ ManageableState: "unmanaged", Id: `30000000000000${i}AAA`, DurableId: `30000000000000${i}AAA`, ApiName: `Flow_${i}`, Label: `Flow ${i}`, ActiveVersionId: `30100000000000${i}AAA`, LatestVersionId: `30100000000000${i}AAA`, IsActive: true, ProcessType: "AutoLaunchedFlow", NamespacePrefix: null });
+    const meta = {
+      1: { processType: "AutoLaunchedFlow", start: { object: "Rec__c" }, textTemplates: [{ name: "a", text: "{!$Record.Amount__c}" }] }, // sure
+      2: { processType: "AutoLaunchedFlow", variables: [{ name: "anyRecord", dataType: "SObject" }], textTemplates: [{ name: "b", text: "{!anyRecord.Amount__c}" }] }, // possible
+    };
+    const routes = [
+      ORG_ROUTE,
+      [/FROM FlowDefinitionView/, () => (broken ? NO_ACCESS : [def(1), def(2), def(3)])],
+      [/FROM Flow WHERE Id = '301000000000001AAA'/, () => [{ Id: "301000000000001AAA", Metadata: meta[1] }]],
+      [/FROM Flow WHERE Id = '301000000000002AAA'/, () => [{ Id: "301000000000002AAA", Metadata: meta[2] }]],
+      [/FROM Flow WHERE Id = '301000000000003AAA'/, () => ({ fail: "no metadata", code: "NOPE" })], // unreadable
+      ...placesRoutes(),
+    ];
+    routes.objects = ["Rec__c"];
+    await withPage({
+      search: "?dev=1&object=Rec__c&field=Amount__c", routes, describes: REC_DESCRIBE, tag: "later-field-fails", waitFor: "#coveragePanel",
+      check: async (nodes) => {
+        await finished(nodes);
+        for (const sel of ["#flows", "#possible", "#unreadable"]) assert.equal(nodes[sel].children.length, 1, `${sel} has the first answer`);
+        assert.match(nodes["#summary"].textContent, /^Used in 1 flow/);
+        broken = true;
+        await readAgain(nodes);
+        await finished(nodes);
+        assertFieldFlowsNotRead(nodes);
+        assert.ok(visible(nodes, "#coverageSummary"), "the other places are still shown");
+        assert.equal(nodes["#download"].disabled, false);
+      },
+    });
+  });
+
+  await test("page: a first object search whose flow read fails shows that, and the other places", async () => {
+    const routes = [ORG_ROUTE, [/FROM FlowDefinitionView/, () => NO_ACCESS], ...placesRoutes()];
+    routes.objects = ["Rec__c"];
+    await withPage({
+      search: "?dev=1&object=Rec__c", routes, describes: REC_DESCRIBE, tag: "first-object-fails", waitFor: "#find",
+      check: async (nodes) => {
+        await finished(nodes);
+        assert.ok(visible(nodes, "#placesLead"), "the other places can be seen");
+        assertObjectFlowsNotRead(nodes);
+        await searchFor(nodes, "Amount"); // then a field of it, which fails too: the field view takes the object view's place
+        await finished(nodes);
+        assertFieldFlowsNotRead(nodes);
+      },
+    });
+  });
+
+  await test("page: a later object search whose flow read fails takes the earlier sections off the screen", async () => {
+    let broken = false;
+    const routes = [ORG_ROUTE, [/FROM FlowDefinitionView/, () => (broken ? NO_ACCESS : [])], ...placesRoutes()];
+    routes.objects = ["Rec__c"];
+    await withPage({
+      search: "?dev=1&object=Rec__c", routes, describes: REC_DESCRIBE, tag: "later-object-fails", waitFor: "#find",
+      check: async (nodes) => {
+        await finished(nodes);
+        assert.ok(visible(nodes, "#objSections") && nodes["#objSections"].children.length > 0, "the first answer");
+        assert.equal(nodes["#objDownload"].disabled, false);
+        broken = true;
+        await readAgain(nodes);
+        await finished(nodes);
+        assertObjectFlowsNotRead(nodes);
+      },
+    });
+  });
+
+  await test("page: an object search whose flows cannot be read says nothing about flow results under Other places", async () => {
+    const DEP = /FROM MetadataComponentDependency/;
+    for (const { object, late, lead } of [
+      { object: "Account", late: "flows", lead: /cannot list other places for Account\./ }, // standard: the panel needs no read
+      { object: "Rec__c", late: "flows", lead: /could not be read\./ }, // the list fails, and is drawn first
+      { object: "Rec__c", late: "places", lead: /could not be read\./ }, // the list fails, and is drawn last
+    ]) {
+      const tag = `object-places-${object}-${late}-late`;
+      let release;
+      const gate = new Promise((r) => { release = r; });
+      let broken = true;
+      const routes = [
+        ORG_ROUTE,
+        [/FROM FlowDefinitionView/, async () => { if (late === "flows") await gate; return broken ? NO_ACCESS : []; }],
+        [DEP, async () => { if (late === "places") await gate; return { fail: "boom" }; }],
+      ];
+      routes.objects = [object];
+      await withPage({
+        search: `?dev=1&object=${object}`, routes, describes: { [object]: { fields: [] } }, tag, waitFor: "#find",
+        check: async (nodes) => {
+          let copied = "";
+          globalThis.navigator.clipboard.writeText = async (t) => { copied = t; };
+          if (late === "flows") await until(() => nodes["#placesPanel"]?.hidden === false, "the places are drawn");
+          else await until(() => nodes["#error"]?.hidden === false, "the flow read fails");
+          release();
+          await finished(nodes);
+          const check = async () => {
+            assert.ok(visible(nodes, "#placesLead"), tag);
+            assert.match(nodes["#placesLead"].textContent, lead, tag);
+            assert.ok(!/flow results/i.test(nodes["#placesLead"].textContent), `${tag}: ${nodes["#placesLead"].textContent}`);
+            await nodes["#placesCopy"].handlers.click[0]();
+            assert.match(copied, lead, tag);
+            assert.ok(!/flow results/i.test(copied), `${tag}: ${copied}`);
+          };
+          await check();
+          broken = false; // the flows can be read again: the sentence is true again
+          await readAgain(nodes);
+          await finished(nodes);
+          assert.match(nodes["#placesLead"].textContent, /The flow results (still cover it|are not affected)\.$/, tag);
+        },
+      });
+    }
+  });
+
+  await test("page: the label over the search box says the flows could not be read, until a search succeeds", async () => {
+    let broken = true;
+    const routes = [ORG_ROUTE, [/FROM FlowDefinitionView/, () => (broken ? NO_ACCESS : [])], ...placesRoutes()];
+    routes.objects = ["Rec__c"];
+    await withPage({
+      search: "?dev=1&object=Rec__c", routes, describes: REC_DESCRIBE, tag: "find-label", waitFor: "#find",
+      check: async (nodes) => {
+        const label = () => nodes["#findLabel"].textContent;
+        const again = async (fail) => { broken = fail; await readAgain(nodes); await finished(nodes); };
+        await finished(nodes);
+        assert.equal(label(), "The flows could not be read. Pick a field of Rec__c to try again");
+        await again(false);
+        assert.equal(label(), "Showing the flows on Rec__c. Pick a field of Rec__c to see only the flows that use it");
+        await searchFor(nodes, "Amount");
+        await finished(nodes);
+        const onField = "Showing the flows that use Amount of Rec__c. Type another field to change it";
+        assert.equal(label(), onField);
+        await again(true);
+        assert.equal(label(), "The flows could not be read. Pick another field of Rec__c to try again");
+        await again(false);
+        assert.equal(label(), onField, "the same target, read again");
+        broken = true;
+        await again(true);
+        broken = false;
+        await searchFor(nodes, "Name"); // another field, without "Read again"
+        await finished(nodes);
+        assert.equal(label(), "Showing the flows that use Name of Rec__c. Type another field to change it");
+      },
+    });
+  });
+
+  await test("page: a flow read that fails while the low-calls question is open for a new pick labels the search that failed, not the pick", async () => {
+    let release, started = false, left = 10000;
+    const gate = new Promise((r) => { release = r; });
+    const routes = [ORG_ROUTE, [/FROM FlowDefinitionView/, async () => { started = true; await gate; return NO_ACCESS; }], ...placesRoutes()];
+    routes.objects = ["Rec__c"];
+    routes.limits = () => ({ DailyApiRequests: { Max: 15000, Remaining: left } });
+    await withPage({
+      search: "?dev=1&object=Rec__c", routes, describes: REC_DESCRIBE, tag: "fails-under-low-ask", waitFor: "#find",
+      check: async (nodes) => {
+        await until(() => started, "the first search reads the flows");
+        left = 1500;
+        await searchFor(nodes, "Amount");
+        await until(() => visible(nodes, "#lowWarnText"), "the low-calls question");
+        assert.equal(nodes["#findLabel"].textContent, "Showing the flows on Rec__c. Pick a field of Rec__c to see only the flows that use it");
+        release();
+        await until(() => nodes["#error"]?.hidden === false, "the older search fails");
+        assert.ok(visible(nodes, "#lowWarnText"), "the question is still open");
+        assert.equal(nodes["#findLabel"].textContent, "The flows could not be read. Pick a field of Rec__c to try again");
+      },
+    });
+  });
+
+  /** A page on Rec__c with no flows, where the org's API calls can be made to run low. */
+  const lowRoutes = (limits) => {
+    const routes = [ORG_ROUTE, [/FROM FlowDefinitionView/, () => []], ...placesRoutes()];
+    routes.objects = ["Rec__c"];
+    routes.limits = () => ({ DailyApiRequests: { Max: 15000, Remaining: limits.left } });
+    return routes;
+  };
+  const asked = (nodes) => visible(nodes, "#lowWarnText");
+
+  await test("page: the label over the search box keeps naming the results on screen while the low-calls question is open, and after Cancel", async () => {
+    const limits = { left: 10000 };
+    await withPage({
+      search: "?dev=1&object=Rec__c", routes: lowRoutes(limits), describes: REC_DESCRIBE, tag: "label-low-cancel", waitFor: "#find",
+      check: async (nodes) => {
+        const label = () => nodes["#findLabel"].textContent;
+        const onObject = "Showing the flows on Rec__c. Pick a field of Rec__c to see only the flows that use it";
+        await finished(nodes);
+        limits.left = 1500;
+        await searchFor(nodes, "Name"); // a standard field: not in memory, so the page asks
+        await until(() => asked(nodes), "the question");
+        assert.equal(label(), onObject, "while the question is open");
+        nodes["#lowCancel"].handlers.click[0]();
+        assert.equal(label(), onObject, "after Cancel");
+        await searchFor(nodes, "Name");
+        await until(() => asked(nodes), "the question again");
+        nodes["#lowGo"].handlers.click[0]();
+        await finished(nodes);
+        assert.equal(label(), "Showing the flows that use Name of Rec__c. Type another field to change it");
+      },
+    });
+  });
+
+  await test("page: after a cancelled pick on another object, the label and Read again still name the search on screen", async () => {
+    const limits = { left: 10000 };
+    let broken = true;
+    const routes = [ORG_ROUTE, [/FROM FlowDefinitionView/, () => (broken ? NO_ACCESS : [])], ...placesRoutes()];
+    routes.objects = ["Account", "Rec__c"];
+    routes.limits = () => ({ DailyApiRequests: { Max: 15000, Remaining: limits.left } });
+    await withPage({
+      search: "?dev=1&object=Rec__c&field=Amount__c", routes, describes: REC_DESCRIBE, tag: "label-other-object", waitFor: "#coveragePanel",
+      check: async (nodes) => {
+        const label = () => nodes["#findLabel"].textContent;
+        const notRead = "The flows could not be read. What do you want to find?";
+        await finished(nodes);
+        assert.equal(label(), "The flows could not be read. Pick another field of Rec__c to try again");
+        nodes["#objectChipClear"].handlers.click[0]();
+        assert.equal(label(), notRead, "no object in the box: no field to pick");
+        limits.left = 1500;
+        await searchFor(nodes, "Account"); // the flows were never read, so the page asks
+        await until(() => asked(nodes), "the question");
+        assert.equal(label(), notRead, "while the question is open");
+        nodes["#lowCancel"].handlers.click[0]();
+        assert.equal(label(), notRead, "after Cancel");
+        limits.left = 10000;
+        await readAgain(nodes);
+        await finished(nodes);
+        assert.equal(label(), notRead, "Read again reads Rec__c, not the object in the box");
+        broken = false;
+        await readAgain(nodes);
+        await finished(nodes);
+        assert.equal(label(), "Showing the flows that use Amount of Rec__c");
+      },
+    });
+  });
+
+  await test("page: clearing the object leaves no label for the results it hides, and none comes back", async () => {
+    for (const how of ["chip", "Backspace"]) {
+      const limits = { left: 10000 };
+      let broken = false;
+      const routes = [ORG_ROUTE, [/FROM FlowDefinitionView/, () => (broken ? NO_ACCESS : [])], ...placesRoutes()];
+      routes.objects = ["Rec__c"];
+      routes.limits = () => ({ DailyApiRequests: { Max: 15000, Remaining: limits.left } });
+      await withPage({
+        search: "?dev=1&object=Rec__c", routes, describes: REC_DESCRIBE, tag: `label-clear-${how}`, waitFor: "#find",
+        check: async (nodes) => {
+          const label = () => nodes["#findLabel"].textContent;
+          const clear = () => {
+            if (how === "chip") nodes["#objectChipClear"].handlers.click[0]();
+            else { nodes["#find"].value = ""; press(nodes, "Backspace"); }
+          };
+          await finished(nodes);
+          broken = true;
+          await readAgain(nodes); // a failed object view: hidden by the clear, so no longer described
+          await finished(nodes);
+          clear();
+          assert.ok(!visible(nodes, "#objSummary"));
+          assert.equal(label(), "What do you want to find?");
+          limits.left = 1500;
+          await searchFor(nodes, "Rec"); // the same object again, then Cancel
+          await until(() => asked(nodes), "the question");
+          assert.equal(label(), "What do you want to find?", "nothing is on screen");
+          nodes["#lowCancel"].handlers.click[0]();
+          assert.equal(label(), "What do you want to find?");
+        },
+      });
+    }
+  });
+
+  await test("page: a text search with an object picked does not offer a field as the retry, and does not claim the object's results", async () => {
+    let broken = true;
+    const routes = [ORG_ROUTE, [/FROM FlowDefinitionView/, () => (broken ? NO_ACCESS : [])], ...placesRoutes()];
+    routes.objects = ["Rec__c"];
+    await withPage({
+      search: "?dev=1&object=Rec__c", routes, describes: REC_DESCRIBE, tag: "label-text", waitFor: "#find",
+      check: async (nodes) => {
+        const label = () => nodes["#findLabel"].textContent;
+        await finished(nodes);
+        await searchFor(nodes, "hello");
+        await finished(nodes);
+        assert.match(nodes["#searched"].textContent, /hello/);
+        assert.equal(label(), "The flows could not be read. What do you want to find?");
+        broken = false;
+        await readAgain(nodes);
+        await finished(nodes);
+        assert.equal(label(), "What do you want to find?");
+      },
+    });
+  });
+
+  await test("page: an expired session adds no empty Flows note, for an object search or a field search", async () => {
+    const expired = { fail: "Session expired or invalid", code: "INVALID_SESSION_ID", status: 401 };
+    const routes = [ORG_ROUTE, [/FROM FlowDefinitionView/, () => expired], ...placesRoutes()];
+    routes.objects = ["Rec__c"];
+    await withPage({
+      search: "?dev=1&object=Rec__c", routes, describes: REC_DESCRIBE, tag: "expired-notes", waitFor: "#find",
+      check: async (nodes) => {
+        const noNote = (what) => {
+          assert.match(nodes["#error"].children.join(""), /session has expired/, what);
+          assert.equal(shownText(nodes, "#notes"), "", what);
+          assert.ok(!visible(nodes, "#notesPanel"), what);
+        };
+        await finished(nodes);
+        noNote("object search");
+        await searchFor(nodes, "Amount");
+        await finished(nodes);
+        assert.ok(visible(nodes, "#summary"), "the field view");
+        noNote("field search");
+      },
+    });
+  });
+
+  await test("page: a custom field search reads no place readers, so a later standard field search still warns when calls are low", async () => {
+    const limits = { left: 10000 };
+    await withPage({
+      search: "?dev=1&object=Rec__c&field=Amount__c", routes: lowRoutes(limits), describes: REC_DESCRIBE, tag: "custom-then-standard", waitFor: "#coveragePanel",
+      check: async (nodes) => {
+        await finished(nodes);
+        limits.left = 1500;
+        await searchFor(nodes, "Name");
+        await until(() => asked(nodes) || /Name/.test(nodes["#searched"].textContent), "the warning, or the search");
+        assert.ok(asked(nodes), "the standard field is not in memory: the page asks first");
+      },
+    });
+  });
+
+  await test("page: repeating a custom field search, which needs no place reader, does not warn when calls are low", async () => {
+    const limits = { left: 10000 };
+    await withPage({
+      search: "?dev=1&object=Rec__c&field=Amount__c", routes: lowRoutes(limits), describes: REC_DESCRIBE, tag: "custom-again", waitFor: "#coveragePanel",
+      check: async (nodes) => {
+        await finished(nodes);
+        limits.left = 1500;
+        await searchFor(nodes, "Amount");
+        await until(() => asked(nodes) || /This search used/.test(nodes["#cost"].textContent), "the warning, or the search");
+        assert.ok(!asked(nodes), "answered from memory: no question");
+        await finished(nodes);
+      },
+    });
+  });
+
+  await test("page: places with an item that failed count as in memory but are read again; permanent reasons are kept", async () => {
+    for (const reason of ["failed", "noPermission", "hidden", "notDescribable", "objectNotAvailable"]) {
+      const limits = { left: 10000 };
+      let reads = 0;
+      const real = READERS.splice(0, READERS.length, {
+        place: "quickActions", applies: (t) => t.field === "Name",
+        read: async () => { reads++; return { state: "checked", found: [], read: 0, of: 1, unread: [{ name: "One", reason }] }; },
+      });
+      try {
+        await withPage({
+          search: "?dev=1&object=Rec__c&field=Name", routes: lowRoutes(limits), describes: REC_DESCRIBE, tag: `unread-${reason}`, waitFor: "#coveragePanel",
+          check: async (nodes) => {
+            await finished(nodes);
+            assert.equal(reads, 1);
+            limits.left = 1500;
+            await searchFor(nodes, "Name");
+            await until(() => asked(nodes) || /This search used/.test(nodes["#cost"].textContent), "the warning, or the search");
+            assert.ok(!asked(nodes), `${reason}: in memory, so no question`);
+            await finished(nodes);
+            assert.equal(reads, reason === "failed" ? 2 : 1, `${reason}: only a failed item is tried again`);
+          },
+        });
+      } finally {
+        READERS.splice(0, READERS.length, ...real);
+      }
+    }
+  });
+
+  await test("page: in an empty search box nothing is picked; Enter does nothing until ArrowDown", async () => {
+    const routes = [ORG_ROUTE, [/FROM FlowDefinitionView/, () => []]];
+    routes.objects = ["Account", "Rec__c"];
+    await withPage({
+      search: "?dev=1", routes, describes: { Account: { label: "Account", fields: [{ name: "Industry", label: "Industry" }] } }, tag: "empty-box", waitFor: "#find",
+      check: async (nodes) => {
+        const options = () => nodes["#findList"]?.children.filter((c) => c.attrs?.role === "option") || [];
+        const selected = () => options().map((o) => o.attrs["aria-selected"]);
+        await until(() => nodes["#org"]?.textContent || nodes["#org"]?.children.length, "connected");
+        await typeIn(nodes, "Acc"); // typed text: the first match is picked, as before
+        assert.deepEqual(selected(), ["true", "false"]); // the object, then "Find this text in flows"
+        assert.equal(nodes["#find"].attrs["aria-activedescendant"], "find-opt-0");
+        await typeIn(nodes, "");
+        assert.deepEqual(selected(), ["false", "false"]);
+        assert.ok(!("aria-activedescendant" in nodes["#find"].attrs));
+        press(nodes, "Enter");
+        assert.ok(!visible(nodes, "#objectChip"), "Enter picked nothing");
+        assert.ok(!visible(nodes, "#summary") && !visible(nodes, "#objSummary"), "and started no search");
+        press(nodes, "ArrowDown");
+        assert.deepEqual(selected(), ["true", "false"]);
+        assert.equal(nodes["#find"].attrs["aria-activedescendant"], "find-opt-0");
+        press(nodes, "Enter");
+        assert.equal(nodes["#objectChipText"].textContent, "Account");
+        // the field list of the picked object opens the same way: nothing picked
+        await until(() => options().length && !/Account|Rec__c/.test(shownText(nodes, "#findList")), "the field list");
+        assert.ok(selected().every((s) => s === "false"));
+        assert.ok(!("aria-activedescendant" in nodes["#find"].attrs));
+        await finished(nodes);
+      },
+    });
+  });
+
+  await test("page: after a field is chosen its label is selected, so typing replaces it", async () => {
+    const routes = lowRoutes({ left: 10000 });
+    await withPage({
+      search: "?dev=1&object=Rec__c", routes, describes: REC_DESCRIBE, tag: "select-after-choose", waitFor: "#find",
+      check: async (nodes) => {
+        await finished(nodes);
+        const selections = [];
+        nodes["#find"].select = () => selections.push(nodes["#find"].value);
+        await searchFor(nodes, "amou");
+        assert.equal(nodes["#find"].value, "Amount");
+        assert.deepEqual(selections, ["Amount"]);
+        await finished(nodes);
+      },
+    });
+  });
+
+  await test("flows not read: the other places and the coverage list claim nothing about a flow search", () => {
+    const FIELD = { kind: "field", object: "Rec__c", field: "Amount__c", objectLabel: "Rec", fieldLabel: "Amount" };
+    const OBJ = { kind: "object", object: "Rec__c", objectLabel: "Rec" };
+    for (const status of ["standard", "unsupported", "failed"]) {
+      for (const target of [FIELD, OBJ]) {
+        assert.match(placesModel({ status }, target, null).lead, /flow results/);
+        const lead = placesModel({ status }, target, null, { flowsFailed: true }).lead;
+        assert.ok(!/flow results/.test(lead) && /\.$/.test(lead), lead);
+      }
+    }
+    const dep = { status: "ok", rows: [{ MetadataComponentType: "Flow", MetadataComponentId: "301000000000009AAA", MetadataComponentName: "Old Sync" }] };
+    const failed = coverageModel({ target: FIELD, flows: { failed: true }, dep });
+    const flows = failed.lines.find((l) => l.id === "flows");
+    assert.equal(flows.extraHeading, "Flows Salesforce's list names");
+    assert.equal(flows.extraHelp, "Salesforce's list says these use it; the flows could not be read, so open each one and check.");
+    const ticket = coverageTicketText({ title: "t", headline: "h", model: failed });
+    assert.match(ticket, /\n  Flows Salesforce's list names:\n  - Old Sync/);
+    const csv = coverageCsvRows(failed);
+    assert.equal(csv.find((r) => r[3] === "Old Sync")[5], "Flows Salesforce's list names");
+    assert.ok(!/did not find/.test(ticket + JSON.stringify(csv)));
+    const searched = coverageModel({ target: FIELD, flows: { failed: false, results: buildResults([]), counts: { total: 0, read: 0, unread: 0 } }, dep }).lines.find((l) => l.id === "flows");
+    assert.equal(searched.extraHeading, "Flows Salesforce's list names that the flow search did not find");
+    assert.match(searched.extraHelp, /the flow search above did not find them/);
+  });
+
+  await test("flows not read: the coverage lines, ticket text and CSV say nothing about flow results", () => {
+    const target = { kind: "field", object: "Ext__x", field: "Bar__c", objectLabel: "Ext", fieldLabel: "Bar" };
+    const read = { failed: false, results: buildResults([]), counts: { total: 0, read: 0, unread: 0 } };
+    for (const status of ["failed", "unsupported"]) {
+      const all = (flows) => { const m = coverageModel({ target, flows, dep: { status } }); return [m, coverageTicketText({ title: "t", headline: "h", model: m }) + JSON.stringify(coverageCsvRows(m))]; };
+      assert.match(all(read)[1], /The flow results (still cover it|are not affected)\./, status);
+      const [m, text] = all({ failed: true });
+      assert.match(m.lines.find((l) => l.id === "apex").detail, status === "failed" ? /could not be read\.$/ : /are not shown\.$/, status);
+      assert.ok(!/flow results/i.test(text + JSON.stringify(m)), status);
+    }
+  });
+
+  await test("flows not read: the flows line counts the flows Salesforce's list names in good English", () => {
+    const target = { kind: "field", object: "Rec__c", field: "Amount__c", objectLabel: "Rec", fieldLabel: "Amount" };
+    const row = (i) => ({ MetadataComponentType: "Flow", MetadataComponentId: `30100000000000${i}AAA`, MetadataComponentName: `Sync ${i}` });
+    const detail = (rows) => coverageModel({ target, flows: { failed: true }, dep: { status: "ok", rows } }).lines.find((l) => l.id === "flows").detail;
+    assert.match(detail([row(1)]), / Salesforce's own list names 1 flow that uses it\.$/);
+    assert.match(detail([row(1), row(2)]), / Salesforce's own list names 2 flows that use it\.$/);
   });
 
   // ---------- the coverage list (issue #280) ----------

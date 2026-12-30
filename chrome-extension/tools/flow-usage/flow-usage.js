@@ -11,7 +11,7 @@ import { buildObjectView, RUN_ORDER_RULE, noOrderBlockText, metaWords, objectSum
 import { readPlaces, unreadResult } from "./flow-usage-places-read.js";
 import { placesModel, ticketText, withPlaces, missedHeading, missedHelp, versionsNote } from "./flow-usage-places.js";
 import { coverageModel, statusText, flowCounts, fieldHeadline, fieldEmptyText, coverageTicketText, withCoverage, HOW_WORDS, REASONS } from "./flow-usage-coverage.js";
-import { runReaders } from "./flow-usage-readers.js";
+import { READERS, runReaders } from "./flow-usage-readers.js";
 import { toCsv } from "../../shared/csv.js";
 import { afterPress } from "../../shared/combo.js";
 import { csvRows } from "./flow-usage-scan.js";
@@ -68,6 +68,7 @@ const state = {
   readersCache: new Map(), // "Object.Field" -> what the place readers returned; memory only, for the page session
   stopSeq: 0, // the search whose place readers the person stopped (a new search has a new number, so the flag resets)
   flowCounts: null, // {total, read, unread} flows of the search on screen
+  flowsFailed: false, // the flows of the search on screen could not be read
   flowsRaw: "", // technical text of a failed flow read
   gate: 0, // the newest search waiting for the org's API call count (a newer one replaces it)
   meter: null, // the search on screen: what the page had used when it started, and which of its parts are done
@@ -239,9 +240,9 @@ async function openFind() {
   if (text) items.unshift(...(looksLikeId(text) ? [{ kind: "text", text }] : []));
   if (text && !looksLikeId(text)) items.push({ kind: "text", text });
   find.items = items;
-  find.active = items.length ? 0 : -1;
+  find.active = items.length && text ? 0 : -1; // an empty box picks nothing: Enter there must not start a search
   const lis = items.map((it, i) => {
-    const attrs = { role: "option", id: `find-opt-${i}`, "aria-selected": String(i === 0), onmousedown: (e) => { e.preventDefault(); choose(it); }, onmousemove: () => highlight(i) };
+    const attrs = { role: "option", id: `find-opt-${i}`, "aria-selected": String(i === find.active), onmousedown: (e) => { e.preventDefault(); choose(it); }, onmousemove: () => highlight(i) };
     if (it.kind === "text") return el("li", { ...attrs, class: "text" }, el("span", { class: "nm", text: `Find this text in flows: “${it.text}”` }));
     const x = it.kind === "object" ? it.o : it.f;
     return el("li", attrs, el("span", { class: "nm", text: x.label }), el("span", { class: "api", text: x.name }));
@@ -251,7 +252,8 @@ async function openFind() {
   $("#findList").replaceChildren(...lis);
   $("#findList").hidden = false;
   input.setAttribute("aria-expanded", "true");
-  if (items.length) input.setAttribute("aria-activedescendant", "find-opt-0");
+  if (find.active >= 0) input.setAttribute("aria-activedescendant", "find-opt-0");
+  else input.removeAttribute("aria-activedescendant");
 }
 
 function highlight(i) {
@@ -288,12 +290,17 @@ async function showExamples() {
   } catch { $("#examples").hidden = true; }
 }
 
-/** The heading over the box fits what is on screen: nothing picked, an object, or a field of the object. */
-function setFindLabel(field) {
-  const obj = state.object;
-  $("#findLabel").textContent = !obj ? "What do you want to find?"
-    : field ? `Showing the flows that use ${field.label} of ${obj.label}. Type another field to change it`
-    : `Showing the flows on ${obj.label}. Pick a field of ${obj.label} to see only the flows that use it`;
+/** The heading over the box describes the results on screen, so it comes from the search that ran (`state.target`), never from a
+ *  pick since: that may still be waiting on the low-calls question, or cancelled. What to do next is added only while the box
+ *  still has that search's object (`here`). */
+function setFindLabel() {
+  const t = state.target;
+  const here = !!t && t.kind !== "text" && state.object?.name === t.object;
+  let words = "What do you want to find?";
+  if (t && state.flowsFailed) words = `The flows could not be read. ${here ? `Pick ${t.kind === "field" ? "another" : "a"} field of ${t.objectLabel} to try again` : words}`;
+  else if (t?.kind === "field") words = `Showing the flows that use ${t.fieldLabel} of ${t.objectLabel}${here ? ". Type another field to change it" : ""}`;
+  else if (t?.kind === "object") words = `Showing the flows on ${t.objectLabel}${here ? `. Pick a field of ${t.objectLabel} to see only the flows that use it` : ""}`;
+  $("#findLabel").textContent = words;
 }
 
 /** Back to "no object": the object view (if it is what is on screen) goes away. */
@@ -307,6 +314,7 @@ function clearObject() {
     $("#results").hidden = true;
     setProgress("");
   }
+  setFindLabel(); // again: an object view that was just hidden is no longer described
 }
 
 const runObject = (o) => search({ kind: "object", object: o.name, objectLabel: o.label });
@@ -316,7 +324,7 @@ function choose(it) {
   if (it.kind === "object") { setObject(it.o); runObject(it.o); $("#find").focus(); openFind(); return; }
   if (it.kind === "field") {
     $("#find").value = it.f.label;
-    setFindLabel(it.f);
+    $("#find").select(); // so typing the next name replaces this one
     search({ kind: "field", object: state.object.name, field: it.f.name, objectLabel: state.object.label, fieldLabel: it.f.label });
     return;
   }
@@ -390,7 +398,7 @@ function isInMemory(target) {
   if (!state.defs) return false;
   const jobs = versionsToRead(state.defs, { includeInactive: $("#inactive").checked });
   if (!jobs.every((j) => !j.versionId || state.cache.has(j.versionId))) return false;
-  return target.kind === "field" ? state.readersWarm : true;
+  return target.kind === "field" && READERS.some((r) => r.applies(target)) ? state.readersWarm : true;
 }
 
 /** Close the low-calls question, drop it, and cancel a search still waiting for /limits. Keeps memory and results. */
@@ -424,6 +432,7 @@ function run(target, ctx = {}) {
   state.flowsDone = null;
   state.flowsFailed = false;
   state.flowsRaw = "";
+  setFindLabel(); // names the search that now runs
   $("#placesPanel").hidden = true;
   $("#coveragePanel").hidden = true;
   showStop(false);
@@ -476,7 +485,10 @@ $("#stopReaders").addEventListener("click", () => {
   b.textContent = "Stopping…";
 });
 
-/** Every applicable place reader (flow-usage-readers.js), cached for the page session except when one failed or was stopped.
+/** Every applicable place reader (flow-usage-readers.js). A field no reader applies to (a custom field) has nothing to keep.
+ *  When every place was checked, nothing was stopped and the org kept answering, the places count as "in memory" (`readersWarm`),
+ *  failed items or not: what could be read is in MemoryApi. The answer itself is kept (`readersCache`) only if, besides that, no
+ *  item failed, so a later search goes through the places again and tries the failed item.
  *  Stop (or a newer search) ends a long read: what was read so far is shown, the rest is named as "stopped". */
 async function readPlaceReaders(target, my) {
   const key = placesKey(target);
@@ -496,7 +508,11 @@ async function readPlaceReaders(target, my) {
     }
     const stopped = out.some((r) => r.result.reason === "stopped" || (r.result.unread || []).some((u) => u.reason === "stopped"));
     const limited = (state.api?.limitHits ?? 0) !== limit0; // the org stopped answering during this read: never kept
-    if (!stopped && !limited && out.every((r) => r.result.state === "checked")) { state.readersCache.set(key, out); state.readersWarm = true; }
+    const failed = out.some((r) => (r.result.unread || []).some((u) => u.reason === "failed")); // other reasons would answer the same way again
+    if (out.length && !stopped && !limited && out.every((r) => r.result.state === "checked")) {
+      state.readersWarm = true;
+      if (!failed) state.readersCache.set(key, out);
+    }
   }
   return out;
 }
@@ -523,7 +539,7 @@ function maybeDrawPlaces() {
   if (!p || p.target !== state.target) return;
   const t = p.target;
   if (t.kind !== "object") return;
-  const m = placesModel(p.result, t, null);
+  const m = placesModel(p.result, t, null, { flowsFailed: state.flowsFailed });
   state.model = m;
   drawPlaces(m);
 }
@@ -532,7 +548,7 @@ function maybeDrawPlaces() {
 function maybeDrawCoverage() {
   const c = state.cov;
   if (!c || c.target !== state.target || state.flowsDone !== c.target) return;
-  // With no flow results (the flow read failed) there is nothing to compare with, so every flow Salesforce lists is an ordinary entry.
+  // With no flow results (the flow read failed) there is nothing to compare with, so the list names every flow Salesforce lists.
   const flows = state.flowsFailed ? { failed: true, raw: state.flowsRaw } : { failed: false, results: state.results, counts: state.flowCounts };
   const m = coverageModel({ target: c.target, flows, dep: c.dep, readers: c.readers });
   state.coverage = m;
@@ -564,7 +580,7 @@ function coverageLine(l) {
     ...l.notes.map((t) => el("p", { class: "hint", text: t })),
   ];
   if (shown.length) parts.push(el("details", { class: "group", open: shown.length <= 10 }, el("summary", { text: `Found (${shown.length})` }), itemList(shown)));
-  if (l.extra.length) parts.push(el("details", { class: "group", open: true }, el("summary", { text: `${l.extraHeading} (${l.extra.length})` }), el("p", { class: "hint", text: missedHelp }), itemList(l.extra)));
+  if (l.extra.length) parts.push(el("details", { class: "group", open: true }, el("summary", { text: `${l.extraHeading} (${l.extra.length})` }), el("p", { class: "hint", text: l.extraHelp }), itemList(l.extra)));
   if (l.unread.some((u) => u.name)) parts.push(el("details", { class: "group" }, el("summary", { text: `Could not be read (${l.unread.length})` }), el("ul", {}, l.unread.map((u) => el("li", { text: `${u.name || "One item"}: ${REASONS[u.reason]?.short || "could not be read"}` })))));
   if (l.raw) parts.push(el("details", { class: "tech" }, el("summary", { text: "Technical details" }), el("div", { text: l.raw })));
   return el("li", { class: `cov ${COV_CLASS[l.state]}` }, parts);
@@ -661,8 +677,9 @@ async function doRun(target, my) {
     if (my !== state.seq) return; // a newer search replaced this one: its failure must not touch the page
     setProgress("");
     showError(plainError(e, "The flows could not be read. Your user may not be allowed to see them."), rawOf(e));
-    state.tech.push(`Flows: ${rawOf(e)}`);
-    if (my === state.seq) { state.flowsFailed = true; state.flowsRaw = rawOf(e); state.results = null; state.flowsDone = target; maybeDrawCoverage(); } // the other places do not depend on the flow read
+    if (rawOf(e)) state.tech.push(`Flows: ${rawOf(e)}`); // an expired session has no technical text
+    showFlowsNotRead(target);
+    if (my === state.seq) { state.flowsRaw = rawOf(e); state.results = null; state.flowsDone = target; maybeDrawCoverage(); } // the other places do not depend on the flow read
   } finally {
     $("#find").disabled = false;
     markDone("flows", my);
@@ -753,7 +770,9 @@ async function doRunObject(target, my) {
     if (my !== state.seq) return; // a newer search replaced this one: its failure must not touch the page
     setProgress("");
     showError(plainError(e, "The flows could not be read. Your user may not be allowed to see them."), rawOf(e));
-    state.tech.push(`Flows: ${rawOf(e)}`);
+    if (rawOf(e)) state.tech.push(`Flows: ${rawOf(e)}`);
+    showFlowsNotRead(target);
+    maybeDrawPlaces(); // the panel may already say something about the flow results
   } finally {
     markDone("flows", my);
   }
@@ -890,6 +909,40 @@ function targetText(t) {
   return `Searched for ${nameWithApi(t.fieldLabel, t.field)} on ${nameWithApi(t.objectLabel, t.object)}`;
 }
 
+const objSearchedText = (t) => `Flows for ${nameWithApi(t.objectLabel, t.object)}. Flows are matched to the object by its API name.`;
+
+function drawNotes(notes) {
+  $("#notesPanel").hidden = !notes.length;
+  $("#notesTitle").textContent = `Notes (${notes.length})`;
+  $("#notes").replaceChildren(...notes.map((n) => el("li", { text: n })));
+}
+
+/** The flows could not be read: show the view of this target saying so (with the other places under it), and drop whatever an
+ *  earlier search left there. */
+function showFlowsNotRead(target) {
+  const object = target.kind === "object";
+  $("#results").hidden = false;
+  $("#fieldView").hidden = object;
+  $("#objectView").hidden = !object;
+  if (object) {
+    state.objectView = null;
+    $("#objSummary").textContent = `The flows could not be read, so this page cannot say which flows run on or use ${target.objectLabel}.`;
+    $("#objSearched").textContent = objSearchedText(target);
+    $("#objSections").replaceChildren();
+    $("#objDownload").disabled = true;
+  } else {
+    // "Copy for a ticket" uses this summary as its headline, so it has to be true there too
+    $("#summary").textContent = `The flows could not be read, so this page cannot say whether any flow ${target.kind === "text" ? "contains that text" : "uses it"}.`;
+    $("#searched").textContent = targetText(target);
+    for (const id of ["#flows", "#possible", "#unreadable"]) $(id).replaceChildren();
+    for (const id of ["#empty", "#possiblePanel", "#unreadablePanel"]) $(id).hidden = true;
+    $("#download").disabled = true; // a field search enables it again when the coverage list has something in it
+  }
+  state.flowsFailed = true;
+  setFindLabel();
+  drawNotes(state.tech.filter(Boolean));
+}
+
 function renderNotes(extra) {
   const notes = [
     `Read ${state.readCalls.toLocaleString("en-US")} flow ${state.readCalls === 1 ? "version" : "versions"}, one call to Salesforce each${state.api ? `; ${state.api.calls.toLocaleString("en-US")} calls to Salesforce so far on this page` : ""}. They are kept in memory until you close this page, so the next search is quick.`,
@@ -898,9 +951,7 @@ function renderNotes(extra) {
     HOST && isSalesforceHost(HOST) ? null : "The “Open in Flow Builder” links need this page to be opened from the Salesforce Capability Pack button on a Salesforce tab.",
     ...state.tech,
   ].filter(Boolean);
-  $("#notesPanel").hidden = false;
-  $("#notesTitle").textContent = `Notes (${notes.length})`;
-  $("#notes").replaceChildren(...notes.map((n) => el("li", { text: n })));
+  drawNotes(notes);
 }
 
 function render() {
@@ -983,7 +1034,7 @@ function renderObject(t) {
   $("#fieldView").hidden = true;
   $("#objectView").hidden = false;
   $("#objSummary").textContent = objectSummary(v);
-  $("#objSearched").textContent = `Flows for ${nameWithApi(t.objectLabel, t.object)}. Flows are matched to the object by its API name.`;
+  $("#objSearched").textContent = objSearchedText(t);
   $("#objDownload").disabled = v.partial;
   const sec = (g) => objectSection(g.title, g.help, g.items, { numbered: true, none: "No flow runs here." });
   const processSec = objectSection(v.process.title, v.process.help, v.process.items, { numbered: false, none: v.partial ? "Still reading the other flows." : "None." });
@@ -1052,7 +1103,6 @@ async function applyContext() {
     const f = state.fields.find((x) => x.name.toLowerCase() === field.toLowerCase());
     if (!f) { runObject(obj); $("#find").focus(); return; }
     $("#find").value = f.label;
-    setFindLabel(f);
     search({ kind: "field", object: obj.name, field: f.name, objectLabel: obj.label, fieldLabel: f.label });
   } catch (e) {
     state.pending.push(`Starting values: ${rawOf(e)}`);

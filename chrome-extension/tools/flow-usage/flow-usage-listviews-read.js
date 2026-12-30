@@ -2,7 +2,7 @@
 // or distribute this software without written permission.
 
 // The place reader "listViews" for a STANDARD field (issue #284; read method approved in #275): every list view the user
-// can see, one describe each, for its columns and its filters.
+// can see, one describe each, for its columns, its filters and its sort fields.
 //
 // Reads (GET and SOQL only, through the `api` the page passes in; every row, no LIMIT, no cap, no sample):
 //   1. REST `SELECT Id, Name, DeveloperName, SobjectType, NamespacePrefix FROM ListView` (`api.query` follows nextRecordsUrl).
@@ -16,7 +16,8 @@
 //
 // Matching (pure, `matchListView`): `columns[]` that are not hidden (`fieldNameOrPath`: "StageName", "Owner.Alias",
 // "Account.Industry" on a Contact view) are "column"; every leaf `{field, operator, values}` of `whereCondition` (walked
-// through nested `{conditions, conjunction}`) is "filter". A path is resolved from the view's object: a plain name is a field
+// through nested `{conditions, conjunction}`) is "filter"; every `orderBy[].fieldNameOrPath` is "sort", except a bare "Id":
+// Salesforce adds that one to the sort of every list view (seen live in 3 developer orgs). A path is resolved from the view's object: a plain name is a field
 // of that object; `Rel.Field` follows the relationship through the object's describe (the field whose `relationshipName` is
 // Rel, its `referenceTo`). One referenceTo equal to the target's object: "uses"; a polymorphic relationship with the target's
 // object among several: "may". A path whose relationship cannot be followed (no describe, or no such relationship) is not a
@@ -47,6 +48,9 @@ export function listViewPaths(desc) {
     for (const c of Array.isArray(w.conditions) ? w.conditions : []) walk(c, depth + 1);
   };
   walk(desc?.whereCondition);
+  for (const o of Array.isArray(desc?.orderBy) ? desc.orderBy : []) {
+    if (typeof o?.fieldNameOrPath === "string" && o.fieldNameOrPath && lc(o.fieldNameOrPath) !== "id") out.push({ path: o.fieldNameOrPath, kind: "sort" }); // Salesforce adds "Id" itself
+  }
   return out;
 }
 
@@ -226,7 +230,7 @@ export async function readListViews(api, target, { describe, progress = () => {}
 
   const notes = [LIST_VIEWS_PRIVATE_NOTE];
   if (left.length) notes.push(`You pressed Stop: ${left.length} of ${total} list ${left.length === 1 ? "view was" : "views were"} not read.`);
-  if (unresolved) notes.push(`${unresolved} ${unresolved === 1 ? "column or filter" : "columns or filters"} in ${unresolvedViews} list ${unresolvedViews === 1 ? "view" : "views"} could not be followed to a field (the object's field list could not be read, or the path has a relationship that points to several objects), so ${unresolved === 1 ? "it was" : "they were"} not counted.`);
+  if (unresolved) notes.push(`${unresolved} ${unresolved === 1 ? "column, filter or sort field" : "columns, filters or sort fields"} in ${unresolvedViews} list ${unresolvedViews === 1 ? "view" : "views"} could not be followed to a field (the object's field list could not be read, or the path has a relationship that points to several objects), so ${unresolved === 1 ? "it was" : "they were"} not counted.`);
   const result = { state: "checked", found, read: total - unread.length, of: total, unread, notes };
   if (raws.length) result.raw = raws.join("\n");
   return result;
