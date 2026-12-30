@@ -176,10 +176,24 @@ export async function run(test) {
     assert.deepEqual([r0.state, r0.reason], ["notChecked", "stopped"]);
   });
 
-  await test("applies to standard fields only", () => {
+  await test("a custom field: criteria on __c and namespaced fields are found; a custom metadata type and a platform event have no sharing rules to ask for", async () => {
+    const rules = wrap(`<records xsi:type="AssignmentRules"><fullName>Case</fullName><assignmentRule><fullName>By_Rank</fullName><active>true</active>${entry(ci("Case.ns__Rank__c"))}</assignmentRule></records>`);
+    const r = await go(fakeApi({ ...ok, AssignmentRules: rules }), { kind: "field", object: "Case", field: "ns__Rank__c" });
+    assert.deepEqual(r.found.map((f) => [f.name, f.how]), [["By_Rank", "uses"]]);
+    for (const object of ["Setting__mdt", "Order_Event__e"]) {
+      const log = [];
+      const m = await go(fakeApi(ok, log), { kind: "field", object, field: "Status__c" });
+      assert.deepEqual([m.state, log.length], ["checked", 2], "assignment and escalation rules only");
+      assert.equal(m.unread.length, 0);
+      assert.ok(m.notes.some((n) => n.includes(`${object} has no sharing rules.`)), object);
+    }
+  });
+
+  await test("applies to every field, standard or custom, and nothing else", () => {
     assert.equal(routingRulesReader.place, "routingRules");
     assert.equal(routingRulesReader.applies(IND), true);
-    assert.equal(routingRulesReader.applies({ kind: "field", object: "Account", field: "Status__c" }), false);
+    assert.equal(routingRulesReader.applies({ kind: "field", object: "Account", field: "Status__c" }), true);
+    assert.equal(routingRulesReader.applies({ kind: "text", text: "Industry" }), false);
     assert.equal(routingRulesReader.applies({ kind: "object", object: "Account" }), false);
     assert.equal(routingRulesReader.applies(null), false);
   });

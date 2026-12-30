@@ -1,17 +1,17 @@
 // Copyright (c) 2026 Sean R Fulton. All rights reserved. No permission is granted to use, copy, modify,
 // or distribute this software without written permission.
 
-// Offline tests for the "Where is it used?" readers for standard fields in Apex, Visualforce, Lightning components (LWC and
-// Aura) and email templates (issue #283). Called from run_tests.mjs with its shared `test` function. Synthetic data only.
+// Offline tests for the "Where is it used?" readers for a field in Apex, Visualforce, Lightning components (LWC and
+// Aura) and email templates (issue #283), and for a text search in Apex (issue #367). Called from run_tests.mjs with its shared `test` function. Synthetic data only.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 
 import {
-  apexReader, visualforceReader, lightningComponentsReader, emailTemplatesReader,
+  apexReader, apexTextReader, visualforceReader, lightningComponentsReader, emailTemplatesReader,
   readApex, readVisualforce, readLightningComponents, readEmailTemplates,
-  matchCode, matchTemplate, bundlesOf, isHidden, templateKind, CODE_NOTE,
+  readApexText, matchText, matchCode, matchTemplate, bundlesOf, isHidden, templateKind, CODE_NOTE,
 } from "../tools/flow-usage/flow-usage-code-read.js";
 import { READERS, runReaders } from "../tools/flow-usage/flow-usage-readers.js";
 import { normalizeReaderResult, coverageModel, statusText, coverageLines, coverageCsvRows, REASONS } from "../tools/flow-usage/flow-usage-coverage.js";
@@ -308,16 +308,86 @@ export async function run(test) {
     assert.ok(notRead.every((r) => r.length === rows[1].length));
   });
 
+  // ---------- custom fields, and a text search in Apex (issue #367) ----------
+
+  await test("Apex, custom field: a name only in quotes, a namespaced name, and a lookup by its relationship name are found and said", () => {
+    const S = { kind: "field", object: "Account", field: "Status__c" };
+    assert.equal(matchCode("Map<String, String> m = new Map<String, String>{ 'x' => 'Status__c' };", S).why, "mentions Status__c once; Account is not named in it");
+    assert.equal(matchCode("a.Old_Status__c = 1; a.Status__code = 2;", S), null, "only the whole word");
+    assert.equal(matchCode("Account a; a.ns__Rank__c = 1;", { ...S, field: "ns__Rank__c" }).how, "mentions");
+    const P = { kind: "field", object: "Account", field: "Partner__c" };
+    assert.equal(matchCode("Account a; String s = a.Partner__r.Name + a.Partner__r.Code__c;", P).why, "mentions Partner__r (its relationship name) 2 times; the code also names Account");
+    assert.equal(matchCode("Account a; a.Partner__c = b.Id; s = a.Partner__r.Name;", P).why, "mentions Partner__c once and Partner__r (its relationship name) once; the code also names Account");
+    assert.match(matchCode([{ file: "x.js", text: "import N from '@salesforce/schema/Account.Partner__r.Name';" }], P).why, /^imports Account\.Partner__r; mentions Partner__r/);
+    assert.equal(matchCode("Case c; c.Owner.Name = 'x';", { kind: "field", object: "Case", field: "OwnerId" }), null, "a standard lookup is not looked for by its relationship name");
+  });
+
+  await test("Apex and Lightning components: every find carries the component's Id, which is the bundle's for a component", async () => {
+    const api = fakeApi([[/FROM ApexClass$/, () => ({ records: CLASSES })], [/FROM ApexTrigger$/, () => ({ records: [{ Id: "01q000000000001AAA", Name: "T", NamespacePrefix: null, TableEnumOrId: "Account", Body: "trigger T on Account (before insert) { Industry }" }] })]]);
+    const r = await readApex(api, IND, { describe: describeFn });
+    assert.ok(r.found.length > 1);
+    assert.ok(r.found.every((f) => /^01[pq]0/.test(f.id)));
+    const demo = sample().readers;
+    const l = await readLightningComponents(null, IND, { demo });
+    assert.deepEqual(l.found.map((f) => [f.name, f.id.slice(0, 3)]), [["accountBadge", "0Rb"], ["IndustryPicker", "0Ab"]]);
+  });
+
+  await test("Apex, text search: any capitals, inside a word, both Id forms, how many times, which lines and one short piece of the code", () => {
+    const body = "public class A {\n  String a = 'Hello World';\r\n  // hello again, helloHELLO\n}";
+    assert.deepEqual(matchText(body, "hello"), { how: "contains", why: "found 4 times, on lines 2 and 3: “…ublic class A { String a = 'Hello World'; // hello again, he…”" });
+    assert.equal(matchText("x\ry\rfind", "find").why, "found once, on line 3: “x y find”");
+    assert.equal(matchText("nothing", "hello"), null);
+    assert.equal(matchText("a+b", "a.b"), null, "not a pattern");
+    const many = Array.from({ length: 1200 }, () => "// find me").join("\n");
+    assert.match(matchText(many, "FIND ME").why, /^found 1,200 times, on 1,200 lines, the first 5 are 1, 2, 3, 4 and 5: “/);
+    const id18 = "001000000000001AAA";
+    for (const wanted of [id18, id18.slice(0, 15)]) {
+      assert.match(matchText(`x = '${id18}'; y = '${id18.slice(0, 15)}';`, wanted).why, /^found 2 times, on line 1:/, `${wanted}: each place once`);
+    }
+    const long = "x".repeat(200);
+    assert.equal(matchText(`${"a".repeat(100)}${long}${"b".repeat(100)}`, long).why, `found once, on line 1: “…${"a".repeat(30)}${long}${"b".repeat(30)}…”`);
+  });
+
+  await test("Apex, text search: every class and trigger of the same download; hidden, missing, failed and stopped lists as in a field search", async () => {
+    const rows = [{ Id: "01p000000000001AAA", Name: "Has", NamespacePrefix: null, Body: "// hello" }, { Id: "01p000000000002AAA", Name: "Hid", NamespacePrefix: "ns", Body: "(hidden)" }, { Id: "01p000000000003AAA", Name: "Gone", NamespacePrefix: null, Body: null }];
+    const target = { kind: "text", text: "Hello" };
+    const log = [];
+    const routes = (trig) => [[/FROM ApexClass$/, () => ({ records: rows })], [/FROM ApexTrigger$/, trig]];
+    const ok = await readApexText(fakeApi(routes(() => ({ records: [{ Id: "01q000000000001AAA", Name: "Trig", TableEnumOrId: "Account", NamespacePrefix: null, Body: "trigger Trig on Account (before insert) { hello(); }" }] })), log), target, { describe: describeFn });
+    assert.deepEqual(ok.found.map((f) => [f.name, f.kind, f.objectLabel || "", f.how]), [["Has", "Apex class", "", "contains"], ["Trig", "Apex trigger", "Account", "contains"]]);
+    assert.deepEqual([ok.read, ok.of, ok.unread.map((u) => u.reason).sort()], [2, 4, ["hidden", "noPermission"]]);
+    const field = [];
+    await readApex(fakeApi(routes(() => ({ records: [] })), field), IND, { describe: describeFn });
+    assert.deepEqual(log.map((l) => l.soql), field.map((l) => l.soql), "the same queries, so the page holds them once");
+    const half = await readApexText(fakeApi(routes(() => denied())), target, { describe: describeFn });
+    assert.ok(half.unread.some((u) => u.name === "Apex triggers (the list could not be read)" && u.reason === "noPermission"));
+    let n = 0;
+    const stop = await readApexText(fakeApi(routes(() => ({ records: [] }))), target, { describe: describeFn, stopped: () => n++ > 0 });
+    assert.ok(stop.unread.some((u) => u.name === "Apex triggers" && u.reason === "stopped"));
+    const none = await readApexText(fakeApi([]), target, { describe: describeFn, stopped: () => true });
+    assert.deepEqual([none.state, none.reason], ["notChecked", "stopped"]);
+  });
+
+  await test("demo: a text search finds the class that names the custom field only in quotes", async () => {
+    const [{ place, result }] = await runReaders(null, { kind: "text", text: "status__c'" }, { demo: sample().readers });
+    assert.equal(place, "apex");
+    assert.deepEqual(result.found.map((f) => f.name), ["Status_Import_Map"]);
+    assert.match(result.found[0].why, /^found once, on line 4: “/);
+  });
+
   // ---------- registration ----------
 
-  await test("the four readers apply to standard fields only and are registered after the #282 readers", () => {
-    assert.deepEqual(READERS.map((r) => r.place).slice(7, 11), ["apex", "visualforce", "lightningComponents", "emailTemplates"]);
+  await test("the readers are registered after buttons and links; Apex and Lightning components apply to custom fields too, and Apex to a text search", () => {
+    assert.deepEqual(READERS.map((r) => r.place).slice(8, 13), ["apex", "apex", "visualforce", "lightningComponents", "emailTemplates"]);
     for (const r of [apexReader, visualforceReader, lightningComponentsReader, emailTemplatesReader]) {
       assert.equal(r.applies(IND), true);
-      assert.equal(r.applies({ kind: "field", object: "Account", field: "Status__c" }), false);
+      assert.equal(r.applies({ kind: "field", object: "Account", field: "Status__c" }), r === apexReader || r === lightningComponentsReader);
+      assert.equal(r.applies({ kind: "text", text: "Industry" }), false);
       assert.equal(r.applies({ kind: "object", object: "Account" }), false);
       assert.equal(r.applies(null), false);
     }
+    assert.equal(apexTextReader.applies({ kind: "text", text: "Industry" }), true);
+    for (const t of [{ kind: "text", text: " " }, IND, { kind: "object", object: "Account" }, null]) assert.equal(apexTextReader.applies(t), false);
   });
 
   // ---------- the demo ----------
@@ -332,7 +402,7 @@ export async function run(test) {
       ["ImportNotes", "mentions Industry 2 times; Account is not named in it"],
       ["AccountTrigger", "trigger on Account; mentions Industry 3 times"],
     ]);
-    assert.deepEqual([out.apex.read, out.apex.of], [7, 8]);
+    assert.deepEqual([out.apex.read, out.apex.of], [22, 23]);
     assert.deepEqual(out.apex.unread, [{ name: "acme__ChartHelper (Apex class)", reason: "hidden" }]);
     assert.deepEqual(out.visualforce.found.map((f) => f.name), ["AccountOverview"]);
     assert.deepEqual(out.visualforce.unread, [{ name: "acme__Dashboard (Visualforce page)", reason: "hidden" }]);

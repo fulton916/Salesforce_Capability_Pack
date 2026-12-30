@@ -2,8 +2,8 @@
 // or distribute this software without written permission.
 
 // The place reader "routingRules" (issue #286): assignment rules, escalation rules and criteria-based sharing rules whose
-// criteria use a STANDARD field. Salesforce's dependency list does not cover standard fields, and these rules can only be read
-// through the Metadata API, so this uses the pack's one fixed read (`readMetadata` in shared/metadata-read.js; types
+// criteria use a field, standard or custom (#367). Salesforce's dependency list does not cover these rules, and they can only be
+// read through the Metadata API, so this uses the pack's one fixed read (`readMetadata` in shared/metadata-read.js; types
 // AssignmentRules, EscalationRules and SharingRules, already allowed; no new type, no other request).
 //
 // Three lists are read, each on its own, so one failure never hides the others ("X of 3 rule lists"):
@@ -11,7 +11,8 @@
 //   2. EscalationRules for Case,
 //   3. SharingRules for the target's own object (a criteria-based sharing rule can only use fields of its own object).
 // Assignment and escalation criteria can name fields of related objects (Account.Industry on a Case rule), so those two lists
-// are read for every standard field.
+// are read for every field. A custom metadata type (__mdt) and a platform event (__e) have no sharing rules, so for those the
+// third list is empty and Salesforce is not asked.
 //
 // A field in a rule's criteria items is structured data: "uses". A field named in a rule entry's formula is text: "mentions".
 // One find per rule (not per entry); an inactive rule says so. Owner-based and territory sharing rules have no field criteria
@@ -23,7 +24,7 @@
 import { readMetadata } from "../../shared/metadata-read.js";
 import { parseAssignmentRules, parseEscalationRules } from "../../shared/rule-xml.js";
 import { matchFormula, matchFieldRef } from "./flow-usage-formula-match.js";
-import { describeBook, resolveWithBook, describeSource, appliesToStandardField, whyWith, unreadName } from "./flow-usage-formula-read.js";
+import { describeBook, resolveWithBook, describeSource, appliesToField, whyWith, unreadName } from "./flow-usage-formula-read.js";
 
 const lc = (s) => String(s ?? "").toLowerCase();
 const same = (a, b) => lc(a).trim() === lc(b).trim() && lc(a).trim() !== "";
@@ -64,6 +65,9 @@ function metaReason(e) {
 }
 const metaRaw = (e) => String(e?.message || e || "");
 
+/** Objects that never have sharing rules: custom metadata types and platform events. */
+const noSharing = (object) => /__(mdt|e)$/i.test(String(object ?? ""));
+
 /** The source of the three lists: the org (readMetadata) or the demo data. Each returns plain rules grouped by object. */
 function source(api, target, demo) {
   if (!api) {
@@ -79,7 +83,7 @@ function source(api, target, demo) {
   return {
     assignment: async () => perObject(parseAssignmentRules)(await readMetadata(api, "AssignmentRules", ASSIGNMENT_OBJECTS)),
     escalation: async () => perObject(parseEscalationRules)(await readMetadata(api, "EscalationRules", ESCALATION_OBJECTS)),
-    sharing: async () => parseSharingCriteriaRules(await readMetadata(api, "SharingRules", [target.object])),
+    sharing: async () => (noSharing(target.object) ? [] : parseSharingCriteriaRules(await readMetadata(api, "SharingRules", [target.object]))),
   };
 }
 
@@ -190,7 +194,7 @@ export async function readRoutingRules(api, target, { describe, progress = () =>
     };
   }
   const notes = [
-    `Assignment rules were read for ${ASSIGNMENT_OBJECTS.join(" and ")}, escalation rules for ${ESCALATION_OBJECTS.join(" and ")}, and criteria-based sharing rules for ${target.object} only (they can only use fields of their own object). Owner-based and territory sharing rules have no field criteria.`,
+    `Assignment rules were read for ${ASSIGNMENT_OBJECTS.join(" and ")}, escalation rules for ${ESCALATION_OBJECTS.join(" and ")}, ${noSharing(target.object) ? `and ${target.object} has no sharing rules.` : `and criteria-based sharing rules for ${target.object} only (they can only use fields of their own object). Owner-based and territory sharing rules have no field criteria.`}`,
   ];
   if (found.some((f) => f.how === "mentions")) notes.push("Mentions are text matches in a rule entry's formula.");
   // All lists read: no read/of (the line then reads like other fully checked places; "all 3" could be taken as 3 rules).
@@ -200,6 +204,6 @@ export async function readRoutingRules(api, target, { describe, progress = () =>
 
 export const routingRulesReader = {
   place: "routingRules",
-  applies: appliesToStandardField,
+  applies: appliesToField,
   read: (api, target, ctx) => readRoutingRules(api, target, ctx),
 };

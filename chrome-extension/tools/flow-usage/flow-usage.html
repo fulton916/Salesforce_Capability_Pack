@@ -30,14 +30,14 @@
           <ul class="psg-list" id="findList" role="listbox" hidden></ul>
         </div>
       </div>
-      <p class="hint" id="findHint">Pick an object, then one of its fields. Or paste a record ID or a piece of text and choose &ldquo;Find this text in flows&rdquo;.</p>
+      <p class="hint" id="findHint">Pick an object, then one of its fields. Or paste a record ID or a piece of text and choose &ldquo;Find this text in flows and Apex&rdquo;.</p>
       <div class="examples" id="examples" hidden><span class="examples-lead">Try:</span><span id="exampleButtons"></span></div>
       <details class="how" id="findHow">
         <summary>How this works</summary>
         <p>Pick an object to see the flows that run when its records are saved or deleted, and the other flows that change or read them. Then pick one of its fields to see which flows use that field.</p>
-        <p>A field search also lists every other place a field can be used (validation rules, page layouts, Apex, reports and more) and says for each one whether this page checked it, found something, or could not look. For a custom field, Salesforce&rsquo;s own dependency list fills in many of them. A place that says &ldquo;Not checked&rdquo; has not been looked at, so it may still use the field. Reports and list views are read one by one; &ldquo;Stop&rdquo; ends a long read and the list says how many were read.</p>
+        <p>A field search also lists every other place a field can be used (validation rules, page layouts, Apex, reports and more) and says for each one whether this page checked it, found something, or could not look. For a custom field, Salesforce&rsquo;s own dependency list fills in many of them. The page also reads the text of Apex, the workflow rules, Lightning components, list views, buttons and links, and the assignment, escalation and sharing rules itself, because that list misses uses there. A place that says &ldquo;Not checked&rdquo; has not been looked at, so it may still use the field. Reports and list views are read one by one; &ldquo;Stop&rdquo; ends a long read and the list says how many were read.</p>
         <p>For a custom object, the other places that use it are listed.</p>
-        <p>Searching for a piece of text or a record ID looks in flows only.</p>
+        <p>Searching for a piece of text or a record ID looks in flows and in Apex classes and triggers, and nowhere else.</p>
       </details>
       <div class="checkrow"><label class="check"><input type="checkbox" id="inactive"> Also look in inactive flows and drafts</label></div>
     </div>

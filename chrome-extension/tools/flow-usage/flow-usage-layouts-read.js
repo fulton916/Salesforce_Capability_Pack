@@ -29,6 +29,8 @@
 //      not a child relationship name); else, for a style C token only, the child relationship of that name in the layout
 //      object's describe. That describe is read ONLY for a column whose token could be the target field (Name for Name,
 //      Product2 for Product2Id): any other style C token is the API name of another field and can never be the target.
+//      On Contact a token that starts with CNTC_ (the old style of the contact name columns: CNTC_FIRST_NAME, CNTC_LAST_NAME)
+//      stands for the field the rest names (contactToken); a rest that is no field of Contact stays "could not be mapped".
 //   2. The field. The token itself, its Id field (Product2 -> Product2Id, Foo__r -> Foo__c) and FIELD_ALIASES (FULL_NAME ->
 //      Name, PHONE1 -> Phone, DUE_DATE -> ActivityDate, ...; an alias can point to another object, "Contact.Email" for
 //      ContactEmail on a contact role list). "Name" with no alias also stands for the object's record name field
@@ -50,6 +52,11 @@
 //   2026-12-17, so it is the only one mapped.
 // - A layout that Salesforce will not return ("Cannot retrieve layout from object", seen on many layouts of objects nobody
 //   uses) is listed under `unread` with a plain reason and counts in "X of Y". It is never dropped.
+// - The Dynamic Related List component on a Lightning page names its columns with the same tokens, on a list that is always a
+//   child relationship name ("Guest_Reviews__r"), so flow-usage-pages-read.js uses the same verdict with `capsByRelationship`: an
+//   old-style token with no prefix ("NAME") then takes its object from that relationship too. Page layouts never pass it (#367).
+//   It also passes `compounds`: a compound column (Contact.NAME for FirstName, an address for its parts, compoundOf) is then a
+//   "may" find for the part. Page layout related lists do not.
 // Compact layouts were NOT seen live (a developer org had none: system default compact layouts are not rows), so that part is
 // written defensively and proved with synthetic data only.
 //
@@ -270,8 +277,9 @@ const isCaps = (t) => /^[A-Z][A-Z0-9_]*$/.test(t);
 
 /** What a column token says on its own (pure, no describe): {token, field, objects (a list, or null when unknown), style,
  *  byRelationship (true: the objects come from the child relationship `list` of the layout's object, read later)}.
- *  style: "skip" (empty or NOT_A_FIELD), "prefix" (A), "caps" (B), "api" (C). `unknownPrefix` is a prefix not in the table. */
-export function columnInfo(token, list = "") {
+ *  style: "skip" (empty or NOT_A_FIELD), "prefix" (A), "caps" (B), "api" (C). `unknownPrefix` is a prefix not in the table.
+ *  `capsByRelationship`: `list` is a child relationship name for a style B token too (a Dynamic Related List). */
+export function columnInfo(token, list = "", { capsByRelationship = false } = {}) {
   const raw = String(token ?? "").trim();
   if (!raw || NOT_A_FIELD_SET.has(norm(raw))) return { token: raw, style: "skip", field: "", objects: null };
   let parts = raw.split(".").map((x) => x.trim()).filter(Boolean);
@@ -291,7 +299,7 @@ export function columnInfo(token, list = "") {
   }
   const fromList = LIST_MAP.get(norm(listName));
   if (fromList) return { token: raw, style, field, objects: fromList };
-  return { token: raw, style, field, objects: null, byRelationship: style === "api" && !!listName };
+  return { token: raw, style, field, objects: null, byRelationship: (style === "api" || capsByRelationship) && !!listName };
 }
 
 /** The view objects a column of `list` also stands for when the target is one of them (see ACTIVITY_VIEW_LISTS), else []. */
@@ -302,8 +310,12 @@ function activityViews(list, target) {
   return views.some((v) => same(v, target.object)) ? views : [];
 }
 
+/** The token as `object` reads it: on Contact, "CNTC_FIRST_NAME" stands for "FIRST_NAME". */
+const contactToken = (object, token) => (same(object, "Contact") && /^CNTC_./i.test(token) ? token.slice(5) : token);
+
 /** The field names a token can stand for on `object`: [{object, field}] (an alias may point to another object). */
-function fieldCandidates(object, token) {
+function fieldCandidates(object, written) {
+  const token = contactToken(object, written);
   const out = [{ object, field: token }, { object, field: `${token}Id` }];
   if (/__r$/i.test(token)) out.push({ object, field: token.replace(/__r$/i, "__c") });
   for (const a of aliasesOf(object, token)) {
@@ -344,8 +356,18 @@ function nameColumnIsTarget(token, objects, target, lookup) {
 /** The verdict on one column for a target: {verdict: "match" | "other" | "unmapped", missing: [object names whose describe is
  *  needed]}. "other" = not the target (and not counted). `lookup(object)` returns a describe or null (not read yet, or failed:
  *  the caller reads what `missing` names and asks again, see resolveWithBook). */
-export function columnVerdict(token, list, layoutObject, target, lookup = () => null) {
-  const info = columnInfo(token, list);
+export function columnVerdict(token, list, layoutObject, target, lookup = () => null, options = {}) {
+  const own = fieldVerdict(token, list, layoutObject, target, lookup, options);
+  const compound = options.compounds && own.verdict !== "match" ? compoundOf(target.object, target.field) : null;
+  if (!compound) return own;
+  const whole = fieldVerdict(token, list, layoutObject, { ...target, field: compound }, lookup, options);
+  if (whole.verdict === "match") return { ...whole, compound };
+  return { verdict: own.verdict, missing: [...new Set([...own.missing, ...whole.missing])] };
+}
+
+/** columnVerdict for exactly the target field. */
+function fieldVerdict(token, list, layoutObject, target, lookup, options) {
+  const info = columnInfo(token, list, options);
   const missing = [];
   if (info.style === "skip") return { verdict: "other", missing };
   const whole = TOKEN_FIELD_MAP.get(norm(info.token));
@@ -353,7 +375,7 @@ export function columnVerdict(token, list, layoutObject, target, lookup = () => 
   let objects = info.objects;
   if (!objects && info.style === "prefix" && norm(info.unknownPrefix) === norm(target.object)) objects = [target.object];
   if (!objects && info.byRelationship) {
-    if (!couldBe(info.field, target)) {
+    if (info.style === "api" && !couldBe(info.field, target)) { // an API name says which field it is; an old-style token does not
       // "Name" could still be the target's record name field (WorkOrderNumber); that needs the target object's describe
       const n = isNameToken(info.field) && !isNameToken(target.field) ? lookup(target.object) : undefined;
       if (n === null) return { verdict: "other", missing: [target.object] };
@@ -377,12 +399,12 @@ export function columnVerdict(token, list, layoutObject, target, lookup = () => 
   if (!objects.some((o) => same(o, target.object))) return { verdict: "other", missing };
   // the target's object, another field?
   if (info.style === "api") return { verdict: "other", missing };
-  if (objects.some((o) => aliasesOf(o, info.field).length)) return { verdict: "other", missing };
+  if (objects.some((o) => aliasesOf(o, contactToken(o, info.field)).length)) return { verdict: "other", missing };
   const order = [target.object, ...objects.filter((o) => !same(o, target.object))];
   for (const o of order) {
     const d = lookup(o);
     if (!d) { if (!missing.includes(o)) missing.push(o); continue; }
-    if (inDescribe(d, info.field)) return { verdict: "other", missing };
+    if (inDescribe(d, contactToken(o, info.field))) return { verdict: "other", missing };
   }
   return { verdict: "unmapped", missing };
 }
@@ -438,13 +460,27 @@ export function matchLayout(meta, layoutObject, target, lookup = () => null) {
   return checkLayout(meta, layoutObject, target, lookup).found;
 }
 
-/** The note for columns that could not be mapped: `counts` is [{token, list, layouts}]. Null when there are none. */
-export function unmappedNote(counts) {
+/** The note for columns that could not be mapped: `counts` is [{token, list, layouts}], `unit` what they were counted on ("layout" or
+ *  "page"). Null when there are none. */
+export function unmappedNote(counts, unit = "layout") {
   const list = [...counts].sort((a, b) => a.token.localeCompare(b.token) || a.list.localeCompare(b.list));
   const n = list.reduce((s, c) => s + c.layouts, 0);
   if (!n) return null;
-  const items = list.map((c) => `${c.token}${c.list ? ` in ${c.list}` : ""} (${c.layouts} ${c.layouts === 1 ? "layout" : "layouts"})`);
+  const items = list.map((c) => `${c.token}${c.list ? ` in ${c.list}` : ""} (${c.layouts} ${c.layouts === 1 ? unit : `${unit}s`})`);
   return `${n} related-list ${n === 1 ? "column" : "columns"} could not be matched to a field, so ${n === 1 ? "it was" : "they were"} not checked: ${items.join(", ")}.`;
+}
+
+/** Columns that could not be mapped, each token (with its list) once, with how many layouts or pages have it: [{token, list, layouts}].
+ *  `perItem`: one list of {token, list} per layout or page. */
+export function countUnmapped(perItem) {
+  const counts = new Map();
+  for (const list of perItem) {
+    for (const u of list || []) {
+      const k = `${u.token}\u0000${u.list}`;
+      counts.set(k, { ...u, layouts: (counts.get(k)?.layouts || 0) + 1 });
+    }
+  }
+  return [...counts.values()];
 }
 
 /** The fields a compact layout lists ("fields" is a list of names; objects with a `field` are accepted too). */
@@ -553,16 +589,8 @@ export async function readPageLayouts(api, target, { describe, progress = () => 
   const found = results.flatMap((r) => (r?.found ? [r.found] : []));
   await fillObjectLabels(found, api, describe, demo);
   for (const r of results) if (r?.unread) unread.push({ name: r.unread.name, reason: r.unread.reason });
-  // columns that could not be mapped: each token (with its list) once, with how many layouts have it
-  const counts = new Map();
-  for (const r of results) {
-    for (const u of r?.unmapped || []) {
-      const k = `${u.token}\u0000${u.list}`;
-      counts.set(k, { ...u, layouts: (counts.get(k)?.layouts || 0) + 1 });
-    }
-  }
   const result = { state: "checked", found, read: total - unread.length, of: total, unread };
-  const note = unmappedNote([...counts.values()]);
+  const note = unmappedNote(countUnmapped(results.map((r) => r?.unmapped)));
   if (note) result.notes = [note];
   return result;
 }

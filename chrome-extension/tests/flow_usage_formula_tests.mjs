@@ -349,7 +349,7 @@ export async function run(test) {
     assert.deepEqual(out.map((o) => [o.place, o.result.state]), [["validationRules", "checked"], ["formulaFields", "checked"]]);
     const none = await runReaders(null, { kind: "field", ...IND }, { describe: describeFn, demo: {} });
     assert.ok(none.every((o) => o.result.state === "notChecked" && o.result.reason === "failed"));
-    assert.deepEqual(await runReaders(fakeApi([]), { kind: "field", object: "Account", field: "Status__c" }, {}), [], "custom fields stay on the dependency list");
+    assert.deepEqual(await runReaders(fakeApi([]), { kind: "field", object: "Account", field: "Status__c" }, {}, [validationRulesReader, formulaFieldsReader]), [], "for these two places custom fields stay on the dependency list");
   });
 
   // ---------- fields the describe leaves out (no field access) ----------
@@ -453,7 +453,7 @@ export async function run(test) {
     assert.deepEqual(st.found.map((f) => [f.name, f.kind, f.how]), [["Won Amount (Won_Amount__c)", "Roll-up summary", "uses"]]);
     assert.ok(ff.found.every((f) => f.how === "mentions"), "formula text is a mention");
     // a custom field is skipped by both readers
-    assert.deepEqual(await runReaders(null, { kind: "field", object: "Account", field: "Status__c" }, { demo }), []);
+    assert.deepEqual(await runReaders(null, { kind: "field", object: "Account", field: "Status__c" }, { demo }, [validationRulesReader, formulaFieldsReader]), []);
   });
 
   // ---------- guards ----------

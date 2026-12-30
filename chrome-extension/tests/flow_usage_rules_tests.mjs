@@ -231,13 +231,13 @@ export async function run(test) {
     const r = await readWorkflowRules(fakeApi(wfRoutes(), log), IND, { describe: describeFn, progress: (t) => lines.push(t) });
     assert.equal(r.state, "checked");
     assert.deepEqual(r.found, [
-      { name: "Banking_Rule", objectLabel: "Account", kind: "Workflow rule", how: "uses", why: "workflow rule criteria; Account.Industry" },
-      { name: "Contact_Rule", objectLabel: "Contact", kind: "Workflow rule", how: "uses", why: "workflow rule criteria; Account.Industry through Account" },
-      { name: "pkg__Formula_Rule", objectLabel: "Account", kind: "Workflow rule", how: "mentions", why: "workflow rule formula (inactive); Industry on this object" },
-      { name: "Set_Industry", objectLabel: "Account", kind: "Field update", how: "uses", why: "field update; sets Industry" },
-      { name: "Note_From_Parent", objectLabel: "Account", kind: "Field update", how: "mentions", why: "field update formula; Account.Industry through Parent" },
-      { name: "Set_Name_From_Industry", objectLabel: "Account", kind: "Field update", how: "mentions", why: "field update formula; Industry on this object" },
-      { name: "No_Definition", objectLabel: "Account", kind: "Field update", how: "uses", why: "field update; sets Industry" },
+      { id: "01Q1", name: "Banking_Rule", objectLabel: "Account", kind: "Workflow rule", how: "uses", why: "workflow rule criteria; Account.Industry" },
+      { id: "01Q2", name: "Contact_Rule", objectLabel: "Contact", kind: "Workflow rule", how: "uses", why: "workflow rule criteria; Account.Industry through Account" },
+      { id: "01Q4", name: "pkg__Formula_Rule", objectLabel: "Account", kind: "Workflow rule", how: "mentions", why: "workflow rule formula (inactive); Industry on this object" },
+      { id: "04Y1", name: "Set_Industry", objectLabel: "Account", kind: "Field update", how: "uses", why: "field update; sets Industry" },
+      { id: "04Y3", name: "Note_From_Parent", objectLabel: "Account", kind: "Field update", how: "mentions", why: "field update formula; Account.Industry through Parent" },
+      { id: "04Y4", name: "Set_Name_From_Industry", objectLabel: "Account", kind: "Field update", how: "mentions", why: "field update formula; Industry on this object" },
+      { id: "04Y6", name: "No_Definition", objectLabel: "Account", kind: "Field update", how: "uses", why: "field update; sets Industry" },
     ]);
     assert.equal(r.read, 11);
     assert.equal(r.of, 11);
@@ -311,28 +311,49 @@ export async function run(test) {
       ["01QC", "uses", "workflow rule criteria; Opportunity.CloseDate"],
       ["01QE", "uses", "workflow rule time trigger date; Opportunity.CloseDate"], // a sure use outranks the formula's mention
     ]);
-    assert.deepEqual(Object.keys(r.found[0]), ["name", "objectLabel", "kind", "how", "why"]);
+    assert.deepEqual(Object.keys(r.found[0]), ["id", "name", "objectLabel", "kind", "how", "why"]);
+  });
+
+  await test("workflow field updates: a definition that holds Ids falls back to Metadata.field, and the object is resolved; a cross-object update by its lookup", async () => {
+    const WD = { ...D, Rec__c: { label: "Rec", fields: [{ name: "Status__c" }, { name: "Parent__c", relationshipName: "Parent__r", referenceTo: ["Account"] }] } };
+    const rows = [
+      { Id: "04YA", Name: "By_Field_Id", SourceTableEnumOrId: "Rec__c", FieldDefinitionId: "Rec__c.00N000000000001", NamespacePrefix: null },
+      { Id: "04YB", Name: "By_Object_Id", SourceTableEnumOrId: "01I000000000001AAA", FieldDefinitionId: "01I000000000001.00N000000000001", NamespacePrefix: null },
+      { Id: "04YC", Name: "To_Parent", SourceTableEnumOrId: "Rec__c", FieldDefinitionId: null, NamespacePrefix: null },
+      { Id: "04YD", Name: "Packaged", SourceTableEnumOrId: "Rec__c", FieldDefinitionId: "Rec__c.00N000000000002", NamespacePrefix: null },
+    ];
+    const meta = { "04YA": { field: "Status__c" }, "04YB": { field: "Status__c" }, "04YC": { field: "Status__c", targetObject: "Parent__c" }, "04YD": { field: "ns__Status__c" } };
+    const routes = [
+      [/FROM WorkflowRule$/, () => ({ records: [] })], [/FROM WorkflowFieldUpdate$/, () => ({ records: rows })],
+      [/FROM WorkflowFieldUpdate WHERE Id/, (q) => ({ records: [{ Metadata: { operation: "Literal", ...meta[idIn(q)] } }] })],
+      [/FROM EntityDefinition WHERE DurableId IN/, () => ({ records: [{ DurableId: "01I000000000001", QualifiedApiName: "Rec__c", Label: "Rec" }] })],
+    ];
+    const go = async (object, field) => (await readWorkflowRules(fakeApi(routes), { kind: "field", object, field }, { describe: async (o) => WD[o] || null })).found.map((f) => f.name);
+    assert.deepEqual(await go("Rec__c", "Status__c"), ["By_Field_Id", "By_Object_Id"]);
+    assert.deepEqual(await go("Account", "Status__c"), ["To_Parent"]);
+    assert.deepEqual(await go("Rec__c", "ns__Status__c"), ["Packaged"]);
   });
 
   // ---------- the readers together ----------
 
-  await test("both readers apply to standard fields only and are registered", () => {
+  await test("both readers are registered: lookup filters apply to standard fields only, workflow rules to custom fields too", () => {
     assert.deepEqual(READERS.map((r) => r.place).slice(0, 4), ["validationRules", "formulaFields", "lookupFilters", "workflowRules"]);
     for (const r of [lookupFiltersReader, workflowRulesReader]) {
       assert.equal(r.applies(IND), true);
-      assert.equal(r.applies({ kind: "field", object: "Account", field: "Status__c" }), false);
-      assert.equal(r.applies({ kind: "field", object: "Account", field: "ns__Status__c" }), false);
+      assert.equal(r.applies({ kind: "field", object: "Account", field: "Status__c" }), r === workflowRulesReader);
+      assert.equal(r.applies({ kind: "field", object: "Account", field: "ns__Status__c" }), r === workflowRulesReader);
+      assert.equal(r.applies({ kind: "text", text: "Status__c" }), false);
       assert.equal(r.applies({ kind: "object", object: "Account" }), false);
       assert.equal(r.applies(null), false);
     }
   });
 
-  await test("through runReaders: normal result shape; no api and no demo is notChecked; a custom field stays on the dependency list", async () => {
+  await test("through runReaders: normal result shape; no api and no demo is notChecked; a custom field runs the workflow reader only", async () => {
     const out = await runReaders(fakeApi([...lfRoutes(), ...wfRoutes()]), IND, { describe: describeFn }, [lookupFiltersReader, workflowRulesReader]);
     assert.deepEqual(out.map((o) => [o.place, o.result.state]), [["lookupFilters", "checked"], ["workflowRules", "checked"]]);
     const none = await runReaders(null, IND, { describe: describeFn, demo: {} }, [lookupFiltersReader, workflowRulesReader]);
     assert.ok(none.every((o) => o.result.state === "notChecked" && o.result.reason === "failed"));
-    assert.deepEqual(await runReaders(fakeApi([]), { kind: "field", object: "Account", field: "Status__c" }, {}, [lookupFiltersReader, workflowRulesReader]), []);
+    assert.deepEqual((await runReaders(fakeApi(wfRoutes()), { kind: "field", object: "Account", field: "Status__c" }, { describe: describeFn }, [lookupFiltersReader, workflowRulesReader])).map((o) => [o.place, o.result.state]), [["workflowRules", "checked"]]);
   });
 
   // ---------- the demo ----------
@@ -360,14 +381,17 @@ export async function run(test) {
       ["Note_From_Parent_Industry", "Field update", "mentions"],
     ]);
     assert.ok(!wr.found.some((f) => /Lead/.test(f.name)), "Lead.Industry is not Account.Industry");
-    assert.equal(wr.read, 7);
-    assert.equal(wr.of, 8);
+    assert.equal(wr.read, 9);
+    assert.equal(wr.of, 10);
     assert.deepEqual(wr.unread, [{ name: "pkg__Hidden_Package_Rule (workflow rule)", reason: "noPermission" }]);
     // the Lead field finds the Lead items instead
     const lead = Object.fromEntries((await runReaders(null, { kind: "field", object: "Lead", field: "Industry" }, { demo })).map((o) => [o.place, o.result]));
     assert.deepEqual(lead.workflowRules.found.map((f) => f.name), ["Lead_Industry_Check", "Set_Lead_Industry"]);
     assert.deepEqual(lead.lookupFilters.found.map((f) => f.name), ["Lead (Lead__c)"]);
-    assert.deepEqual(await runReaders(null, { kind: "field", object: "Account", field: "Status__c" }, { demo }), []);
+    // the custom demo field: a rule on it, and a field update whose definition holds the field's Id
+    const custom = await runReaders(null, { kind: "field", object: "Account", field: "Status__c" }, { demo }, [lookupFiltersReader, workflowRulesReader]);
+    assert.deepEqual(custom.map((o) => [o.place, o.result.found.map((f) => [f.name, f.how, f.why])]), [["workflowRules", [
+      ["Account_Status_Closed", "uses", "workflow rule criteria; Account.Status__c"], ["Reopen_Account", "uses", "field update; sets Status__c"]]]]);
   });
 
   await test("demo: placeholder ids only (no real Salesforce Ids) in the new sections", () => {

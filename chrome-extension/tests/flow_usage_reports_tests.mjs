@@ -415,12 +415,13 @@ export async function run(test) {
 
   // ---------- the slot, Stop and the words ----------
 
-  await test("readers: reports and list views are registered last, for standard fields only", () => {
+  await test("readers: reports and list views are registered last; reports for standard fields only, list views for custom ones too", () => {
     assert.deepEqual(READERS.slice(-2).map((r) => r.place), ["reports", "listViews"]);
     assert.ok(READERS.includes(reportsReader) && READERS.includes(listViewsReader));
     for (const r of [reportsReader, listViewsReader]) {
       assert.equal(r.applies(IND), true);
-      assert.equal(r.applies(CUSTOM), false);
+      assert.equal(r.applies(CUSTOM), r === listViewsReader);
+      assert.equal(r.applies({ kind: "text", text: "Industry" }), false);
       assert.equal(r.applies({ kind: "object", object: "Account" }), false);
     }
   });
@@ -482,7 +483,7 @@ export async function run(test) {
     assert.ok(viewsName.found.some((f) => f.how === "may" && f.name === "Open Tasks"));
     const m = coverageModel({ target: IND, flows: flowRes(), dep: { status: "standard" }, readers: [{ place: "reports", result: ind }, { place: "listViews", result: views }] });
     assert.equal(statusText(lineOf(m, "reports")), "Checked 6 of 8: 3 found; 2 could not be read (2 no permission)");
-    assert.equal(statusText(lineOf(m, "listViews")), "Checked 6 of 9: 2 found; 3 could not be read (1 no permission, 1 not described by Salesforce, 1 object not available to your user)");
+    assert.equal(statusText(lineOf(m, "listViews")), "Checked 7 of 10: 2 found; 3 could not be read (1 no permission, 1 not described by Salesforce, 1 object not available to your user)");
     const ticket = coverageLines(m).join("\n");
     assert.match(ticket, /Could not be read: Executive Pipeline \(report in the folder Executive Reports\): no permission/);
     assert.match(ticket, /Note: Other users' private list views/);

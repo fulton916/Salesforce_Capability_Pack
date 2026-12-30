@@ -23,7 +23,7 @@ import {
 } from "../tools/flow-usage/flow-usage-places.js";
 import { splitApiName, customObjectQuery, customFieldQuery, dependencyQuery, labelQuery, covered, coverage, unreadResult, readPlaces } from "../tools/flow-usage/flow-usage-places-read.js";
 import {
-  PLACES, REASONS, coverageModel, coverageSummary, coverageLines, coverageTicketText, coverageCsvRows, withCoverage, statusText, flowCounts, fieldHeadline, fieldEmptyText, normalizeReaderResult, OTHER_LABEL,
+  PLACES, REASONS, coverageModel, textHeadline, coverageSummary, coverageLines, coverageTicketText, coverageCsvRows, withCoverage, statusText, flowCounts, fieldHeadline, fieldEmptyText, normalizeReaderResult, OTHER_LABEL,
 } from "../tools/flow-usage/flow-usage-coverage.js";
 import { READERS, runReaders } from "../tools/flow-usage/flow-usage-readers.js";
 import { toCsv } from "../shared/csv.js";
@@ -829,7 +829,7 @@ export async function run(test) {
     assert.match(page, /const builderLink = \(versionId\) => \(HOST && isSalesforceHost\(HOST\) && versionId/); // no Id, no link
     assert.ok(!/notes\.push\(`\$\{job\.def\.label\}: \$\{why\.raw\}`\)/.test(page));
     assert.ok(!page.includes("Version id"));
-    assert.match(page, /unreadableHelp\(list\)|const unreadableHelp = \(list\) => \(list\.some\(\(s\) => builderLink\(s\.versionId\)\)/);
+    assert.match(page, /const unreadableHelp = \(list, isText = false\) => .*\$\{list\.some\(\(s\) => builderLink\(s\.versionId\)\)/);
     const html = text("tools/flow-usage/flow-usage.html");
     assert.ok(!html.includes("Open them in Flow Builder to check"));
     // a package flow has no usable Id, so there is nothing to link
@@ -1598,11 +1598,11 @@ export async function run(test) {
     assert.ok(sample().dependencies["Partner_Account__c"].rows.every((r) => r.MetadataComponentType === "QuickAction"));
   });
 
-  await test("places: the page shows the panel through textContent, reads the list beside the flows, never for text or Ids, and adds it to both downloads", () => {
+  await test("places: the page shows the panel through textContent, reads the list beside the flows, for objects only, and adds it to both downloads", () => {
     const page = text("tools/flow-usage/flow-usage.js");
     const html = text("tools/flow-usage/flow-usage.html");
     for (const id of ["placesPanel", "placesLead", "placesGroups", "placesMissed", "placesNotes", "placesCopy"]) assert.ok(html.includes(`id="${id}"`), id);
-    assert.match(page, /if \(target\.kind === "field"\) loadCoverage\(target, my\);\s*\n\s*else if \(target\.kind === "object"\) loadPlaces\(target, my\)/);
+    assert.match(page, /if \(target\.kind === "object"\) loadPlaces\(target, my\);\s*\n\s*else loadCoverage\(target, my\)/);
     assert.match(page, /withCoverage\(rows, state\.coverage\)/);
     assert.match(page, /withPlaces\(objectCsvRows\(state\.objectView\), state\.model\)/);
     assert.match(page, /state\.flowsDone !== c\.target\) return/);
@@ -1797,7 +1797,9 @@ export async function run(test) {
         const lines = nodes["#coverageList"].children;
         assert.equal(lines.length, 22, "one line per place");
         const shown = lines.map(flatNode).join("\n");
-        assert.match(shown, /Validation rules[\s\S]*?Not checked: this page cannot look here yet/);
+        assert.match(shown, /Validation rulesNot checked: the read failed/);
+        assert.match(shown, /Buttons and linksNot checked: the read failed/);
+        assert.ok(!/this page cannot look here yet/.test(shown), "every place of a standard field that can be read has a reader");
         assert.match(shown, /Flows[\s\S]*?Checked 1 of 2: 0 found; 1 could not be read/);
         assert.match(nodes["#coverageSummary"].textContent, /^Checked 1 of 22 places \(1 only in part\): nothing found\. Not checked: 21 \(see why below\)\. This is not the same as “not used”\.$/);
         assert.ok(!/not used anywhere/i.test(nodes["#coverageSummary"].textContent));
@@ -1836,8 +1838,10 @@ export async function run(test) {
     for (const sel of ["#flows", "#possible", "#unreadable"]) assert.equal(nodes[sel]?.children.length ?? 0, 0, `${sel} is empty`);
     for (const sel of ["#empty", "#possiblePanel", "#unreadablePanel"]) assert.ok(!visible(nodes, sel), `${sel} is hidden`);
     const notes = nodes["#notes"].children.map(flatNode);
-    assert.equal(notes.length, 1, "only the technical note");
-    assert.match(notes[0], /^Flows: INSUFFICIENT_ACCESS/);
+    // the fake org also has no answer for some of the other places; those say so here too, and nothing else does
+    const rest = notes.filter((t) => !/^(apex|buttons|workflowRules|lightningComponents|routingRules|listViews): /.test(t));
+    assert.equal(rest.length, 1, "only technical notes");
+    assert.match(rest[0], /^Flows: INSUFFICIENT_ACCESS/);
   };
   const assertObjectFlowsNotRead = (nodes) => {
     for (const sel of ["#objSummary", "#objSearched", "#objDownload"]) assert.ok(visible(nodes, sel), `${sel} can be seen`);
@@ -1901,9 +1905,9 @@ export async function run(test) {
         assert.ok(!visible(nodes, "#summary"), "nothing shows before a search");
         await searchFor(nodes, "hello");
         await finished(nodes);
-        assertFieldFlowsNotRead(nodes, /whether any flow contains that text\.$/);
+        assertFieldFlowsNotRead(nodes, /whether any flow contains that text\. Apex could not be read\.$/);
         assert.match(nodes["#searched"].textContent, /hello/);
-        assert.equal(nodes["#download"].disabled, true, "a text search has only flows: nothing to download");
+        assert.equal(nodes["#download"].disabled, true, "nothing found in flows or Apex: nothing to download");
         broken = false;
         await searchFor(nodes, "hello");
         await finished(nodes);
@@ -1912,7 +1916,7 @@ export async function run(test) {
         broken = true;
         await readAgain(nodes);
         await finished(nodes);
-        assertFieldFlowsNotRead(nodes, /whether any flow contains that text\.$/);
+        assertFieldFlowsNotRead(nodes, /whether any flow contains that text\. Apex could not be read\.$/);
         assert.equal(nodes["#download"].disabled, true);
       },
     });
@@ -2222,31 +2226,97 @@ export async function run(test) {
     });
   });
 
-  await test("page: a custom field search reads no place readers, so a later standard field search still warns when calls are low", async () => {
+  /** Fake readers with the same split as the real ones; `reads` counts them by name. */
+  const withReaders = async (reads, fn) => {
+    const mk = (name, place, applies) => ({ place, applies, read: async () => { reads[name] = (reads[name] || 0) + 1; return { state: "checked", found: name === "apexText" ? [{ name: "Greeter", kind: "Apex class", how: "contains", why: "found once" }] : [], read: 1, of: 1, unread: [] }; } });
+    const isField = (t) => t.kind === "field";
+    const real = READERS.splice(0, READERS.length, mk("rules", "validationRules", (t) => isField(t) && !/__c$/.test(t.field)), mk("lists", "listViews", isField), mk("apex", "apex", isField), mk("apexText", "apex", (t) => t.kind === "text"));
+    try { await fn(); } finally { READERS.splice(0, READERS.length, ...real); }
+  };
+  /** Search with few calls left: does the page ask first? (An asked question is cancelled.) */
+  const asksFor = async (nodes, value) => {
+    await searchFor(nodes, value);
+    await until(() => asked(nodes) || /This search used/.test(nodes["#cost"].textContent), "the warning, or the search");
+    if (!asked(nodes)) { await finished(nodes); return false; }
+    nodes["#lowCancel"].handlers.click[0]();
+    return true;
+  };
+
+  await test("page: after a custom field search a standard field still warns when calls are low; the custom field and a text do not", async () => {
     const limits = { left: 10000 };
-    await withPage({
+    const reads = {};
+    await withReaders(reads, () => withPage({
       search: "?dev=1&object=Rec__c&field=Amount__c", routes: lowRoutes(limits), describes: REC_DESCRIBE, tag: "custom-then-standard", waitFor: "#coveragePanel",
       check: async (nodes) => {
         await finished(nodes);
+        assert.deepEqual(reads, { lists: 1, apex: 1 }, "a custom field reads several places, not all");
         limits.left = 1500;
-        await searchFor(nodes, "Name");
-        await until(() => asked(nodes) || /Name/.test(nodes["#searched"].textContent), "the warning, or the search");
-        assert.ok(asked(nodes), "the standard field is not in memory: the page asks first");
+        assert.equal(await asksFor(nodes, "Name"), true, "validation rules were never read");
+        assert.equal(await asksFor(nodes, "Amount"), false, "the same places again");
+        assert.deepEqual(reads, { lists: 1, apex: 1 }, "and the answer was kept");
+        assert.equal(await asksFor(nodes, "hello"), false, "Apex is in memory");
+        assert.equal(await asksFor(nodes, "Name"), true, "still not everything");
+        limits.left = 10000;
+        assert.equal(await asksFor(nodes, "Name"), false);
+        limits.left = 1500;
+        assert.equal(await asksFor(nodes, "Name"), false, "now it is all in memory");
+        await readAgain(nodes);
+        await until(() => asked(nodes), "Read again forgets which places were read");
       },
-    });
+    }));
   });
 
-  await test("page: repeating a custom field search, which needs no place reader, does not warn when calls are low", async () => {
+  await test("page: after a text search another text does not warn when calls are low, a field does; two texts never share an answer", async () => {
     const limits = { left: 10000 };
-    await withPage({
-      search: "?dev=1&object=Rec__c&field=Amount__c", routes: lowRoutes(limits), describes: REC_DESCRIBE, tag: "custom-again", waitFor: "#coveragePanel",
+    const reads = {};
+    await withReaders(reads, () => withPage({
+      search: "?dev=1&object=Rec__c", routes: lowRoutes(limits), describes: REC_DESCRIBE, tag: "text-then-field", waitFor: "#find",
       check: async (nodes) => {
         await finished(nodes);
         limits.left = 1500;
-        await searchFor(nodes, "Amount");
-        await until(() => asked(nodes) || /This search used/.test(nodes["#cost"].textContent), "the warning, or the search");
-        assert.ok(!asked(nodes), "answered from memory: no question");
-        await finished(nodes);
+        assert.equal(await asksFor(nodes, "hello"), true, "Apex was not read yet");
+        limits.left = 10000;
+        assert.equal(await asksFor(nodes, "hello"), false);
+        limits.left = 1500;
+        assert.equal(await asksFor(nodes, "hello"), false);
+        assert.deepEqual(reads, { apexText: 1 });
+        assert.equal(await asksFor(nodes, "good bye"), false);
+        assert.deepEqual(reads, { apexText: 2 }, "another text is another answer");
+        assert.equal(await asksFor(nodes, "Amount"), true, "a custom field needs more places");
+      },
+    }));
+  });
+
+  await test("page: a text search shows the panel with two lines, copies for a ticket, and still shows Apex when the flows cannot be read", async () => {
+    let broken = true;
+    const routes = [ORG_ROUTE, [/FROM FlowDefinitionView/, () => (broken ? NO_ACCESS : [])],
+      [/FROM ApexClass$/, () => [{ Id: "01p000000000001AAA", Name: "Greeter", NamespacePrefix: null, Body: "public class Greeter {\n  String s = 'Hello';\n}" }]], [/FROM ApexTrigger$/, () => []]];
+    routes.objects = ["Rec__c"];
+    await withPage({
+      search: "?dev=1", routes, tag: "text-panel", waitFor: "#find",
+      check: async (nodes) => {
+        await until(() => /\S/.test(nodes["#org"]?.textContent || "") || nodes["#org"]?.children.length, "connected");
+        await typeIn(nodes, "hello");
+        assert.match(nodes["#findList"].children.map(flatNode).join("\n"), /Find this text in flows and Apex: “hello”/);
+        for (const flows of ["failed", "read"]) {
+          await searchFor(nodes, "hello");
+          await finished(nodes);
+          assert.ok(visible(nodes, "#coverageSummary"), flows);
+          const lines = nodes["#coverageList"].children.map(flatNode);
+          assert.equal(lines.length, 2, "Flows and Apex");
+          assert.match(lines[0], flows === "failed" ? /^FlowsNot checked: the read failed/ : /^Flows/);
+          assert.match(lines[1], /^Apex classes and triggersChecked[\s\S]*Greeter: found once, on line 2: “…class Greeter \{ String s = 'Hello'; \}”/);
+          assert.match(nodes["#coverageSummary"].textContent, /^A text search looks only in flows and in Apex classes and triggers\. Found in: Apex classes and triggers \(1\)\./);
+          assert.ok(!/01p0/.test(lines.join()), "no Id");
+          assert.equal(nodes["#download"].disabled, false, "Apex found something");
+          let copied = "";
+          globalThis.navigator.clipboard.writeText = async (t) => { copied = t; };
+          await nodes["#coverageCopy"].handlers.click[0]();
+          assert.match(copied, /^Where is the text “hello”\?\n/);
+          assert.match(copied, /Greeter: found once, on line 2/);
+          broken = false;
+          if (flows === "failed") { await readAgain(nodes); await finished(nodes); }
+        }
       },
     });
   });
@@ -2383,14 +2453,14 @@ export async function run(test) {
   });
   const lineOf = (m, id) => m.lines.find((l) => l.id === id);
 
-  await test("coverage: 22 places in the agreed order; the six that need a new kind of read are marked; the registry holds the four standard-field readers of #281", () => {
+  await test("coverage: 22 places in the agreed order; the six that need a new kind of read are marked; the registry holds the readers in that order", () => {
     assert.deepEqual(PLACES.map((p) => p.label), [
       "Flows", "Validation rules", "Formula fields (also default values and roll-up filters)", "Lookup filters", "Workflow rules and field updates", "Page layouts", "Lightning pages", "Quick actions", "Buttons and links",
       "Apex classes and triggers", "Visualforce pages and components", "Lightning components (LWC and Aura)", "Email templates", "Reports", "List views", "Assignment, escalation and sharing rules",
       "Approval processes", "Paths", "Matching and duplicate rules", "Field sets", "Record type picklist values", "Report types"]);
     assert.deepEqual(PLACES.filter((p) => p.needsNewRead).map((p) => p.id), ["approvalProcesses", "paths", "matchingRules", "fieldSets", "recordTypeValues", "reportTypes"]);
     assert.equal(new Set(PLACES.map((p) => p.id)).size, PLACES.length);
-    assert.deepEqual(READERS.map((r) => r.place), ["validationRules", "formulaFields", "lookupFilters", "workflowRules", "pageLayouts", "lightningPages", "quickActions", "apex", "visualforce", "lightningComponents", "emailTemplates", "routingRules", "reports", "listViews"]);
+    assert.deepEqual(READERS.map((r) => r.place), ["validationRules", "formulaFields", "lookupFilters", "workflowRules", "pageLayouts", "lightningPages", "quickActions", "buttons", "apex", "apex", "visualforce", "lightningComponents", "emailTemplates", "routingRules", "reports", "listViews"], "Apex twice: a field search and a text search");
     for (const r of READERS) assert.ok(PLACES.some((p) => p.id === r.place));
     assert.deepEqual(Object.keys(REASONS), ["notBuilt", "noPermission", "failed", "tooMany", "needsNewRead", "hidden", "stopped", "notDescribable", "objectNotAvailable"]);
   });
@@ -2612,6 +2682,120 @@ export async function run(test) {
     assert.doesNotMatch(only.summary, /found in 1/);
   });
 
+  await test("coverage: a custom field's page has 16 of 22 places checked when every reader answers, and each component is one line, joined by Id", async () => {
+    const target = { kind: "field", object: "Account", field: "Status__c", objectLabel: "Account", fieldLabel: "Account Status" };
+    const s = sample();
+    const dep = { status: "ok", ...s.dependencies["Account.Status__c"] };
+    const readers = await runReaders(null, target, { demo: s.readers });
+    assert.deepEqual(readers.map((r) => r.place), ["workflowRules", "buttons", "apex", "lightningComponents", "routingRules", "listViews"]);
+    const m = coverageModel({ target, flows: flowRes([], [], 0, 3), dep, readers });
+    assert.match(m.summary, /^Checked 16 of 22 places/);
+    const before = coverageModel({ target, flows: flowRes([], [], 0, 3), dep, readers: [] });
+    assert.match(before.summary, /^Checked 12 of 22 places/);
+    const apex = lineOf(m, "apex");
+    assert.equal(lineOf(before, "apex").found, 14);
+    assert.equal(apex.found, 15, "14 from Salesforce's list and the one that has the name only in quotes");
+    assert.equal(new Set(apex.items.map((i) => i.name)).size, 15);
+    assert.deepEqual(apex.items.filter((i) => i.how !== "uses").map((i) => i.name), ["Status_Import_Map"]);
+    assert.equal(apex.items.find((i) => i.name === "Account_Status_Trigger").objectLabel, "Account", "the reader adds the object the list does not give");
+    assert.deepEqual(lineOf(m, "buttons").items.map((i) => i.name), ["Show Status History", "New Open Account (New_Open_Account)", "Close Account (Close_Account)"]);
+    for (const id of ["workflowRules", "lightningComponents", "listViews", "routingRules"]) assert.ok(lineOf(m, id).found > 0, `${id}: the demo shows something`);
+    const said = coverageLines(m).join("\n") + JSON.stringify(withCoverage([["A"]], m));
+    assert.ok(!/\b(00N|00b|01p|01q|0Rb|00Q|00Y|00B|01I)0{6}/.test(said), "no Id in the ticket text or the CSV");
+  });
+
+  await test("coverage: two things with one name are two when their Ids differ; without an Id the name and kind decide", () => {
+    const read = (found) => [{ place: "listViews", result: { state: "checked", found, read: 2, of: 2, unread: [] } }];
+    const v = (o) => ({ name: "All", objectLabel: "", kind: "List view", how: "uses", why: "as a column", ...o });
+    const count = (found) => lineOf(coverageModel({ target: CF, flows: flowRes(), dep: { status: "ok", rows: [] }, readers: read(found) }), "listViews").found;
+    assert.equal(count([v({ id: "00B000000000001AAA" }), v({ id: "00B000000000002AAA" })]), 2);
+    assert.equal(count([v({ id: "00B000000000001AAA" }), v({ id: "00B000000000001" })]), 1, "15 and 18 characters");
+    assert.equal(count([v({ id: "00B000000000001AAA" }), v({})]), 1);
+  });
+
+  await test("coverage: a text search has two lines, says where it looks and never 'not used'", () => {
+    const TX = { kind: "text", text: "hello" };
+    const read = (over = {}) => [{ place: "apex", result: { state: "checked", found: [], read: 4, of: 4, unread: [], ...over } }];
+    const none = coverageModel({ target: TX, flows: flowRes([], [], 0, 3), dep: null, readers: read() });
+    assert.deepEqual(none.lines.map((l) => l.label), ["Flows", "Apex classes and triggers"]);
+    assert.equal(none.summary, "A text search looks only in flows and in Apex classes and triggers. Nothing found. The text may still be in a place this search does not look in.");
+    assert.equal(none.canDownload, false);
+    const hit = coverageModel({ target: TX, flows: flowRes(["Router"], [], 0, 3), dep: null, readers: read({ found: [{ id: "01p000000000001AAA", name: "Greeter", kind: "Apex class", how: "contains", why: "found once, on line 2: “hello”" }] }) });
+    assert.equal(hit.summary, "A text search looks only in flows and in Apex classes and triggers. Found in: Flows (1); Apex classes and triggers (1).");
+    assert.ok(coverageLines(hit).includes("  - Greeter: found once, on line 2: “hello”"), coverageLines(hit).join("\n"));
+    assert.ok(hit.canDownload && withCoverage([["A"]], hit).some((r) => r[3] === "Greeter" && /contains the text/.test(r[5])));
+    const broken = coverageModel({ target: TX, flows: { failed: true, raw: "x" }, dep: null, readers: read({ state: "notChecked", reason: "stopped", found: undefined }) });
+    assert.match(broken.summary, /Not checked: Flows; Apex classes and triggers \(see why below\)\./);
+    const part = coverageModel({ target: TX, flows: flowRes([], [], 2, 3), dep: null, readers: read() });
+    assert.match(part.summary, /Checked only in part: Flows\./);
+    assert.match(coverageLines(part).join("\n"), /they may contain the text\./);
+    for (const m of [none, hit, broken, part]) assert.ok(!/not used|uses it|use the field|custom field/i.test(coverageLines(m).join("\n")), coverageLines(m).join("\n"));
+  });
+
+  await test("text headline: flows and Apex in one line, with what could not be read; never 'not used'", () => {
+    const hits = (flows, possible = 0) => ({ flowsSure: flows, flowsPossible: possible });
+    const fl = (found, read, total, possible) => ({ failed: false, results: hits(found, possible), counts: { total, read, unread: total - read } });
+    const ap = (over = {}) => ({ state: "checked", found: 0, read: 57, of: 57, unread: [], unreadCount: 0, reason: "", ...over });
+    const part = (unread, over = {}) => ap({ state: "partial", unread, unreadCount: unread.length, read: 54, ...over });
+    const no = (reason) => ap({ state: "notChecked", reason, read: null });
+    const failed = { failed: true };
+    const cases = [
+      [{ flows: fl(0, 6, 100), apex: ap({ found: 5 }) }, "Found in 5 Apex classes and triggers. No flow that could be read contains it (6 of 100 active flows were read)."],
+      [{ flows: fl(2, 40, 40), apex: ap({ found: 1 }) }, "Found in 2 flows and in 1 Apex class or trigger."],
+      [{ flows: fl(1, 40, 40), apex: ap() }, "Found in 1 flow. No Apex class or trigger that could be read contains it (57 read)."],
+      [{ flows: fl(2, 40, 41), apex: ap({ found: 1 }) }, "Found in 2 flows and in 1 Apex class or trigger. 1 flow could not be read."],
+      [{ flows: fl(0, 40, 100), apex: ap() }, "Not found in the 40 active flows and 57 Apex classes and triggers that could be read. 60 flows could not be read."],
+      [{ flows: fl(0, 1200, 1200), apex: ap({ read: 1500 }), activeOnly: false }, "Not found in the 1,200 flows and 1,500 Apex classes and triggers that could be read."],
+      [{ flows: fl(0, 1, 1), apex: ap({ read: 1 }) }, "Not found in the 1 active flow and 1 Apex class or trigger that could be read."],
+      [{ flows: fl(0, 0, 100), apex: ap() }, "Not found in the 57 Apex classes and triggers that could be read. None of the 100 active flows could be read."],
+      [{ flows: fl(0, 0, 0), apex: ap(), activeOnly: false }, "Not found in the 57 Apex classes and triggers that could be read. There are no flows to look in."],
+      [{ flows: fl(0, 40, 40), apex: no("failed") }, "Not found in the 40 active flows that could be read. Apex could not be read."],
+      [{ flows: fl(2, 40, 40), apex: no("stopped") }, "Found in 2 flows. Apex was not read, because you pressed Stop."],
+      [{ flows: fl(0, 40, 40), apex: part([{ name: "A (Apex class)", reason: "hidden" }, { name: "B (Apex class)", reason: "hidden" }]) }, "Not found in the 40 active flows and 54 Apex classes and triggers that could be read. 2 Apex classes and triggers could not be read."],
+      [{ flows: fl(0, 40, 40), apex: part([{ name: "Apex triggers (the list could not be read)", reason: "failed" }]) }, "Not found in the 40 active flows and 54 Apex classes and triggers that could be read. Part of Apex could not be read."],
+      [{ flows: fl(0, 40, 40), apex: part([{ name: "Apex triggers", reason: "stopped" }], { found: 2 }) }, "Found in 2 Apex classes and triggers. No flow that could be read contains it (40 active flows read). Apex was read only in part, because you pressed Stop."],
+      [{ flows: failed, apex: ap({ found: 1 }) }, "Found in 1 Apex class or trigger. The flows could not be read."],
+      [{ flows: failed, apex: ap() }, "The flows could not be read, so this page cannot say whether any flow contains that text. Not found in the 57 Apex classes and triggers that could be read."],
+      [{ flows: failed, apex: no("failed") }, "The flows could not be read, so this page cannot say whether any flow contains that text. Apex could not be read."],
+      [{ flows: fl(0, 6, 100), apex: null }, "No flow that could be read contains it (6 of 100 active flows were read). Apex classes and triggers are still being read."],
+      [{ flows: fl(2, 40, 40), apex: null }, "Found in 2 flows. Apex classes and triggers are still being read."],
+      [{ flows: fl(0, 40, 40, 1), apex: ap() }, "Not found in the 40 active flows and 57 Apex classes and triggers that could be read. 1 more flow may contain it (see Possible matches)."],
+    ];
+    for (const [input, want] of cases) {
+      assert.equal(textHeadline(input), want);
+      assert.ok(!/not used/i.test(textHeadline(input)));
+    }
+  });
+
+  await test("page: a text search with an Apex hit and no flow hit says so in the headline, the empty box and the ticket", async () => {
+    const flowDef = { ManageableState: "unmanaged", Id: "300000000000001AAA", DurableId: "300000000000001AAA", ApiName: "Quiet_Flow", Label: "Quiet Flow", ActiveVersionId: "301000000000001AAA", LatestVersionId: "301000000000001AAA", IsActive: true, ProcessType: "AutoLaunchedFlow", NamespacePrefix: null };
+    let release;
+    const gate = new Promise((r) => { release = r; });
+    const routes = [ORG_ROUTE, [/FROM FlowDefinitionView/, () => [flowDef]],
+      [/FROM Flow WHERE Id = '301/, () => [{ Id: "301000000000001AAA", Metadata: { processType: "AutoLaunchedFlow", textTemplates: [{ name: "t", text: "good bye" }] } }]],
+      [/FROM ApexClass$/, async () => { await gate; return [{ Id: "01p000000000001AAA", Name: "Greeter", NamespacePrefix: null, Body: "public class Greeter { String s = 'Hello'; }" }]; }], [/FROM ApexTrigger$/, () => []]];
+    routes.objects = ["Rec__c"];
+    await withPage({
+      search: "?dev=1", routes, tag: "text-headline", waitFor: "#find",
+      check: async (nodes) => {
+        await until(() => /\S/.test(nodes["#org"]?.textContent || "") || nodes["#org"]?.children.length, "connected");
+        let copied = "";
+        globalThis.navigator.clipboard.writeText = async (t) => { copied = t; };
+        await searchFor(nodes, "hello");
+        await until(() => /still being read/.test(nodes["#summary"]?.textContent || ""), "the flow answer, before Apex");
+        assert.equal(nodes["#summary"].textContent, "No flow that could be read contains it (1 active flow read). Apex classes and triggers are still being read.");
+        release();
+        await finished(nodes);
+        const headline = "Found in 1 Apex class or trigger. No flow that could be read contains it (1 active flow read).";
+        assert.equal(nodes["#summary"].textContent, headline);
+        assert.ok(!visible(nodes, "#empty"), "no 'no flow contains it' box over an Apex hit");
+        await nodes["#coverageCopy"].handlers.click[0]();
+        assert.ok(copied.startsWith(`Where is the text “hello”?\n\n${headline}\n`), copied);
+        assert.ok(!/was not found/.test(copied), copied);
+      },
+    });
+  });
+
   await test("coverage: the ticket text and CSV say the unread flows plainly, with no pointer to the page", () => {
     const m = coverageModel({ target: CF, flows: flowRes([], [], 94, 100), dep: { status: "standard" } });
     const text = coverageLines(m).join("\n");
@@ -2622,12 +2806,12 @@ export async function run(test) {
     assert.ok(csv.includes("Checked 6 of 100: 0 found; 94 could not be read"));
   });
 
-  await test("coverage: the page shows the unread items in plain words, points to the flow list above, and a text search keeps its old download rule", () => {
+  await test("coverage: the page shows the unread items in plain words, points to the flow list above, and one rule turns the download on", () => {
     const page = readFileSync(new URL("../tools/flow-usage/flow-usage.js", import.meta.url), "utf8");
     assert.match(page, /\$\{u\.name \|\| "One item"\}: \$\{REASONS\[u\.reason\]\?\.short \|\| "could not be read"\}/);
     assert.ok(!/: \$\{u\.reason\}`/.test(page), "never the raw reason key");
     assert.match(page, /The flows that could not be read are listed under “Could not look inside” above\./);
-    assert.match(page, /t\.kind === "field" \? !state\.coverage\?\.canDownload : !r\.sure\.length && !r\.possible\.length && !r\.unreadable\.length/);
+    assert.equal(page.match(/\$\("#download"\)\.disabled = !canDownload\(\)/g).length, 2, "after the flows and after the list");
     for (const k of Object.keys(REASONS)) assert.ok(REASONS[k].short && !/[A-Z]/.test(REASONS[k].short[0]), k);
   });
 
@@ -2662,14 +2846,14 @@ export async function run(test) {
     });
   });
 
-  await test("coverage: the page draws the list through textContent, has one panel for field searches, and no download without a find", () => {
+  await test("coverage: the page draws the list through textContent, has one panel for field and text searches, and no download without a find", () => {
     const page = text("tools/flow-usage/flow-usage.js");
     const html = text("tools/flow-usage/flow-usage.html");
     for (const id of ["coveragePanel", "coverageSummary", "coverageList", "coverageNotes", "coverageCopy", "coverageCopyBox"]) assert.ok(html.includes(`id="${id}"`), id);
     const code = page.slice(page.indexOf("function coverageLine"), page.indexOf("$(\"#coverageCopy\")"));
     assert.ok(!/innerHTML|insertAdjacentHTML/.test(code));
     assert.match(code, /textContent = m\.summary/);
-    assert.match(page, /\$\("#download"\)\.disabled = !m\.canDownload/);
+    assert.match(page, /const canDownload = \(\) => !!state\.coverage && \(state\.coverage\.canDownload \|\|/);
     assert.match(page, /readerDemo/);
     assert.match(page, /runReaders\(state\.api/);
     assert.ok(!/00N|01I/.test(code.replace(/\/\/.*$/gm, "")), "no raw Ids drawn");
