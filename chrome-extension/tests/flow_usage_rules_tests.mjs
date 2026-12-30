@@ -290,6 +290,30 @@ export async function run(test) {
     ]);
   });
 
+  await test("workflow rules: a time trigger's date field is a use, and says it is a time trigger's date", async () => {
+    const trigger = (offsetFromField) => ({ actions: [], offsetFromField, timeLength: "1", workflowTimeTriggerUnit: "Days" });
+    const meta = {
+      "01QA": { active: true, criteriaItems: [crit("Opportunity.Name")], workflowTimeTriggers: [trigger(null), trigger("Opportunity.CloseDate")] },
+      "01QB": { active: false, formula: "ISNEW()", workflowTimeTriggers: [trigger("Opportunity.CloseDate")] },
+      "01QC": { active: true, criteriaItems: [crit("Opportunity.CloseDate")], workflowTimeTriggers: [trigger("Opportunity.CloseDate")] },
+      "01QD": { active: true, criteriaItems: [], workflowTimeTriggers: [trigger(null), trigger(undefined), trigger("Opportunity.CreatedDate")] },
+      "01QE": { active: true, formula: "ISBLANK(CloseDate)", workflowTimeTriggers: [trigger("Opportunity.CloseDate")] },
+    };
+    const routes = [
+      [/FROM WorkflowRule$/, () => ({ records: Object.keys(meta).map((id) => ({ Id: id, Name: id, TableEnumOrId: "Opportunity", NamespacePrefix: null })) })],
+      [/FROM WorkflowFieldUpdate$/, () => ({ records: [] })],
+      [/FROM WorkflowRule WHERE Id/, (q) => ({ records: [{ Metadata: meta[idIn(q)] }] })],
+    ];
+    const r = await readWorkflowRules(fakeApi(routes), { kind: "field", object: "Opportunity", field: "CloseDate" }, { describe: describeFn });
+    assert.deepEqual(r.found.map((f) => [f.name, f.how, f.why]), [
+      ["01QA", "uses", "workflow rule time trigger date; Opportunity.CloseDate"],
+      ["01QB", "uses", "workflow rule time trigger date (inactive); Opportunity.CloseDate"],
+      ["01QC", "uses", "workflow rule criteria; Opportunity.CloseDate"],
+      ["01QE", "uses", "workflow rule time trigger date; Opportunity.CloseDate"], // a sure use outranks the formula's mention
+    ]);
+    assert.deepEqual(Object.keys(r.found[0]), ["name", "objectLabel", "kind", "how", "why"]);
+  });
+
   // ---------- the readers together ----------
 
   await test("both readers apply to standard fields only and are registered", () => {

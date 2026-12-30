@@ -9,7 +9,7 @@
 // The rule it keeps: it never says a field is "not used" unless every place was checked in full and none found it.
 
 import { flowKey } from "./flow-usage-scan.js";
-import { normalizeRows, splitFlows, groupItems, kindLabel, versionsNote, flowLists, CAVEAT, capText, NOT_FOUND_TEXT, failureText, unsupportedText, standardText, LIST_LIMIT } from "./flow-usage-places.js";
+import { normalizeRows, splitFlows, groupItems, kindLabel, versionsNote, flowLists, missedHelp, CAVEAT, capText, NOT_FOUND_TEXT, failureText, unsupportedText, standardText, withoutFlowClaim, LIST_LIMIT } from "./flow-usage-places.js";
 
 import { NON_QUERYABLE_OBJECTS } from "./flow-usage-read.js";
 
@@ -142,7 +142,7 @@ export function fieldEmptyText(counts) {
 // ---------- building the lines ----------
 
 const emptyLine = (p) => ({
-  id: p.id, label: p.label, state: "notChecked", found: 0, items: [], extra: [], extraHeading: "", may: 0, read: null, of: null, unread: [], unreadCount: 0,
+  id: p.id, label: p.label, state: "notChecked", found: 0, items: [], extra: [], extraHeading: "", extraHelp: "", may: 0, read: null, of: null, unread: [], unreadCount: 0,
   reason: "notBuilt", depPartial: "", detail: "", raw: "", via: "", notes: [], listedAbove: false,
 });
 
@@ -214,9 +214,11 @@ function flowsLine(p, flows, depState) {
   }
   if (depState) {
     line.extra = depState.missedFlows;
-    line.extraHeading = "Flows Salesforce's list names that the flow search did not find";
+    const searched = line.state === "checked"; // without a flow search, nothing was "not found"
+    line.extraHeading = searched ? "Flows Salesforce's list names that the flow search did not find" : "Flows Salesforce's list names";
+    line.extraHelp = searched ? missedHelp : "Salesforce's list says these use it; the flows could not be read, so open each one and check.";
     if (line.state === "checked" && line.extra.length) line.via = DEP_VIA;
-    if (line.state !== "checked" && line.extra.length) line.detail += ` Salesforce's own list names ${plural(line.extra.length, "flow", "flows")} that use it.`;
+    if (line.state !== "checked" && line.extra.length) line.detail += ` Salesforce's own list names ${plural(line.extra.length, "flow that uses it", "flows that use it")}.`;
   }
   return finishLine(line);
 }
@@ -252,8 +254,9 @@ function readDependency(dep, flows, field) {
 }
 
 /** The default line for one place from the dependency list alone. */
-function depLine(p, d, target, kindOfTarget) {
+function depLine(p, d, target, flowsFailed) {
   const line = emptyLine(p);
+  const claim = (s) => (flowsFailed ? withoutFlowClaim(s) : s);
   const rows = d.byPlace.get(p.id) || [];
   if (d.status === "ok") {
     if (rows.length && !p.dep) {
@@ -275,12 +278,12 @@ function depLine(p, d, target, kindOfTarget) {
   if (p.needsNewRead) { line.reason = "needsNewRead"; return line; }
   if (d.status === "failed" && p.dep) {
     line.reason = "failed";
-    line.detail = d.auth ? d.message : failureText;
+    line.detail = d.auth ? d.message : claim(failureText);
     line.raw = d.raw;
   } else if (d.status === "notfound" && p.dep) {
     line.reason = "failed";
     line.detail = NOT_FOUND_TEXT;
-  } else if (d.status === "unsupported") line.detail = unsupportedText(target.fieldLabel || target.field, target.objectLabel || target.object);
+  } else if (d.status === "unsupported") line.detail = claim(unsupportedText(target.fieldLabel || target.field, target.objectLabel || target.object));
   return line;
 }
 
@@ -318,7 +321,7 @@ function applyReader(line, r, p) {
  *  Returns {lines, other, summary, summaryTone, checkedCount, partialCount, notCheckedCount, foundPlaces, total, allChecked, usedAnywhere, canDownload, notes}. */
 export function coverageModel({ target, flows, dep, readers = [] }) {
   const d = readDependency(dep, flows, target.field);
-  const lines = PLACES.map((p) => (p.id === "flows" ? flowsLine(p, flows, d.status === "ok" ? d : null) : depLine(p, d, target)));
+  const lines = PLACES.map((p) => (p.id === "flows" ? flowsLine(p, flows, d.status === "ok" ? d : null) : depLine(p, d, target, !flows || !!flows.failed)));
   const byId = new Map(lines.map((l) => [l.id, l]));
   const notes = [];
   for (const { place, result } of readers) {
@@ -335,7 +338,7 @@ export function coverageModel({ target, flows, dep, readers = [] }) {
     other = { ...emptyLine({ id: OTHER_ID, label: OTHER_LABEL }), state: "checked", items: d.other, via: DEP_VIA, capped: d.capped };
     finishLine(other);
   }
-  if (d.status === "standard") notes.push(standardText(target.fieldLabel || target.field).replace(/ The flow results still cover it\.$/, ""));
+  if (d.status === "standard") notes.push(withoutFlowClaim(standardText(target.fieldLabel || target.field)));
   if (NON_QUERYABLE_OBJECTS.includes(target.object)) notes.push(activityNote(target.objectLabel || target.object));
   if (d.capped) notes.push(capText);
   if (d.labelsFailed) notes.push("Which object a field or validation rule belongs to could not be read, so it is not shown.");

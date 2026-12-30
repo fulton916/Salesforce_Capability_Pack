@@ -114,6 +114,8 @@ const UNSUPPORTED_KINDS = "Salesforce's dependency list is read here for custom 
 /** `what` is the object, or a field when `objectName` (the object it is on) is given: "Bar__c is on Foo__x, another kind of object". */
 export const unsupportedText = (what, objectName) => `${UNSUPPORTED_KINDS} ${objectName ? `${what} is on ${objectName}, another kind of object` : `${what} is another kind of object`}, so the other places are not shown. The flow results still cover it.`;
 export const failureText = "The other places (Apex, page layouts, validation rules and so on) could not be read. The flow results are not affected.";
+/** A text above without its last sentence about the flow results: for when the flows could not be read. */
+export const withoutFlowClaim = (s) => s.replace(/ The flow results (still cover it|are not affected)\.$/, "");
 export const capText = `Salesforce's list has ${LIST_LIMIT.toLocaleString("en-US")} entries or more. This page reads the first ${LIST_LIMIT.toLocaleString("en-US")}, so the list may be incomplete.`;
 export const labelsFailedText = "Which object a field or validation rule belongs to could not be read, so it is not shown.";
 export const missedHeading = "Flows Salesforce lists that the flow search did not find";
@@ -145,14 +147,16 @@ export function splitFlows(items, known) {
 /** Everything the panel shows, from what the reader returned.
  *  `result`: {status: "ok" | "standard" | "unsupported" | "notfound" | "failed", rows, objectOf, flowDefOf, capped, labelsFailed, error}
  *  `target`: {kind: "field" | "object", object, objectLabel, field, fieldLabel}
- *  `known`: the flows the flow search listed (field searches only), else omit. */
-export function placesModel(result, target, known) {
+ *  `known`: the flows the flow search listed (field searches only), else omit.
+ *  `flowsFailed`: the flows could not be read, so the lead must not speak of flow results. */
+export function placesModel(result, target, known, { flowsFailed = false } = {}) {
   const what = target.kind === "field" ? (target.fieldLabel || target.field) : (target.objectLabel || target.object);
   const m = { status: result.status, what, lead: "", notes: [], groups: [], missed: [], total: 0, capped: false, raw: "" };
-  if (result.status === "standard") { m.lead = standardText(what); return m; }
-  if (result.status === "unsupported") { m.lead = target.kind === "field" ? unsupportedText(what, target.objectLabel || target.object) : unsupportedText(what); return m; }
+  const lead = (s) => (flowsFailed ? withoutFlowClaim(s) : s);
+  if (result.status === "standard") { m.lead = lead(standardText(what)); return m; }
+  if (result.status === "unsupported") { m.lead = lead(target.kind === "field" ? unsupportedText(what, target.objectLabel || target.object) : unsupportedText(what)); return m; }
   if (result.status === "notfound") { m.lead = NOT_FOUND_TEXT; return m; }
-  if (result.status === "failed") { m.lead = result.auth ? result.error.message : failureText; m.raw = result.error?.raw || ""; return m; }
+  if (result.status === "failed") { m.lead = result.auth ? result.error.message : lead(failureText); m.raw = result.error?.raw || ""; return m; }
   const items = normalizeRows(result.rows, result.flowDefOf || {});
   const { rest, missed } = target.kind === "field" ? splitFlows(items, known) : { rest: items, missed: [] };
   m.groups = groupItems(rest, result.objectOf || {});

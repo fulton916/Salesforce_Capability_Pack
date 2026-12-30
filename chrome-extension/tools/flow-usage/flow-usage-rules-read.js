@@ -7,7 +7,8 @@
 //
 // - Lookup filter: its filter items name fields as structured data ("Account.Industry" on the lookup's target object,
 //   "$Source.Field" on the object that holds the lookup, "$User.X" ...), so a match is "uses". A path that cannot be followed is "may".
-// - Workflow rule: criteria items are structured ("uses"); a rule formula is text ("mentions"). Inactive rules say so.
+// - Workflow rule: criteria items and the date field of a time trigger are structured ("uses"); a rule formula is text
+//   ("mentions"). Inactive rules say so.
 // - Workflow field update: the field it sets ("uses", why "sets Priority"); a formula it computes is text ("mentions").
 //
 // Read-only: SOQL through the `api` the page passes in, always the Tooling API. In ?demo=1 `api` is null and the synthetic
@@ -234,13 +235,16 @@ export async function readWorkflowRules(api, target, { describe, progress = () =
         if (formula) finds.push(await resolveWithBook(book, (lookup) => matchFormula(formula, { home: it.table, target, lookup })));
         if (it.kind === "Workflow rule") {
           const roots = { [it.table]: { object: it.table, shown: "" } };
-          for (const c of meta.criteriaItems || []) {
-            for (const ref of [c?.field, c?.valueField]) {
-              if (!ref) continue;
-              const segs = String(ref).split(".");
-              const f = await resolveWithBook(book, (lookup) => matchFieldRef(ref, { roots, target, lookup }));
-              if (f) finds.push({ ...f, why: whyOf(f, segs.length === 2 && !String(ref).startsWith("$") && f.how === "uses", `${target.object}.${target.field}`) });
-            }
+          // Time triggers come after the criteria, so a field used by both is reported as criteria (best() keeps the first of equals).
+          const refs = [
+            ...(meta.criteriaItems || []).flatMap((c) => [{ ref: c?.field }, { ref: c?.valueField }]),
+            ...(meta.workflowTimeTriggers || []).map((t) => ({ ref: t?.offsetFromField, part: " time trigger date" })), // empty: the rule's own trigger date
+          ];
+          for (const { ref, part } of refs) {
+            if (!ref) continue;
+            const segs = String(ref).split(".");
+            const f = await resolveWithBook(book, (lookup) => matchFieldRef(ref, { roots, target, lookup }));
+            if (f) finds.push({ ...f, part, why: whyOf(f, segs.length === 2 && !String(ref).startsWith("$") && f.how === "uses", `${target.object}.${target.field}`) });
           }
         } else {
           const u = updatedField(it.row, meta, it.table);
@@ -248,9 +252,9 @@ export async function readWorkflowRules(api, target, { describe, progress = () =
         }
         const m = best(finds);
         const inactive = it.kind === "Workflow rule" && meta.active === false;
-        // What was found: criteria, a formula, or the field the update sets.
+        // What was found: criteria, a time trigger's date, a formula, or the field the update sets.
         const thing = it.kind === "Field update" ? "field update" : "workflow rule";
-        const part = m && /^sets /.test(m.why) ? "" : m && m.how === "mentions" ? " formula" : m && m.how === "uses" ? " criteria" : "";
+        const part = m?.part ?? (m && /^sets /.test(m.why) ? "" : m && m.how === "mentions" ? " formula" : m && m.how === "uses" ? " criteria" : "");
         results[i] = m ? { found: { name, objectLabel, kind: it.kind, how: m.how, why: whyWith(thing + part, m.why, inactive) } } : {};
       }
     } catch (e) {

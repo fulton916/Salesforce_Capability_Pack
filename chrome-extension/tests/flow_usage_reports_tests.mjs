@@ -311,6 +311,26 @@ export async function run(test) {
     assert.deepEqual(listViewPaths(null), []);
   });
 
+  await test("list views: sort fields are read, except the Id that Salesforce adds to every sort", () => {
+    const sort = (fieldNameOrPath) => ({ fieldNameOrPath, nullsPosition: "first", sortDirection: "ascending" });
+    const d = { columns: [{ fieldNameOrPath: "StageName", hidden: false }], orderBy: [sort("StageName"), sort("Account.Industry"), sort("Id"), sort("Account.Id")] };
+    assert.deepEqual(listViewPaths(d).map((p) => `${p.kind}:${p.path}`), ["column:StageName", "sort:StageName", "sort:Account.Industry", "sort:Account.Id"]);
+    assert.deepEqual(matchListView(d, "Opportunity", STAGE, describeOf), { how: "uses", why: "as a column and sort", unresolved: 0 });
+    assert.equal(matchListView({ orderBy: [sort("Account.Industry")] }, "Contact", IND, describeOf).why, "as a sort (Account.Industry)");
+    assert.equal(matchListView({ orderBy: [sort("Id")] }, "Opportunity", { kind: "field", object: "Opportunity", field: "Id" }, describeOf).how, null);
+    assert.equal(matchListView({ orderBy: [sort("What.Name")] }, "Task", ANAME, describeOf).why, "sort What.Name may be Account.Name (it can point to several objects)");
+  });
+
+  await test("list views: a view that only sorts by the field is found, and the unfollowed note names sort fields", async () => {
+    const rows = [{ Id: "00B000000000021AAA", Name: "By Industry", DeveloperName: "By_Industry", SobjectType: "Account" }, { Id: "00B000000000022AAA", Name: "Odd", DeveloperName: "Odd", SobjectType: "Contact" }];
+    const sorts = { "00B000000000021AAA": "Industry", "00B000000000022AAA": "Nowhere.Industry" };
+    const api = fakeApi([[/FROM ListView$/, () => ({ records: rows })]],
+      [[/listviews/, (p) => ({ columns: [], orderBy: [{ fieldNameOrPath: sorts[p.match(/00B\w+/)[0]] }, { fieldNameOrPath: "Id" }] })]]);
+    const r = await readListViews(api, IND, { describe: describeFn });
+    assert.deepEqual(r.found.map((f) => [f.name, f.how, f.why]), [["By Industry", "uses", "as a sort"]]);
+    assert.ok(r.notes.some((n) => n.startsWith("1 column, filter or sort field in 1 list view could not be followed")));
+  });
+
   await test("list views: paths resolve against the view's object: plain field, relationship, polymorphic 'may', and unresolved", () => {
     assert.deepEqual(resolvePath("StageName", "Opportunity", STAGE, describeOf), { how: "uses" });
     assert.equal(resolvePath("StageName", "Lead", STAGE, describeOf), null, "the same name on another object is not the target");
