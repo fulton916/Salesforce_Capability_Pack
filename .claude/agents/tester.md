@@ -46,7 +46,7 @@ the result.
      groups with the search box, compare, open each tab, search, switch "Only differences /
      Everything", download. Look at every view, mode, switch and tab the page has, not only the
      first.
-   - Check the console for errors, light and dark mode, and two desktop window sizes: a wide window
+   - Check the console for errors and follow ui-principles Part B. For the full matrix check both themes and include two desktop window sizes: a wide window
      (about 1280px) and a smaller laptop window (about 1024px). The extension is used on desktop Chrome
      only, so phone widths are not checked.
    - Pages reload by themselves after file changes; no Chrome extension reload is needed.

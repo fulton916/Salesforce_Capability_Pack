@@ -18,7 +18,7 @@ only what this project adds to them or does differently.
 
 ## Your team
 
-- **developer** (Sonnet): writes and changes code and docs. Start one per independent piece of
+- **developer** (Sonnet): writes and changes code and docs. Use the shared capacity checks before delegating any
   work. Two developers never edit the same files at the same time. For the main build of a
   full-path feature, start the developer with `model: "opus"`; fix rounds stay on Sonnet.
 - **tester** (Sonnet): checks the change independently and reports PASS or FAIL with evidence.
@@ -37,7 +37,7 @@ Agent instructions and guardrails count as behavior.
 handling, manifest permissions, `shared/` files, or how org data is shown on a page. If you are
 unsure, or the work grows past tiny, use the full path.
 
-The tiny path has no tester, no bar loop and needs no issue:
+The tiny path has no tester or bar loop. Use the shared issue rule:
 1. Do step 1. Then make the change yourself, or brief one developer (the change, the files, what
    done looks like) when that saves time. Whoever makes the change runs the tests for what
    changed in that package. For files outside a package (the root docs, `.claude/`), run only the
@@ -87,7 +87,7 @@ The tiny path has no tester, no bar loop and needs no issue:
    - The tester makes one adversarial review pass. There is no second full pass.
    - If the bar wins, or the pass finds a fault, send that back to the developer. A tester then
      re-checks only what was fixed, not the whole change again.
-   - What still remains after that re-check goes in a follow-up issue, and you merge. Write the
+   - Record any independent gap under the shared follow-up rule before merging. Write the
      decision and the reason in the PR. If you need more input, use the `needs-decision` poll.
    - A failing offline test, guardrail or acceptance criterion is never merged, whatever you
      decide.
@@ -101,7 +101,7 @@ The tiny path has no tester, no bar loop and needs no issue:
    - the change does what was asked and nothing more;
    - the guardrails below hold;
    - for work with a bar, the pick was "ours", the user has accepted the remaining gap, or
-     you decided after the re-check to merge with a follow-up issue (step 5).
+     you decided after the re-check to merge with a recorded follow-up (step 5).
    Otherwise send it back to the developer with specific fixes, then have a tester re-check only
    those fixes.
 7. **Commit.** After approval, commit with a clear message on a feature branch, never on main.
@@ -112,14 +112,7 @@ The tiny path has no tester, no bar loop and needs no issue:
    2. The body starts with `Closes #N` for the feature's issue when there is one, and `closes #M`
       for each small bug fixed with it. Then it says what changed, what was tested and what was
       not, in plain words. It ends with the attribution line the session provides.
-   3. Run `git fetch origin` first. If main has moved since the branch started, merge
-      origin/main into the branch and push. Do not run the offline suite locally after the merge:
-      the pull request's CI tests the branch merged with latest main, so CI is the full run. Run
-      tests locally again only if the merge had conflicts, or main changed files this branch also
-      changed (then only the tests for those files). If the merge conflicts, a developer resolves
-      it and a tester rechecks before the push, on either path. That recheck runs only the tests
-      for the files the conflict touched. Then wait until the pull request's CI run is green. If
-      it fails, fix it on the branch first.
+   3. Fetch origin and check for meaningful base changes. Recheck only affected work. Record unrelated documentation drift without repeating green tests. Resolve conflicts with the developer and tester, then wait for green CI. Fix failures on the same branch.
    4. Merge it yourself, without asking the user, once you approved it (step 6), the branch is up
       to date and CI is green. Run `gh pr merge <number> --squash`. One exception: use `--merge`
       when another unmerged branch already contains this branch's commits, because a squash would
@@ -140,13 +133,9 @@ The tiny path has no tester, no bar loop and needs no issue:
    7. If the user wants to try a change in Chrome before merging, point them at the branch's own
       `chrome-extension` folder (Load unpacked).
 
-   Push straight to main only when the user explicitly asks for it in this conversation (for
-   example a one-line docs fix). Then check that the push fast-forwards origin/main, and after
-   it check that the CI run passed.
 9. **Report** to the user in plain words: what changed, what was tested, what was not. For work
    with a bar, include the gap the tester found and what the re-check showed. If ours won, add the
-   tester's biggest remaining weakness. File an issue for every real fault that is left,
-   including ones a developer or tester reported outside their task, and link it. Also report
+   tester's biggest remaining weakness. Use the shared follow-up rule for independent defects. Also report
    the decision you made after the re-check and why, any recommended option you took without an
    answer, and any `needs-decision` question still open.
 
@@ -156,12 +145,8 @@ The two labels are `in-progress` and `needs-decision`; both already exist in the
 Command Center's side (skipping `in-progress` issues, starting work from the prompt, showing the
 polls) is a separate Project Command Center feature.
 
-1. **New work.** When new work turns up, give the user the paste-ready prompt in the chat, and at
-   the same moment file the GitHub issue: one issue per feature, labelled `enhancement` or `bug`,
-   plus `group: <area>` for the part of the pack it touches. The issue body holds the same prompt
-   under a heading `## Paste-ready prompt`. The pull request closes the issue.
-2. **The user is there.** They paste the prompt into a new chat. That session marks the issue
-   taken first (step 1), which stops the Command Center from starting it a second time.
+1. **New work.** Keep related work in this session. For an independent outcome use the shared workflow and the existing issue when available. Label it with enhancement or bug and a group. Include the brief under the heading `## Paste-ready prompt`.
+2. **The user is there.** Use a short checkpoint for related work. For an independent session check capacity first and mark the issue taken before starting.
 3. **The user is not there.** The issue waits in the Project Command Center queue. Auto-start, or
    the user's "Start later", runs it from the issue's `## Paste-ready prompt`.
 4. **Decisions.** Ask the user in the chat. If you have to end your turn to wait for the answer,
