@@ -24,7 +24,11 @@ Account records"). Links `shared/pack.css` and adds `flow-usage.css`.
   (`relationshipName` -> `referenceTo`; `Parent:Account` pins a polymorphic type). A step that cannot be followed, a
   polymorphic one that includes the target, or a head that is not known (an untyped SObject variable, `$Record` in a flow
   with no start object) is **possible**, never silently dropped; heads that are plainly not records (`$Flow`, `$Label`,
-  strings, formulas, screen fields) are skipped. Actions: `sets` = `inputAssignments[].field` of create/update,
+  strings, formulas, plain screen fields) are skipped. Screen components (`fieldType` `ComponentInstance` or an
+  `extensionName`, also inside sections), actions and subflows hand out values that can be records, so a reference of 3 or
+  more parts through one (`Sub1.outAccount.Industry`) is **possible**; 2 parts (`Sub1.Industry`) name an output and are
+  skipped. The one typed case is `flowruntime:datatable`: after `firstSelectedRow` or `selectedRows` the path starts at its
+  `dataTypeMappings` object `T` and is followed like any other. Actions: `sets` = `inputAssignments[].field` of create/update,
   `assignToReference`, transform `outputFieldApiName`; `checks` = filters, a condition's `leftValueReference`, the start
   `filterFormula`; everything else `uses`. A Create or Update step that saves a whole record variable of the target object (no field assignments) is a **possible**
   hit with `detail` ("saves a whole Account record, so it may set this field"); `wholeRecord` still lists them. A loop over a

@@ -253,7 +253,9 @@ Finds the flows that use an object, a field, a piece of text or a record ID, and
   items (also loops over a related list such as `$Record.Contacts`, typed from the object's describe) and relationship
   paths such as `$Record.Account.Owner.Email`.
 - **Possible matches** lists steps where a field of that name appears but the flow does not say which object it belongs to
-  (for example a record variable with no type, or a relationship that can point at several objects), and steps that save a
+  (for example a record variable with no type, a relationship that can point at several objects, or a record that comes out
+  of a screen component, an action or a subflow; a direct reference to the rows selected in a standard Data Table is the
+  exception, because the table says its object, but a loop over those rows is still only possible), and steps that save a
   whole record from a variable ("saves a whole Account record, so it may set this field"). **Could not look inside**
   lists the flows whose contents Salesforce did not return, mainly flows from installed packages, so nothing is skipped
   silently; flows with a version Id have an "Open in Flow Builder" link. Raw error text is folded under "Technical details" and "Notes".

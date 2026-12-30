@@ -231,6 +231,99 @@ export async function run(test) {
     assert.equal(screenFlow.possible.length, 1);
   });
 
+  // ---------- records that come out of a screen component, an action or a subflow (issue #366) ----------
+
+  const refs = (list) => list.flatMap((h) => h.refs).sort();
+  const component = (name, extra = {}) => ({ name, fieldType: "ComponentInstance", extensionName: "c:recordPicker", storeOutputAutomatically: true, ...extra });
+  const dataTable = (object, name = "DataTable1") => component(name, { extensionName: "flowruntime:datatable", dataTypeMappings: [{ typeName: "T", typeValue: object }] });
+  const screen = (...fields) => ({ name: "S", label: "S", fields });
+  const shows = (...r) => [{ name: "t", text: r.map((x) => `{!${x}}`).join(" ") }];
+
+  await test("flow scan: a field behind a screen component output is possible, also from a component inside a section", async () => {
+    const meta = {
+      screens: [screen({ name: "Sec", fieldType: "RegionContainer", fields: [{ name: "Col", fieldType: "Region", fields: [component("Nested")] }] },
+        component("Picker"), { name: "NoType", fieldType: "ComponentInstance" }, { name: "Choice", fieldType: "ComponentChoice", extensionName: "c:tiles" })],
+      textTemplates: shows("Nested.record.Status__c", "Picker.record.Status__c", "NoType.record.Status__c", "Choice.record.Status__c"),
+      assignments: [{ name: "A", label: "A", assignmentItems: [{ assignToReference: "v", operator: "Assign", value: { elementReference: "Picker.record.Status__c" } }] }],
+      decisions: [decision("D", [cond("Picker.record.Status__c", "x")])],
+    };
+    const r = await scan(meta, T("Status__c"));
+    assert.equal(r.hits.length, 0);
+    assert.deepEqual(where(r.possible).sort(), ["Assignment|A|uses|Status__c", "Decision|D|checks|Status__c", "Text template|t|uses|Status__c"]);
+    assert.deepEqual(refs(r.possible.filter((h) => h.element === "t")),
+      ["Choice.record.Status__c", "Nested.record.Status__c", "NoType.record.Status__c", "Picker.record.Status__c"]);
+  });
+
+  await test("flow scan: a field behind an action output is possible", async () => {
+    const meta = {
+      actionCalls: [{ name: "Apex_Action", label: "Apex", actionType: "apex", storeOutputAutomatically: true }],
+      textTemplates: shows("Apex_Action.outputRecord.Status__c"),
+      recordCreates: [{ name: "C", label: "C", object: "Case", inputAssignments: [flt("Subject", "Apex_Action.outputRecords[0].Status__c")] }],
+    };
+    const r = await scan(meta, T("Status__c"));
+    assert.equal(r.hits.length, 0);
+    assert.deepEqual(where(r.possible).sort(), ["Create Records|C|uses|Status__c", "Text template|t|uses|Status__c"]);
+  });
+
+  await test("flow scan: a field behind a subflow output is possible", async () => {
+    const meta = {
+      subflows: [{ name: "Sub1", label: "Sub1", flowName: "Other", storeOutputAutomatically: true }],
+      textTemplates: shows("Sub1.outAccount.Status__c"),
+      decisions: [decision("D", [cond("Sub1.outAccount.Parent.Status__c", "x")])],
+    };
+    const r = await scan(meta, T("Status__c"));
+    assert.equal(r.hits.length, 0);
+    assert.deepEqual(where(r.possible).sort(), ["Decision|D|checks|Status__c", "Text template|t|uses|Status__c"]);
+    assert.equal((await scan(meta, T("Other__c"))).possible.length, 0);
+  });
+
+  await test("flow scan: a data table's selected rows are of its object, also through relationships", async () => {
+    const meta = {
+      screens: [screen({ name: "Sec", fieldType: "RegionContainer", fields: [dataTable("Account")] }),
+        { name: "S2", label: "S2", fields: [{ name: "Show", fieldType: "DisplayText", fieldText: "{!DataTable1.firstSelectedRow.Status__c} {!DataTable1.firstSelectedRow.Owner.Status__c}" }] }],
+      textTemplates: shows("DataTable1.selectedRows[0].Parent.Status__c"),
+      decisions: [decision("D", [cond("datatable1.FirstSelectedRow.status__c", "x")])],
+    };
+    const account = await scan(meta, T("Status__c"));
+    assert.deepEqual(where(account.hits).sort(), ["Decision|D|checks|status__c", "Screen|S2|uses|Status__c", "Text template|t|uses|Status__c"]);
+    assert.ok(account.hits.every((h) => h.confidence === "sure"));
+    assert.equal(account.possible.length, 0);
+    const user = await scan(meta, T("Status__c", "User")); // through Owner
+    assert.deepEqual(refs(user.hits), ["DataTable1.firstSelectedRow.Owner.Status__c"]);
+    assert.equal(user.possible.length, 0);
+  });
+
+  await test("flow scan: a data table of another object is not listed, unless a step cannot be followed", async () => {
+    const meta = { screens: [screen(dataTable("Contact"))], textTemplates: shows("DataTable1.firstSelectedRow.Status__c", "DataTable1.selectedRows.Status__c") };
+    const other = await scan(meta, T("Status__c"));
+    assert.equal(other.hits.length + other.possible.length, 0);
+    assert.equal((await scan(meta, T("Status__c", "Contact"))).hits.length, 1);
+    const unknownStep = await scan({ ...meta, textTemplates: shows("DataTable1.firstSelectedRow.Mystery__r.Status__c") }, T("Status__c"));
+    assert.equal(unknownStep.hits.length, 0);
+    assert.equal(unknownStep.possible.length, 1);
+  });
+
+  await test("flow scan: any other data table output, or a data table with no object, is possible", async () => {
+    const meta = {
+      screens: [screen(dataTable("Contact"), component("Untyped", { extensionName: "flowruntime:datatable", dataTypeMappings: null }))],
+      textTemplates: shows("DataTable1.someOtherOutput.Status__c", "Untyped.firstSelectedRow.Status__c"),
+    };
+    const r = await scan(meta, T("Status__c"));
+    assert.equal(r.hits.length, 0);
+    assert.deepEqual(refs(r.possible), ["DataTable1.someOtherOutput.Status__c", "Untyped.firstSelectedRow.Status__c"]);
+  });
+
+  await test("flow scan: a two-part output name, and a plain screen input, are still not listed", async () => {
+    const meta = {
+      screens: [screen(component("Picker"), dataTable("Account"), { name: "Input1", fieldType: "InputField" })],
+      actionCalls: [{ name: "Apex_Action", label: "Apex", actionType: "apex" }],
+      subflows: [{ name: "Sub1", label: "Sub1", flowName: "Other" }],
+      textTemplates: shows("Picker.Status__c", "DataTable1.Status__c", "Apex_Action.Status__c", "Sub1.Status__c", "Input1.value.Status__c"),
+    };
+    const r = await scan(meta, T("Status__c"));
+    assert.equal(r.hits.length + r.possible.length, 0);
+  });
+
   await test("flow scan: $Setup, $User and bracketed list references", async () => {
     const meta = {
       start: { object: "Account", filterFormula: "{!$Setup.Bypass__c.Flag__c}" },
