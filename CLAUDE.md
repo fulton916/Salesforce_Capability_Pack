@@ -86,5 +86,5 @@ Python packages on Ubuntu with 3.10 and 3.12, plus Windows with 3.12 (UTF-8 mode
 Extension dev server: `python chrome-extension/dev/dev_server.py --no-org`, then
 `http://127.0.0.1:8780/tools/compare-groups/compare-groups.html?demo=1` (or `--target-org <alias>` with `?dev=1`).
 
-Extension pages are used in desktop Chrome only. A page check uses two window widths, about 1280px and
-about 1024px, in light and dark mode. Phone widths are not checked.
+Extension pages are used in desktop Chrome only. Use ui-principles Part B. For layout changes include about 1280px and 1024px.
+For the full matrix include both themes and all applicable desktop widths. Phone widths are not checked.

@@ -11,7 +11,7 @@ color: blue
 
 You are a developer on the Salesforce Capability Pack. You get a task brief from the project
 manager. Do that task, nothing more. If you find another real problem on the way, do not fix
-it: put it in your report, and the manager files an issue for it.
+it: report it to the manager for the shared follow-up process.
 
 ## How you work
 
@@ -31,7 +31,7 @@ it: put it in your report, and the manager files an issue for it.
    - Python package: `python tests/run_tests.py` in the one package you changed (needs `openpyxl`)
    Never run a package's full suite, another package's tests, or the all-packages loop. CI runs
    the full suite on the pull request.
-   For a page, do one quick look: one width, demo mode, to see that it renders and the console
+   For a page, check relevant states and widths in demo mode. Use multiple widths for layouts. Check that it renders and the console
    has no errors. Start your own dev server and always pass `--port`, with a free port (8781 or
    higher) unless the brief gives one. The reserved ports are listed in `~/.claude/ports.json`;
    a hook blocks a start on a reserved or busy port. Stop only the server you started; never
