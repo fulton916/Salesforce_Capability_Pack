@@ -458,6 +458,15 @@ export async function run(test) {
     assert.match(failed.error, /no flow access/);
   });
 
+  await test("flows reader: a step that only reads the owner through its relationship ($Record.Owner.Name) does not set the owner", async () => {
+    const start = { object: "Case", triggerType: "RecordAfterSave", recordTriggerType: "Update" };
+    const reads = { processType: "AutoLaunchedFlow", start, textTemplates: [{ name: "Hello", text: "Hi {!$Record.Owner.Name}" }], assignments: [{ name: "Odd", label: "Odd", assignmentItems: [{ assignToReference: "$Record.Owner.Name", operator: "Assign", value: { stringValue: "x" } }] }] };
+    const { api } = fakeOrg({ flowDefs: [FLOW_DEF("A01"), FLOW_DEF("B02")], flowMeta: { "301000000A01AAA": reads, "301000000B02AAA": META_SETS_OWNER } });
+    const f = await readFlowsSettingOwner(api, { cache: new Map() }, []);
+    assert.equal(f.scanned, 2);
+    assert.deepEqual(f.items.map((i) => [i.apiName, i.possible.length]), [["Flow_B02", 0]]);
+  });
+
   await test("flows reader: a very long flow list is capped and says so", async () => {
     const defs = Array.from({ length: MAX_FLOWS + 5 }, (_, i) => FLOW_DEF(String(i).padStart(3, "0")));
     const meta = Object.fromEntries(defs.map((d) => [d.ActiveVersionId, META_NO_OWNER]));

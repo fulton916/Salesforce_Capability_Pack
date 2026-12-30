@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Sean R Fulton. All rights reserved. No permission is granted to use, copy, modify,
 // or distribute this software without written permission.
 
-// The place reader "listViews" for a STANDARD field (issue #284; read method approved in #275): every list view the user
+// The place reader "listViews" for any field, standard or custom (issues #284, #367; read method approved in #275): every list view the user
 // can see, one describe each, for its columns, its filters and its sort fields.
 //
 // Reads (GET and SOQL only, through the `api` the page passes in; every row, no LIMIT, no cap, no sample):
@@ -20,7 +20,8 @@
 // Salesforce adds that one to the sort of every list view (seen live in 3 developer orgs). A path is resolved from the view's object: a plain name is a field
 // of that object; `Rel.Field` follows the relationship through the object's describe (the field whose `relationshipName` is
 // Rel, its `referenceTo`). One referenceTo equal to the target's object: "uses"; a polymorphic relationship with the target's
-// object among several: "may". A path whose relationship cannot be followed (no describe, or no such relationship) is not a
+// object among several: "may". A lookup is also used by a path that goes through its relationship name (issue #367): Account.Name
+// on an Opportunity view uses AccountId, Partner__r.Name uses Partner__c. A path whose relationship cannot be followed (no describe, or no such relationship) is not a
 // match; how many there were is said in a note.
 //
 // Stop: `stopped()` is checked before each describe; once it is true no new describe starts, and every view not read is
@@ -29,7 +30,8 @@
 // In ?demo=1 `api` is null and the synthetic data under "readers.listViews" in samples/flow_usage.json goes through the SAME
 // matching (describes from "readers.describes").
 
-import { reasonOf, rawOf, errorResult, appliesToStandardField, unreadName, describeSource } from "./flow-usage-formula-read.js";
+import { reasonOf, rawOf, errorResult, appliesToField, unreadName, describeSource } from "./flow-usage-formula-read.js";
+import { mayBeLookup, relationshipOf } from "./flow-usage-formula-match.js";
 import { poolUntil, andList } from "./flow-usage-reports-read.js";
 
 const lc = (s) => String(s ?? "").trim().toLowerCase();
@@ -59,10 +61,19 @@ export function listViewPaths(desc) {
 export function resolvePath(path, object, target, describeOf) {
   const parts = String(path ?? "").split(".").map((p) => p.trim()).filter(Boolean);
   if (!parts.length) return null;
-  const field = parts[parts.length - 1];
-  if (lc(field) !== lc(target.field)) return null; // the last part is the field: no match whatever the path
+  const named = lc(parts[parts.length - 1]) === lc(target.field) ? resolveSteps(parts.slice(0, -1), object, target, describeOf) : null;
+  if (named?.how === "uses") return named;
+  // through the target, when it is a lookup: a part before the last one is its relationship name
+  const rel = parts.length > 1 && mayBeLookup(target.field) ? lc(relationshipOf(describeOf(target.object), target.field)) : "";
+  const through = rel ? parts.slice(0, -1).flatMap((p, i) => (lc(p) === rel ? [resolveSteps(parts.slice(0, i), object, target, describeOf)] : [])).filter(Boolean) : [];
+  const all = [named, ...through].filter(Boolean);
+  return all.find((r) => r.how === "uses") || all.find((r) => r.how) || all[0] || null;
+}
+
+/** Follow relationship names from `object`: does the last one end on the target's object? Same answers as resolvePath. */
+function resolveSteps(parts, object, target, describeOf) {
   let objs = [object];
-  for (let i = 0; i < parts.length - 1; i++) {
+  for (let i = 0; i < parts.length; i++) {
     if (objs.length !== 1) return { unresolved: true }; // a polymorphic hop in the middle cannot be followed
     const d = describeOf(objs[0]);
     if (!d || !Array.isArray(d.fields)) return { unresolved: true };
@@ -75,9 +86,11 @@ export function resolvePath(path, object, target, describeOf) {
   return { how: objs.length === 1 ? "uses" : "may" };
 }
 
-/** The objects whose describes a list view's paths need, given the describes already known (`describeOf`). */
-export function neededObjects(paths, object, describeOf) {
+/** The objects whose describes a list view's paths need, given the describes already known (`describeOf`). For a target that can be
+ *  a lookup that is also the target's own object (its relationship name). */
+export function neededObjects(paths, object, describeOf, target = null) {
   const need = new Set();
+  if (target && mayBeLookup(target.field) && describeOf(target.object) === undefined && paths.some(({ path }) => String(path).includes("."))) need.add(target.object);
   for (const { path } of paths) {
     const parts = String(path).split(".");
     if (parts.length < 2) continue;
@@ -192,7 +205,7 @@ export async function readListViews(api, target, { describe, progress = () => {}
         else {
           const paths = listViewPaths(d);
           for (let round = 0; round < 6; round++) {
-            const need = neededObjects(paths, object, describeOf);
+            const need = neededObjects(paths, object, describeOf, target);
             if (!need.length) break;
             await fill(need);
           }
@@ -218,7 +231,7 @@ export async function readListViews(api, target, { describe, progress = () => {}
     if (!r) continue;
     if (r.unread) { unread.push(r.unread); if (r.raw) raws.push(`${viewLabel(rows[i])}: ${r.raw}`); continue; }
     if (r.match.unresolved) { unresolved += r.match.unresolved; unresolvedViews++; }
-    if (r.match.how) found.push({ name: viewLabel(rows[i]), objectLabel: describeOf(r.object)?.label || r.object, kind: "List view", how: r.match.how, why: r.match.why });
+    if (r.match.how) found.push({ id: rows[i].Id, name: viewLabel(rows[i]), objectLabel: describeOf(r.object)?.label || r.object, kind: "List view", how: r.match.how, why: r.match.why });
   }
   for (const i of left) {
     const object = String(rows[i].SobjectType ?? "").trim();
@@ -238,6 +251,6 @@ export async function readListViews(api, target, { describe, progress = () => {}
 
 export const listViewsReader = {
   place: "listViews",
-  applies: appliesToStandardField,
+  applies: appliesToField,
   read: (api, target, ctx) => readListViews(api, target, ctx),
 };

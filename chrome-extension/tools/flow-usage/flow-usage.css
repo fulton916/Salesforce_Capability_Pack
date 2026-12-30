@@ -15,8 +15,9 @@
 .psg-list .api { display: block; font: 12px var(--mono); color: var(--muted); }
 .psg-list li.text .nm { color: var(--accent); }
 
-.summary { font-size: 17px; font-weight: 600; margin: 0 0 4px; }
-.searched { margin: 0 0 12px; color: var(--muted); font-size: 14px; }
+.summary { font-size: 17px; font-weight: 600; margin: 0 0 4px; overflow-wrap: anywhere; }
+.searched { margin: 0 0 12px; color: var(--muted); font-size: 14px; overflow-wrap: anywhere; }
+#findList li.text { overflow-wrap: anywhere; } /* a long unbroken search text wraps, it does not widen the page */
 .toolbar { margin: 12px 0; display: flex; justify-content: flex-end; }
 
 .flows { list-style: none; margin: 12px 0 0; padding: 0; }

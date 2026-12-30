@@ -1,7 +1,8 @@
 // Copyright (c) 2026 Sean R Fulton. All rights reserved. No permission is granted to use, copy, modify,
 // or distribute this software without written permission.
 
-// The coverage list of the "Where is it used?" page: for one field, one line per place that could use it, each saying
+// The coverage list of the "Where is it used?" page: for one field, one line per place that could use it (for a text or record Id
+// search only the two places such a search looks in, flows and Apex), each saying
 // "Checked: N found", "Checked: none found", "Checked X of Y ..." (read in part) or "Not checked: <reason>". Pure: no
 // browser, no network. The page feeds in the flow results, what Salesforce's dependency list returned and what the place
 // readers returned (see flow-usage-readers.js); this file turns them into lines, a summary, ticket text and CSV rows.
@@ -29,8 +30,10 @@ export const REASONS = {
   objectNotAvailable: { short: "object not available to your user", text: "The object is not available to your user (a feature that is off or not licensed), so it could not be checked." },
 };
 export const REASON_KEYS = Object.keys(REASONS);
-export const HOWS = ["uses", "mentions", "may"];
-export const HOW_WORDS = { uses: "uses it", mentions: "mentions it (text match)", may: "may use it" };
+export const HOWS = ["uses", "mentions", "may", "contains"];
+export const HOW_WORDS = { uses: "uses it", mentions: "mentions it (text match)", may: "may use it", contains: "contains the text" };
+/** The words behind a found item's name: nothing for a plain find (a sure use, or the text of a text search). */
+export const howNote = (it) => (it.how && it.how !== "uses" && it.how !== "contains" ? HOW_WORDS[it.how] : "");
 
 /** Every place a field can be used, in the order the page lists them.
  *  `types`: Salesforce dependency-list component types that belong to the place.
@@ -60,6 +63,8 @@ export const PLACES = [
   { id: "recordTypeValues", label: "Record type picklist values", types: ["RecordType"], dep: false, needsNewRead: true },
   { id: "reportTypes", label: "Report types", types: ["ReportType"], dep: false, needsNewRead: true },
 ];
+/** The places a text or record Id search looks in. */
+export const TEXT_PLACES = PLACES.filter((p) => p.id === "flows" || p.id === "apex");
 export const OTHER_ID = "other";
 export const OTHER_LABEL = "Other places Salesforce lists";
 const PLACE_OF_TYPE = new Map(PLACES.flatMap((p) => p.types.map((t) => [t, p.id])));
@@ -85,6 +90,7 @@ export function normalizeReaderResult(r) {
     if (r.state !== "checked") return bad(`unknown state ${JSON.stringify(String(r.state))}`);
     if (!Array.isArray(r.found)) return bad("found is not a list");
     const found = r.found.filter((x) => x && String(x.name ?? "").trim()).map((x) => ({
+      ...(x.id ? { id: String(x.id) } : {}), // only for joining with the dependency list, never shown
       name: String(x.name), objectLabel: x.objectLabel ? String(x.objectLabel) : "", kind: x.kind ? String(x.kind) : "",
       how: HOWS.includes(x.how) ? x.how : "uses", why: x.why ? String(x.why) : "", versions: 1,
     }));
@@ -139,6 +145,62 @@ export function fieldEmptyText(counts) {
     : "No flow uses this field. The other places are listed under “Where this page looked”.";
 }
 
+// ---------- the headline of a text search ----------
+
+/** An unread item that stands for a whole Apex list (failed, or not asked for), not for one class or trigger. */
+const APEX_LIST_ITEM = /^Apex (classes|triggers)( \(|$)/;
+
+/** The headline of a text or record Id search: flows and Apex together, so it never says "not found" about one while the other
+ *  has it. `flows` as for coverageModel; `apex`: the Apex line of the coverage model, or null while Apex is still being read. */
+export function textHeadline({ flows, apex = null, activeOnly = true }) {
+  const failed = !flows || !!flows.failed;
+  const c = (!failed && flows.counts) || { total: 0, read: 0, unread: 0 };
+  const scope = (k) => plural(k, activeOnly ? "active flow" : "flow", activeOnly ? "active flows" : "flows");
+  const apexCount = (k) => plural(k, "Apex class or trigger", "Apex classes and triggers");
+  const flowHits = failed ? 0 : flows.results.flowsSure;
+  const apexRead = apex && apex.state !== "notChecked" ? apex.read : null;
+  const apexHits = apex && apex.state !== "notChecked" ? apex.found : 0;
+  const flowsSearched = !failed && c.read > 0;
+  const apexSearched = !!apex && apex.state !== "notChecked" && apexRead !== 0;
+
+  const noFlow = `No flow that could be read contains it (${c.unread ? `${n(c.read)} of ${scope(c.total)} ${c.total === 1 ? "was" : "were"} read` : `${scope(c.read)} read`}).`;
+  let flowGap = "";
+  if (failed) flowGap = "The flows could not be read.";
+  else if (!c.total) flowGap = `There are no ${activeOnly ? "active flows" : "flows"} to look in.`;
+  else if (!c.read) flowGap = c.total === 1 ? `The one ${activeOnly ? "active flow" : "flow"} could not be read.` : `None of the ${scope(c.total)} could be read.`;
+  else if (c.unread) flowGap = `${plural(c.unread, "flow", "flows")} could not be read.`;
+
+  let apexGap = "";
+  if (!apex) apexGap = "Apex classes and triggers are still being read.";
+  else if (apex.state === "notChecked") apexGap = apex.reason === "stopped" ? "Apex was not read, because you pressed Stop." : "Apex could not be read.";
+  else if (apex.state === "partial") {
+    if (apex.unread.some((u) => u.reason === "stopped")) apexGap = "Apex was read only in part, because you pressed Stop.";
+    else if (apex.unread.some((u) => APEX_LIST_ITEM.test(u.name))) apexGap = "Part of Apex could not be read.";
+    else apexGap = `${apexCount(apex.unreadCount)} could not be read.`;
+  } else if (apexRead === 0) apexGap = "There are no Apex classes or triggers to look in.";
+
+  const out = [];
+  if (flowHits || apexHits) {
+    const where = [flowHits ? plural(flowHits, "flow", "flows") : "", apexHits ? apexCount(apexHits) : ""].filter(Boolean);
+    out.push(`Found in ${where.join(" and in ")}.`);
+    if (!flowHits && flowsSearched) out.push(noFlow);
+    else out.push(flowGap);
+    if (!apexHits && apexSearched) out.push(`No Apex class or trigger that could be read contains it${apexRead == null ? "" : ` (${n(apexRead)} read)`}.`);
+    out.push(apexGap);
+  } else if (!apex) {
+    out.push(flowsSearched ? noFlow : flowGap, apexGap);
+  } else {
+    if (failed) out.push("The flows could not be read, so this page cannot say whether any flow contains that text.");
+    const searched = [flowsSearched ? scope(c.read) : "", apexSearched ? (apexRead == null ? "Apex classes and triggers" : apexCount(apexRead)) : ""].filter(Boolean);
+    if (searched.length) out.push(`Not found in the ${searched.join(" and ")} that could be read.`);
+    if (!failed) out.push(flowGap);
+    out.push(apexGap);
+  }
+  const may = failed ? 0 : flows.results.flowsPossible;
+  if (may) out.push(`${n(may)} more ${may === 1 ? "flow" : "flows"} may contain it (see Possible matches).`);
+  return out.filter(Boolean).join(" ");
+}
+
 // ---------- building the lines ----------
 
 const emptyLine = (p) => ({
@@ -147,16 +209,24 @@ const emptyLine = (p) => ({
 });
 
 const itemKey = (it) => lc(it.name);
-const sameItem = (a, b) => itemKey(a) === itemKey(b) && (!a.kind || !b.kind || lc(a.kind) === lc(b.kind));
+const id15 = (s) => String(s).slice(0, 15);
+/** One and the same component? By Id when both sides have one (their names can differ, and two components can share a name), else by
+ *  name and kind. */
+const sameItem = (a, b) => (a.id && b.id ? id15(a.id) === id15(b.id) : itemKey(a) === itemKey(b) && (!a.kind || !b.kind || lc(a.kind) === lc(b.kind)));
 
-/** Add `list` to `into`, once per kind + name. */
+/** Add `list` to `into`, each component once. The one already there stays (the dependency list's "uses" wins); it only takes the
+ *  object when it has none. */
 function mergeItems(into, list) {
-  for (const it of list) if (!into.some((x) => sameItem(x, it))) into.push(it);
+  for (const it of list) {
+    const there = into.find((x) => sameItem(x, it));
+    if (!there) into.push(it);
+    else if (!there.objectLabel && it.objectLabel) there.objectLabel = it.objectLabel;
+  }
   return into;
 }
 
 function depItems(items, objectOf) {
-  return groupItems(items, objectOf).flatMap((g) => g.items.map((i) => ({ name: i.shown, objectLabel: i.objectLabel, kind: g.label, how: "uses", why: "", versions: i.versions || 1 })));
+  return groupItems(items, objectOf).flatMap((g) => g.items.map((i) => ({ ...(i.id ? { id: i.id } : {}), name: i.shown, objectLabel: i.objectLabel, kind: g.label, how: "uses", why: "", versions: i.versions || 1 })));
 }
 
 /** The reasons of the unread part, in words: "2 no permission, 1 failed". */
@@ -192,8 +262,8 @@ export function statusText(line) {
   return line.found || line.extra.length || line.may ? `${all}: ${n(line.found)} found${may}${line.extra.length ? `, ${n(line.extra.length)} more named only by Salesforce's list` : ""}` : `${all}: none found`;
 }
 
-/** The flows line. */
-function flowsLine(p, flows, depState) {
+/** The flows line. `isText`: a text search, so the flows contain the text instead of using a field. */
+function flowsLine(p, flows, depState, isText) {
   const line = emptyLine(p);
   line.listedAbove = true;
   if (!flows || flows.failed) {
@@ -203,13 +273,13 @@ function flowsLine(p, flows, depState) {
   } else {
     const lists = flowLists(flows.results);
     line.state = "checked";
-    line.items = lists.sure.map((name) => ({ name, objectLabel: "", kind: "Flow", how: "uses", why: "", versions: 1 }));
+    line.items = lists.sure.map((name) => ({ name, objectLabel: "", kind: "Flow", how: isText ? "contains" : "uses", why: "", versions: 1 }));
     line.may = lists.possible.length;
     line.mayNames = lists.possible;
     line.read = flows.counts.read;
     line.of = flows.counts.total;
     line.unreadWords = ""; // the count says it; the page adds a pointer to its "Could not look inside" list
-    line.notes.push(flows.counts.unread ? "Flows that could not be read were not searched, so they may use the field." : "");
+    line.notes.push(flows.counts.unread ? `Flows that could not be read were not searched, so they may ${isText ? "contain the text" : "use the field"}.` : "");
     line.notes = line.notes.filter(Boolean);
   }
   if (depState) {
@@ -287,7 +357,7 @@ function depLine(p, d, target, flowsFailed) {
   return line;
 }
 
-/** Fold one reader result into a line. A checked result overrides "not built"; it is merged with the dependency list by kind + name. */
+/** Fold one reader result into a line. A checked result overrides "not built"; it is merged with the dependency list (see mergeItems). */
 function applyReader(line, r, p) {
   if (r.state === "notChecked") {
     if (line.depPartial) {
@@ -314,14 +384,15 @@ function applyReader(line, r, p) {
   if (r.raw) line.raw = [line.raw, r.raw].filter(Boolean).join("\n");
 }
 
-/** The coverage of one field.
+/** The coverage of one field, or of a text or record Id search (`target.kind` "text": only TEXT_PLACES, and no dependency list).
  *  `flows`: {failed: false, results (buildResults), counts (flowCounts)} or {failed: true, raw}
- *  `dep`: what readPlaces returned (status ok | standard | unsupported | notfound | failed)
+ *  `dep`: what readPlaces returned (status ok | standard | unsupported | notfound | failed); null for a text search
  *  `readers`: [{place, result}] what the place readers returned (see flow-usage-readers.js)
  *  Returns {lines, other, summary, summaryTone, checkedCount, partialCount, notCheckedCount, foundPlaces, total, allChecked, usedAnywhere, canDownload, notes}. */
 export function coverageModel({ target, flows, dep, readers = [] }) {
-  const d = readDependency(dep, flows, target.field);
-  const lines = PLACES.map((p) => (p.id === "flows" ? flowsLine(p, flows, d.status === "ok" ? d : null) : depLine(p, d, target, !flows || !!flows.failed)));
+  const isText = target.kind === "text";
+  const d = readDependency(isText ? { status: "none" } : dep, flows, target.field);
+  const lines = (isText ? TEXT_PLACES : PLACES).map((p) => (p.id === "flows" ? flowsLine(p, flows, d.status === "ok" ? d : null, isText) : depLine(p, d, target, !flows || !!flows.failed)));
   const byId = new Map(lines.map((l) => [l.id, l]));
   const notes = [];
   for (const { place, result } of readers) {
@@ -350,7 +421,7 @@ export function coverageModel({ target, flows, dep, readers = [] }) {
   const foundPlaces = lines.filter((l) => l.state !== "notChecked" && (l.found || l.may || l.extra.length)).length; // among the 22 places only
   const foundOther = !!other && other.found > 0;
   const allChecked = notChecked === 0 && partial === 0;
-  const m = { lines, other, notes, total, checkedFull: checked, partialCount: partial, notCheckedCount: notChecked, foundPlaces, foundOther, allChecked, usedAnywhere: foundPlaces > 0 || foundOther };
+  const m = { isText, lines, other, notes, total, checkedFull: checked, partialCount: partial, notCheckedCount: notChecked, foundPlaces, foundOther, allChecked, usedAnywhere: foundPlaces > 0 || foundOther };
   m.checkedCount = checked + partial;
   m.canDownload = m.usedAnywhere;
   m.summary = coverageSummary(m);
@@ -359,6 +430,7 @@ export function coverageModel({ target, flows, dep, readers = [] }) {
 
 /** The top line of the list. Says "not used anywhere this page looks" only when every place was checked in full and none found it. */
 export function coverageSummary(m) {
+  if (m.isText) return textSummary(m);
   if (m.allChecked && !m.usedAnywhere) return `Not used anywhere this page looks: all ${n(m.total)} places were checked in full and none uses it.`;
   const parts = [`Checked ${n(m.checkedCount)} of ${n(m.total)} places${m.partialCount ? ` (${n(m.partialCount)} only in part)` : ""}: ${m.foundPlaces ? `found in ${n(m.foundPlaces)}${m.foundOther ? " and in other places Salesforce lists" : ""}` : m.foundOther ? "nothing found in these places, but Salesforce's list names other places" : "nothing found"}.`];
   if (m.notCheckedCount) parts.push(`Not checked: ${n(m.notCheckedCount)} (see why below).`);
@@ -366,9 +438,22 @@ export function coverageSummary(m) {
   return parts.join(" ");
 }
 
+/** The top line of a text search: where it looked, what it found there, and never a claim about any other place. */
+function textSummary(m) {
+  const names = (list) => list.map((l) => l.label).join("; ");
+  const hit = m.lines.filter((l) => l.state !== "notChecked" && l.found);
+  const parts = ["A text search looks only in flows and in Apex classes and triggers.", hit.length ? `Found in: ${hit.map((l) => `${l.label} (${n(l.found)})`).join("; ")}.` : "Nothing found."];
+  const partial = m.lines.filter((l) => l.state === "partial");
+  const not = m.lines.filter((l) => l.state === "notChecked");
+  if (partial.length) parts.push(`Checked only in part: ${names(partial)}.`);
+  if (not.length) parts.push(`Not checked: ${names(not)} (see why below).`);
+  if (!hit.length) parts.push("The text may still be in a place this search does not look in.");
+  return parts.join(" ");
+}
+
 // ---------- ticket text and CSV ----------
 
-const itemText = (it) => `${it.name}${it.objectLabel ? ` (on ${it.objectLabel})` : ""}${versionsNote(it)}${it.how && it.how !== "uses" ? ` - ${HOW_WORDS[it.how]}` : ""}${it.why ? `: ${it.why}` : ""}`;
+const itemText = (it) => `${it.name}${it.objectLabel ? ` (on ${it.objectLabel})` : ""}${versionsNote(it)}${howNote(it) ? ` - ${howNote(it)}` : ""}${it.why ? `: ${it.why}` : ""}`;
 
 /** One line's text for a ticket or the CSV note. */
 export function lineText(line) {

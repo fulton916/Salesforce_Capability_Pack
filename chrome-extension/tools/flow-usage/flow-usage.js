@@ -6,11 +6,11 @@ import { MemoryApi, readLimits, limitsOf, isLimitError, isLow, costLine, lowCall
 import { readOrg } from "../../shared/sfread.js";
 import { searchWords, matchesWords } from "../../shared/pick.js";
 import { readFlowList, pickableObjects, versionsToRead, readFlowVersion, readVersions, whyUnreadable, resolveContext } from "./flow-usage-read.js";
-import { scanFlow, startInfo, stepName, buildResults, summaryLine, possibleTitle, plainFlowType, versionWords, nameWithApi, uniqueSteps, looksLikeId, csvFileName, localStamp, startSearchNotes } from "./flow-usage-scan.js";
+import { scanFlow, startInfo, stepName, buildResults, possibleTitle, plainFlowType, versionWords, nameWithApi, uniqueSteps, looksLikeId, csvFileName, localStamp, startSearchNotes } from "./flow-usage-scan.js";
 import { buildObjectView, RUN_ORDER_RULE, noOrderBlockText, metaWords, objectSummary, objectCsvRows, objectCsvFileName } from "./flow-usage-object.js";
 import { readPlaces, unreadResult } from "./flow-usage-places-read.js";
 import { placesModel, ticketText, withPlaces, missedHeading, missedHelp, versionsNote } from "./flow-usage-places.js";
-import { coverageModel, statusText, flowCounts, fieldHeadline, fieldEmptyText, coverageTicketText, withCoverage, HOW_WORDS, REASONS } from "./flow-usage-coverage.js";
+import { coverageModel, statusText, flowCounts, fieldHeadline, fieldEmptyText, textHeadline, coverageTicketText, withCoverage, howNote, REASONS } from "./flow-usage-coverage.js";
 import { READERS, runReaders } from "./flow-usage-readers.js";
 import { toCsv } from "../../shared/csv.js";
 import { afterPress } from "../../shared/combo.js";
@@ -63,9 +63,9 @@ const state = {
   places: null, // {target, result} for the search on screen
   flowsDone: null, // the target whose flow results are on screen
   model: null, // what the "other places" panel shows now (object searches)
-  cov: null, // {target, dep, readers}: what the coverage list needs besides the flows (field searches)
-  coverage: null, // the coverage list on screen (field searches)
-  readersCache: new Map(), // "Object.Field" -> what the place readers returned; memory only, for the page session
+  cov: null, // {target, dep, readers}: what the coverage list needs besides the flows (field and text searches)
+  coverage: null, // the coverage list on screen (field and text searches)
+  readersCache: new Map(), // placesKey(target) -> what the place readers returned; memory only, for the page session
   stopSeq: 0, // the search whose place readers the person stopped (a new search has a new number, so the flag resets)
   flowCounts: null, // {total, read, unread} flows of the search on screen
   flowsFailed: false, // the flows of the search on screen could not be read
@@ -73,7 +73,7 @@ const state = {
   gate: 0, // the newest search waiting for the org's API call count (a newer one replaces it)
   meter: null, // the search on screen: what the page had used when it started, and which of its parts are done
   running: false, // a search is running now ("Read again" waits)
-  readersWarm: false, // a field search has read every place reader completely, so the next one finds them in memory
+  placesRead: new Set(), // ids of the places a reader has read completely, so the next search finds them in memory
   lastUsed: 0, // calls the last finished search used
   keptAt: null, // when the page first kept something (a Date), for the line under the cost
 };
@@ -243,7 +243,7 @@ async function openFind() {
   find.active = items.length && text ? 0 : -1; // an empty box picks nothing: Enter there must not start a search
   const lis = items.map((it, i) => {
     const attrs = { role: "option", id: `find-opt-${i}`, "aria-selected": String(i === find.active), onmousedown: (e) => { e.preventDefault(); choose(it); }, onmousemove: () => highlight(i) };
-    if (it.kind === "text") return el("li", { ...attrs, class: "text" }, el("span", { class: "nm", text: `Find this text in flows: “${it.text}”` }));
+    if (it.kind === "text") return el("li", { ...attrs, class: "text" }, el("span", { class: "nm", text: `Find this text in flows and Apex: “${it.text}”` }));
     const x = it.kind === "object" ? it.o : it.f;
     return el("li", attrs, el("span", { class: "nm", text: x.label }), el("span", { class: "api", text: x.name }));
   });
@@ -398,7 +398,7 @@ function isInMemory(target) {
   if (!state.defs) return false;
   const jobs = versionsToRead(state.defs, { includeInactive: $("#inactive").checked });
   if (!jobs.every((j) => !j.versionId || state.cache.has(j.versionId))) return false;
-  return target.kind === "field" && READERS.some((r) => r.applies(target)) ? state.readersWarm : true;
+  return READERS.filter((r) => r.applies(target)).every((r) => state.placesRead.has(r.place)); // which places a search needs depends on what is searched
 }
 
 /** Close the low-calls question, drop it, and cancel a search still waiting for /limits. Keeps memory and results. */
@@ -418,7 +418,7 @@ $("#lowCancel").addEventListener("click", closeLowAsk);
 function run(target, ctx = {}) {
   const my = ++state.seq;
   const begin = ctx.begin || sinceStart();
-  state.meter = { my, ...begin, afterLimits: ctx.afterLimits ?? (state.api?.calls ?? 0), limits: ctx.limits ?? null, flows: false, other: target.kind === "text" };
+  state.meter = { my, ...begin, afterLimits: ctx.afterLimits ?? (state.api?.calls ?? 0), limits: ctx.limits ?? null, flows: false, other: false };
   state.running = true;
   showCostBox({});
   Object.assign(state, startSearchNotes(state.pending));
@@ -436,15 +436,16 @@ function run(target, ctx = {}) {
   $("#placesPanel").hidden = true;
   $("#coveragePanel").hidden = true;
   showStop(false);
-  if (target.kind === "field") loadCoverage(target, my);
-  else if (target.kind === "object") loadPlaces(target, my);
+  if (target.kind === "object") loadPlaces(target, my);
+  else loadCoverage(target, my);
   state.chain = state.chain.then(() => (target.kind === "object" ? doRunObject(target, my) : doRun(target, my))).catch(() => {});
   return state.chain;
 }
 
 // ---------- other places: Salesforce's dependency list ----------
 
-const placesKey = (t) => (t.kind === "field" ? `${t.object}.${t.field}` : t.object);
+/** What a target is kept under. No object name holds a space, so a text never answers for an object or a field. */
+const placesKey = (t) => (t.kind === "text" ? `text ${t.text}` : t.kind === "field" ? `${t.object}.${t.field}` : t.object);
 
 /** Read the other places for a field or an object. Runs beside the flow reading; the panel draws when both are ready. */
 async function loadPlaces(target, my) {
@@ -485,10 +486,10 @@ $("#stopReaders").addEventListener("click", () => {
   b.textContent = "Stopping…";
 });
 
-/** Every applicable place reader (flow-usage-readers.js). A field no reader applies to (a custom field) has nothing to keep.
- *  When every place was checked, nothing was stopped and the org kept answering, the places count as "in memory" (`readersWarm`),
- *  failed items or not: what could be read is in MemoryApi. The answer itself is kept (`readersCache`) only if, besides that, no
- *  item failed, so a later search goes through the places again and tries the failed item.
+/** Every applicable place reader (flow-usage-readers.js): most places for a standard field, some for a custom one, Apex for a text.
+ *  A place that was checked, not stopped, while the org kept answering, counts as "in memory" (`placesRead`), failed items or not:
+ *  what could be read is in MemoryApi, for every later search. The answer itself is kept (`readersCache`) only if that holds for
+ *  every place and no item failed, so a later search goes through the places again and tries the failed item.
  *  Stop (or a newer search) ends a long read: what was read so far is shown, the rest is named as "stopped". */
 async function readPlaceReaders(target, my) {
   const key = placesKey(target);
@@ -506,23 +507,22 @@ async function readPlaceReaders(target, my) {
     } finally {
       if (my === state.seq) showStop(false);
     }
-    const stopped = out.some((r) => r.result.reason === "stopped" || (r.result.unread || []).some((u) => u.reason === "stopped"));
     const limited = (state.api?.limitHits ?? 0) !== limit0; // the org stopped answering during this read: never kept
     const failed = out.some((r) => (r.result.unread || []).some((u) => u.reason === "failed")); // other reasons would answer the same way again
-    if (out.length && !stopped && !limited && out.every((r) => r.result.state === "checked")) {
-      state.readersWarm = true;
-      if (!failed) state.readersCache.set(key, out);
-    }
+    const whole = limited ? [] : out.filter((r) => r.result.state === "checked" && !(r.result.unread || []).some((u) => u.reason === "stopped"));
+    for (const r of whole) state.placesRead.add(r.place);
+    if (out.length && whole.length === out.length && !failed) state.readersCache.set(key, out);
   }
   return out;
 }
 
-/** A field search: the dependency list and the place readers run beside the flow search; the list draws when all are ready. */
+/** A field or text search: the dependency list (fields only) and the place readers run beside the flow search; the list draws when
+ *  all are ready. */
 async function loadCoverage(target, my) {
   try {
-    const [dep, readers] = await Promise.all([readDependency(target), readPlaceReaders(target, my)]);
+    const [dep, readers] = await Promise.all([target.kind === "field" ? readDependency(target) : null, readPlaceReaders(target, my)]);
     if (my !== state.seq) return;
-    if (dep.status === "failed" && dep.error?.raw) state.tech.push(`Other places: ${dep.error.raw}`);
+    if (dep?.status === "failed" && dep.error?.raw) state.tech.push(`Other places: ${dep.error.raw}`);
     for (const r of readers) if (r.result.state === "notChecked" && r.result.raw) state.tech.push(`${r.place}: ${r.result.raw}`);
     state.cov = { target, dep, readers };
     maybeDrawCoverage();
@@ -553,15 +553,24 @@ function maybeDrawCoverage() {
   const m = coverageModel({ target: c.target, flows, dep: c.dep, readers: c.readers });
   state.coverage = m;
   drawCoverage(m);
-  $("#download").disabled = !m.canDownload;
+  if (c.target.kind === "text") {
+    const apex = m.lines.find((l) => l.id === "apex");
+    $("#summary").textContent = textHeadline({ flows, apex, activeOnly: !$("#inactive").checked });
+    if (apex.found) $("#empty").hidden = true; // "no flow contains it" is in the headline; alone here it reads as "not found"
+  }
+  $("#download").disabled = !canDownload();
 }
+
+/** Something to download? Only once the list is drawn, so the file holds the other places too. A text search also downloads when only
+ *  flows that could not be read are listed. */
+const canDownload = () => !!state.coverage && (state.coverage.canDownload || (state.target.kind === "text" && !!state.results?.unreadable.length));
 
 function itemList(items, tail) {
   return el("ul", {}, items.map((it) => el("li", {},
     el("span", { class: "nm", text: it.name }),
     it.objectLabel ? el("span", { class: "on", text: ` on ${it.objectLabel}` }) : null,
     it.versions > 1 ? el("span", { class: "on", text: versionsNote(it) }) : null,
-    it.how && it.how !== "uses" ? el("span", { class: "on", text: ` (${HOW_WORDS[it.how]})` }) : null,
+    howNote(it) ? el("span", { class: "on", text: ` (${howNote(it)})` }) : null,
     it.why ? el("span", { class: "on", text: `: ${it.why}` }) : null)), tail);
 }
 
@@ -597,8 +606,8 @@ function drawCoverage(m) {
 $("#coverageCopy").addEventListener("click", async () => {
   const m = state.coverage;
   const t = state.target;
-  if (!m || !t || t.kind !== "field") return;
-  const title = `Where is ${nameWithApi(t.fieldLabel, t.field)} on ${nameWithApi(t.objectLabel, t.object)} used?`;
+  if (!m || !t || t.kind === "object") return;
+  const title = t.kind === "text" ? `Where is the ${looksLikeId(t.text) ? `record ID ${t.text}` : `text “${t.text}”`}?` : `Where is ${nameWithApi(t.fieldLabel, t.field)} on ${nameWithApi(t.objectLabel, t.object)} used?`;
   const text = coverageTicketText({ title, headline: $("#summary").textContent, model: m });
   const box = $("#coverageCopyBox");
   try {
@@ -839,7 +848,7 @@ function forgetKept() {
   state.readCalls = 0;
   state.objects = null;
   state.fields = null;
-  state.readersWarm = false;
+  state.placesRead.clear();
   state.keptAt = null;
 }
 
@@ -900,9 +909,9 @@ function unreadableItem(s) {
     (s.error || s.unreadable).raw ? el("details", { class: "tech" }, el("summary", { text: "Technical details" }), el("div", { text: (s.error || s.unreadable).raw })) : null);
 }
 
-const unreadableHelp = (list) => (list.some((s) => builderLink(s.versionId))
-  ? "These flows were not searched, so they may use it. Where there is an “Open in Flow Builder” link, open that flow and check; for the others, look in Setup."
-  : "These flows were not searched, so they may use it. Look at them in Setup.");
+const unreadableHelp = (list, isText = false) => `These flows were not searched, so they may ${isText ? "contain the text" : "use it"}. ${list.some((s) => builderLink(s.versionId))
+  ? "Where there is an “Open in Flow Builder” link, open that flow and check; for the others, look in Setup."
+  : "Look at them in Setup."}`;
 
 function targetText(t) {
   if (t.kind === "text") return looksLikeId(t.text) ? `Searched for the record ID ${t.text} (15 and 18 character forms)` : `Searched for the text “${t.text}”`;
@@ -931,12 +940,15 @@ function showFlowsNotRead(target) {
     $("#objSections").replaceChildren();
     $("#objDownload").disabled = true;
   } else {
-    // "Copy for a ticket" uses this summary as its headline, so it has to be true there too
-    $("#summary").textContent = `The flows could not be read, so this page cannot say whether any flow ${target.kind === "text" ? "contains that text" : "uses it"}.`;
+    // "Copy for a ticket" uses this summary as its headline, so it has to be true there too. For a text search whose list is
+    // about to be drawn, maybeDrawCoverage writes it (the line is announced, so it is not written twice).
+    if (!(target.kind === "text" && state.cov?.target === target)) {
+      $("#summary").textContent = `The flows could not be read, so this page cannot say whether any flow ${target.kind === "text" ? "contains that text. Apex classes and triggers are still being read." : "uses it."}`;
+    }
     $("#searched").textContent = targetText(target);
     for (const id of ["#flows", "#possible", "#unreadable"]) $(id).replaceChildren();
     for (const id of ["#empty", "#possiblePanel", "#unreadablePanel"]) $(id).hidden = true;
-    $("#download").disabled = true; // a field search enables it again when the coverage list has something in it
+    $("#download").disabled = true; // it comes back when the coverage list has something in it
   }
   state.flowsFailed = true;
   setFindLabel();
@@ -960,13 +972,15 @@ function render() {
   $("#results").hidden = false;
   $("#fieldView").hidden = false;
   $("#objectView").hidden = true;
-  $("#summary").textContent = t.kind === "field" ? fieldHeadline(r, state.flowCounts, { activeOnly: !$("#inactive").checked }) : summaryLine(r, t);
+  const activeOnly = !$("#inactive").checked;
+  if (t.kind === "field") $("#summary").textContent = fieldHeadline(r, state.flowCounts, { activeOnly });
+  // A text search: flows and Apex in one line, written by maybeDrawCoverage when the list is ready now (the line is announced).
+  else if (state.cov?.target !== t) $("#summary").textContent = textHeadline({ flows: { failed: false, results: r, counts: state.flowCounts }, activeOnly });
   $("#searched").textContent = targetText(t);
   $("#flows").replaceChildren(...r.sure.map((s) => flowItem(s, s.hits, t)));
   $("#empty").hidden = r.sure.length > 0;
   $("#empty").textContent = r.sure.length ? "" : t.kind === "text" ? "No flow that could be read contains that text." : fieldEmptyText(state.flowCounts);
-  // A field search enables the download when the coverage list is drawn (it counts the other places too); a text search only has flows.
-  $("#download").disabled = t.kind === "field" ? !state.coverage?.canDownload : !r.sure.length && !r.possible.length && !r.unreadable.length;
+  $("#download").disabled = !canDownload(); // it comes on when the coverage list is drawn (that counts the other places too)
 
   $("#possiblePanel").hidden = !r.possible.length;
   $("#possiblePanel").open = r.possible.length > 0 && r.sure.length === 0;
@@ -976,7 +990,7 @@ function render() {
 
   $("#unreadablePanel").hidden = !r.unreadable.length;
   $("#unreadableTitle").textContent = `Could not look inside (${r.unreadable.length})`;
-  $("#unreadableHelp").textContent = unreadableHelp(r.unreadable);
+  $("#unreadableHelp").textContent = unreadableHelp(r.unreadable, t.kind === "text");
   $("#unreadable").replaceChildren(...r.unreadable.map(unreadableItem));
 
   renderNotes(["Steps that save a whole record from a variable do not name their fields, so they are listed under Possible matches."]);
@@ -1071,7 +1085,7 @@ function downloadCsv(text, name) {
 $("#download").addEventListener("click", () => {
   if (!state.results && !state.coverage) return;
   const rows = csvRows(state.results || NO_FLOWS);
-  downloadCsv(toCsv(state.target?.kind === "field" ? withCoverage(rows, state.coverage) : rows), csvFileName(state.target, stamp()));
+  downloadCsv(toCsv(withCoverage(rows, state.coverage)), csvFileName(state.target, stamp()));
 });
 
 $("#objDownload").addEventListener("click", () => {

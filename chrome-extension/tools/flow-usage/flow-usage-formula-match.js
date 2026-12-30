@@ -1,9 +1,9 @@
 // Copyright (c) 2026 Sean R Fulton. All rights reserved. No permission is granted to use, copy, modify,
 // or distribute this software without written permission.
 
-// Does a formula use one STANDARD field? Pure: no browser, no network. Used by the validation rule reader and the formula
-// field reader (flow-usage-formula-read.js). Salesforce's dependency list does not cover standard fields, so the formula
-// text itself is read here.
+// Does a formula use one field? Pure: no browser, no network. Used by every reader that looks at formulas or at field names
+// kept as data (validation rules, formula fields, lookup filters, workflow, Lightning pages, quick actions, buttons, routing
+// rules).
 //
 // The rule: comments and text in quotes are dropped first. What is left is split into "merge field paths" (names joined by
 // dots, for example Industry, Account.Industry, Account.Parent.Industry, $User.Department). A bare name is a field of the
@@ -11,6 +11,13 @@
 // A find in formula TEXT is "mentions" (the name appears in the text; method approved for #281); "may" = the path points at
 // several kinds of object (Owner, What) or could not be followed. "uses" is only for structured metadata (a roll-up summary,
 // a lookup filter or workflow rule field, a field update): see matchRollup and matchFieldRef.
+//
+// A lookup field is also used through its relationship name (issue #367): Account.Name on a Contact goes through
+// Contact.AccountId, Partner__r.Status__c through Partner__c, Owner:User.Name through OwnerId. So when the target is a lookup, a
+// path that has the target's relationship name before its last part counts too, once the steps before that name are known to
+// end on the target's object. What comes after the name does not matter: a lookup that can point to several objects (Owner) is
+// still a sure find. The relationship name comes from the target object's describe, which is asked for first and only when the
+// field's name can be a lookup's (ends Id or __c); a path is followed only when one of its parts is that name.
 
 const IDENT = /[A-Za-z0-9_]/;
 const TOKEN = /\$?[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*/g;
@@ -55,15 +62,23 @@ export function stripFormula(text) {
   return out;
 }
 
+const NAME = "[A-Za-z_][A-Za-z0-9_]*";
+/** A path with a relationship pinned to one object: Owner:User.Name, Account.Owner:User.Name. */
+const PINNED = new RegExp(`${NAME}(?:\\.${NAME})*(?::${NAME}(?:\\.${NAME})*)+`, "g");
+
 /** The merge field paths in a formula: [[segment, ...], ...]. Function names (a name followed by "(") are left out. */
-export function formulaTokens(text) {
+export const formulaTokens = (text) => pathsIn(text, TOKEN);
+/** Only the paths with a pinned relationship: "Owner:User.Name" -> ["Owner:User", "Name"]. (formulaTokens cuts these at the colon.) */
+export const pinnedTokens = (text) => pathsIn(text, PINNED);
+
+function pathsIn(text, re) {
   const clean = stripFormula(text);
   const out = [];
-  TOKEN.lastIndex = 0;
+  re.lastIndex = 0;
   let m;
-  while ((m = TOKEN.exec(clean))) {
+  while ((m = re.exec(clean))) {
     const prev = clean[m.index - 1];
-    if (prev && (IDENT.test(prev) || prev === ".")) continue; // part of a number or a longer name
+    if (prev && (IDENT.test(prev) || prev === "." || prev === "$")) continue; // part of a number or a longer name
     if (/^\s*\(/.test(clean.slice(m.index + m[0].length))) continue; // a function call, e.g. TEXT(
     out.push(m[0].split("."));
   }
@@ -79,31 +94,46 @@ export function makeLookup(src) {
   return (name) => map.get(lc(name)) || null;
 }
 
-/** Follow `segs` (the last one is the field) from `start`. `verb` is "mentions" (formula text) or "uses" (structured data).
- *  Returns {found, missing}. */
-function walk(start, startShown, segs, target, lookup, verb = "mentions") {
-  const last = segs[segs.length - 1];
+/** Can a field with this name be a lookup? A standard lookup ends in Id (OwnerId), a custom one in __c. */
+export const mayBeLookup = (field) => /(?:.Id|__c)$/.test(String(field ?? ""));
+/** The relationship name of a field in a describe ("Owner" for OwnerId), or "" when it is not a lookup. */
+export const relationshipOf = (describe, field) => (describe?.fields || []).find((f) => eq(f?.name, field))?.relationshipName || "";
+/** A path part without the object it is pinned to: "Owner:User" -> "Owner". */
+export const relationshipPart = (seg) => String(seg ?? "").split(":")[0];
+
+/** Follow relationship names from `start`. Returns {cands: [{obj, poly}], unresolved, missing: Set}: the object(s) the last step can
+ *  end on (`poly` = the objects a step before could point to), and the objects whose describe was not there. */
+function reach(start, steps, lookup) {
   const missing = new Set();
-  const fieldName = `${target.object}.${target.field}`;
-  if (!eq(last, target.field)) return { found: null, missing };
-  if (segs.length === 1) {
-    if (!eq(start, target.object)) return { found: null, missing };
-    return { found: { how: verb, why: startShown ? `${fieldName} through ${startShown}` : `${target.field} on this object` }, missing };
-  }
   let cands = [{ obj: start, poly: null }];
   let unresolved = false;
-  for (let i = 0; i < segs.length - 1; i++) {
+  for (const step of steps) {
+    const pin = String(step).split(":")[1];
     const next = [];
     for (const c of cands) {
       const d = lookup(c.obj);
       if (!d || !Array.isArray(d.fields)) { unresolved = true; missing.add(c.obj); continue; }
-      const f = d.fields.find((x) => eq(x.relationshipName, segs[i]));
+      const f = d.fields.find((x) => eq(x.relationshipName, relationshipPart(step)));
       if (!f) continue;
-      const refs = (f.referenceTo || []).filter(Boolean);
+      const refs = (f.referenceTo || []).filter((r) => r && (!pin || eq(r, pin)));
       for (const r of refs) next.push({ obj: r, poly: c.poly || (refs.length > 1 ? refs : null) });
     }
     cands = next;
   }
+  return { cands, unresolved, missing };
+}
+
+/** Follow `segs` (the last one is the field) from `start`. `verb` is "mentions" (formula text) or "uses" (structured data).
+ *  Returns {found, missing}. */
+function walkField(start, startShown, segs, target, lookup, verb) {
+  const last = segs[segs.length - 1];
+  const fieldName = `${target.object}.${target.field}`;
+  if (!eq(last, target.field)) return { found: null, missing: new Set() };
+  if (segs.length === 1) {
+    if (!eq(start, target.object)) return { found: null, missing: new Set() };
+    return { found: { how: verb, why: startShown ? `${fieldName} through ${startShown}` : `${target.field} on this object` }, missing: new Set() };
+  }
+  const { cands, unresolved, missing } = reach(start, segs.slice(0, -1), lookup);
   const path = [startShown, ...segs.slice(0, -1)].filter(Boolean).join(".");
   let may = null;
   for (const c of cands) {
@@ -118,6 +148,38 @@ function walk(start, startShown, segs, target, lookup, verb = "mentions") {
   return { found: null, missing: unresolved ? missing : new Set() };
 }
 
+/** Does the path go THROUGH the target, a lookup, by its relationship name (Account.Name for Contact.AccountId)? See the header. */
+function walkRelationship(start, startShown, segs, target, lookup, verb) {
+  if (segs.length < 2 || !mayBeLookup(target.field)) return { found: null, missing: new Set() };
+  const own = lookup(target.object);
+  if (!own) return { found: null, missing: new Set([target.object]) };
+  const rel = relationshipOf(own, target.field);
+  if (!rel) return { found: null, missing: new Set() };
+  const shown = (list) => [startShown, ...list].filter(Boolean).join(".");
+  const missing = new Set();
+  let may = null;
+  for (let i = 0; i < segs.length - 1; i++) {
+    if (!eq(relationshipPart(segs[i]), rel)) continue;
+    const before = segs.slice(0, i);
+    const r = reach(start, before, lookup);
+    const hits = r.cands.filter((c) => eq(c.obj, target.object));
+    if (hits.some((c) => !c.poly)) return { found: { how: verb, why: `${target.object}.${target.field} through ${shown(segs)}` }, missing: new Set() };
+    if (hits.length) may = may || { how: "may", why: `${shown(before)} can point to ${hits[0].poly.join(", ")}` };
+    else if (r.unresolved && i > 0 && eq(relationshipPart(segs[i - 1]), target.object)) may = may || { how: "may", why: `could not follow the path ${shown(before)}` };
+    for (const o of r.missing) missing.add(o);
+  }
+  return { found: may, missing };
+}
+
+/** Is the target the field at the end of the path, or the lookup the path goes through? A sure find wins over a "may". */
+function walk(start, startShown, segs, target, lookup, verb = "mentions") {
+  const field = walkField(start, startShown, segs, target, lookup, verb);
+  if (field.found?.how === verb) return field;
+  const through = walkRelationship(start, startShown, segs, target, lookup, verb);
+  if (through.found?.how === verb) return through;
+  return { found: field.found || through.found, missing: new Set([...field.missing, ...through.missing]) };
+}
+
 /** Does the text of `formula` (sitting on object `home`) mention `target` ({object, field})? `lookup`: see makeLookup.
  *  Returns {found: null | {how: "mentions" | "may", why}, missing: Set of object names whose describe would have helped}.
  *  A sure mention wins over a "may". The caller may fetch the missing describes and ask again. */
@@ -126,7 +188,9 @@ export function matchFormula(formula, { home, target, lookup }) {
   const look = typeof lookup === "function" ? lookup : makeLookup(lookup);
   let may = null;
   const missing = new Set();
-  for (const segs of formulaTokens(formula)) {
+  // a pinned path (Owner:User.Name) is only looked at for the lookup it goes through
+  const pinned = mayBeLookup(target.field) ? pinnedTokens(formula) : [];
+  for (const segs of [...formulaTokens(formula), ...pinned]) {
     let r;
     if (segs[0].startsWith("$")) {
       const obj = GLOBAL_OBJECTS[lc(segs[0])];
@@ -143,7 +207,7 @@ export function matchFormula(formula, { home, target, lookup }) {
 }
 
 /** A field reference kept as structured data (not formula text), such as a lookup filter or workflow criteria field:
- *  "Account.Name", "$Source.Account__r.Industry", "$User.Department", "Contact.Account.Industry".
+ *  "Account.Name", "$Source.Account__r.Industry", "$User.Department", "Contact.Account.Industry" (also the lookup a path goes through).
  *  `roots` names what the first part may be: {"account": {object: "Account", shown: ""}, "$source": {object: "Contact", shown: "$Source"}}
  *  (keys in any case; the global variables of GLOBAL_OBJECTS are always known). A reference whose first part is not a root never matches.
  *  Returns {found: null | {how: "uses" | "may", why}, missing} like matchFormula. */
@@ -156,7 +220,13 @@ export function matchFieldRef(ref, { roots = {}, target, lookup }) {
   if (!root && GLOBAL_OBJECTS[lc(segs[0])]) root = { object: GLOBAL_OBJECTS[lc(segs[0])], shown: segs[0] };
   if (!root) return { found: null, missing: new Set() };
   if (!root.object) { // the object behind the root is unknown (for example $Source when the lookup field could not be placed)
-    return eq(segs[segs.length - 1], target.field) ? { found: { how: "may", why: `could not tell which object ${segs[0]} is` }, missing: new Set() } : { found: null, missing: new Set() };
+    const may = { found: { how: "may", why: `could not tell which object ${segs[0]} is` }, missing: new Set() };
+    if (eq(segs[segs.length - 1], target.field)) return may;
+    if (segs.length < 3 || !mayBeLookup(target.field)) return { found: null, missing: new Set() };
+    const own = look(target.object);
+    if (!own) return { found: null, missing: new Set([target.object]) };
+    const rel = relationshipOf(own, target.field);
+    return rel && segs.slice(1, -1).some((s) => eq(relationshipPart(s), rel)) ? may : { found: null, missing: new Set() };
   }
   return walk(root.object, root.shown, segs.slice(1), target, look, "uses");
 }

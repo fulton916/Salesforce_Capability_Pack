@@ -299,7 +299,8 @@ function walkStrings(node, visit, path = [], part = "") {
   }
 }
 
-/** Collect, for one flow, every place that could be the target field. Returns candidates still to be checked against describes. */
+/** Collect, for one flow, every place that could be the target field: a reference that ends in its name, or a longer path (it may go
+ *  through the target when that is a lookup). Returns candidates still to be checked against describes. */
 function collectCandidates(meta, target, info) {
   const { names, plain, outputs } = info;
   const want = lc(target.field);
@@ -309,7 +310,7 @@ function collectCandidates(meta, target, info) {
   /** A reference such as "$Record.Account.Status__c". */
   const addRef = (elem, ref, action, part) => {
     const segs = refSegments(ref);
-    if (segs.length < 2 || lc(segs[segs.length - 1]) !== want) return;
+    if (segs.length < 2 || (segs.length < 3 && lc(segs[1]) !== want)) return;
     const head = lc(segs[0]);
     let start;
     let rest = segs.slice(1);
@@ -329,6 +330,7 @@ function collectCandidates(meta, target, info) {
       else start = null; // the flow does not say what type the output is
     } else if (plain.has(head)) return;
     else start = null;
+    if (rest.length < 2 && lc(rest[rest.length - 1]) !== want) return;
     cands.push({ elem, action, rest, start, ref: segs.join("."), part });
   };
 
@@ -336,7 +338,7 @@ function collectCandidates(meta, target, info) {
   const addField = (elem, object, field, action, part = "") => {
     if (!field || typeof field !== "string") return;
     const segs = refSegments(field);
-    if (!segs.length || lc(segs[segs.length - 1]) !== want) return;
+    if (!segs.length || (segs.length < 2 && lc(segs[0]) !== want)) return;
     cands.push({ elem, action, rest: segs, start: object ? [object] : null, ref: field, part });
   };
 
@@ -431,9 +433,23 @@ async function follow(start, rest, describe) {
   return { objects: cur, certain, lost };
 }
 
+/** The candidates of a lookup target that go THROUGH it by its relationship name: "$Record.Owner.Name" uses OwnerId, also when the
+ *  relationship is pinned ("What:Account"). One reading per part that has the name: the path up to that part, which `follow` then takes
+ *  to the object the lookup sits on. The step reads the lookup or checks it; it never sets it. */
+function throughLookup(c, lookup) {
+  const out = [];
+  c.rest.slice(0, -1).forEach((seg, i) => {
+    if (lc(seg.split(":")[0]) === lc(lookup.relationshipName)) out.push({ ...c, rest: [...c.rest.slice(0, i), lookup.name], action: c.action === "sets" ? "uses" : c.action });
+  });
+  return out;
+}
+
 /** Look for a field of an object. `target` is {kind: "field", object, field}. */
 async function scanField(meta, target, describe, info) {
   const cands = collectCandidates(meta, target, info);
+  const paths = /(?:.Id|__c)$/i.test(target.field) && cands.some((c) => c.rest.length > 1); // only a name like OwnerId or Partner__c can be a lookup
+  const own = paths ? ((await describe(target.object))?.fields || []).find((f) => lc(f?.name) === lc(target.field)) : null;
+  const lookup = own?.relationshipName ? own : null;
   const sure = [];
   const possible = [];
   const seen = new Map();
@@ -452,17 +468,28 @@ async function scanField(meta, target, describe, info) {
     seen.set(k + "|" + lc(hit.field), hit);
     list.push(hit);
   };
-  for (const c of cands) {
-    if (!c.start) { push(possible, c, "possible"); continue; }
+  /** Does the last part of the path sit on the target's object? "sure", "possible" or "" (no). */
+  const judge = async (c) => {
+    if (!c.start) return "possible";
     const { objects, certain, lost } = await follow(c.start, c.rest, describe);
-    if (!objects.length) { push(possible, c, "possible"); continue; }
-    const onTarget = objects.some((o) => lc(o) === lc(target.object));
-    if (!onTarget) {
-      if (lost) push(possible, c, "possible"); // a step we could not follow: it might still end on the target
-      continue;
+    if (!objects.length) return "possible";
+    if (!objects.some((o) => lc(o) === lc(target.object))) return lost ? "possible" : ""; // a step we could not follow: it might still end on the target
+    return certain && objects.length === 1 ? "sure" : "possible";
+  };
+  const add = (c, how) => push(how === "sure" ? sure : possible, c, how);
+  for (const c of cands) {
+    const named = lc(c.rest[c.rest.length - 1]) === lc(target.field) ? await judge(c) : "";
+    let through = null; // the best reading through the lookup's relationship name
+    if (lookup && named !== "sure") {
+      for (const t of throughLookup(c, lookup)) {
+        const how = await judge(t);
+        if (how && (!through || (how === "sure" && through.how !== "sure"))) through = { c: t, how };
+      }
     }
-    if (certain && objects.length === 1) push(sure, c, "sure");
-    else push(possible, c, "possible");
+    // One reference is one hit, the sure reading first. Only a possible "sets" is never given up for it (the case routing page lists those).
+    const better = !!through && (!named || through.how === "sure");
+    if (named && (!better || c.action === "sets")) add(c, named);
+    if (better) add(through.c, through.how);
   }
   const wholeRecord = [];
   for (const e of elementsOf(meta)) {

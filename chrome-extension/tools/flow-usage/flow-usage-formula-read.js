@@ -5,7 +5,8 @@
 // does not cover standard fields, so these read the formula text of every validation rule, every formula field, every
 // default value formula and every roll-up summary field, and look for the field (matching rules: flow-usage-formula-match.js).
 // A find in formula text is "mentions"; a find in a roll-up summary's structured metadata is "uses".
-// Custom fields stay on Salesforce's dependency list.
+// For these two places custom fields stay on Salesforce's dependency list. Also here: what the other readers share, such as
+// appliesToStandardField and appliesToField.
 //
 // Read-only: GET and SOQL only, through the `api` the page passes in (Tooling query and describe). In ?demo=1 `api` is null
 // and the synthetic data under "readers" in samples/flow_usage.json goes through the SAME matching.
@@ -75,7 +76,10 @@ export const whyWith = (thing, why, inactive = false) => `${thing}${inactive ? "
 /** A name for something that could not be read, with what it is, so "Activity: failed" says more. Shown once if the name already says it. */
 export const unreadName = (name, what) => `${name} (${what})`;
 
+/** For the places Salesforce's dependency list covers for a custom field: only a standard field needs this page's own read. */
 export const appliesToStandardField = (target) => !!target && target.kind === "field" && isStandardField(target.field);
+/** For the places that list does not cover, or covers only in part (issue #367): any field, standard or custom. */
+export const appliesToField = (target) => !!target && target.kind === "field" && !!String(target.field ?? "").trim();
 
 // ---------- validation rules ----------
 

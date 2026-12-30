@@ -11,6 +11,12 @@
 //   A path through a lookup ("{!Record.Account.Industry}" on a Contact page) is followed with the object's describe; one that
 //   cannot be followed, or that points at several kinds of object, is "may".
 // - any other text on the page that holds `{!Record.Industry}` or `Record.Industry` (component properties): "mentions".
+// - a Dynamic Related List (`lst:dynamicRelatedList`): its columns (`relatedListFieldAliases`) and its sort (`sortFieldAlias`) are the
+//   same tokens as related list columns on a page layout ("NAME", "Contact.NAME", "Rating__c"), on the child relationship
+//   `relatedListApiName` of the object in `parentFieldApiName` ("Widget__c.Id"; another field there is a lookup of that object, and
+//   the list then hangs under the record it points to). They are matched with columnVerdict (flow-usage-layouts-read.js), so a match
+//   is "may", and tokens that could not be mapped to a field are counted per page in a note (#367). A compound column (Contact.NAME,
+//   an address) is also "may" for each of its parts (FirstName, LastName, ...).
 // - `{!$User.Department}` style references to the User, Organization, Profile, UserRole objects count the same way.
 // Every page is read, not only record pages: a record page is the only one that has a record, so `Record.` is followed only on
 // record pages (Type RecordPage), but a visibility rule on any page can use `$User` fields, so the other pages are read too
@@ -30,7 +36,7 @@
 
 import { matchFormula, matchFieldRef } from "./flow-usage-formula-match.js";
 import { pool, reasonOf, rawOf, errorResult, describeBook, resolveWithBook, describeSource, appliesToStandardField, whyWith, unreadName, nameWithApi } from "./flow-usage-formula-read.js";
-import { toolingQuery, toolingMetadata, objectsById, entityRows, combine, matchListedField, fillObjectLabels, same, id15, isCustomObjectId } from "./flow-usage-layouts-read.js";
+import { toolingQuery, toolingMetadata, objectsById, entityRows, combine, matchListedField, fillObjectLabels, same, id15, isCustomObjectId, columnVerdict, countUnmapped, unmappedNote } from "./flow-usage-layouts-read.js";
 
 // ---------- Lightning pages ----------
 
@@ -74,6 +80,53 @@ export async function matchPage(meta, { pageObject, isRecordPage }, target, book
     else finds.push({ how: f.how === "uses" ? "mentions" : f.how, why: `text mentions ${f.why}` });
   }
   return combine(finds);
+}
+
+const DYNAMIC_LIST = "lst:dynamicRelatedList";
+
+/** The Dynamic Related Lists of a page: [{parentObject, parentField, list, tokens: [{token, sort}]}]. Pure. Walks the whole tree. */
+export function dynamicLists(meta) {
+  const out = [];
+  const visit = (node) => {
+    if (Array.isArray(node)) { node.forEach(visit); return; }
+    if (!node || typeof node !== "object") return;
+    if (same(node.componentName, DYNAMIC_LIST)) {
+      const props = new Map((Array.isArray(node.componentInstanceProperties) ? node.componentInstanceProperties : []).map((p) => [p?.name, p]));
+      const value = (name) => { const v = props.get(name)?.value; return typeof v === "string" ? v.trim() : ""; };
+      const items = props.get("relatedListFieldAliases")?.valueList?.valueListItems;
+      const columns = (Array.isArray(items) ? items : []).map((i) => i?.value).filter((v) => typeof v === "string" && v.trim());
+      const [parentObject = "", parentField = ""] = value("parentFieldApiName").split(".");
+      const sort = value("sortFieldAlias");
+      out.push({ parentObject, parentField, list: value("relatedListApiName"), tokens: [...columns.map((token) => ({ token, sort: false })), ...(sort ? [{ token: sort, sort: true }] : [])] });
+    }
+    Object.values(node).forEach(visit);
+  };
+  visit(meta);
+  return out;
+}
+
+/** The Dynamic Related Lists of one page against the target: {found: [{how, why}], unmapped: [{token, list}] (each once)}. */
+export async function matchDynamicLists(meta, pageObject, target, book) {
+  const found = [];
+  const unmapped = new Map();
+  for (const dl of dynamicLists(meta)) {
+    let parent = dl.parentObject || pageObject || "";
+    if (dl.parentField && !same(dl.parentField, "Id")) {
+      await book.fill([parent]);
+      const refs = (book.lookup(parent)?.fields || []).find((f) => same(f?.name, dl.parentField))?.referenceTo || [];
+      parent = refs.length === 1 ? refs[0] : ""; // no single object: its columns are counted as not mapped
+    }
+    for (const { token, sort } of dl.tokens) {
+      const { verdict, compound } = await resolveWithBook(book, (lookup) => {
+        const v = columnVerdict(token, dl.list, parent, target, lookup, { capsByRelationship: true, compounds: true });
+        return { found: v, missing: new Set(v.missing.filter(Boolean)) };
+      });
+      const may = compound ? `${target.object}.${compound}, which includes ${target.field}` : `${target.object}.${target.field}`;
+      if (verdict === "match") found.push({ how: "may", why: `related list ${dl.list || "(unnamed)"}: ${sort ? "sort" : "column"} ${token} may be ${may}` });
+      else if (verdict === "unmapped") unmapped.set(`${token}\u0000${dl.list}`, { token, list: dl.list });
+    }
+  }
+  return { found, unmapped: [...unmapped.values()] };
 }
 
 const FP_LIST = "SELECT Id, DeveloperName, MasterLabel, Type, EntityDefinitionId FROM FlexiPage";
@@ -120,8 +173,10 @@ export async function readLightningPages(api, target, { describe, progress = () 
       else {
         const e = String(row.EntityDefinitionId ?? "");
         const pageObject = (isCustomObjectId(e) ? objects.get(id15(e))?.name : e) || (typeof meta.sobjectType === "string" && !isCustomObjectId(meta.sobjectType) ? meta.sobjectType : "") || null;
-        const m = await matchPage(meta, { pageObject, isRecordPage: row.Type === "RecordPage" }, target, book);
-        results[i] = m ? { found: { name, objectLabel: pageObject || "", kind: "Lightning page", how: m.how, why: whyWith("Lightning page", m.why) } } : {};
+        const lists = await matchDynamicLists(meta, pageObject, target, book);
+        const m = combine([await matchPage(meta, { pageObject, isRecordPage: row.Type === "RecordPage" }, target, book), ...lists.found]);
+        results[i] = { unmapped: lists.unmapped };
+        if (m) results[i].found = { name, objectLabel: pageObject || "", kind: "Lightning page", how: m.how, why: whyWith("Lightning page", m.why) };
       }
     } catch (e) {
       results[i] = { unread: { name: unreadName(name, "Lightning page"), reason: reasonOf(e), raw: rawOf(e) } };
@@ -131,7 +186,10 @@ export async function readLightningPages(api, target, { describe, progress = () 
   const found = results.flatMap((r) => (r.found ? [r.found] : []));
   await fillObjectLabels(found.filter((f) => f.objectLabel), api, describe, demo);
   const unread = results.flatMap((r) => (r.unread ? [{ name: r.unread.name, reason: r.unread.reason }] : []));
-  return { state: "checked", found, read: total - unread.length, of: total, unread };
+  const result = { state: "checked", found, read: total - unread.length, of: total, unread };
+  const note = unmappedNote(countUnmapped(results.map((r) => r.unmapped)), "page");
+  if (note) result.notes = [note];
+  return result;
 }
 
 // ---------- quick actions ----------

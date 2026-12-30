@@ -1917,6 +1917,10 @@
       "label": "Industry"
      },
      {
+      "name": "Status__c",
+      "label": "Account Status"
+     },
+     {
       "name": "ParentId",
       "label": "Parent Account ID",
       "relationshipName": "Parent",
@@ -2183,6 +2187,24 @@
         "formula": ""
        }
       ]
+     },
+     {
+      "object": "Case",
+      "name": "Closed_Account_Cases",
+      "active": true,
+      "entries": [
+       {
+        "n": 1,
+        "criteria": [
+         {
+          "field": "Account.Status__c",
+          "op": "equals",
+          "value": "Closed"
+         }
+        ],
+        "formula": ""
+       }
+      ]
      }
     ],
     "escalation": [
@@ -2262,6 +2284,18 @@
         "field": "Email",
         "op": "equals",
         "value": "a@example.com"
+       }
+      ]
+     },
+     {
+      "object": "Account",
+      "name": "Share_Open_Accounts",
+      "label": "Share Open Accounts",
+      "criteria": [
+       {
+        "field": "Status__c",
+        "op": "equals",
+        "value": "Open"
        }
       ]
      }
@@ -2586,6 +2620,23 @@
      "namespace": "pkg",
      "table": "Account",
      "unreadable": true
+    },
+    {
+     "id": "00Q000000000506AAA",
+     "name": "Account_Status_Closed",
+     "table": "Account",
+     "metadata": {
+      "active": true,
+      "triggerType": "onAllChanges",
+      "criteriaItems": [
+       {
+        "field": "Account.Status__c",
+        "operation": "equals",
+        "value": "Closed",
+        "valueField": null
+       }
+      ]
+     }
     }
    ],
    "fieldUpdates": [
@@ -2620,6 +2671,17 @@
       "field": "Description",
       "operation": "Formula",
       "formula": "TEXT(Parent.Industry)"
+     }
+    },
+    {
+     "id": "00Y000000000604AAA",
+     "name": "Reopen_Account",
+     "table": "Account",
+     "fieldDefinitionId": "Account.00N000000000060AAA",
+     "metadata": {
+      "field": "Status__c",
+      "literalValue": "Open",
+      "operation": "Literal"
      }
     }
    ]
@@ -3389,6 +3451,89 @@
     }
    ]
   },
+  "buttons": {
+   "objects": [
+    {
+     "id": "01I000000000801AAA",
+     "name": "Partner_Account__c",
+     "label": "Partner Account"
+    }
+   ],
+   "links": [
+    {
+     "id": "00b000000000034AAA",
+     "name": "Show_Status_History",
+     "label": "Show Status History",
+     "entity": "Account",
+     "type": "url",
+     "display": "B",
+     "url": "https://history.example.com/accounts?id={!Account.Id}&status={!URLENCODE(TEXT(Account.Status__c))}"
+    },
+    {
+     "id": "00b000000000801AAA",
+     "name": "New_Open_Account",
+     "label": "New Open Account",
+     "entity": "01I000000000801AAA",
+     "type": "url",
+     "display": "M",
+     "url": "/lightning/o/Account/new?defaultFieldValues=Status__c=Open,Industry=Banking"
+    },
+    {
+     "id": "00b000000000802AAA",
+     "name": "New_Contact_For_Account",
+     "label": "New Contact for Account",
+     "entity": "Account",
+     "type": "url",
+     "display": "B",
+     "url": "/lightning/o/Contact/new?defaultFieldValues=AccountId={!Account.Id},Status__c=New"
+    },
+    {
+     "id": "00b000000000803AAA",
+     "name": "Close_Account",
+     "label": "Close Account",
+     "entity": "Account",
+     "type": "javascript",
+     "display": "B",
+     "url": "{!REQUIRESCRIPT(\"/soap/ajax/60.0/connection.js\")}\nvar a = new sforce.SObject(\"Account\");\na.Id = \"{!Account.Id}\";\na.Status__c = \"Closed\";\nsforce.connection.update([a]);"
+    },
+    {
+     "id": "00b000000000804AAA",
+     "name": "Industry_News",
+     "label": "Industry News",
+     "entity": "Account",
+     "type": "url",
+     "display": "L",
+     "url": "https://news.example.com/search?topic={!Account_Industry}"
+    },
+    {
+     "id": "00b000000000805AAA",
+     "name": "Send_Chart",
+     "label": "Send Chart",
+     "namespace": "acme",
+     "entity": "Opportunity",
+     "type": "javascript",
+     "display": "B",
+     "url": "False"
+    },
+    {
+     "id": "00b000000000806AAA",
+     "name": "Account_Summary",
+     "label": "Account Summary",
+     "entity": "Account",
+     "type": "page",
+     "display": "B"
+    },
+    {
+     "id": "00b000000000807AAA",
+     "name": "Team_Site",
+     "label": "Team Site",
+     "entity": "CustomPageItem",
+     "type": "url",
+     "display": "L",
+     "url": "https://intranet.example.com/teams?name={!$User.Department}"
+    }
+   ]
+  },
   "apex": {
    "classes": [
     {
@@ -3422,6 +3567,71 @@
      "name": "PostInstall",
      "namespace": "acme",
      "body": "global class PostInstall implements InstallHandler {\n    global void onInstall(InstallContext ctx) {}\n}"
+    },
+    {
+     "id": "01p000000000001AAA",
+     "name": "Account_Status_Sync",
+     "body": "public class Account_Status_Sync {\n    public static void sync(List<Account> accounts) {\n        for (Account a : accounts) { if (a.Status__c == null) { a.Status__c = 'New'; } }\n    }\n}"
+    },
+    {
+     "id": "01p000000000002AAA",
+     "name": "Account_Status_Report_Builder",
+     "body": "public class Account_Status_Report_Builder {\n    public static List<AggregateResult> byStatus() {\n        return [SELECT Status__c, COUNT(Id) FROM Account GROUP BY Status__c];\n    }\n}"
+    },
+    {
+     "id": "01p000000000003AAA",
+     "name": "Status_Reader",
+     "body": "public class Status_Reader {\n    public static String read(Account a) { return a.Status__c; }\n}"
+    },
+    {
+     "id": "01p000000000004AAA",
+     "name": "Status_Writer",
+     "body": "public class Status_Writer {\n    public static void write(Account a, String value) { a.Status__c = value; }\n}"
+    },
+    {
+     "id": "01p000000000005AAA",
+     "name": "Status_Batch",
+     "body": "public class Status_Batch implements Database.Batchable<SObject> {\n    public Database.QueryLocator start(Database.BatchableContext bc) {\n        return Database.getQueryLocator('SELECT Id, Status__c FROM Account');\n    }\n    public void execute(Database.BatchableContext bc, List<Account> scope) { Status_Service.close(scope); }\n    public void finish(Database.BatchableContext bc) {}\n}"
+    },
+    {
+     "id": "01p000000000006AAA",
+     "name": "Status_Batch_Test",
+     "body": "@IsTest\nprivate class Status_Batch_Test {\n    @IsTest static void runs() { insert new Account(Name = 'Acme', Status__c = 'Open'); }\n}"
+    },
+    {
+     "id": "01p000000000007AAA",
+     "name": "Status_Helper",
+     "body": "public class Status_Helper {\n    public static Boolean isOpen(Account a) { return a.Status__c == 'Open'; }\n}"
+    },
+    {
+     "id": "01p000000000008AAA",
+     "name": "Status_Mapper",
+     "body": "public class Status_Mapper {\n    public static void copy(Account a, Contact c) { c.Status__c = a.Status__c; }\n}"
+    },
+    {
+     "id": "01p000000000009AAA",
+     "name": "Status_Service",
+     "body": "public class Status_Service {\n    public static void close(List<Account> accounts) {\n        for (Account a : accounts) { a.Status__c = 'Closed'; }\n        update accounts;\n    }\n}"
+    },
+    {
+     "id": "01p000000000010AAA",
+     "name": "Status_Service_Test",
+     "body": "@IsTest\nprivate class Status_Service_Test {\n    @IsTest static void closes() {\n        Account a = new Account(Name = 'Acme', Status__c = 'Open');\n        insert a;\n    }\n}"
+    },
+    {
+     "id": "01p000000000011AAA",
+     "name": "Status_Cache",
+     "body": "public class Status_Cache {\n    private static Map<Id, String> values = new Map<Id, String>();\n    public static void put(Account a) { values.put(a.Id, a.Status__c); }\n}"
+    },
+    {
+     "id": "01p000000000012AAA",
+     "name": "Status_Utils",
+     "body": "public class Status_Utils {\n    public static String label(Account a) { return a.Status__c == null ? 'None' : a.Status__c; }\n}"
+    },
+    {
+     "id": "01p000000000907AAA",
+     "name": "Status_Import_Map",
+     "body": "public class Status_Import_Map {\n    // Column heading in the import file -> field on Account. The dependency list does not see names in quotes.\n    public static final Map<String, String> FIELDS = new Map<String, String>{\n        'Customer status' => 'Status__c',\n        'Customer name' => 'Name'\n    };\n}"
     }
    ],
    "triggers": [
@@ -3436,6 +3646,18 @@
      "name": "CaseTrigger",
      "object": "Case",
      "body": "trigger CaseTrigger on Case (after insert) {\n    System.debug(Trigger.new.size());\n}"
+    },
+    {
+     "id": "01q000000000013AAA",
+     "name": "Account_Status_Trigger",
+     "object": "Account",
+     "body": "trigger Account_Status_Trigger on Account (before insert) {\n    for (Account a : Trigger.new) { if (a.Status__c == null) { a.Status__c = 'New'; } }\n}"
+    },
+    {
+     "id": "01q000000000014AAA",
+     "name": "Account_Status_Audit_Trigger",
+     "object": "Account",
+     "body": "trigger Account_Status_Audit_Trigger on Account (after update) {\n    for (Account a : Trigger.new) {\n        if (a.Status__c != Trigger.oldMap.get(a.Id).Status__c) { System.debug('Status changed'); }\n    }\n}"
     }
    ]
   },
@@ -3504,6 +3726,13 @@
      "namespace": "acme",
      "file": "lwc/chart/chart.html",
      "source": "(hidden)"
+    },
+    {
+     "id": "0Rd000000000906AAA",
+     "bundleId": "0Rb000000000904AAA",
+     "bundle": "statusPill",
+     "file": "lwc/statusPill/statusPill.js",
+     "source": "import { LightningElement, api } from 'lwc';\nimport STATUS from '@salesforce/schema/Account.Status__c';\nexport default class StatusPill extends LightningElement {\n    @api recordId;\n    fields = [STATUS];\n}"
     }
    ],
    "aura": [
@@ -4221,6 +4450,33 @@
      "name": "All Shipments",
      "developerName": "AllShipments",
      "object": "Shipment"
+    },
+    {
+     "id": "00B000000000910AAA",
+     "name": "Accounts to Close",
+     "developerName": "AccountsToClose",
+     "object": "Account",
+     "describe": {
+      "columns": [
+       {
+        "fieldNameOrPath": "Name",
+        "label": "Account Name",
+        "hidden": false
+       },
+       {
+        "fieldNameOrPath": "Status__c",
+        "label": "Account Status",
+        "hidden": false
+       }
+      ],
+      "whereCondition": {
+       "field": "Status__c",
+       "operator": "equals",
+       "values": [
+        "'Closing'"
+       ]
+      }
+     }
     }
    ]
   }
@@ -4229,85 +4485,85 @@
   "Account.Status__c": {
    "rows": [
     {
-     "MetadataComponentId": "00N000000000001AAA",
+     "MetadataComponentId": "01p000000000001AAA",
      "MetadataComponentName": "Account_Status_Sync",
      "MetadataComponentType": "ApexClass",
      "MetadataComponentNamespace": null
     },
     {
-     "MetadataComponentId": "00N000000000002AAA",
+     "MetadataComponentId": "01p000000000002AAA",
      "MetadataComponentName": "Account_Status_Report_Builder",
      "MetadataComponentType": "ApexClass",
      "MetadataComponentNamespace": null
     },
     {
-     "MetadataComponentId": "00N000000000003AAA",
+     "MetadataComponentId": "01p000000000003AAA",
      "MetadataComponentName": "Status_Reader",
      "MetadataComponentType": "ApexClass",
      "MetadataComponentNamespace": null
     },
     {
-     "MetadataComponentId": "00N000000000004AAA",
+     "MetadataComponentId": "01p000000000004AAA",
      "MetadataComponentName": "Status_Writer",
      "MetadataComponentType": "ApexClass",
      "MetadataComponentNamespace": null
     },
     {
-     "MetadataComponentId": "00N000000000005AAA",
+     "MetadataComponentId": "01p000000000005AAA",
      "MetadataComponentName": "Status_Batch",
      "MetadataComponentType": "ApexClass",
      "MetadataComponentNamespace": null
     },
     {
-     "MetadataComponentId": "00N000000000006AAA",
+     "MetadataComponentId": "01p000000000006AAA",
      "MetadataComponentName": "Status_Batch_Test",
      "MetadataComponentType": "ApexClass",
      "MetadataComponentNamespace": null
     },
     {
-     "MetadataComponentId": "00N000000000007AAA",
+     "MetadataComponentId": "01p000000000007AAA",
      "MetadataComponentName": "Status_Helper",
      "MetadataComponentType": "ApexClass",
      "MetadataComponentNamespace": null
     },
     {
-     "MetadataComponentId": "00N000000000008AAA",
+     "MetadataComponentId": "01p000000000008AAA",
      "MetadataComponentName": "Status_Mapper",
      "MetadataComponentType": "ApexClass",
      "MetadataComponentNamespace": null
     },
     {
-     "MetadataComponentId": "00N000000000009AAA",
+     "MetadataComponentId": "01p000000000009AAA",
      "MetadataComponentName": "Status_Service",
      "MetadataComponentType": "ApexClass",
      "MetadataComponentNamespace": null
     },
     {
-     "MetadataComponentId": "00N000000000010AAA",
+     "MetadataComponentId": "01p000000000010AAA",
      "MetadataComponentName": "Status_Service_Test",
      "MetadataComponentType": "ApexClass",
      "MetadataComponentNamespace": null
     },
     {
-     "MetadataComponentId": "00N000000000011AAA",
+     "MetadataComponentId": "01p000000000011AAA",
      "MetadataComponentName": "Status_Cache",
      "MetadataComponentType": "ApexClass",
      "MetadataComponentNamespace": null
     },
     {
-     "MetadataComponentId": "00N000000000012AAA",
+     "MetadataComponentId": "01p000000000012AAA",
      "MetadataComponentName": "Status_Utils",
      "MetadataComponentType": "ApexClass",
      "MetadataComponentNamespace": null
     },
     {
-     "MetadataComponentId": "00N000000000013AAA",
+     "MetadataComponentId": "01q000000000013AAA",
      "MetadataComponentName": "Account_Status_Trigger",
      "MetadataComponentType": "ApexTrigger",
      "MetadataComponentNamespace": null
     },
     {
-     "MetadataComponentId": "00N000000000014AAA",
+     "MetadataComponentId": "01q000000000014AAA",
      "MetadataComponentName": "Account_Status_Audit_Trigger",
      "MetadataComponentType": "ApexTrigger",
      "MetadataComponentNamespace": null
@@ -4427,8 +4683,8 @@
      "MetadataComponentNamespace": null
     },
     {
-     "MetadataComponentId": "00N000000000034AAA",
-     "MetadataComponentName": "Show_Status_History",
+     "MetadataComponentId": "00b000000000034AAA",
+     "MetadataComponentName": "Show Status History",
      "MetadataComponentType": "WebLink",
      "MetadataComponentNamespace": null
     },
@@ -4553,7 +4809,7 @@
      "MetadataComponentNamespace": null
     },
     {
-     "MetadataComponentId": "00N000000000001AAA",
+     "MetadataComponentId": "01p000000000001AAA",
      "MetadataComponentName": "Account_Status_Sync",
      "MetadataComponentType": "ApexClass",
      "MetadataComponentNamespace": null

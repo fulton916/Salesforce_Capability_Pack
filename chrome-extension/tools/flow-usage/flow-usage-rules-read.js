@@ -1,22 +1,24 @@
 // Copyright (c) 2026 Sean R Fulton. All rights reserved. No permission is granted to use, copy, modify,
 // or distribute this software without written permission.
 
-// Two more place readers for a STANDARD field (issue #281): "lookupFilters" and "workflowRules" (workflow rules and field
-// updates). Salesforce's dependency list does not cover standard fields, so these read every lookup filter, every workflow
-// rule and every workflow field update, and look for the field.
+// Two more place readers (issue #281): "lookupFilters" for a STANDARD field and "workflowRules" (workflow rules and field updates)
+// for any field, standard or custom (#367). Salesforce's dependency list does not cover standard fields, and it does not cover
+// workflow for custom ones, so these read every lookup filter, every workflow rule and every workflow field update, and look for
+// the field.
 //
 // - Lookup filter: its filter items name fields as structured data ("Account.Industry" on the lookup's target object,
 //   "$Source.Field" on the object that holds the lookup, "$User.X" ...), so a match is "uses". A path that cannot be followed is "may".
 // - Workflow rule: criteria items and the date field of a time trigger are structured ("uses"); a rule formula is text
 //   ("mentions"). Inactive rules say so.
-// - Workflow field update: the field it sets ("uses", why "sets Priority"); a formula it computes is text ("mentions").
+// - Workflow field update: the field it sets ("uses", why "sets Priority"); a formula it computes is text ("mentions"). A custom
+//   field's FieldDefinitionId holds Ids ("Case.00N...", "01I....00N..."): the field's name then comes from Metadata.field.
 //
 // Read-only: SOQL through the `api` the page passes in, always the Tooling API. In ?demo=1 `api` is null and the synthetic
 // data under "readers" in samples/flow_usage.json goes through the SAME matching (matching rules: flow-usage-formula-match.js).
 
 import { soqlString } from "../../shared/sfconn.js";
 import { matchFormula, matchFieldRef, customFieldApiName } from "./flow-usage-formula-match.js";
-import { pool, reasonOf, rawOf, errorResult, describeBook, resolveWithBook, describeSource, appliesToStandardField, whyWith, unreadName, nameWithApi } from "./flow-usage-formula-read.js";
+import { pool, reasonOf, rawOf, errorResult, describeBook, resolveWithBook, describeSource, appliesToStandardField, appliesToField, whyWith, unreadName, nameWithApi } from "./flow-usage-formula-read.js";
 
 const lc = (s) => String(s ?? "").toLowerCase();
 const same = (a, b) => lc(a).trim() === lc(b).trim() && lc(a).trim() !== "";
@@ -194,12 +196,17 @@ function wfSource(api, demo) {
 
 const withNs = (row, name) => (row.NamespacePrefix ? `${row.NamespacePrefix}__${name}` : String(name ?? row.Id ?? ""));
 
-/** The field a field update sets, as {object, field}. FieldDefinitionId ("Case.Priority") first; when its object part is an Id,
- *  or it is missing, Metadata.field on the update's object (or the other object of a cross-object update). */
-function updatedField(row, meta, tableName) {
+/** The field a field update sets, as {object, field}. FieldDefinitionId ("Case.Priority") first; a part of it that is an Id is
+ *  replaced: the object by its name (`objectName`), the field by Metadata.field. When the object is still not known, Metadata's
+ *  targetObject says it for a cross-object update (the lookup it goes through, or the object), else it is the update's object. */
+function updatedField(row, meta, tableName, objectName, tableDescribe) {
   const [o = "", f = ""] = String(row.FieldDefinitionId ?? "").split(".");
-  if (o && f && !isCustomObjectId(o) && !/^00N/.test(f)) return { object: o, field: f };
-  return { object: meta?.targetObject || tableName, field: meta?.field || "" };
+  const field = f && !/^00N/.test(f) ? f : meta?.field || "";
+  const object = o ? objectName(o) : "";
+  if (object && !isCustomObjectId(object)) return { object, field };
+  const via = String(meta?.targetObject ?? "");
+  const lookup = via ? (tableDescribe?.fields || []).find((x) => same(x.name, via) || same(x.relationshipName, via)) : null;
+  return { object: (lookup?.referenceTo?.length === 1 ? lookup.referenceTo[0] : via) || tableName, field };
 }
 
 export async function readWorkflowRules(api, target, { describe, progress = () => {}, demo = null } = {}) {
@@ -210,7 +217,7 @@ export async function readWorkflowRules(api, target, { describe, progress = () =
   let updates;
   try { updates = await src.updates(); } catch (e) { return errorResult(e, "the list of workflow field updates"); }
 
-  const objects = await objectsById(src, [...rules.map((r) => r.TableEnumOrId), ...updates.map((u) => u.SourceTableEnumOrId)]);
+  const objects = await objectsById(src, [...rules.map((r) => r.TableEnumOrId), ...updates.map((u) => u.SourceTableEnumOrId), ...updates.map((u) => String(u.FieldDefinitionId ?? "").split(".")[0])]);
   const tableName = (id) => (isCustomObjectId(id) ? objects.get(id15(id))?.name || String(id) : String(id ?? ""));
   const getDescribe = describeSource(api, describe, demo);
   const book = describeBook((o) => getDescribe(o));
@@ -247,7 +254,7 @@ export async function readWorkflowRules(api, target, { describe, progress = () =
             if (f) finds.push({ ...f, part, why: whyOf(f, segs.length === 2 && !String(ref).startsWith("$") && f.how === "uses", `${target.object}.${target.field}`) });
           }
         } else {
-          const u = updatedField(it.row, meta, it.table);
+          const u = updatedField(it.row, meta, it.table, tableName, book.lookup(it.table));
           if (same(u.object, target.object) && same(u.field, target.field)) finds.push({ how: "uses", why: `sets ${target.field}` });
         }
         const m = best(finds);
@@ -255,7 +262,7 @@ export async function readWorkflowRules(api, target, { describe, progress = () =
         // What was found: criteria, a time trigger's date, a formula, or the field the update sets.
         const thing = it.kind === "Field update" ? "field update" : "workflow rule";
         const part = m?.part ?? (m && /^sets /.test(m.why) ? "" : m && m.how === "mentions" ? " formula" : m && m.how === "uses" ? " criteria" : "");
-        results[i] = m ? { found: { name, objectLabel, kind: it.kind, how: m.how, why: whyWith(thing + part, m.why, inactive) } } : {};
+        results[i] = m ? { found: { id: it.row.Id, name, objectLabel, kind: it.kind, how: m.how, why: whyWith(thing + part, m.why, inactive) } } : {};
       }
     } catch (e) {
       results[i] = { unread: { name: unreadName(name, it.kind === "Workflow rule" ? "workflow rule" : "field update"), reason: reasonOf(e), raw: rawOf(e) } };
@@ -275,6 +282,6 @@ export const lookupFiltersReader = {
 
 export const workflowRulesReader = {
   place: "workflowRules",
-  applies: appliesToStandardField,
+  applies: appliesToField,
   read: (api, target, ctx) => readWorkflowRules(api, target, ctx),
 };
